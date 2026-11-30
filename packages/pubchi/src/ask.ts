@@ -389,7 +389,7 @@ function postEvidence(post: Rec, graph: boolean | null, count?: unknown): Pubchi
   return evidence(
     "post",
     postLabel(author, postDisplayContent(post), labels),
-    rowPostUri(post),
+    missedPostUri(post),
     claimants.claimants,
     count ?? claimants.count,
     graph,
@@ -409,7 +409,7 @@ function uniquePostEvidence(posts: Rec[], graph: boolean | null, count?: unknown
   return out;
 }
 
-function rowPostUri(post: Rec): string | null {
+function missedPostUri(post: Rec): string | null {
   if (typeof post.uri === "string" && post.uri) return postUri(post.uri);
   if (typeof post.author_id !== "string" || typeof post.post_id !== "string") return null;
   return socialEvidenceUri(post.author_id, post.post_id) || null;
@@ -526,7 +526,7 @@ function mapTool(tool: string, value: unknown, metric?: string): PubchiEvidenceV
         ...posts.flatMap((p) => evidence(
           "post",
           postLabel(p.author_name, p.content ?? p.content_preview),
-          rowPostUri(p),
+          missedPostUri(p),
           postClaimants(p).claimants,
           postClaimants(p).count,
           graph,
@@ -535,7 +535,7 @@ function mapTool(tool: string, value: unknown, metric?: string): PubchiEvidenceV
         ...replies.flatMap((p) => evidence(
           "post",
           postLabel(p.author_name, p.content ?? p.content_preview),
-          rowPostUri(p),
+          missedPostUri(p),
           postClaimants(p).claimants,
           postClaimants(p).count,
           graph,
