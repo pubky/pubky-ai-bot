@@ -69,3 +69,12 @@ jobs:
 
       - name: Unit and integration tests
         run: npx vitest run --exclude tests/eval/retrieval-gate.test.ts && npm run test:docker
+
+  pubchi-smoke:
+    name: Pubchi migration and App-signed request
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the packaged service on a disposable testnet
+        run: bash tests/docker/pubchi-app-smoke.sh
