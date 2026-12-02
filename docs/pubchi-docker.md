@@ -10,7 +10,7 @@ in the root `Dockerfile`. Point each service at a dedicated file:
 | Pubchi migrator | `Dockerfile.pubchi-migrate` | `ENTRYPOINT ["node", "dist/main.js"]` `CMD ["--role", "pubchi-migrate"]` |
 
 The root `Dockerfile` remains the Jeb image. Its default/final stage is still
-`--role all`. Leave that file unchanged.
+`--role all`.
 
 `railway.pubchi.toml` and `railway.pubchi-migrator.toml` are legacy/dev
 references. They now set `dockerfilePath` to the dedicated files and do not set

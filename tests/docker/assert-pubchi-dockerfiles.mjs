@@ -3,8 +3,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const NODE_DIGEST =
-  "node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0";
+const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const nodeVersion = readFileSync(join(root, ".nvmrc"), "utf8").trim();
+const NODE_IMAGE = `node:${nodeVersion}-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c`;
 
 const REQUIRED_COPY_SOURCES = [
   "package.json",
@@ -80,7 +81,7 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
   assert(froms.length >= 2, `${label}: expected build + final FROM`);
   for (const f of froms) {
     const image = f.rest.replace(/\s+AS\s+\S+$/i, "");
-    assert(image === NODE_DIGEST, `${label}: FROM must be pinned digest, got ${image}`);
+    assert(image === NODE_IMAGE, `${label}: FROM must be pinned digest, got ${image}`);
   }
   const finalFromIdx = instructions.findLastIndex((i) => i.op === "FROM");
   const final = instructions.slice(finalFromIdx + 1);
@@ -126,10 +127,10 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
 
 function negativeMissingCopyFails() {
   const bad = `
-FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS build
+FROM ${NODE_IMAGE} AS build
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
 COPY src ./src
-FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+FROM ${NODE_IMAGE}
 USER jeb
 ENTRYPOINT ["node", "dist/main.js"]
 CMD ["--role", "pubchi"]
@@ -145,14 +146,14 @@ CMD ["--role", "pubchi"]
 
 function negativeWrongRoleFails() {
   const bad = `
-FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS build
+FROM ${NODE_IMAGE} AS build
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
 COPY packages/bot-kit ./packages/bot-kit
 COPY packages/pubchi ./packages/pubchi
 COPY packages/pubchi-schemas ./packages/pubchi-schemas
 COPY src ./src
 RUN cp -a packages/bot-kit/src src/bot-kit && cp -a packages/pubchi/src src/pubchi && cp -a packages/pubchi-schemas/src src/pubchi-schemas
-FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0
+FROM ${NODE_IMAGE}
 USER jeb
 ENTRYPOINT ["node", "dist/main.js"]
 CMD ["--role", "all"]
@@ -166,7 +167,12 @@ CMD ["--role", "all"]
   assert(failed, "negative test: CMD --role all must be rejected for runtime image");
 }
 
-const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
+const main = readFileSync(join(root, "Dockerfile"), "utf8");
+const mainStages = parseDockerfile(main).filter((i) => i.op === "FROM");
+for (const { rest } of mainStages) {
+  if (rest === "runtime AS jeb") continue;
+  assert(rest.split(/\s+/)[0] === NODE_IMAGE, `Dockerfile: unexpected base image in FROM ${rest}`);
+}
 const runtime = readFileSync(join(root, "Dockerfile.pubchi"), "utf8");
 const migrator = readFileSync(join(root, "Dockerfile.pubchi-migrate"), "utf8");
 assertDedicatedDockerfile(runtime, "pubchi", "Dockerfile.pubchi");

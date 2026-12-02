@@ -40,7 +40,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Install dependencies
@@ -52,14 +52,20 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Create knowledge test database
+      - name: Create test databases
         run: >-
           node -e "import('pg').then(async ({ default: pg }) => {
             const c = new pg.Client('postgres://postgres:postgres@127.0.0.1:5432/postgres');
             await c.connect();
             await c.query('CREATE DATABASE jeb_knowledge_unit');
+            await c.query('CREATE DATABASE jeb_restart_test');
             await c.end();
           })"
+
+      - name: Verify Jeb publisher recovery after a process restart
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_restart_test
+        run: node tests/docker/jeb-publisher-restart.mjs
 
       - name: Unit and integration tests
         run: npx vitest run --exclude tests/eval/retrieval-gate.test.ts && npm run test:docker
