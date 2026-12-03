@@ -1,10 +1,10 @@
-# Docker Hub OCI index digest for node:20-bookworm-slim, resolved 2026-09-07.
-FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS build
+# Docker Hub OCI index digest for node:26.14.0-bookworm-slim, resolved 2026-12-02.
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json tsconfig.drill.json ./
-RUN npm_config_onnxruntime_node_install_cuda=skip npm ci
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 COPY packages ./packages
 COPY src ./src
 COPY scripts/warm-embeddings.ts ./scripts/warm-embeddings.ts
@@ -19,7 +19,7 @@ RUN npm run build \
   && npx tsx scripts/warm-embeddings.ts \
   && npm prune --omit=dev
 
-FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS runtime
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS runtime
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
@@ -38,7 +38,7 @@ ENV JEB_MODEL_CACHE=/app/.cache/jeb-models
 ENV JEB_EMBED_DTYPE=q8
 ENV JEB_MODEL_LOCAL_ONLY=1
 
-FROM node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0 AS pubchi
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS pubchi
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/* \

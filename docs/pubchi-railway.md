@@ -244,7 +244,7 @@ fixed Pubchi entrypoint, and the boot gate rejects publisher key variables
 before listening. It does not bake Jeb embedding cache or `sources.yaml`.
 
 Every stage in `Dockerfile.pubchi` and `Dockerfile.pubchi-migrate` is pinned to
-the same verified `node:20-bookworm-slim` digest as the Jeb `Dockerfile`.
+the same Node 26 Bookworm slim image digest as the Jeb `Dockerfile`. The exact Node version is pinned in [`.nvmrc`](../.nvmrc).
 
 ### Internal knowledge retrieval
 

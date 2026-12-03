@@ -155,9 +155,9 @@ The adapter starts `--role ingest|reason|publish` child processes from `dist/mai
 
 Pubchi Railway services must use `Dockerfile.pubchi` and `Dockerfile.pubchi-migrate` via IaC `dockerfilePath` (Railway does not expose Docker `--target` for new services). See `docs/pubchi-docker.md`.
 
-Base image is `node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0` in Jeb and Pubchi Dockerfiles.
+Jeb, Pubchi, and the Pubchi migrator use the Node 26 LTS release in [`.nvmrc`](.nvmrc). Run `nvm use` for local development. CI reads the same file, and the Dockerfiles pin the corresponding Debian Bookworm slim image by digest.
 
-**Image build is UNVERIFIED** — Docker daemon was unavailable on this machine.
+Build the Jeb image with `docker build --target jeb -t jeb .`. Build the dedicated Pubchi runtime and migrator using [their Dockerfiles](docs/pubchi-docker.md).
 Validate compose with `POSTGRES_PASSWORD=x JEB_BOT_PK=x PUBKY_BOT_SECRET_KEY_HEX=00… docker compose config`.
 
 ## Knowledge ingest

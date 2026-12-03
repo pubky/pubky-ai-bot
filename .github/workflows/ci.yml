@@ -32,7 +32,7 @@ jobs:
     env:
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_vitest
       JEB_KNOWLEDGE_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_knowledge_unit
-      npm_config_onnxruntime_node_install_cuda: skip
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,7 +40,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version-file: .nvmrc
           cache: npm
 
       - name: Install dependencies
@@ -52,14 +52,29 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Create knowledge test database
+      - name: Create test databases
         run: >-
           node -e "import('pg').then(async ({ default: pg }) => {
             const c = new pg.Client('postgres://postgres:postgres@127.0.0.1:5432/postgres');
             await c.connect();
             await c.query('CREATE DATABASE jeb_knowledge_unit');
+            await c.query('CREATE DATABASE jeb_restart_test');
             await c.end();
           })"
 
+      - name: Verify Jeb publisher recovery after a process restart
+        env:
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_restart_test
+        run: npm run test:jeb-restart
+
       - name: Unit and integration tests
         run: npx vitest run --exclude tests/eval/retrieval-gate.test.ts && npm run test:docker
+
+  pubchi-smoke:
+    name: Pubchi migration and App-signed request
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the packaged service on a disposable testnet
+        run: bash tests/docker/pubchi-app-smoke.sh
