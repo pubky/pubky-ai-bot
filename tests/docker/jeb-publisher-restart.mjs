@@ -1,5 +1,6 @@
-// Run from the built Jeb checkout or image, with DATABASE_URL pointing to an
-// empty jeb_restart_test database. Only the homeserver transport is a fixture.
+// From a built checkout, run npm run test:jeb-restart with DATABASE_URL pointing
+// to an empty jeb_restart_test database on PostgreSQL 16 with pgvector available
+// (CI uses pgvector/pgvector:pg16). Only the homeserver transport is a fixture.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
@@ -79,16 +80,36 @@ async function waitForPublication(store, parent, child) {
   throw new Error(`publisher did not finish ${parent}`);
 }
 
+async function stopPublisher(child) {
+  if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    child.kill(signal);
+    try {
+      await once(child, "exit", { signal: AbortSignal.timeout(5_000) });
+    } catch (error) {
+      if (error.name !== "AbortError") throw error;
+      continue;
+    }
+    if (signal === "SIGKILL") throw new Error("publisher ignored SIGTERM for 5 seconds and required SIGKILL");
+    return;
+  }
+  child.unref();
+  throw new Error("publisher still running 5 seconds after SIGKILL");
+}
+
 async function verifyRestart() {
   const dir = mkdtempSync(join(tmpdir(), "jeb-restart-"));
   const journal = join(dir, "puts.jsonl");
   writeFileSync(journal, "");
   const store = new Store(databaseUrl);
   let restarted;
-  let exited;
   try {
-    const check = await store.pool.query("SELECT to_regclass('public.publish_requests') AS queue");
+    const check = await store.pool.query(`
+      SELECT to_regclass('public.publish_requests') AS queue,
+             EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'vector') AS has_pgvector
+    `);
     assert.equal(check.rows[0].queue, null, "test requires a fresh database");
+    assert.ok(check.rows[0].has_pgvector, "test requires pgvector (CI uses pgvector/pgvector:pg16)");
     await store.migrate();
     await store.setSwitch("collections", true);
     const original = mentionPrefix + "0000000000001";
@@ -102,22 +123,21 @@ async function verifyRestart() {
     assert.equal(stuck.rows[0].status, "publishing");
 
     restarted = spawn(process.execPath, [script, "recover", journal], { stdio: "inherit" });
-    exited = once(restarted, "exit");
+    await once(restarted, "spawn");
     const recoveredUri = await waitForPublication(store, original, restarted);
     await enqueue(store, later);
     const laterUri = await waitForPublication(store, later, restarted);
     const puts = readPuts(journal);
     assert.deepEqual(puts.map(({ post }) => post.parent), [original, later]);
     assert.deepEqual([recoveredUri, laterUri], puts.map(({ path }) => `pubky://${botPk}${path}`));
-    console.log("PASS: restarted Jeb reconciled the original reply and published one reply to the later mention");
   } finally {
-    if (restarted) {
-      restarted.kill("SIGTERM");
-      await exited;
+    try {
+      await stopPublisher(restarted);
+    } finally {
+      await store.close().finally(() => rmSync(dir, { recursive: true, force: true }));
     }
-    await store.close();
-    rmSync(dir, { recursive: true, force: true });
   }
+  console.log("PASS: restarted Jeb reconciled the original reply and published one reply to the later mention");
 }
 
 if (process.argv[2]) {

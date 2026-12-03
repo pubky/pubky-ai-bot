@@ -32,7 +32,7 @@ jobs:
     env:
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_vitest
       JEB_KNOWLEDGE_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_knowledge_unit
-      npm_config_onnxruntime_node_install_cuda: skip
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -65,7 +65,7 @@ jobs:
       - name: Verify Jeb publisher recovery after a process restart
         env:
           DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_restart_test
-        run: node tests/docker/jeb-publisher-restart.mjs
+        run: npm run test:jeb-restart
 
       - name: Unit and integration tests
         run: npx vitest run --exclude tests/eval/retrieval-gate.test.ts && npm run test:docker

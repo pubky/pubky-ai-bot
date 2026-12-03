@@ -15,6 +15,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run && node tests/docker/assert-pubchi-dockerfiles.mjs",
     "test:docker": "node tests/docker/assert-pubchi-dockerfiles.mjs",
+    "test:jeb-restart": "node tests/docker/jeb-publisher-restart.mjs",
     "start": "node dist/main.js",
     "keygen": "tsx src/keygen.ts",
     "ingest": "tsx scripts/ingest.ts",
