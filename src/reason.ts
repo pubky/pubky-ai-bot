@@ -834,8 +834,13 @@ export async function reasonOne(
         JEB_PUBKY,
         ...tracked.flatMap((p) => p.pubky_ids),
       ].filter((t): t is string => Boolean(t));
+      // Tag proposals can send the answer to a model. Check reason-only secrets
+      // before either tagging path. The publisher checks again before signing.
+      const reasonScan = scanOutboundText(out.content);
       const tagsEnabled =
-        (!persona || persona.capabilities.enabled.has("tags")) && !(await gates.stageOn("tags"));
+        reasonScan.clean &&
+        (!persona || persona.capabilities.enabled.has("tags")) &&
+        !(await gates.stageOn("tags"));
       const categories = tagsEnabled
         ? await composeReplyTags({
             cfg,
@@ -846,11 +851,6 @@ export async function reasonOne(
             personTokens,
           })
         : [];
-      // Outbound gate in reason before enqueue: catches value/fragment matches
-      // for secrets held only by reason (e.g. JEB_MODEL_API_KEY, JEB_BRAVE_API_KEY)
-      // because the publisher child no longer receives reason-only credentials.
-      // Publisher still retains its own signing-boundary outbound gate.
-      const reasonScan = scanOutboundText(out.content);
       let finalContent = out.content;
       let finalCategories = categories;
       let finalViolations: unknown[] = Array.isArray(out.violations) ? [...out.violations] : [];
@@ -892,7 +892,7 @@ export async function reasonOne(
         // content wins; make the no-op visible.
         lg.info("publish request already exists; keeping earlier queued content");
       }
-      const interactionUris = tagsEnabled && reasonScan.clean
+      const interactionUris = tagsEnabled
         ? interactionTargetUris({
             mention: view,
             explicitAnswerUris: out.interactionPostUris,
