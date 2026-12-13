@@ -36,6 +36,11 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+async function schedulingPaused(store: Store): Promise<boolean> {
+  return envSwitchOn("weekly") || envSwitchOn("weekly_schedule") || envSwitchOn("global")
+    || await store.switchOn("weekly") || await store.switchOn("weekly_schedule");
+}
+
 async function latchSkippedSlot(store: Store, series: WeeklySeries, weekKey: string): Promise<void> {
   const claimed = await claimWeeklySlot(store.pool, series, weekKey);
   if (claimed) {
@@ -57,14 +62,7 @@ export async function weeklyTick(opts: {
   composeRetryMs?: number;
 }): Promise<{ lastTagCollectMs: number | null }> {
   const now = opts.now ?? new Date();
-  if (
-    !opts.cfg.weeklyEnabled ||
-    envSwitchOn("weekly") ||
-    envSwitchOn("weekly_schedule") ||
-    envSwitchOn("global") ||
-    (await opts.store.switchOn("weekly")) ||
-    (await opts.store.switchOn("weekly_schedule"))
-  ) {
+  if (!opts.cfg.weeklyEnabled || await schedulingPaused(opts.store)) {
     return { lastTagCollectMs: opts.lastTagCollectMs };
   }
   const cutoff = startOfZonedDay(now, opts.cfg.weeklyTz);
@@ -115,6 +113,7 @@ export async function weeklyTick(opts: {
           "weekly series failed; retrying once",
         );
         await sleep(retryMs);
+        if (await schedulingPaused(opts.store)) return { lastTagCollectMs: lastTag };
         const result = await runWeeklySeries({
           cfg: opts.cfg,
           store: opts.store,

@@ -114,6 +114,15 @@ uses dedicated **disposable rehearsal databases** (`jeb_rehearsal`,
 
 ### Stage C: cutover (one evening, outside a weekly-job window)
 
+**Before C1, check the running legacy scheduler.** If its build predates
+`weekly_schedule`, record the current `JEB_WEEKLY_ENABLED` setting and restart
+the legacy reason process with `JEB_WEEKLY_ENABLED=0`. For a combined service,
+stop the old instance before starting its replacement. Confirm the scheduler
+is off and let any manual weekly runs finish before taking the snapshot.
+Keep the publisher running so accepted weekly posts can drain. Leave the
+`weekly` send switch at its original value. Restore the recorded environment
+setting on the active service after the switch restore, including on rollback.
+
 **Maintenance pause policy:** mentions received during the cutover or rollback
 maintenance window are **skipped** (not answered retroactively when ingest
 resumes). See [Maintenance pause semantics and cursor verification](#maintenance-pause-semantics-and-cursor-verification) below.

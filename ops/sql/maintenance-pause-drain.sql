@@ -6,6 +6,8 @@
 --
 -- Serialized with maintenance-global-pause.sql and
 -- maintenance-restore-switches.sql via pg_advisory_xact_lock(2026121001).
+-- Before C1 on a legacy scheduler without weekly_schedule, disable scheduling
+-- with JEB_WEEKLY_ENABLED=0 as described in docs/ops/infra-handoff.md.
 -- Idempotent: re-running preserves the original pre-maintenance snapshot
 -- (`ON CONFLICT (id) DO NOTHING`) and derives `window_start_ms` from the
 -- persisted `captured_at` timestamp so retries return the exact same start.
