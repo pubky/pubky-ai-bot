@@ -722,15 +722,15 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return failExhaustedArtifactTagsSql(this.ingestDb(), maxAttempts, staleMs);
   }
 
-  async holdPublish(id: number, attempt: number, reason: string): Promise<void> {
-    await holdPublishSql(this.ingestDb(), id, attempt, reason);
+  async holdPublish(id: number, attempt: number, reason: string, claimToken?: number): Promise<void> {
+    await holdPublishSql(this.ingestDb(), id, attempt, reason, claimToken);
   }
 
   async countHeldPublishes(): Promise<number> {
     return countHeldPublishesSql(this.ingestDb());
   }
 
-  async markPublishDone(id: number, result: { attempt: number; replyUri?: string }): Promise<boolean> {
+  async markPublishDone(id: number, result: { attempt: number; replyUri?: string; claimToken?: number }): Promise<boolean> {
     return markPublishDoneSql(this.ingestDb(), id, result);
   }
 
@@ -768,8 +768,8 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     await setPublishCategoriesSql(this.ingestDb(), id, categories);
   }
 
-  async markPublishRetry(id: number, err: string, attempts: number): Promise<void> {
-    await markPublishRetrySql(this.ingestDb(), id, err, attempts);
+  async markPublishRetry(id: number, err: string, attempts: number, claimToken?: number): Promise<void> {
+    await markPublishRetrySql(this.ingestDb(), id, err, attempts, claimToken);
   }
 
   async markPublishDeferred(
@@ -812,12 +812,12 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   /** Terminal failure for a row that must never be retried (e.g. invalid shape). */
-  async markPublishFailed(id: number, err: string, attempt: number): Promise<void> {
-    await markPublishFailedSql(this.ingestDb(), id, err, attempt);
+  async markPublishFailed(id: number, err: string, attempt: number, claimToken?: number): Promise<void> {
+    await markPublishFailedSql(this.ingestDb(), id, err, attempt, claimToken);
   }
 
-  async markPublishFailedAuth(id: number, err: string, attempt: number): Promise<void> {
-    await markPublishFailedAuthSql(this.ingestDb(), id, err, attempt);
+  async markPublishFailedAuth(id: number, err: string, attempt: number, claimToken?: number): Promise<void> {
+    await markPublishFailedAuthSql(this.ingestDb(), id, err, attempt, claimToken);
   }
 
   async insertArtifactTag(row: { postUri: string; label: string; approvedBy: string }): Promise<boolean> {
@@ -840,12 +840,12 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     await markArtifactTagSendStartedSql(this.ingestDb(), id, attempt, claimToken);
   }
 
-  async markArtifactTagDone(id: number, tagUri: string): Promise<number> {
-    return markArtifactTagDoneSql(this.ingestDb(), id, tagUri);
+  async markArtifactTagDone(id: number, tagUri: string, claimToken?: number): Promise<number> {
+    return markArtifactTagDoneSql(this.ingestDb(), id, tagUri, claimToken);
   }
 
-  async markArtifactTagRetry(id: number, err: string, attempts: number): Promise<void> {
-    await markArtifactTagRetrySql(this.ingestDb(), id, err, attempts);
+  async markArtifactTagRetry(id: number, err: string, attempts: number, claimToken?: number): Promise<void> {
+    await markArtifactTagRetrySql(this.ingestDb(), id, err, attempts, claimToken);
   }
 
   async markArtifactTagDeferUnanswered(
@@ -857,8 +857,8 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return markArtifactTagDeferUnansweredSql(this.ingestDb(), id, err, attempt, claimToken);
   }
 
-  async markArtifactTagFailed(id: number, err: string): Promise<void> {
-    await markArtifactTagFailedSql(this.ingestDb(), id, err);
+  async markArtifactTagFailed(id: number, err: string, claimToken?: number): Promise<void> {
+    await markArtifactTagFailedSql(this.ingestDb(), id, err, claimToken);
   }
 
   async listArtifactTags(): Promise<
@@ -893,7 +893,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
           ...row,
           switchOn: (name) => switchOnSql(client, name),
           personaSwitchOn: (personaId, stage) => personaSwitchOnSql(client, personaId, stage),
-          markPublished: (uri) => markArtifactTagDoneSql(client, row.id, uri),
+          markPublished: (uri, token) => markArtifactTagDoneSql(client, row.id, uri, token),
           beginRevocation: async () => {
             await client.query("UPDATE artifact_tags SET status = 'revoking', updated_at = now() WHERE id = $1", [row.id]);
           },

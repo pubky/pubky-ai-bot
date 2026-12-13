@@ -88,7 +88,7 @@ export type ArtifactTagRow = {
 export type LockedArtifactTag = ArtifactTagRow & {
   switchOn(name: SwitchName): Promise<boolean>;
   personaSwitchOn(personaId: string, stage: "replies" | "tags"): Promise<boolean>;
-  markPublished(tagUri: string): Promise<number>;
+  markPublished(tagUri: string, claimToken?: number): Promise<number>;
   beginRevocation(): Promise<void>;
   finishRevocation(): Promise<void>;
 };
@@ -149,10 +149,10 @@ export interface PublishStore extends ArtifactTagWriter {
     previous?: WriteTarget,
     claimToken?: number,
   ): Promise<WriteTarget>;
-  holdPublish(id: number, attempt: number, reason: string): Promise<void>;
+  holdPublish(id: number, attempt: number, reason: string, claimToken?: number): Promise<void>;
   countHeldPublishes(): Promise<number>;
-  markPublishDone(id: number, result: { attempt: number; replyUri?: string }): Promise<boolean>;
-  markPublishRetry(id: number, err: string, attempts: number): Promise<void>;
+  markPublishDone(id: number, result: { attempt: number; replyUri?: string; claimToken?: number }): Promise<boolean>;
+  markPublishRetry(id: number, err: string, attempts: number, claimToken?: number): Promise<void>;
   markPublishDeferred(
     id: number,
     attempt: number,
@@ -160,8 +160,8 @@ export interface PublishStore extends ArtifactTagWriter {
     claimToken?: number,
     backoffMs?: number,
   ): Promise<number>;
-  markPublishFailed(id: number, err: string, attempt: number): Promise<void>;
-  markPublishFailedAuth(id: number, err: string, attempt: number): Promise<void>;
+  markPublishFailed(id: number, err: string, attempt: number, claimToken?: number): Promise<void>;
+  markPublishFailedAuth(id: number, err: string, attempt: number, claimToken?: number): Promise<void>;
   markPublishScrubbed(id: number): Promise<void>;
   setPublishCategories(id: number, categories: string[]): Promise<void>;
   clearFailFirst(id: number): Promise<void>;
@@ -172,15 +172,15 @@ export interface PublishStore extends ArtifactTagWriter {
   insertArtifactTag(row: { postUri: string; label: string; approvedBy: string }): Promise<boolean>;
   claimPendingArtifactTag(maxAttempts: number, staleMs?: number): Promise<PendingArtifactTagRow | null>;
   markArtifactTagSendStarted?(id: number, attempt: number, claimToken?: number): Promise<void>;
-  markArtifactTagDone(id: number, tagUri: string): Promise<number>;
-  markArtifactTagRetry(id: number, err: string, attempts: number): Promise<void>;
+  markArtifactTagDone(id: number, tagUri: string, claimToken?: number): Promise<number>;
+  markArtifactTagRetry(id: number, err: string, attempts: number, claimToken?: number): Promise<void>;
   markArtifactTagDeferUnanswered(
     id: number,
     err: string,
     attempt?: number,
     claimToken?: number,
   ): Promise<number>;
-  markArtifactTagFailed(id: number, err: string): Promise<void>;
+  markArtifactTagFailed(id: number, err: string, claimToken?: number): Promise<void>;
   getArtifactTag(postUri: string, label: string): Promise<ArtifactTagRow | null>;
   markArtifactTagRevoked(id: number): Promise<void>;
   mergeEvidencePhaseMs(evidenceId: number | null, patch: Record<string, number>): Promise<void>;
@@ -300,6 +300,10 @@ export async function claimPublish(
     if (pausedScopes?.collections) filters.push(excludeScope("collections"));
   }
   const scopeFilter = filters.length > 0 ? ` AND ${filters.join(" AND ")}` : "";
+  // A paused reservation may need repeated read-only checks. After deferral it
+  // goes behind every already-due request, even if the worker is slower than
+  // the backoff. Keep the normal FIFO order when no confirmations compete.
+  const claimOrder = filters.length && pausedScopes?.allowConfirmWithTarget ? "next_attempt_at, id" : "id";
 
   const r = await db.query(
     `WITH candidate AS (
@@ -309,7 +313,7 @@ export async function claimPublish(
              AND (attempts < $1 OR write_target IS NOT NULL OR last_error IS NOT NULL))
            OR (status = 'publishing' AND updated_at < now() - ($2::text || ' milliseconds')::interval)
          )${scopeFilter}
-       ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+       ORDER BY ${claimOrder} FOR UPDATE SKIP LOCKED LIMIT 1
      ), updated AS (
        UPDATE publish_requests p
        SET status = 'publishing',
@@ -420,6 +424,8 @@ export async function reclaimUnstartedStalePublishes(
  * Recover stale `publishing` artifact_tags rows where a worker exited after
  * claim and before any PUT attempt (`claim_send_started = FALSE`), undoing the
  * claim attempt counter even if switches were cleared before the stale window.
+ * All stale tag paths respect the per-post lock held by withArtifactTag
+ * across a live PUT or revocation, even if it outlasts the stale interval.
  */
 export async function reclaimUnstartedStaleArtifactTags(
   db: Queryable,
@@ -435,7 +441,8 @@ export async function reclaimUnstartedStaleArtifactTags(
      WHERE status = 'publishing'
        AND claim_send_started = FALSE
        AND attempts > 0
-       AND updated_at < now() - ($1::text || ' milliseconds')::interval`,
+       AND updated_at < now() - ($1::text || ' milliseconds')::interval
+       AND pg_try_advisory_xact_lock(hashtextextended(post_key, 0))`,
     [String(staleMs)],
   );
   return r.rowCount ?? 0;
@@ -474,17 +481,20 @@ export async function failExhaustedArtifactTags(
     `UPDATE artifact_tags SET status = 'failed', updated_at = now()
        WHERE attempts >= $1 AND (
          status = 'retry'
-         OR (status = 'publishing' AND updated_at < now() - ($2::text || ' milliseconds')::interval)
+         OR (status = 'publishing' AND updated_at < now() - ($2::text || ' milliseconds')::interval
+           AND pg_try_advisory_xact_lock(hashtextextended(post_key, 0)))
        )`,
     [maxAttempts, String(staleMs)],
   );
   return r.rowCount ?? 0;
 }
 
-export async function holdPublish(db: Queryable, id: number, attempt: number, reason: string): Promise<void> {
+export async function holdPublish(db: Queryable, id: number, attempt: number, reason: string, claimToken?: number): Promise<void> {
   await db.query(
-    "UPDATE publish_requests SET status = 'held', recovery_action = 'hold', last_error = $3, updated_at = now() WHERE id = $1 AND attempts = $2 AND status = 'publishing'",
-    [id, attempt, reason],
+    `UPDATE publish_requests SET status = 'held', recovery_action = 'hold', last_error = $3, updated_at = now()
+       WHERE id = $1 AND attempts = $2 AND status = 'publishing'
+         AND ($4::bigint IS NULL OR claim_token = $4)`,
+    [id, attempt, reason, claimToken ?? null],
   );
 }
 
@@ -499,19 +509,20 @@ export async function countHeldPublishes(db: Queryable): Promise<number> {
 export async function markPublishDone(
   db: Queryable,
   id: number,
-  result: { attempt: number; replyUri?: string },
+  result: { attempt: number; replyUri?: string; claimToken?: number },
 ): Promise<boolean> {
   // Only the current claim can acknowledge the mention and run post-publish hooks.
   // Standalone requests may have no mention, so report whether the queue UPDATE won.
   const done = await db.query(
     `WITH completed AS (
        UPDATE publish_requests SET status = 'published', updated_at = now()
-       WHERE id = $1 AND attempts = $2 AND status = 'publishing' RETURNING mention_key
+       WHERE id = $1 AND attempts = $2 AND status = 'publishing'
+         AND ($4::bigint IS NULL OR claim_token = $4) RETURNING mention_key
      ), acknowledged AS (
        UPDATE handled_mentions h SET status = 'published', reply_uri = $3, updated_at = now()
        FROM completed WHERE $3::text IS NOT NULL AND h.mention_key = completed.mention_key
      ) SELECT 1 FROM completed`,
-    [id, result.attempt, result.replyUri ?? null],
+    [id, result.attempt, result.replyUri ?? null, result.claimToken ?? null],
   );
   return done.rows.length === 1;
 }
@@ -556,13 +567,14 @@ export async function deferForWriterEpoch(
   );
 }
 
-export async function markPublishRetry(db: Queryable, id: number, err: string, attempts: number): Promise<void> {
+export async function markPublishRetry(db: Queryable, id: number, err: string, attempts: number, claimToken?: number): Promise<void> {
   const backoffMs = Math.min(30_000, 500 * 2 ** Math.max(0, attempts - 1));
   await db.query(
     `UPDATE publish_requests SET status = 'retry', last_error = $2,
        next_attempt_at = now() + ($3::text || ' milliseconds')::interval, updated_at = now()
-       WHERE id = $1 AND status = 'publishing' AND attempts = $4`,
-    [id, err.slice(0, 500), String(backoffMs), attempts],
+       WHERE id = $1 AND status = 'publishing' AND attempts = $4
+         AND ($5::bigint IS NULL OR claim_token = $5)`,
+    [id, err.slice(0, 500), String(backoffMs), attempts, claimToken ?? null],
   );
 }
 
@@ -641,19 +653,21 @@ export async function markTagRetry(db: Queryable, id: number, err: string): Prom
   );
 }
 
-export async function markPublishFailed(db: Queryable, id: number, err: string, attempt: number): Promise<void> {
+export async function markPublishFailed(db: Queryable, id: number, err: string, attempt: number, claimToken?: number): Promise<void> {
   await db.query(
     `UPDATE publish_requests SET status = 'failed', last_error = $3, updated_at = now()
-       WHERE id = $1 AND attempts = $2 AND status = 'publishing'`,
-    [id, attempt, err.slice(0, 500)],
+       WHERE id = $1 AND attempts = $2 AND status = 'publishing'
+         AND ($4::bigint IS NULL OR claim_token = $4)`,
+    [id, attempt, err.slice(0, 500), claimToken ?? null],
   );
 }
 
-export async function markPublishFailedAuth(db: Queryable, id: number, err: string, attempt: number): Promise<void> {
+export async function markPublishFailedAuth(db: Queryable, id: number, err: string, attempt: number, claimToken?: number): Promise<void> {
   await db.query(
     `UPDATE publish_requests SET status = 'failed_auth', last_error = $3, updated_at = now()
-       WHERE id = $1 AND attempts = $2 AND status = 'publishing'`,
-    [id, attempt, err.slice(0, 500)],
+       WHERE id = $1 AND attempts = $2 AND status = 'publishing'
+         AND ($4::bigint IS NULL OR claim_token = $4)`,
+    [id, attempt, err.slice(0, 500), claimToken ?? null],
   );
 }
 
@@ -683,7 +697,8 @@ export async function claimPendingArtifactTag(
          SELECT id FROM artifact_tags
          WHERE attempts < $1 AND (
            (status IN ('queued', 'retry') AND next_attempt_at <= now())
-           OR (status = 'publishing' AND updated_at < now() - ($2::text || ' milliseconds')::interval)
+           OR (status = 'publishing' AND updated_at < now() - ($2::text || ' milliseconds')::interval
+             AND pg_try_advisory_xact_lock(hashtextextended(post_key, 0)))
          )
          ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
        )
@@ -709,7 +724,7 @@ export async function markArtifactTagSendStarted(
   attempt: number,
   claimToken?: number,
 ): Promise<void> {
-  await db.query(
+  const started = await db.query(
     `UPDATE artifact_tags
        SET claim_send_started = TRUE, updated_at = now()
      WHERE id = $1
@@ -718,24 +733,27 @@ export async function markArtifactTagSendStarted(
        AND ($3::bigint IS NULL OR claim_token = $3)`,
     [id, attempt, claimToken ?? null],
   );
+  if (claimToken !== undefined && !started.rowCount) throw new Error("artifact tag claim was superseded");
 }
 
-export async function markArtifactTagDone(db: Queryable, id: number, tagUri: string): Promise<number> {
+export async function markArtifactTagDone(db: Queryable, id: number, tagUri: string, claimToken?: number): Promise<number> {
   const r = await db.query(
     `UPDATE artifact_tags SET status = 'published', tag_uri = $2, updated_at = now()
-       WHERE id = $1 AND status = 'publishing'`,
-    [id, tagUri],
+       WHERE id = $1 AND status = 'publishing'
+         AND ($3::bigint IS NULL OR claim_token = $3)`,
+    [id, tagUri, claimToken ?? null],
   );
   return r.rowCount ?? 0;
 }
 
-export async function markArtifactTagRetry(db: Queryable, id: number, err: string, attempts: number): Promise<void> {
+export async function markArtifactTagRetry(db: Queryable, id: number, err: string, attempts: number, claimToken?: number): Promise<void> {
   const backoffMs = Math.min(30_000, 500 * 2 ** Math.max(0, attempts - 1));
   await db.query(
     `UPDATE artifact_tags SET status = 'retry', last_error = $2,
        next_attempt_at = now() + ($3::text || ' milliseconds')::interval, updated_at = now()
-       WHERE id = $1 AND status IN ('queued', 'retry', 'publishing')`,
-    [id, err.slice(0, 500), String(backoffMs)],
+       WHERE id = $1 AND status IN ('queued', 'retry', 'publishing')
+         AND ($4::bigint IS NULL OR (status = 'publishing' AND claim_token = $4))`,
+    [id, err.slice(0, 500), String(backoffMs), claimToken ?? null],
   );
 }
 
@@ -766,11 +784,12 @@ export async function markArtifactTagDeferUnanswered(
   return r.rowCount ?? 0;
 }
 
-export async function markArtifactTagFailed(db: Queryable, id: number, err: string): Promise<void> {
+export async function markArtifactTagFailed(db: Queryable, id: number, err: string, claimToken?: number): Promise<void> {
   await db.query(
     `UPDATE artifact_tags SET status = 'failed', last_error = $2, updated_at = now()
-       WHERE id = $1 AND status IN ('queued', 'retry', 'publishing')`,
-    [id, err.slice(0, 500)],
+       WHERE id = $1 AND status IN ('queued', 'retry', 'publishing')
+         AND ($3::bigint IS NULL OR (status = 'publishing' AND claim_token = $3))`,
+    [id, err.slice(0, 500), claimToken ?? null],
   );
 }
 

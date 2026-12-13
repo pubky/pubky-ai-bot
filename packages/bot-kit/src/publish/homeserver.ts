@@ -45,7 +45,7 @@ export type SigninSigner = {
 /** Sign in, or signup once when the identity has no homeserver yet. */
 export async function signinOrSignup(
   signer: SigninSigner,
-  opts: { homeserverPk: string; signupToken?: string },
+  opts: { homeserverPk: string; signupToken?: string; beforeSignup?: () => Promise<void> },
   botPk: string,
   resolveHomeserver: (pk: string) => unknown = (pk) => PublicKey.from(pk),
 ): Promise<Session> {
@@ -53,6 +53,7 @@ export async function signinOrSignup(
     return await signer.signin();
   } catch (e) {
     if (!isNotRegistered(e, botPk) || !opts.signupToken || !opts.homeserverPk) throw e;
+    await opts.beforeSignup?.();
     const session = await signer.signup(resolveHomeserver(opts.homeserverPk), opts.signupToken);
     delete process.env.JEB_SIGNUP_TOKEN;
     opts.signupToken = undefined;
@@ -213,6 +214,7 @@ export async function openTransport(opts: {
   secretKeyHex: string;
   homeserverPk: string;
   signupToken?: string;
+  beforeSignup?: () => Promise<void>;
   testnet: boolean;
   nexusUrl: string;
   writerEpoch: WriterEpoch;
