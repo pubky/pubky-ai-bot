@@ -1,9 +1,10 @@
 import type { Server } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import { withMention } from "./log.js";
 import { mentionKey, postIdentityKey, skipStaleFirstBoot, type Notification } from "./types.js";
 import { awaitWithGrace } from "./shutdown.js";
-import type { IngestStore, MaintenanceWindow } from "./queue/ingest-store.js";
-import { isInMaintenanceWindow } from "./maintenance.js";
+import type { CursorState, IngestStore, MaintenanceWindow } from "./queue/ingest-store.js";
+import { isInMaintenanceWindow, type NotificationPageClient } from "./maintenance.js";
 
 export type { IngestStore, CursorState, MaintenanceWindow, MentionStatus, HandledMentionRow } from "./queue/ingest-store.js";
 
@@ -27,10 +28,7 @@ export type IngestConfig = {
 
 export type IngestDeps = {
   createStore: (databaseUrl: string) => IngestStore;
-  createNexus: (
-    nexusUrl: string,
-    timeoutMs: number,
-  ) => { notifications(botPk: string, end: number | null): Promise<Notification[]> };
+  createNexus: (nexusUrl: string, timeoutMs: number) => NotificationPageClient;
   listenHealth: (
     port: number,
     lastPoll: () => number | null,
@@ -45,6 +43,67 @@ export type IngestDeps = {
   incrementMentions: (status: "received") => void;
 };
 
+const PAGE_SIZE = 100;
+const MAX_PAGES = 20;
+
+type ScanProgress = {
+  lastTs: number;
+  newestTs: number;
+  boundary: Notification;
+  skip: number;
+};
+
+/** Limit memory and requests per tick. Only the final batch can advance the durable cursor. */
+async function readIngestBatch(
+  nexus: NotificationPageClient,
+  botPk: string,
+  cursor: CursorState,
+  progress: ScanProgress | undefined,
+  maxAgeMinutes: number,
+  shouldStop: () => Promise<boolean>,
+): Promise<{ items: Notification[]; kept: Notification[]; next?: ScanProgress } | null> {
+  const items: Notification[] = [];
+  const kept: Notification[] = [];
+  const nowMs = Date.now();
+  const end = cursor.lastTs > 0 ? cursor.lastTs : null;
+  let boundary = progress?.boundary;
+  let skip = progress?.skip ?? 0;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    if (page > 0 && (await shouldStop())) return null;
+    // Nexus returns newest first, both bounds inclusive. Overlap the last
+    // record and skip only its preceding ties, so newer arrivals cannot shift
+    // the offset. If the boundary moved, retry from the saved cursor.
+    const batch = await nexus.notificationsStrict(botPk, end, PAGE_SIZE, { start: boundary?.timestamp, skip });
+    if (batch.length > PAGE_SIZE) throw new Error("notifications_page_overflow");
+    if (boundary && !isDeepStrictEqual(batch[0], boundary)) {
+      throw new Error("notifications_page_boundary_changed");
+    }
+    const fresh = boundary ? batch.slice(1) : batch;
+    for (const item of fresh) {
+      const { timestamp } = item;
+      if (!Number.isSafeInteger(timestamp) || timestamp < cursor.lastTs || (boundary && timestamp > boundary.timestamp)) {
+        throw new Error("notifications_invalid_range");
+      }
+      skip = timestamp === boundary?.timestamp ? skip + 1 : 0;
+      boundary = item;
+    }
+    items.push(...fresh);
+    const eligible = cursor.firstBootDone ? fresh : skipStaleFirstBoot(fresh, nowMs, maxAgeMinutes);
+    kept.push(...eligible);
+    // Once the first-boot age cutoff is crossed, every older page is stale.
+    if (batch.length < PAGE_SIZE || eligible.length < fresh.length) return { items, kept };
+  }
+  return {
+    items, kept,
+    next: {
+      lastTs: cursor.lastTs,
+      newestTs: progress?.newestTs ?? items[0].timestamp,
+      boundary: items[items.length - 1],
+      skip,
+    },
+  };
+}
+
 export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<() => Promise<void>> {
   deps.assertNoKeyMaterial();
   const botPk = cfg.botPk;
@@ -55,6 +114,7 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastPollAt: number | null = null;
+  let progress: ScanProgress | undefined;
   let pollInFlight: Promise<void> | null = null;
   const health =
     cfg.port && Number.isFinite(cfg.port)
@@ -89,11 +149,22 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
         const maintenanceWindows = store.listMaintenanceWindows
           ? await store.listMaintenanceWindows(botPk, cfg.nexusUrl)
           : [];
-        const items = await nexus.notifications(botPk, cur.lastTs > 0 ? cur.lastTs : null);
-        const filtered = cur.firstBootDone ? items : skipStaleFirstBoot(items, Date.now(), cfg.maxAgeMinutes);
-        filtered.sort((a, b) => b.timestamp - a.timestamp);
+        const previous = progress?.lastTs === cur.lastTs ? progress : undefined;
+        // A failure or restart replays from the stored cursor. The durable
+        // mention claim deduplicates any work from earlier batches.
+        progress = undefined;
+        const batch = await readIngestBatch(
+          nexus,
+          botPk,
+          cur,
+          previous,
+          cfg.maxAgeMinutes,
+          async () => stopped || ingestBlocked(),
+        );
+        if (!batch) return;
+        const { items, kept } = batch;
         const processed: boolean[] = [];
-        for (const n of filtered) {
+        for (const n of kept) {
           if (stopped) break;
           // Items left unprocessed here keep the cursor below them (F-11).
           if (await ingestBlocked()) break;
@@ -111,14 +182,20 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
         }
         // F-11: never advance the cursor past unprocessed items.
         if (stopped) return;
+        const complete = kept.length === processed.length && processed.every(Boolean);
+        if (batch.next) {
+          if (complete) progress = batch.next;
+          return;
+        }
         const maxTs = maxProcessedTs({
           items,
-          kept: filtered,
+          kept,
           processed,
           lastTs: cur.lastTs,
           firstBootDone: cur.firstBootDone,
         });
-        await store.setCursor(botPk, cfg.nexusUrl, maxTs, true);
+        const nextTs = previous && complete ? previous.newestTs : maxTs;
+        await store.setCursor(botPk, cfg.nexusUrl, nextTs, true);
         lastPollAt = Date.now();
       } catch {
         /* keep polling; lastPollAt intentionally stays stale on failure */

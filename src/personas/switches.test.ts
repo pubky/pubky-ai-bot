@@ -137,7 +137,7 @@ describe("ingest stage: persona global OR ingest, with the fleet consumption gat
     const deps: IngestDeps = {
       createStore: () => loopStore,
       createNexus: () => ({
-        notifications: async () => {
+        notificationsStrict: async () => {
           polls += 1;
           return notifications();
         },
