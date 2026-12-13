@@ -181,6 +181,30 @@ export class DatabaseMigrator {
         client.release();
       }
     }
+    await this.ensurePublicReadGrants();
+  }
+
+  /**
+   * Re-assert PUBLIC SELECT grants for tables introduced by migrations 119 and
+   * 123 independently of the migration ledger. Restoring a head-123 archive
+   * with `pg_restore --no-acl` preserves ledger rows while stripping table
+   * ACLs; running this idempotently ensures least-privilege ingest/reason roles
+   * retain read access without re-running DDL.
+   */
+  private async ensurePublicReadGrants(): Promise<void> {
+    await this.pool.query(`
+      DO $$
+      DECLARE
+        tbl TEXT;
+      BEGIN
+        FOREACH tbl IN ARRAY ARRAY['publisher_history_cutover', 'maintenance_windows'] LOOP
+          IF to_regclass('public.' || tbl) IS NOT NULL
+             AND NOT has_table_privilege('public', 'public.' || tbl, 'SELECT') THEN
+            EXECUTE format('GRANT SELECT ON public.%I TO PUBLIC', tbl);
+          END IF;
+        END LOOP;
+      END $$;
+    `);
   }
 
   private async recordAppliedMigration(migration: Migration): Promise<void> {

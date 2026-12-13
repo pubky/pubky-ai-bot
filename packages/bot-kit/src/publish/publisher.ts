@@ -3,6 +3,7 @@ import type { Server } from "node:http";
 import { isValidTagLabel } from "../tags/suggest.js";
 import { parsePostUri, postIdentityKey } from "../types.js";
 import {
+  assertSigningKeyMatchesBotPk,
   existingReply,
   openTransport,
   publicBotPk,
@@ -13,6 +14,7 @@ import { WriterEpochUnavailable, type WriterEpoch } from "./writer-epoch.js";
 import { PublishReconciliationRequired, prepareWrite, writePrepared, type PostWrite, type WriteTarget } from "./post-write.js";
 import { log, withMention } from "../log.js";
 import { classifyAuthFailure, isAuthError, PublisherAuthError } from "../security/auth-error.js";
+import { assertNoPublisherForbiddenEnv } from "../security/keys.js";
 import { scanForSecrets, SECRET_DECLINE_REPLY } from "../security/secret-scrub.js";
 import { awaitWithGrace, StoppingError } from "../shutdown.js";
 import {
@@ -24,7 +26,15 @@ import {
   type CollectionLayout,
   type StandalonePostKind,
 } from "./post.js";
-import { ARTIFACT_TAG_UNANSWERED_BACKOFF_MS, getPublishRequestPostId, type CollectionQueue, type LockedArtifactTag, type PublishStore, type Queryable } from "./publish-store.js";
+import {
+  ARTIFACT_TAG_UNANSWERED_BACKOFF_MS,
+  getPublishRequestPostId,
+  type CollectionQueue,
+  type LockedArtifactTag,
+  type PublishPausedScopes,
+  type PublishStore,
+  type Queryable,
+} from "./publish-store.js";
 import { requireValidPersistedPostId, reuseValidPersistedPostId } from "./persisted-post-id.js";
 import {
   autoArtifactSourceMention,
@@ -38,7 +48,7 @@ export { PersistedPostIdError } from "./persisted-post-id.js";
 /** After this wall-clock age, an unanswered auto tag fails instead of deferring. */
 export const ARTIFACT_TAG_UNANSWERED_DEADLINE_MS = 600_000;
 
-export type { PublishStore, PublishClaimRow, PublishRequestInsert } from "./publish-store.js";
+export type { PublishStore, PublishClaimRow, PublishPausedScopes, PublishRequestInsert } from "./publish-store.js";
 
 export type PublishGateConfig = {
   disabledEnv: boolean;
@@ -143,6 +153,17 @@ export function validatePublishShape(row: {
   }
 }
 
+export async function hardPauseActive(
+  store: Pick<PublishStore, "killSwitchOn" | "globalSwitchOn">,
+  cfg: PublishGateConfig,
+  envSwitchOn: PublishHooks["envSwitchOn"],
+): Promise<boolean> {
+  if (cfg.disabledEnv || envSwitchOn("global")) return true;
+  if (store.killSwitchOn && (await store.killSwitchOn())) return true;
+  if (store.globalSwitchOn && (await store.globalSwitchOn())) return true;
+  return false;
+}
+
 export async function repliesBlocked(
   store: Pick<PublishStore, "switchOn">,
   cfg: PublishGateConfig,
@@ -215,12 +236,6 @@ export function standalonePostId(opts: {
   return buildStandalonePost(opts.botPk, opts.content, opts.kind, opts.attachments ?? null).id;
 }
 
-/**
- * Queue a standalone post for the publisher. Drafts call this after a human
- * approval. Weekly series call it with `approvedBy: "weekly"` (operator-requested
- * autonomous path). Duplicate payload hashes are a no-op and return the
- * persisted post id.
- */
 export async function enqueueStandalonePost(
   store: PublishStore,
   opts: {
@@ -303,10 +318,6 @@ export async function enqueueLockedCollectionUpsert(queue: CollectionQueue, opts
   return { mentionKey, postId, inserted, content: built.content };
 }
 
-/**
- * Queue an operator-approved artifact tag on any public post. Labels outside
- * the injected artifact vocabulary are rejected. One active approval row per (uri, label).
- */
 export async function enqueuePostTag(
   store: Pick<PublishStore, "insertArtifactTag">,
   opts: { postUri: string; label: string; approvedBy: string },
@@ -326,8 +337,6 @@ export async function enqueuePostTag(
   return { inserted };
 }
 
-/** Persist the operator's intent before deleting. Retrying a revoking row
- * completes the same deletion, including aliases used by older v0 approvals. */
 export async function revokePostTag(
   store: PublishStore,
   transport: Transport,
@@ -352,16 +361,9 @@ export async function revokePostTag(
 /** Thrown when the replies/global kill switch blocks a tag pass; never counted as a tag attempt. */
 export class TagsBlockedError extends Error {}
 
-/**
- * Ticket 12c (§4.4b): writes the category self-tags for one published reply.
- * Best-effort by design — the reply already exists, so a tag failure never
- * fails the publish: it is logged at warn and retried on a later tick (up to
- * TAG_MAX_ATTEMPTS attempts, tracked on the row), then given up. Idempotent:
- * skipped when `tag_uris` is already recorded, and a tag re-PUT overwrites
- * the same object (tag id = hash of uri+label).
- *
- * `opts.tagVocabulary` is the bot's category list (injected; not imported).
- */
+/** Thrown when a kill switch blocks a publish pass; deferred without burning a retry attempt. */
+export class PublishBlockedError extends Error {}
+
 export async function tagOne(
   store: PublishStore,
   transport: Transport,
@@ -379,7 +381,6 @@ export async function tagOne(
     await store.markTagsDone(row.id, []);
     return;
   }
-  // Same gate as the reply itself, re-checked immediately before the tag PUTs.
   if (await repliesBlocked(store, cfg, hooks.envSwitchOn)) throw new TagsBlockedError("replies switch on");
   if (await personaStageBlocked(hooks, "tags")) throw new TagsBlockedError("persona tags switch on");
   if (stopping()) return;
@@ -445,6 +446,7 @@ export async function applyArtifactTagOne(
     label: string;
     approved_by?: string | null;
     attempts?: number;
+    claim_token?: number;
     created_at?: Date;
   },
   hooks: PublishHooks,
@@ -469,7 +471,12 @@ export async function applyArtifactTagOne(
       log.info({ uri: row.post_uri }, "artifact tag failed: unanswered past deadline");
       return;
     }
-    await store.markArtifactTagDeferUnanswered(row.id, "artifact tag waiting for published reply");
+    await store.markArtifactTagDeferUnanswered(
+      row.id,
+      "artifact tag waiting for published reply",
+      row.attempts,
+      row.claim_token,
+    );
     log.info({ uri: row.post_uri }, "artifact tag deferred: target not yet answered");
     return;
   }
@@ -514,6 +521,9 @@ export async function applyArtifactTagOne(
       if (await hooks.personaSwitchOn?.("tags", tag)) throw new TagsBlockedError("persona tags switch on");
     };
     await checkGates();
+    if (row.attempts !== undefined) {
+      await store.markArtifactTagSendStarted?.(row.id, row.attempts, row.claim_token);
+    }
     const uri = await hooks.putArtifactTag(transport, tag.post_uri, row.label, checkGates);
     if (await tag.markPublished(uri)) log.info({ uri: tag.post_uri, label: row.label }, "artifact tag published");
   });
@@ -528,6 +538,7 @@ export async function publishOne(
     reconcile_only?: boolean;
     check_history?: boolean;
     resume_migration?: boolean;
+    claim_token?: number;
     id: number;
     mention_key: string;
     parent_uri: string;
@@ -566,9 +577,6 @@ export async function publishOne(
       await store.markPublishDone(row.id, { attempt: row.attempts });
       return;
     }
-    // F-12: skip only when the mention was explicitly skipped/failed after this
-    // request was queued. Any other status (processing, or a crash leaving the
-    // claim row as-is) must still PUT / reconcile.
     if (claimed.status === "skipped" || claimed.status === "failed") {
       await store.markPublishDone(row.id, { attempt: row.attempts });
       lg.info({ status: claimed.status }, "publish skipped: mention skipped or failed");
@@ -577,9 +585,6 @@ export async function publishOne(
   }
 
   const replaceId = row.replace_post_id?.trim().toUpperCase() || null;
-  // The publisher is the trust boundary for the signing key: re-validate the
-  // replace id before it is interpolated into a homeserver storage path. A
-  // malformed id fails the row loudly and is never PUT.
   if (replaceId && !/^[A-Z0-9]{13}$/.test(replaceId)) {
     await store.markPublishFailed(row.id, "invalid replace_post_id shape", row.attempts);
     lg.error(
@@ -588,9 +593,6 @@ export async function publishOne(
     );
     return;
   }
-  // Trust root: standalone/collection rows are operator-approved only.
-  // Enqueue helpers already require approvedBy; re-check here so a reason-role
-  // SQL write cannot skip the human gate.
   if (standalone) {
     const approvedBy = typeof row.approved_by === "string" ? row.approved_by.trim() : "";
     if (!approvedBy) {
@@ -621,6 +623,7 @@ export async function publishOne(
     if (approvedBy === "weekly") {
       const exists = hooks.weeklyOriginExists ? await hooks.weeklyOriginExists(row.mention_key) : false;
       if (!exists) {
+        await store.markPublishSendStarted?.(row.id, row.attempts, row.claim_token);
         await store.markPublishRetry(
           row.id,
           "weekly approved_by requires matching weekly_posts.mention_key",
@@ -646,8 +649,39 @@ export async function publishOne(
       }
     }
   }
-  // A replace must PUT even though the old reply is still listed under this parent.
-  // After a successful overwrite, retry still PUTs the same path (no new post id).
+
+  const weeklyRow = standalone && (row.approved_by ?? "").trim() === "weekly";
+  const pausedWriteReason = async (): Promise<string | null> => {
+    if ((await repliesBlocked(store, cfg, hooks.envSwitchOn)) || (await personaStageBlocked(hooks, "replies"))) {
+      return "replies switch on";
+    }
+    if (weeklyRow && (await weeklyBlocked(store, cfg, hooks.envSwitchOn))) return "weekly switch on";
+    if (standalone && !weeklyRow && (await proactiveBlocked(store, cfg, hooks.envSwitchOn))) return "proactive switch on";
+    if (standalone && row.post_kind === "collection" && (await collectionsBlocked(store, cfg, hooks.envSwitchOn))) {
+      return "collections switch on";
+    }
+    return null;
+  };
+  const checkWriteSwitches = async (): Promise<void> => {
+    const reason = await pausedWriteReason();
+    if (reason) throw new PublishBlockedError(reason);
+  };
+
+  // Hard pause (`JEB_DISABLED=1`, `global`, `kill_switch`, or persona `global`/`replies`)
+  // defers with ZERO network I/O.
+  if ((await hardPauseActive(store, cfg, hooks.envSwitchOn)) || (await personaStageBlocked(hooks, "replies"))) {
+    throw new PublishBlockedError("replies switch on");
+  }
+
+  // Soft pause (e.g. replies-only pause): defer with zero I/O when no target was
+  // reserved yet; if a target IS already reserved (`row.write_target`), allow
+  // read-only confirmation (`verifyOnly=true`) without issuing another PUT.
+  const initialPauseReason = row.reconcile_only ? null : await pausedWriteReason();
+  const pauseConfirmOnly = initialPauseReason !== null && Boolean(row.write_target);
+  if (initialPauseReason !== null && !row.write_target) {
+    throw new PublishBlockedError(initialPauseReason);
+  }
+
   let renewed = false;
   const withSession = async <T>(operation: () => Promise<T>): Promise<T> => {
     try {
@@ -667,6 +701,7 @@ export async function publishOne(
   };
   const epoch = await withSession(() => getWriterEpoch(transport));
   if (!standalone && !replaceId && !row.write_target && row.check_history !== false) {
+    await store.markPublishSendStarted?.(row.id, row.attempts, row.claim_token);
     const found = await withSession(() => existingReply(transport, row.parent_uri, epoch));
     if (found) {
       await store.markPublishDone(row.id, { attempt: row.attempts, replyUri: found });
@@ -674,20 +709,10 @@ export async function publishOne(
     }
   }
 
-  const weeklyRow = standalone && (row.approved_by ?? "").trim() === "weekly";
-  const checkWriteSwitches = async () => {
-    if ((await repliesBlocked(store, cfg, hooks.envSwitchOn)) || (await personaStageBlocked(hooks, "replies"))) {
-      throw new Error("replies switch on");
-    }
-    if (weeklyRow && (await weeklyBlocked(store, cfg, hooks.envSwitchOn))) throw new Error("weekly switch on");
-    if (standalone && !weeklyRow && (await proactiveBlocked(store, cfg, hooks.envSwitchOn))) throw new Error("proactive switch on");
-    if (standalone && row.post_kind === "collection" && (await collectionsBlocked(store, cfg, hooks.envSwitchOn))) {
-      throw new Error("collections switch on");
-    }
-  };
-  if (!row.reconcile_only) {
+  if (!row.reconcile_only && !pauseConfirmOnly) {
     await checkWriteSwitches();
     if (row.fail_first_attempt && row.attempts <= 1) {
+      await store.markPublishSendStarted?.(row.id, row.attempts, row.claim_token);
       await store.clearFailFirst(row.id);
       throw new Error("fail_first_attempt");
     }
@@ -695,12 +720,6 @@ export async function publishOne(
     throw new Error("publish attempts exhausted without a matching stored post");
   }
 
-  // Outbound gate: the LAST check before the PUT (value-matched secret
-  // scrubber + prompt-echo shingles). Flagged content is never published
-  // under the bot key; the deterministic decline goes out instead, tagged
-  // `declined`, with rule ids (never matched text) recorded. A row already
-  // marked `scrubbed` fired the gate on an earlier attempt: publish the
-  // decline without re-scanning or re-appending security_event evidence.
   const collection = standalone && row.post_kind === "collection";
   const decline = hooks.secretDeclineReply ?? SECRET_DECLINE_REPLY;
   let content = row.content;
@@ -744,17 +763,38 @@ export async function publishOne(
       op = { type: "standalone", id: replaceId, content, kind: row.post_kind === "long" ? "long" : "short", attachments: row.attachments ?? null };
     }
   }
-  // Reserve the concrete revision before the first network mutation. Reauth and reclaim use this same target.
+
+  const verifyOnly = Boolean(row.reconcile_only || pauseConfirmOnly);
   const candidate = row.write_target ?? await withSession(() => prepareWrite(transport, op, epoch));
-  const target = row.reconcile_only ? candidate : await store.reserveWriteTarget(row.id, row.attempts, candidate);
-  const moveUnusedTarget = row.resume_migration
-    ? (next: WriteTarget) => store.reserveWriteTarget(row.id, row.attempts, next, target)
+  if (!verifyOnly) {
+    await checkWriteSwitches();
+  }
+  const target = verifyOnly
+    ? candidate
+    : await store.reserveWriteTarget(row.id, row.attempts, candidate, undefined, row.claim_token);
+  const moveUnusedTarget = row.resume_migration && !verifyOnly
+    ? (next: WriteTarget) => store.reserveWriteTarget(row.id, row.attempts, next, target, row.claim_token)
     : undefined;
+
   const published = await withSession(async () => {
-    // Reauthentication may outlive the operator's decision to pause writes.
-    if (!row.reconcile_only) await checkWriteSwitches();
-    return writePrepared(transport, op, target, row.reconcile_only, moveUnusedTarget);
+    if ((await hardPauseActive(store, cfg, hooks.envSwitchOn)) || (await personaStageBlocked(hooks, "replies"))) {
+      throw new PublishBlockedError("replies switch on");
+    }
+    const currentPause = row.reconcile_only ? null : await pausedWriteReason();
+    if (currentPause !== null) {
+      // Soft pause (including after a 401 reauth): read-only confirmation ONLY, never PUT.
+      try {
+        return await writePrepared(transport, op, target, true);
+      } catch (confirmErr) {
+        if (confirmErr instanceof Error && confirmErr.message === "publish attempts exhausted without a matching stored post") {
+          throw new PublishBlockedError(currentPause);
+        }
+        throw confirmErr;
+      }
+    }
+    return writePrepared(transport, op, target, Boolean(row.reconcile_only), moveUnusedTarget);
   });
+
   const publishMs = Date.now() - putStarted;
   const completed = await store.markPublishDone(row.id, { attempt: row.attempts, replyUri: published.uri });
   if (!completed) return;
@@ -789,8 +829,15 @@ export const PUBLISH_TICK_MS = 40;
 export const WRITER_EPOCH_PROBE_MS = 30_000;
 
 export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps): Promise<() => Promise<void>> {
-  if (!deps.transport && !process.env.PUBKY_BOT_SECRET_KEY_HEX && !process.env.PUBKY_BOT_MNEMONIC && !cfg.secretKeyHex) {
-    throw new Error("publish requires key material");
+  assertNoPublisherForbiddenEnv();
+  if (!deps.transport) {
+    if (!process.env.PUBKY_BOT_SECRET_KEY_HEX && !process.env.PUBKY_BOT_MNEMONIC && !cfg.secretKeyHex) {
+      throw new Error("publish requires key material");
+    }
+    const verifiedBotPk = assertSigningKeyMatchesBotPk(cfg.secretKeyHex ?? "", cfg.botPk);
+    log.info({ bot: verifiedBotPk, verified_bot_pk: true }, "publisher signing identity verified");
+  } else if (cfg.botPk?.trim() && deps.transport.botPk && deps.transport.botPk !== cfg.botPk.trim()) {
+    throw new Error("JEB_BOT_PK does not match transport public key");
   }
   const store = deps.createStore(cfg.databaseUrl);
   await store.migrate();
@@ -808,6 +855,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
         testnet: cfg.testnet === true,
         nexusUrl: cfg.nexusUrl,
         writerEpoch: cfg.writerEpoch,
+        expectedBotPk: cfg.botPk,
       });
     } catch (e) {
       const botPk = cfg.botPk || publicBotPk(cfg.secretKeyHex ?? "");
@@ -824,16 +872,13 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
   const health =
     cfg.port && Number.isFinite(cfg.port)
       ? deps.listenHealth(cfg.port + 2, () => Date.now(), cfg.bind, async () => ({
+          role: "publish",
           publisher_auth: authFailed ? "failed" : "ok",
           writer_epoch: epochPaused ? "paused" : nextEpochProbeAt ? "confirmed" : "checking",
           // Held requests wait for an operator and get no fallback reply. Null means the count failed.
           held_publishes: await store.countHeldPublishes().catch(() => null),
         }))
       : null;
-  // The publish process is the only one that holds secret env, so it alone
-  // serves the admin listener (reason/ingest children never see ADMIN_TOKEN
-  // or JEB_ADMIN_PORT under `--role all`). Bind strictly to loopback even
-  // when JEB_BIND is 0.0.0.0 for /healthz.
   const admin =
     cfg.adminPort && Number.isFinite(cfg.adminPort)
       ? deps.listenAdmin(cfg.adminPort, cfg.adminToken, store, "127.0.0.1")
@@ -861,28 +906,69 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     if (stopped) return;
     tickInFlight = (async () => {
       try {
+        const staleMs = cfg.publishStaleMs ?? 120_000;
+        const hardPaused = await hardPauseActive(store, cfg, hooks.envSwitchOn);
+
+        // Recover stale interrupted claims that never reached a send attempt
+        // BEFORE terminal exhaustion, even while hard-paused or if the
+        // operator resumed before the stale threshold expired.
+        await store.reclaimUnstartedStalePublishes?.(staleMs);
+        await store.reclaimUnstartedStaleArtifactTags?.(staleMs);
+
+        // Hard pause (`JEB_DISABLED=1`, `global`, `kill_switch`) skips ALL
+        // transport/homeserver/Nexus network I/O (including reauth and
+        // writerEpoch probes).
+        if (hardPaused) {
+          nextEpochProbeAt = 0;
+          return;
+        }
+
         if (!authFailed || await renewSession()) {
-          // Bound idle polling. Active writes still verify the account immediately before the PUT.
           if (Date.now() >= nextEpochProbeAt) {
             await getWriterEpoch(transport);
             nextEpochProbeAt = Date.now() + WRITER_EPOCH_PROBE_MS;
             if (epochPaused) log.info("writer epoch confirmed; resuming publish and tag queues");
             epochPaused = false;
           }
+
+          const fleetRepliesPaused = await repliesBlocked(store, cfg, hooks.envSwitchOn);
+          const personaRepliesPaused = await personaStageBlocked(hooks, "replies");
+          const proactivePaused = await proactiveBlocked(store, cfg, hooks.envSwitchOn);
+          const weeklyPaused = await weeklyBlocked(store, cfg, hooks.envSwitchOn);
+          const collectionsPaused = await collectionsBlocked(store, cfg, hooks.envSwitchOn);
+          const personaTagsPaused = await personaStageBlocked(hooks, "tags");
+
+          // Unified pause predicates shared across recovery, exhaustion, claim, and PUT:
+          const replyTagsPaused = fleetRepliesPaused || personaTagsPaused;
+          const artifactTagsPaused = fleetRepliesPaused || proactivePaused || personaTagsPaused;
+
           await store.failExhaustedPublishes(cfg.maxPublishAttempts, cfg.publishStaleMs);
-          await store.failExhaustedArtifactTags(hooks.tagMaxAttempts, cfg.publishStaleMs);
-          const row = (await personaStageBlocked(hooks, "replies"))
-            ? null
-            : await store.claimPublish(cfg.maxPublishAttempts, cfg.publishStaleMs);
+          if (!artifactTagsPaused) {
+            await store.failExhaustedArtifactTags(hooks.tagMaxAttempts, cfg.publishStaleMs);
+          }
+
+          const row =
+            personaRepliesPaused
+              ? null
+              : await store.claimPublish(cfg.maxPublishAttempts, cfg.publishStaleMs, {
+                  hardPaused: false,
+                  replies: fleetRepliesPaused,
+                  proactive: proactivePaused,
+                  weekly: weeklyPaused,
+                  collections: collectionsPaused,
+                  allowConfirmWithTarget: !personaRepliesPaused,
+                });
           if (row) {
             try {
               await publishOne(store, transport, cfg, row, hooks);
             } catch (e) {
               if (e instanceof WriterEpochUnavailable) {
-                await store.deferForWriterEpoch("publish", row.id, row.attempts, WRITER_EPOCH_PROBE_MS);
+                await store.deferForWriterEpoch("publish", row.id, row.attempts, WRITER_EPOCH_PROBE_MS, row.claim_token);
                 throw e;
               }
-              if (e instanceof PublishReconciliationRequired) {
+              if (e instanceof PublishBlockedError) {
+                await store.markPublishDeferred(row.id, row.attempts, String(e), row.claim_token);
+              } else if (e instanceof PublishReconciliationRequired) {
                 await store.holdPublish(row.id, row.attempts, e.message);
                 log.warn({ request_id: row.id, err: e.message }, "publish held for operator reconciliation");
               } else if (e instanceof PublisherAuthError) {
@@ -890,8 +976,6 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
                 hooks.incrementAuthFailed();
                 log.error({ reason: classifyAuthFailure(e, transport.botPk), mention_key: row.mention_key }, "publisher auth failed");
                 if (row.write_target) {
-                  // An earlier write may have reached the homeserver. Losing
-                  // read access cannot establish absence or allow a fallback.
                   await store.holdPublish(row.id, row.attempts, "cannot authenticate to verify a reserved post");
                 } else {
                   await store.markPublishFailedAuth(row.id, e.message, row.attempts);
@@ -901,17 +985,9 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
               }
             }
           }
-          // Ticket 12c: category self-tags on published replies. Independent of
-          // the publish path above and never allowed to affect it; skipped
-          // entirely while the replies/global switch is on or JEB_SELF_TAGS=0.
-          // A tick already in flight still finishes its reply; a tag pass does
-          // not start after stop() has been requested.
+
           if (stopped) return;
-          if (
-            cfg.selfTags !== false &&
-            !(await repliesBlocked(store, cfg, hooks.envSwitchOn)) &&
-            !(await personaStageBlocked(hooks, "tags"))
-          ) {
+          if (cfg.selfTags !== false && !replyTagsPaused) {
             try {
               if (stopped) return;
               const tagRow = await store.claimPendingTags(hooks.tagMaxAttempts);
@@ -926,11 +1002,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
             }
           }
           if (stopped) return;
-          if (
-            !(await repliesBlocked(store, cfg, hooks.envSwitchOn)) &&
-            !(await proactiveBlocked(store, cfg, hooks.envSwitchOn)) &&
-            !(await personaStageBlocked(hooks, "tags"))
-          ) {
+          if (!artifactTagsPaused) {
             try {
               const artifactRow = await store.claimPendingArtifactTag(hooks.tagMaxAttempts, cfg.publishStaleMs);
               if (artifactRow && !stopped) {
@@ -938,10 +1010,24 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
                   await applyArtifactTagOne(store, transport, cfg, artifactRow, hooks);
                 } catch (e) {
                   if (e instanceof WriterEpochUnavailable) {
-                    await store.deferForWriterEpoch("artifact", artifactRow.id, artifactRow.attempts, WRITER_EPOCH_PROBE_MS);
+                    await store.deferForWriterEpoch(
+                      "artifact",
+                      artifactRow.id,
+                      artifactRow.attempts,
+                      WRITER_EPOCH_PROBE_MS,
+                      artifactRow.claim_token,
+                    );
                     throw e;
                   }
-                  if (e instanceof TagsBlockedError) return;
+                  if (e instanceof TagsBlockedError) {
+                    await store.markArtifactTagDeferUnanswered(
+                      artifactRow.id,
+                      String(e),
+                      artifactRow.attempts,
+                      artifactRow.claim_token,
+                    );
+                    return;
+                  }
                   await store.markArtifactTagRetry(artifactRow.id, String(e), artifactRow.attempts);
                 }
               }
@@ -958,7 +1044,9 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
           if (!epochPaused) log.warn({ err: error.message }, "writer epoch unavailable; pausing publish and tag queues");
           epochPaused = true;
           nextEpochProbeAt = 0;
-          if (error.sessionAuthRequired) await renewSession();
+          if (error.sessionAuthRequired && !(await hardPauseActive(store, cfg, hooks.envSwitchOn))) {
+            await renewSession();
+          }
         }
       }
     })();

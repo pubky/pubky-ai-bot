@@ -57,7 +57,14 @@ export async function weeklyTick(opts: {
   composeRetryMs?: number;
 }): Promise<{ lastTagCollectMs: number | null }> {
   const now = opts.now ?? new Date();
-  if (!opts.cfg.weeklyEnabled || envSwitchOn("weekly") || envSwitchOn("global") || (await opts.store.switchOn("weekly"))) {
+  if (
+    !opts.cfg.weeklyEnabled ||
+    envSwitchOn("weekly") ||
+    envSwitchOn("weekly_schedule") ||
+    envSwitchOn("global") ||
+    (await opts.store.switchOn("weekly")) ||
+    (await opts.store.switchOn("weekly_schedule"))
+  ) {
     return { lastTagCollectMs: opts.lastTagCollectMs };
   }
   const cutoff = startOfZonedDay(now, opts.cfg.weeklyTz);

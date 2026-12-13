@@ -10,8 +10,12 @@ import {
   getHandledMention,
   hasActivePublish as hasActivePublishSql,
   hasActiveWork as hasActiveWorkSql,
+  insertMaintenanceWindow as insertMaintenanceWindowSql,
+  listMaintenanceWindows as listMaintenanceWindowsSql,
+  recordMaintenanceSkip as recordMaintenanceSkipSql,
   setCursor as setCursorSql,
   type IngestStore,
+  type MaintenanceWindow,
   type MentionStatus,
   type Queryable as IngestQueryable,
 } from "./bot-kit/queue/ingest-store.js";
@@ -61,19 +65,25 @@ import {
   markArtifactTagFailed as markArtifactTagFailedSql,
   markArtifactTagRetry as markArtifactTagRetrySql,
   markArtifactTagRevoked as markArtifactTagRevokedSql,
+  markArtifactTagSendStarted as markArtifactTagSendStartedSql,
+  markPublishDeferred as markPublishDeferredSql,
   markPublishDone as markPublishDoneSql,
   markPublishFailed as markPublishFailedSql,
   markPublishFailedAuth as markPublishFailedAuthSql,
   markPublishRetry as markPublishRetrySql,
   markPublishScrubbed as markPublishScrubbedSql,
+  markPublishSendStarted as markPublishSendStartedSql,
   markTagRetry as markTagRetrySql,
   markTagsDone as markTagsDoneSql,
+  reclaimUnstartedStaleArtifactTags as reclaimUnstartedStaleArtifactTagsSql,
+  reclaimUnstartedStalePublishes as reclaimUnstartedStalePublishesSql,
   setPublishCategories as setPublishCategoriesSql,
   supersedePublishForReplace as supersedePublishForReplaceSql,
   reserveWriteTarget as reserveWriteTargetSql,
   deferForWriterEpoch as deferForWriterEpochSql,
   type LockedArtifactTag,
   type PublishClaimRow,
+  type PublishPausedScopes,
   type CollectionQueue,
   type PublishStore,
 } from "./bot-kit/publish/publish-store.js";
@@ -128,6 +138,11 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return killSwitchOnSql(this.ingestDb());
   }
 
+  async globalSwitchOn(): Promise<boolean> {
+    const r = await this.pool.query<{ on_flag: boolean }>("SELECT on_flag FROM switches WHERE name = 'global'");
+    return r.rows[0]?.on_flag === true;
+  }
+
   async switchOn(name: SwitchName): Promise<boolean> {
     return switchOnSql(this.ingestDb(), name);
   }
@@ -158,6 +173,23 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
 
   async setCursor(botId: string, nexusUrl: string, lastTs: number, firstBootDone: boolean): Promise<void> {
     await setCursorSql(this.ingestDb(), botId, nexusUrl, lastTs, firstBootDone);
+  }
+
+  async listMaintenanceWindows(botId: string, nexusUrl: string, limit?: number): Promise<MaintenanceWindow[]> {
+    return listMaintenanceWindowsSql(this.ingestDb(), botId, nexusUrl, limit);
+  }
+
+  async insertMaintenanceWindow(
+    botId: string,
+    nexusUrl: string,
+    startedAtMs: number,
+    endedAtMs: number,
+  ): Promise<void> {
+    await insertMaintenanceWindowSql(this.ingestDb(), botId, nexusUrl, startedAtMs, endedAtMs);
+  }
+
+  async recordMaintenanceSkip(mentionKey: string, author: string, botId: string, sourceUri?: string): Promise<void> {
+    await recordMaintenanceSkipSql(this.ingestDb(), mentionKey, author, botId, sourceUri);
   }
 
   async claim(
@@ -626,12 +658,24 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     });
   }
 
-  async deferForWriterEpoch(queue: "publish" | "artifact", id: number, attempts: number, backoffMs: number): Promise<void> {
-    await deferForWriterEpochSql(this.ingestDb(), queue, id, attempts, backoffMs);
+  async deferForWriterEpoch(
+    queue: "publish" | "artifact",
+    id: number,
+    attempts: number,
+    backoffMs: number,
+    claimToken?: number,
+  ): Promise<void> {
+    await deferForWriterEpochSql(this.ingestDb(), queue, id, attempts, backoffMs, claimToken);
   }
 
-  async reserveWriteTarget(id: number, attempt: number, target: NonNullable<PublishClaimRow["write_target"]>, previous?: NonNullable<PublishClaimRow["write_target"]>) {
-    return reserveWriteTargetSql(this.ingestDb(), id, attempt, target, previous);
+  async reserveWriteTarget(
+    id: number,
+    attempt: number,
+    target: NonNullable<PublishClaimRow["write_target"]>,
+    previous?: NonNullable<PublishClaimRow["write_target"]>,
+    claimToken?: number,
+  ) {
+    return reserveWriteTargetSql(this.ingestDb(), id, attempt, target, previous, claimToken);
   }
 
   async getPublishRequestPostId(mentionKey: string): Promise<string | null> {
@@ -645,8 +689,24 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
    * in publishOne, so a PUT that succeeded before the crash is recorded as
    * published instead of being re-published.
    */
-  async claimPublish(maxAttempts: number, staleMs = 120_000): Promise<PublishClaimRow | null> {
-    return claimPublishSql(this.ingestDb(), maxAttempts, staleMs);
+  async claimPublish(
+    maxAttempts: number,
+    staleMs = 120_000,
+    pausedScopes?: PublishPausedScopes,
+  ): Promise<PublishClaimRow | null> {
+    return claimPublishSql(this.ingestDb(), maxAttempts, staleMs, pausedScopes);
+  }
+
+  async markPublishSendStarted(id: number, attempt: number, claimToken?: number): Promise<void> {
+    await markPublishSendStartedSql(this.ingestDb(), id, attempt, claimToken);
+  }
+
+  async reclaimUnstartedStalePublishes(staleMs = 120_000): Promise<number> {
+    return reclaimUnstartedStalePublishesSql(this.ingestDb(), staleMs);
+  }
+
+  async reclaimUnstartedStaleArtifactTags(staleMs = 120_000): Promise<number> {
+    return reclaimUnstartedStaleArtifactTagsSql(this.ingestDb(), staleMs);
   }
 
   /**
@@ -712,6 +772,16 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     await markPublishRetrySql(this.ingestDb(), id, err, attempts);
   }
 
+  async markPublishDeferred(
+    id: number,
+    attempt: number,
+    err: string,
+    claimToken?: number,
+    backoffMs?: number,
+  ): Promise<number> {
+    return markPublishDeferredSql(this.ingestDb(), id, attempt, err, claimToken, backoffMs);
+  }
+
   async clearFailFirst(id: number): Promise<void> {
     await clearFailFirstSql(this.ingestDb(), id);
   }
@@ -759,10 +829,15 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     post_uri: string;
     label: string;
     attempts: number;
+    claim_token?: number;
     approved_by: string | null;
     created_at: Date;
   } | null> {
     return claimPendingArtifactTagSql(this.ingestDb(), maxAttempts, staleMs);
+  }
+
+  async markArtifactTagSendStarted(id: number, attempt: number, claimToken?: number): Promise<void> {
+    await markArtifactTagSendStartedSql(this.ingestDb(), id, attempt, claimToken);
   }
 
   async markArtifactTagDone(id: number, tagUri: string): Promise<number> {
@@ -773,8 +848,13 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     await markArtifactTagRetrySql(this.ingestDb(), id, err, attempts);
   }
 
-  async markArtifactTagDeferUnanswered(id: number, err: string): Promise<void> {
-    await markArtifactTagDeferUnansweredSql(this.ingestDb(), id, err);
+  async markArtifactTagDeferUnanswered(
+    id: number,
+    err: string,
+    attempt?: number,
+    claimToken?: number,
+  ): Promise<number> {
+    return markArtifactTagDeferUnansweredSql(this.ingestDb(), id, err, attempt, claimToken);
   }
 
   async markArtifactTagFailed(id: number, err: string): Promise<void> {

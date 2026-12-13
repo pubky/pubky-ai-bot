@@ -5,8 +5,8 @@ import { Store } from "./db.js";
 import { runIngest } from "./ingest.js";
 import { runPublish } from "./publish.js";
 import { runReason } from "./reason.js";
-import { publicBotPk } from "./homeserver.js";
-import { ingestChildEnv, reasonChildEnv } from "./keys.js";
+import { assertSigningKeyMatchesBotPk } from "./homeserver.js";
+import { assertNoPublisherForbiddenEnv, ingestChildEnv, publishChildEnv, reasonChildEnv } from "./keys.js";
 import { log } from "./log.js";
 import { runKnowledgeIngest } from "./knowledge/run-ingest.js";
 import { mentionUrisFromArgv, replaceFlagFromArgv, replyUriFromArgv, runRequeue } from "./requeue.js";
@@ -27,7 +27,7 @@ import { envSwitchOn } from "./switches.js";
 import pg from "pg";
 
 async function runAll(cfg: Config): Promise<() => Promise<void>> {
-  const botPk = cfg.botPk || publicBotPk(cfg.secretKeyHex);
+  const botPk = assertSigningKeyMatchesBotPk(cfg.secretKeyHex, cfg.botPk);
   const parentStore = new Store(cfg.databaseUrl);
   await parentStore.migrate();
   try {
@@ -50,12 +50,12 @@ async function runAll(cfg: Config): Promise<() => Promise<void>> {
     });
     children.push(child);
   };
-  // Minimal env per role: ingest/reason get explicit allowlists (no key
-  // material, no signup token, no admin token/port). Publish keeps the full
-  // env — it alone holds the signing key and serves the admin listener.
+  // Minimal env per role: ingest, reason, and publish each get explicit
+  // allowlists. Only publish holds the signing key and admin listener; none of
+  // the three child roles receive JEB_GITHUB_TOKEN, GITHUB_TOKEN, or GH_TOKEN.
   spawnRole("ingest", ingestChildEnv(process.env));
   spawnRole("reason", reasonChildEnv(process.env));
-  spawnRole("publish", { ...process.env });
+  spawnRole("publish", publishChildEnv(process.env));
   return async () => {
     for (const c of children) c.kill("SIGTERM");
     await Promise.all(
@@ -91,6 +91,9 @@ function argValue(flag: string, argv = process.argv): string | undefined {
 }
 
 const role = parseRole();
+if (role === "publish") {
+  assertNoPublisherForbiddenEnv();
+}
 const requireSecret = role === "all" || role === "publish" || role === "tags";
 const cfg = configFromProcessEnv({ requireSecret, role });
 

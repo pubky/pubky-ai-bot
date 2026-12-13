@@ -70,6 +70,7 @@ export async function runTagsCli(cfg: Config, argv = process.argv): Promise<{ ok
         testnet: cfg.testnet,
         nexusUrl: cfg.nexusUrl,
         writerEpoch: cfg.writerEpoch,
+        expectedBotPk: cfg.botPk,
       });
       await revokePostTag(store, transport, { postUri, label, approvedBy: by });
       lines.push("revoked");

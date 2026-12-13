@@ -37,6 +37,8 @@ import {
   type SkipReason,
 } from "./policy.js";
 import { classifyOptoutRequest, queueOptoutConfirm } from "./optout.js";
+import { scanOutboundText } from "./outbound-gate.js";
+import { SECRET_DECLINE_REPLY } from "./secret-scrub.js";
 import { queueSkipNotice } from "./skip-notice.js";
 import { envSwitchOn } from "./switches.js";
 import { skipEmbeddingWarmup, warmLocalEmbeddings } from "./knowledge/embed.js";
@@ -219,7 +221,13 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
             startOfZonedDay(new Date(), cfg.weeklyTz),
           ).catch(() => 0);
           const lastSkippedWeekly = await lastSkippedWeeklyBySeries(store.pool).catch(() => ({}));
-          return { scoutCanary: canary.snapshot(), staleWeeklyQueued, lastSkippedWeekly, modelRouting: jebModelRouting(cfg) };
+          return {
+            role: "reason",
+            scoutCanary: canary.snapshot(),
+            staleWeeklyQueued,
+            lastSkippedWeekly,
+            modelRouting: jebModelRouting(cfg),
+          };
         })
       : null;
   const admin =
@@ -276,6 +284,7 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
     concurrency: cfg.reasonConcurrency,
     beforeTick: async () => {
       await visualReaper.tick();
+      if (await claimBlocked()) return;
       const deadlineN = await reapDeadlineFallbacks(
         store,
         cfg.replyDeadlineMs,
@@ -837,6 +846,22 @@ export async function reasonOne(
             personTokens,
           })
         : [];
+      // Outbound gate in reason before enqueue: catches value/fragment matches
+      // for secrets held only by reason (e.g. JEB_MODEL_API_KEY, JEB_BRAVE_API_KEY)
+      // because the publisher child no longer receives reason-only credentials.
+      // Publisher still retains its own signing-boundary outbound gate.
+      const reasonScan = scanOutboundText(out.content);
+      let finalContent = out.content;
+      let finalCategories = categories;
+      let finalViolations: unknown[] = Array.isArray(out.violations) ? [...out.violations] : [];
+      if (!reasonScan.clean) {
+        const rules = reasonScan.hits.map((h) => h.rule);
+        for (const rule of rules) metrics.incrementSecurityEvent(rule);
+        lg.warn({ event: "security_event", rules }, "secret-scrubber blocked outbound reply in reason before enqueue");
+        finalContent = SECRET_DECLINE_REPLY;
+        finalCategories = ["declined"];
+        finalViolations = [...finalViolations, ...rules.map((r) => ({ rule: "security_event", detail: r }))];
+      }
       const evidenceId = await store.insertEvidence({
         mentionKey: job.mention_key,
         intent: out.intent,
@@ -848,18 +873,18 @@ export async function reasonOne(
         model: cfg.cannedReply ? "canned" : cfg.model,
         tokens: out.tokens,
         latencyMs: Date.now() - started,
-        voiceViolations: out.violations,
+        voiceViolations: finalViolations,
         phaseMs,
-        categories,
+        categories: finalCategories,
         quotaNotice: quotaRule ?? undefined,
       });
-      await store.recordTagEvent({ kind: "suggested", mentionKey: job.mention_key, labels: categories });
+      await store.recordTagEvent({ kind: "suggested", mentionKey: job.mention_key, labels: finalCategories });
       const publishQueued = await store.insertPublishRequest({
         mentionKey: job.mention_key,
         parentUri: sourceUri,
-        content: out.content,
+        content: finalContent,
         evidenceId,
-        categories,
+        categories: finalCategories,
         replacePostId,
       });
       if (!publishQueued) {
@@ -867,7 +892,7 @@ export async function reasonOne(
         // content wins; make the no-op visible.
         lg.info("publish request already exists; keeping earlier queued content");
       }
-      const interactionUris = tagsEnabled
+      const interactionUris = tagsEnabled && reasonScan.clean
         ? interactionTargetUris({
             mention: view,
             explicitAnswerUris: out.interactionPostUris,

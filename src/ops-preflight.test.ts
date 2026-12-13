@@ -1,0 +1,331 @@
+import { execFile } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+const execFileAsync = promisify(execFile);
+const SCRIPT = fileURLToPath(new URL("../scripts/ops/preflight-handoff.sh", import.meta.url));
+
+type MockResponse = { status: number; body: unknown };
+
+async function startMockHealthServer(getResponse: (path: string) => MockResponse): Promise<{
+  server: Server;
+  url: string;
+}> {
+  const server = createServer((req, res) => {
+    const pathname = (req.url ?? "/").split("?")[0];
+    const reply = getResponse(pathname);
+    res.writeHead(reply.status, { "content-type": "application/json" });
+    res.end(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+  const { port } = server.address() as AddressInfo;
+  return { server, url: `http://127.0.0.1:${port}` };
+}
+
+async function runPreflight(
+  env: Record<string, string | undefined>,
+  args: string[] = [],
+): Promise<{
+  code: number;
+  stdout: string;
+  stderr: string;
+}> {
+  const cleanEnv: NodeJS.ProcessEnv = {
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+  };
+  for (const [k, v] of Object.entries(env)) {
+    if (v !== undefined) cleanEnv[k] = v;
+  }
+  try {
+    const { stdout, stderr } = await execFileAsync("bash", [SCRIPT, ...args], {
+      env: cleanEnv,
+      timeout: 15_000,
+    });
+    return { code: 0, stdout, stderr };
+  } catch (err) {
+    const e = err as { code?: number; stdout?: string; stderr?: string };
+    return {
+      code: typeof e.code === "number" ? e.code : 1,
+      stdout: e.stdout ?? "",
+      stderr: e.stderr ?? "",
+    };
+  }
+}
+
+describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readiness, and secret gates", () => {
+  let server: Server;
+  let baseUrl: string;
+  let responses: Record<string, MockResponse>;
+  let tmpDir: string;
+
+  const healthyDefaults = (): Record<string, MockResponse> => ({
+    "/ingest/healthz": { status: 200, body: { ok: true, role: "ingest", lastPollAgeMs: 1200 } },
+    "/reason/healthz": { status: 200, body: { ok: true, role: "reason", lastPollAgeMs: 5 } },
+    "/publish/healthz": {
+      status: 200,
+      body: {
+        ok: true,
+        role: "publish",
+        lastPollAgeMs: 5,
+        publisher_auth: "ok",
+        writer_epoch: "confirmed",
+        held_publishes: 0,
+      },
+    },
+    "/pubchi/healthz": {
+      status: 200,
+      body: {
+        ok: true,
+        config: true,
+        database: true,
+        migrations: true,
+        role: "pubchi",
+        mode: "runtime",
+        model_routing: { primary: "kimi-k3.1-pro", fallback: "kimi-k3" },
+      },
+    },
+  });
+
+  beforeAll(async () => {
+    responses = healthyDefaults();
+    const started = await startMockHealthServer((pathname) => responses[pathname] ?? { status: 404, body: {} });
+    server = started.server;
+    baseUrl = started.url;
+    tmpDir = mkdtempSync(join(tmpdir(), "preflight-test-"));
+  });
+
+  afterAll(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  it("passes when all three Jeb roles, publisher_auth:ok, writer_epoch:confirmed, and held_publishes=0 are healthy", async () => {
+    responses = healthyDefaults();
+    const res = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+      PUBCHI_HEALTHZ_URL: `${baseUrl}/pubchi/healthz`,
+    });
+    expect(res.code).toBe(0);
+    expect(res.stdout).toContain("PASS  jeb ingest role:ingest");
+    expect(res.stdout).toContain("PASS  jeb reason role:reason");
+    expect(res.stdout).toContain("PASS  jeb publish role:publish");
+    expect(res.stdout).toContain("PASS  jeb publish publisher_auth:ok");
+    expect(res.stdout).toContain("PASS  jeb publish writer_epoch:confirmed");
+    expect(res.stdout).toContain("PASS  jeb publish held_publishes=0");
+    expect(res.stdout).not.toContain("FAIL ");
+  });
+
+  it("rejects one mocked publisher URL supplied for all three Jeb roles", async () => {
+    responses = healthyDefaults();
+    const res = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+    });
+    expect(res.code).toBe(1);
+    expect(res.stdout).toContain("FAIL  jeb ingest role (mismatch_or_missing)");
+    expect(res.stdout).toContain("FAIL  jeb reason role (mismatch_or_missing)");
+    expect(res.stdout).toContain("PASS  jeb publish role:publish");
+  });
+
+  it("fails on unconfirmed writer_epoch or unknown/nonzero held_publishes", async () => {
+    responses = {
+      ...healthyDefaults(),
+      "/publish/healthz": {
+        status: 200,
+        body: {
+          ok: true,
+          role: "publish",
+          lastPollAgeMs: 5,
+          publisher_auth: "ok",
+          writer_epoch: "checking",
+          held_publishes: 2,
+        },
+      },
+    };
+    const checkingAndHeld = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+    });
+    expect(checkingAndHeld.code).toBe(1);
+    expect(checkingAndHeld.stdout).toContain("FAIL  jeb publish writer_epoch (checking)");
+    expect(checkingAndHeld.stdout).toContain("FAIL  jeb publish held_publishes=2 (nonzero_holds)");
+
+    responses = {
+      ...healthyDefaults(),
+      "/publish/healthz": {
+        status: 200,
+        body: {
+          ok: true,
+          role: "publish",
+          lastPollAgeMs: 5,
+          publisher_auth: "ok",
+          writer_epoch: "paused",
+          held_publishes: null,
+        },
+      },
+    };
+    const pausedAndUnknown = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+    });
+    expect(pausedAndUnknown.code).toBe(1);
+    expect(pausedAndUnknown.stdout).toContain("FAIL  jeb publish writer_epoch (paused)");
+    expect(pausedAndUnknown.stdout).toContain("FAIL  jeb publish held_publishes (unknown_or_missing)");
+  });
+
+  it("fails without silent skip when any Jeb healthz URL is unset", async () => {
+    responses = healthyDefaults();
+    const missingBoth = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+    });
+    expect(missingBoth.code).toBe(1);
+    expect(missingBoth.stdout).toContain("FAIL  jeb reason /healthz (JEB_REASON_HEALTHZ_URL unset)");
+    expect(missingBoth.stdout).toContain("FAIL  jeb publish /healthz (JEB_PUBLISH_HEALTHZ_URL unset)");
+
+    const missingIngest = await runPreflight({
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+    });
+    expect(missingIngest.code).toBe(1);
+    expect(missingIngest.stdout).toContain("FAIL  jeb ingest /healthz (JEB_HEALTHZ_URL unset)");
+  });
+
+  it("fails when publisher_auth is failed or missing on publish /healthz", async () => {
+    responses = {
+      ...healthyDefaults(),
+      "/publish/healthz": {
+        status: 200,
+        body: { ok: true, role: "publish", lastPollAgeMs: 5, publisher_auth: "failed", writer_epoch: "confirmed", held_publishes: 0 },
+      },
+    };
+    const failedAuth = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+    });
+    expect(failedAuth.code).toBe(1);
+    expect(failedAuth.stdout).toContain("FAIL  jeb publish publisher_auth (failed)");
+
+    responses = {
+      ...healthyDefaults(),
+      "/publish/healthz": {
+        status: 200,
+        body: { ok: true, role: "publish", lastPollAgeMs: 5, writer_epoch: "confirmed", held_publishes: 0 },
+      },
+    };
+    const missingAuth = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+    });
+    expect(missingAuth.code).toBe(1);
+    expect(missingAuth.stdout).toContain("FAIL  jeb publish publisher_auth (missing_or_invalid)");
+  });
+
+  it("never passes with no Jeb health URLs even when another section passes", async () => {
+    const cleanNamesFile = join(tmpDir, "jeb-env-clean.txt");
+    writeFileSync(
+      cleanNamesFile,
+      [
+        "DATABASE_URL",
+        "PUBKY_BOT_SECRET_KEY_HEX",
+        "JEB_BOT_PK",
+        "JEB_MODEL_API_KEY",
+        "JEB_MODEL",
+        "JEB_MODEL_BASE_URL",
+        "JEB_HOMESERVER",
+        "JEB_NEXUS_URL",
+        "JEB_SCOUT_URL",
+        "JEB_PORT",
+        "ADMIN_TOKEN",
+        "JEB_KNOWLEDGE_ENDPOINT_ENABLED",
+        "JEB_KNOWLEDGE_PRIVATE_HOST",
+        "PUBCHI_KNOWLEDGE_TOKEN",
+      ].join("\n") + "\n",
+    );
+    const res = await runPreflight({ JEB_ENV_NAMES_FILE: cleanNamesFile });
+    expect(res.code).toBe(1);
+    expect(res.stdout).toContain("FAIL  jeb ingest /healthz (JEB_HEALTHZ_URL unset)");
+    expect(res.stdout).toContain("FAIL  jeb reason /healthz (JEB_REASON_HEALTHZ_URL unset)");
+    expect(res.stdout).toContain("FAIL  jeb publish /healthz (JEB_PUBLISH_HEALTHZ_URL unset)");
+  });
+
+  it("rejects non-boolean string 'true' values on Pubchi /healthz flags", async () => {
+    responses = {
+      ...healthyDefaults(),
+      "/pubchi/healthz": {
+        status: 200,
+        body: {
+          ok: "true",
+          config: true,
+          database: "true",
+          migrations: true,
+          role: "pubchi",
+          mode: "runtime",
+          model_routing: { primary: "kimi-k3.1-pro", fallback: "kimi-k3" },
+        },
+      },
+    };
+    const res = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+      PUBCHI_HEALTHZ_URL: `${baseUrl}/pubchi/healthz`,
+    });
+    expect(res.code).toBe(1);
+    expect(res.stdout).toContain("FAIL  pubchi ok (not_true)");
+    expect(res.stdout).toContain("FAIL  pubchi database (not_true)");
+  });
+
+  it("rejects JEB_GITHUB_TOKEN when checking Jeb runtime env names", async () => {
+    responses = healthyDefaults();
+    const namesFile = join(tmpDir, "jeb-env.txt");
+    writeFileSync(
+      namesFile,
+      [
+        "DATABASE_URL",
+        "PUBKY_BOT_SECRET_KEY_HEX",
+        "JEB_BOT_PK",
+        "JEB_MODEL_API_KEY",
+        "JEB_MODEL",
+        "JEB_MODEL_BASE_URL",
+        "JEB_HOMESERVER",
+        "JEB_NEXUS_URL",
+        "JEB_SCOUT_URL",
+        "JEB_PORT",
+        "ADMIN_TOKEN",
+        "JEB_KNOWLEDGE_ENDPOINT_ENABLED",
+        "JEB_KNOWLEDGE_PRIVATE_HOST",
+        "PUBCHI_KNOWLEDGE_TOKEN",
+        "JEB_GITHUB_TOKEN",
+      ].join("\n") + "\n",
+    );
+    const res = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+      JEB_ENV_NAMES_FILE: namesFile,
+    });
+    expect(res.code).toBe(1);
+    expect(res.stdout).toContain("FAIL  jeb must not set JEB_GITHUB_TOKEN");
+  });
+
+  it("--db-only requires explicit database inputs and rejects unknown flags", async () => {
+    const unknown = await runPreflight({}, ["--bogus"]);
+    expect(unknown.code).toBe(2);
+    const noInputs = await runPreflight({}, ["--db-only"]);
+    expect(noInputs.code).toBe(2);
+  });
+});

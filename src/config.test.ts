@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configFromProcessEnv, warnLowProductionLimits } from "./config.js";
+import { publicBotPk } from "./homeserver.js";
 import { log } from "./log.js";
 
 const saved = { ...process.env };
@@ -302,5 +303,35 @@ describe("JEB_BRAIN selection and egress", () => {
     expect(() => configFromProcessEnv({ requireSecret: false, role: "reason" })).toThrow(
       /JEB_MODEL_BASE_URL is required/,
     );
+  });
+});
+
+describe("JEB_BOT_PK signing-key verification in configFromProcessEnv", () => {
+  afterEach(() => {
+    delete process.env.PUBKY_BOT_SECRET_KEY_HEX;
+    delete process.env.JEB_BOT_PK;
+    Object.assign(process.env, saved);
+  });
+
+  it("accepts matching JEB_BOT_PK and signing secret when requireSecret is true", () => {
+    const secretHex = "33".repeat(32);
+    const derived = publicBotPk(secretHex);
+    withDbEnv({ PUBKY_BOT_SECRET_KEY_HEX: secretHex, JEB_BOT_PK: derived });
+    const cfg = configFromProcessEnv({ requireSecret: true, role: "publish" });
+    expect(cfg.botPk).toBe(derived);
+  });
+
+  it("fails fast when JEB_BOT_PK disagrees with derived signing key and never echoes the secret", () => {
+    const secretHex = "33".repeat(32);
+    const wrongPk = publicBotPk("44".repeat(32));
+    withDbEnv({ PUBKY_BOT_SECRET_KEY_HEX: secretHex, JEB_BOT_PK: wrongPk });
+    let errMsg = "";
+    try {
+      configFromProcessEnv({ requireSecret: true, role: "publish" });
+    } catch (e) {
+      errMsg = e instanceof Error ? e.message : String(e);
+    }
+    expect(errMsg).toMatch(/JEB_BOT_PK/);
+    expect(errMsg).not.toContain(secretHex);
   });
 });

@@ -106,14 +106,14 @@ export const SHARED_ALLOWLIST = [
  * JEB_USER_DAILY_TOKEN_BUDGET / JEB_ANSWER_BUDGET_MS / JEB_REPLY_DEADLINE_MS
  * are read both by config.ts and by policy-summary.ts inside the reason
  * child; JEB_SCRUB_DISABLED_RULES is read by secret-scrub.ts when screening
- * tool results (the publisher also uses it, but publish keeps the full env).
+ * tool results (the publisher also includes it on PUBLISH_ALLOWLIST).
  * JEB_NLQ_TOKEN is not listed: `--role nlq` runs in the main process and
  * reads process.env directly (src/main.ts); it is never a spawned child.
- * JEB_GITHUB_TOKEN is not on this list: only the drafts CLI in the main
- * process reads it. Dashboard regenerate rejects and tells the operator to
- * run `npm run drafts -- generate --format <format>` — the publisher never
- * calls generateFormat. GITHUB_TOKEN / GH_TOKEN stay stripped so an operator
- * personal token never reaches a child.
+ * JEB_GITHUB_TOKEN is not on any child allowlist (reason, ingest, or publish):
+ * only the standalone drafts CLI/job reads it. Dashboard regenerate rejects
+ * and tells the operator to run `npm run drafts -- generate --format <format>`
+ * because the publisher never calls generateFormat. GITHUB_TOKEN / GH_TOKEN
+ * stay stripped so an operator personal token never reaches a child.
  */
 export const REASON_ALLOWLIST = [
   ...SHARED_ALLOWLIST,
@@ -186,10 +186,62 @@ export const REASON_ALLOWLIST = [
   "JEB_WEEKLY_ENABLED",
   "JEB_WEEKLY_TZ",
   "JEB_WEEKLY_TOKEN_CAP",
+  "JEB_SWITCH_WEEKLY_SCHEDULE",
 ] as const;
 
-/** Ingest role: shared vars only — no model key, no admin token, no Scout/web. */
+/** Ingest role: shared vars only (no model key, no admin token, no Scout/web). */
 export const INGEST_ALLOWLIST = SHARED_ALLOWLIST;
+
+/**
+ * Publish role: shared vars plus signing key material, homeserver/publish queue
+ * controls, loopback admin listener, collections/proactive approval cap, secret-
+ * scrubber valve, and the private knowledge HTTP retrieval endpoint + embedder.
+ * Strictly excludes JEB_GITHUB_TOKEN, GITHUB_TOKEN, GH_TOKEN, JEB_MODEL_API_KEY,
+ * JEB_BRAVE_API_KEY, JEB_NLQ_TOKEN, per-role DB URLs, and unrelated parent env.
+ */
+export const PUBLISH_ALLOWLIST = [
+  ...SHARED_ALLOWLIST,
+  "NODE_ENV",
+  "PUBKY_BOT_SECRET_KEY_HEX",
+  "PUBKY_BOT_SECRET_KEY_FILE",
+  "PUBKY_BOT_MNEMONIC",
+  "JEB_HOMESERVER",
+  "JEB_SIGNUP_TOKEN",
+  "JEB_TESTNET",
+  "JEB_SELF_TAGS",
+  "JEB_MAX_PUBLISH_ATTEMPTS",
+  "JEB_PUBLISH_STALE_MS",
+  "JEB_ADMIN_PORT",
+  "ADMIN_TOKEN",
+  "JEB_SWITCH_COLLECTIONS",
+  "JEB_COLLECTION_MAX_ITEMS",
+  "JEB_PROACTIVE_MAX_PER_DAY",
+  "JEB_SCRUB_DISABLED_RULES",
+  "JEB_KNOWLEDGE_ENDPOINT_ENABLED",
+  "JEB_KNOWLEDGE_BIND",
+  "JEB_KNOWLEDGE_PORT",
+  "JEB_KNOWLEDGE_PRIVATE_HOST",
+  "PUBCHI_KNOWLEDGE_TOKEN",
+  "JEB_MODEL_CACHE",
+  "JEB_MODEL_LOCAL_ONLY",
+  "JEB_EMBED_PROVIDER",
+  "JEB_EMBED_DTYPE",
+  "JEB_EMBED_MODEL",
+  "JEB_EMBED_API_KEY",
+  "JEB_EMBED_BASE_URL",
+] as const;
+
+/** Vars strictly forbidden in the publisher process environment. */
+export const PUBLISHER_FORBIDDEN_ENV = ["JEB_GITHUB_TOKEN", "GITHUB_TOKEN", "GH_TOKEN"] as const;
+
+/** Refuse to boot `--role publish` when drafts-only or operator GitHub credentials are present. */
+export function assertNoPublisherForbiddenEnv(env: NodeJS.ProcessEnv = process.env): void {
+  for (const name of PUBLISHER_FORBIDDEN_ENV) {
+    if (Object.prototype.hasOwnProperty.call(env, name) && env[name] !== undefined) {
+      throw new Error(`${name} must not be present in the publish process; scope GitHub tokens to the drafts job only`);
+    }
+  }
+}
 
 function pickEnv(env: NodeJS.ProcessEnv, allowlist: readonly string[]): NodeJS.ProcessEnv {
   const out: NodeJS.ProcessEnv = {};
@@ -223,4 +275,13 @@ export function ingestChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const db = env.JEB_DB_URL_INGEST?.trim();
   if (db) out.DATABASE_URL = db;
   return out;
+}
+
+/**
+ * Minimal environment for the publish child process: signing/publish/admin/
+ * knowledge vars only. Strictly excludes JEB_GITHUB_TOKEN, GITHUB_TOKEN,
+ * GH_TOKEN, answer-model API keys, Brave keys, and unrelated parent secrets.
+ */
+export function publishChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return pickEnv(env, PUBLISH_ALLOWLIST);
 }

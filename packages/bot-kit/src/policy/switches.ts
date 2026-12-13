@@ -7,6 +7,7 @@ export type SwitchName =
   | "web"
   | "proactive"
   | "weekly"
+  | "weekly_schedule"
   | "collections";
 
 export const ALL_SWITCHES: SwitchName[] = [
@@ -18,6 +19,7 @@ export const ALL_SWITCHES: SwitchName[] = [
   "web",
   "proactive",
   "weekly",
+  "weekly_schedule",
   "collections",
 ];
 

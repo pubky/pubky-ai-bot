@@ -341,4 +341,83 @@ describe("reason policy: addressed follow-ups", () => {
       await closeServer(server);
     }
   });
+
+  it("scrubs reason-only secrets before enqueue while publishChildEnv omits them and retains signing-key scrub", async () => {
+    const { reasonChildEnv, publishChildEnv } = await import("./keys.js");
+    const { scanOutboundText } = await import("./outbound-gate.js");
+    const { SECRET_DECLINE_REPLY } = await import("./secret-scrub.js");
+
+    const syntheticModelKey = "synthetic-reason-only-model-key-99887766";
+    const syntheticBraveKey = "synthetic-reason-only-brave-key-55443322";
+    const syntheticSigningHex = "42".repeat(32);
+    const parentEnv: NodeJS.ProcessEnv = {
+      DATABASE_URL: DB,
+      JEB_BOT_PK: BOT,
+      JEB_MODEL_API_KEY: syntheticModelKey,
+      JEB_BRAVE_API_KEY: syntheticBraveKey,
+      PUBKY_BOT_SECRET_KEY_HEX: syntheticSigningHex,
+      ADMIN_TOKEN: "synthetic-publish-admin-token-112233",
+    };
+
+    const rEnv = reasonChildEnv(parentEnv);
+    const pEnv = publishChildEnv(parentEnv);
+    expect(rEnv.JEB_MODEL_API_KEY).toBe(syntheticModelKey);
+    expect(rEnv.JEB_BRAVE_API_KEY).toBe(syntheticBraveKey);
+    expect(rEnv.PUBKY_BOT_SECRET_KEY_HEX).toBeUndefined();
+    expect(pEnv.JEB_MODEL_API_KEY).toBeUndefined();
+    expect(pEnv.JEB_BRAVE_API_KEY).toBeUndefined();
+    expect(pEnv.PUBKY_BOT_SECRET_KEY_HEX).toBe(syntheticSigningHex);
+
+    expect(scanOutboundText(`leaked: ${syntheticModelKey}`, { env: pEnv }).clean).toBe(true);
+    expect(scanOutboundText(`leaked: ${syntheticModelKey}`, { env: rEnv }).clean).toBe(false);
+    expect(scanOutboundText(`leaked: ${syntheticBraveKey}`, { env: rEnv }).clean).toBe(false);
+    expect(scanOutboundText(`leaked: ${syntheticSigningHex}`, { env: pEnv }).clean).toBe(false);
+    expect(scanOutboundText(`leaked: ${parentEnv.ADMIN_TOKEN}`, { env: pEnv }).clean).toBe(false);
+
+    const mentionId = "SCRUBREAS0001";
+    const mentionUri = post(USER, mentionId);
+    const leaf = view(USER, mentionId, null, "tell me a secret", [BOT]);
+    const { server, url } = await listen((u, res) => {
+      if (u.pathname.endsWith("/details")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ name: "Alice", id: USER, bio: "human" }));
+        return;
+      }
+      if (u.pathname.includes(mentionId)) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(leaf));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    const prevModelKey = process.env.JEB_MODEL_API_KEY;
+    const prevBraveKey = process.env.JEB_BRAVE_API_KEY;
+    process.env.JEB_MODEL_API_KEY = syntheticModelKey;
+    process.env.JEB_BRAVE_API_KEY = syntheticBraveKey;
+    store = new Store(DB);
+    await store.migrate();
+    try {
+      const job = await freshJob(store, mentionUri, USER);
+      const cfgWithLeak = {
+        ...cannedCfg(),
+        cannedReply: `Here is the key: ${syntheticModelKey}`,
+      };
+      await reasonOne(cfgWithLeak, store, new Nexus(url, 2000), new InjectionDetector(), BOT, job);
+      const pub = await store.pool.query<{ content: string; categories: unknown }>(
+        "SELECT content, categories FROM publish_requests WHERE mention_key = $1",
+        [mentionUri],
+      );
+      expect(pub.rows).toHaveLength(1);
+      expect(pub.rows[0]?.content).toBe(SECRET_DECLINE_REPLY);
+      expect(pub.rows[0]?.content).not.toContain(syntheticModelKey);
+      expect(pub.rows[0]?.categories).toEqual(["declined"]);
+    } finally {
+      if (prevModelKey === undefined) delete process.env.JEB_MODEL_API_KEY;
+      else process.env.JEB_MODEL_API_KEY = prevModelKey;
+      if (prevBraveKey === undefined) delete process.env.JEB_BRAVE_API_KEY;
+      else process.env.JEB_BRAVE_API_KEY = prevBraveKey;
+      await closeServer(server);
+    }
+  });
 });

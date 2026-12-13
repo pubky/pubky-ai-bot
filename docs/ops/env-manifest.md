@@ -85,7 +85,7 @@ Legend for "On migration":
 | `JEB_MAX_PUBLISH_ATTEMPTS`, `JEB_PUBLISH_STALE_MS`, `JEB_WORK_MAX_ATTEMPTS`, `JEB_WORK_STALE_MS` | Queue retry and lease reap windows (`5`, `120000`, `3`, `270000`) | no | Code defaults | **template** |
 | `JEB_BLOCKLIST`, `JEB_KNOWN_BOTS`, `JEB_SELF_TAGS`, `JEB_SCRUB_DISABLED_RULES` | Comma-separated blocked/bot pubkeys, category self-tagging (`1`), emergency scrubber rule valve (keep unset) | no | Code defaults | **template** |
 | `JEB_PERSONA_REPOSITORY_ROOT`, `JEB_PERSONA_MANIFEST_DIR`, `JEB_ENABLED_PERSONAS`, `JEB_DEFAULT_PERSONA` | Persona bundle config (defaults to bundled `personas/` and `jeb`) | no | Code defaults | **template** |
-| `JEB_DISABLED`, `JEB_SWITCH_GLOBAL`, `JEB_SWITCH_CONSUMPTION`, `JEB_SWITCH_GENERATION`, `JEB_SWITCH_REPLIES`, `JEB_SWITCH_SCOUT`, `JEB_SWITCH_FEED`, `JEB_SWITCH_WEB`, `JEB_SWITCH_PROACTIVE`, `JEB_SWITCH_WEEKLY`, `JEB_SWITCH_COLLECTIONS` | Env-level kill switches (`1` = forced on). Set `JEB_DISABLED=1` and `JEB_SWITCH_GLOBAL=1` during Stage B3 rehearsal; staging template enables conservative switches | no | `0` (prod); see staging template | **template** |
+| `JEB_DISABLED`, `JEB_SWITCH_GLOBAL`, `JEB_SWITCH_CONSUMPTION`, `JEB_SWITCH_GENERATION`, `JEB_SWITCH_REPLIES`, `JEB_SWITCH_SCOUT`, `JEB_SWITCH_FEED`, `JEB_SWITCH_WEB`, `JEB_SWITCH_PROACTIVE`, `JEB_SWITCH_WEEKLY`, `JEB_SWITCH_WEEKLY_SCHEDULE`, `JEB_SWITCH_COLLECTIONS` | Env-level kill switches (`1` = forced on). Set `JEB_DISABLED=1` and `JEB_SWITCH_GLOBAL=1` during Stage B3 rehearsal; staging template enables conservative switches | no | `0` (prod); see staging template | **template** |
 | `JEB_WEEKLY_ENABLED`, `JEB_WEEKLY_TZ`, `JEB_WEEKLY_TOKEN_CAP` | Weekly summary job (`1` prod / `0` staging, `Europe/London`, `400000`) | no | See templates | **template** |
 
 ### Scout, web research, images, knowledge ingest, NLQ, profile, and drafts
@@ -101,7 +101,7 @@ Legend for "On migration":
 | `JEB_NLQ_TOKEN` | Shared secret for standalone `--role nlq` | **yes** | Unset | Omit unless running `--role nlq` |
 | `JEB_SOURCE_URL`, `JEB_HOW_I_WORK_POST_URI`, `JEB_POLICY_URL`, `JEB_PROFILE_NAME`, `JEB_PROFILE_BIO`, `JEB_PROFILE_STATUS` | Operator profile publishing metadata (`scripts/profile.ts` only; `JEB_SOURCE_URL` populates the bot's public profile source link, not knowledge ingest) | no | See `.env.example` | **template** |
 | `JEB_DRAFTS_ENABLED`, `JEB_PROACTIVE_MAX_PER_DAY`, `JEB_DRAFT_WINDOW_DAYS`, `JEB_DRAFT_WHAT_CHANGED_ENABLED`, `JEB_DRAFT_THREAD_WORTH_READING_ENABLED`, `JEB_DRAFT_THE_DISAGREEMENT_ENABLED`, `JEB_DRAFT_NEW_CONNECTION_ENABLED`, `JEB_DRAFT_PUBKY_EXPLAINED_ENABLED`, `JEB_DRAFT_RELEASE_RADAR_ENABLED` | Proactive draft generator toggles and lookback window (all disabled by default) | no | `0` / `1` / `7` | **template** |
-| `JEB_GITHUB_TOKEN` | Read-only public-repo GitHub token consumed only by the `drafts` CLI (never passed to ingest, reason, or publish) | **yes** | Unset or secret store | **re-issue** or omit until `drafts` CLI is used |
+| `JEB_GITHUB_TOKEN` | Read-only public-repo GitHub token scoped exclusively to the standalone `drafts` CLI/job (strictly excluded from `ingest`, `reason`, `publish`, and Jeb runtime containers; `--role publish` refuses to start if set) | **yes** | Unset on Jeb runtime/publisher | **re-issue** on drafts job only, or omit |
 
 ## 2. Pubchi runtime (`--role pubchi` / `Dockerfile.pubchi`)
 
@@ -162,7 +162,7 @@ if **any** of these 14 names is present (even empty):
 | `JEB_MODEL_API_KEY` | `jeb`, `pubchi`, `jeb-staging`, `pubchi-staging` | Re-issue (separate keys per service recommended) |
 | `PUBCHI_KNOWLEDGE_TOKEN` | `jeb`, `pubchi`, `jeb-staging`, `pubchi-staging` | Re-issue identically per environment; restart Jeb before Pubchi |
 | `ADMIN_TOKEN` | `jeb`, `jeb-staging` | Re-issue |
-| `JEB_GITHUB_TOKEN` | `jeb` (drafts CLI only) | Re-issue or omit |
+| `JEB_GITHUB_TOKEN` | standalone `drafts` job only (never on `jeb` runtime/publisher or `pubchi`) | Re-issue on drafts job only, or omit |
 | `JEB_SIGNUP_TOKEN` | none | Do not copy |
 | `DATABASE_URL` | all services (distinct role per service) | Re-issue per role via `ops/sql/` |
 

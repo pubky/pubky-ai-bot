@@ -56,12 +56,12 @@ export async function runWeeklyCli(cfg: Config, argv = process.argv): Promise<{ 
     weekKey = nextIssueWeekKey(series, new Date(), cfg.weeklyTz);
   }
   if (!cfg.weeklyEnabled) return { ok: false, lines: ["weekly disabled: set JEB_WEEKLY_ENABLED=1"] };
-  if (!dryRun && (envSwitchOn("weekly") || envSwitchOn("global"))) {
+  if (!dryRun && (envSwitchOn("weekly") || envSwitchOn("weekly_schedule") || envSwitchOn("global"))) {
     return { ok: false, lines: ["weekly switch on"] };
   }
   const store = new Store(cfg.databaseUrl);
   if (!dryRun) await store.migrate();
-  if (!dryRun && (await store.switchOn("weekly"))) {
+  if (!dryRun && ((await store.switchOn("weekly")) || (await store.switchOn("weekly_schedule")))) {
     await store.close();
     return { ok: false, lines: ["weekly switch on"] };
   }

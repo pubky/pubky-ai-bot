@@ -5,6 +5,7 @@ import {
   OLLAMA_BASE_URL,
 } from "./bot-kit/brain/index.js";
 import { writerConfigFromEnv } from "./writer-config.js";
+import { assertSigningKeyMatchesBotPk } from "./homeserver.js";
 import { secretFromEnv } from "./keys.js";
 import { log } from "./log.js";
 import { SECRET_SCRUB_RULES } from "./secret-scrub.js";
@@ -434,6 +435,9 @@ export function configFromProcessEnv(opts?: { requireSecret: boolean; role?: Con
       return out;
     })(),
   });
+  if (requireSecret) {
+    assertSigningKeyMatchesBotPk(cfg.secretKeyHex, cfg.botPk);
+  }
   warnLowProductionLimits(cfg);
   assertConfigBrainEgress(cfg);
   return cfg;

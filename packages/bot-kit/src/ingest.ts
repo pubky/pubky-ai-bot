@@ -2,9 +2,10 @@ import type { Server } from "node:http";
 import { withMention } from "./log.js";
 import { mentionKey, postIdentityKey, skipStaleFirstBoot, type Notification } from "./types.js";
 import { awaitWithGrace } from "./shutdown.js";
-import type { IngestStore } from "./queue/ingest-store.js";
+import type { IngestStore, MaintenanceWindow } from "./queue/ingest-store.js";
+import { isInMaintenanceWindow } from "./maintenance.js";
 
-export type { IngestStore, CursorState, MentionStatus, HandledMentionRow } from "./queue/ingest-store.js";
+export type { IngestStore, CursorState, MaintenanceWindow, MentionStatus, HandledMentionRow } from "./queue/ingest-store.js";
 
 export type IngestConfig = {
   botPk?: string;
@@ -30,7 +31,12 @@ export type IngestDeps = {
     nexusUrl: string,
     timeoutMs: number,
   ) => { notifications(botPk: string, end: number | null): Promise<Notification[]> };
-  listenHealth: (port: number, lastPoll: () => number | null, host?: string) => Server;
+  listenHealth: (
+    port: number,
+    lastPoll: () => number | null,
+    host?: string,
+    extra?: () => Record<string, unknown> | Promise<Record<string, unknown>>,
+  ) => Server;
   closeServer: (server: Server | null) => Promise<void>;
   envSwitchOn: (name: "consumption") => boolean;
   /** Consumer persona `global` OR `ingest` switch; checked with the fleet gate. */
@@ -51,7 +57,9 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
   let lastPollAt: number | null = null;
   let pollInFlight: Promise<void> | null = null;
   const health =
-    cfg.port && Number.isFinite(cfg.port) ? deps.listenHealth(cfg.port, () => lastPollAt, cfg.bind) : null;
+    cfg.port && Number.isFinite(cfg.port)
+      ? deps.listenHealth(cfg.port, () => lastPollAt, cfg.bind, () => ({ role: "ingest" }))
+      : null;
 
   const schedule = (ms: number) => {
     if (stopped) return;
@@ -75,8 +83,13 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
           return;
         }
         const cur = await store.getCursor(botPk, cfg.nexusUrl);
+        // Always verify maintenance_windows is readable BEFORE refreshing
+        // lastPollAt so a missing SELECT grant on the ingest DB role fails
+        // health freshness instead of looking healthy while skipping polls.
+        const maintenanceWindows = store.listMaintenanceWindows
+          ? await store.listMaintenanceWindows(botPk, cfg.nexusUrl)
+          : [];
         const items = await nexus.notifications(botPk, cur.lastTs > 0 ? cur.lastTs : null);
-        lastPollAt = Date.now();
         const filtered = cur.firstBootDone ? items : skipStaleFirstBoot(items, Date.now(), cfg.maxAgeMinutes);
         filtered.sort((a, b) => b.timestamp - a.timestamp);
         const processed: boolean[] = [];
@@ -92,11 +105,11 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
               cfg.workStaleMs,
               deps.incrementMentions,
               cfg.personaSnapshot,
+              maintenanceWindows,
             ),
           );
         }
-        // F-11: never advance the cursor past unprocessed items — a mid-batch
-        // failure must leave those notifications for the next poll.
+        // F-11: never advance the cursor past unprocessed items.
         if (stopped) return;
         const maxTs = maxProcessedTs({
           items,
@@ -106,8 +119,9 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
           firstBootDone: cur.firstBootDone,
         });
         await store.setCursor(botPk, cfg.nexusUrl, maxTs, true);
+        lastPollAt = Date.now();
       } catch {
-        /* keep polling */
+        /* keep polling; lastPollAt intentionally stays stale on failure */
       }
     })();
     void pollInFlight.then(() => {
@@ -164,11 +178,20 @@ export async function ingestOne(
   workStaleMs = 180_000,
   incrementMentions: (status: "received") => void = () => undefined,
   personaSnapshot?: IngestConfig["personaSnapshot"],
+  maintenanceWindows: readonly MaintenanceWindow[] = [],
+  nowMs?: number,
 ): Promise<boolean> {
   const parsed = mentionKey(n);
   if (!parsed) return true;
-  incrementMentions("received");
   const key = postIdentityKey(parsed.key);
+  if (maintenanceWindows.length > 0 && isInMaintenanceWindow(n, maintenanceWindows, nowMs)) {
+    if (!(await store.ping())) return false;
+    const lg = withMention(key);
+    await store.recordMaintenanceSkip?.(key, parsed.author, botPk, parsed.key);
+    lg.info({ event: "maintenance_window_skip" }, "skipped mention from maintenance window");
+    return true;
+  }
+  incrementMentions("received");
   const lg = withMention(key);
   if (!(await store.ping())) return false;
   const existing = await store.get(key);

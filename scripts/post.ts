@@ -28,7 +28,7 @@ import { allocateUniquePostId } from "../src/bot-kit/crockford.js";
 import { buildV1NewPost, prepareWrite, writePrepared, type PostWrite } from "../src/bot-kit/publish/post-write.js";
 import { writerConfigFromEnv } from "../src/writer-config.js";
 import { Store } from "../src/db.js";
-import { getWriterEpoch, openTransport, publicBotPk } from "../src/homeserver.js";
+import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../src/homeserver.js";
 import { secretFromEnv } from "../src/keys.js";
 import { postAppUrl } from "../src/links.js";
 import {
@@ -112,7 +112,8 @@ async function loadWriteSwitches(): Promise<{ repliesOn: boolean; proactiveOn: b
 /** `--delete <id>`: remove a post published under the bot key. Attachments are left in place. */
 async function deletePost(id: string): Promise<void> {
   const secret = dryRun ? trySecret() : secretFromEnv();
-  const botPk = secret ? publicBotPk(secret) : process.env.JEB_BOT_PK?.trim();
+  const configuredBotPk = process.env.JEB_BOT_PK?.trim();
+  const botPk = secret ? assertSigningKeyMatchesBotPk(secret, configuredBotPk) : configuredBotPk;
   if (!botPk || !/^[a-z0-9]{52}$/.test(botPk)) {
     throw new Error("bot id unknown: set key material (publisher env) or JEB_BOT_PK");
   }
@@ -130,6 +131,7 @@ async function deletePost(id: string): Promise<void> {
     signupToken: process.env.JEB_SIGNUP_TOKEN?.trim() || undefined,
     testnet: process.env.JEB_TESTNET === "1",
     ...writerConfig,
+    expectedBotPk: configuredBotPk,
   });
   const deleted = await deleteOwnedPost(transport, id);
   process.stdout.write(`deleted: ${deleted}\n`);
@@ -170,7 +172,8 @@ async function main(): Promise<void> {
   assertAttachmentCount(attachPaths.length + keptRaw.length);
 
   const secret = trySecret();
-  const botPk = secret ? publicBotPk(secret) : process.env.JEB_BOT_PK?.trim();
+  const configuredBotPk = process.env.JEB_BOT_PK?.trim();
+  const botPk = secret ? assertSigningKeyMatchesBotPk(secret, configuredBotPk) : configuredBotPk;
   if (!botPk || !/^[a-z0-9]{52}$/.test(botPk)) {
     throw new Error("bot id unknown: set key material (publisher env) or JEB_BOT_PK");
   }
@@ -219,6 +222,7 @@ async function main(): Promise<void> {
     signupToken: process.env.JEB_SIGNUP_TOKEN?.trim() || undefined,
     testnet: process.env.JEB_TESTNET === "1",
     ...writerConfig,
+    expectedBotPk: configuredBotPk,
   });
   if (await getWriterEpoch(transport) !== epoch) throw new Error("writer epoch changed before publish");
   let expectedHead: string | undefined;

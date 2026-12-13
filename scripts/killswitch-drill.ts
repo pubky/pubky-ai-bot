@@ -199,24 +199,28 @@ export function drillPostUri(label: string, seq: number): string {
 
 /**
  * Publisher write path (replies + global). Arms a queued publish_requests
- * row; the running publisher claims it, refuses the PUT while the switch is
- * on (last_error "Error: replies switch on"), and publishes it after restore.
- * A persona-bound publisher refuses a reply without a persona snapshot before
- * it reaches the switch check, so the probe carries the runtime snapshot.
+ * row while the switch is on. Because claimPublish skips paused scopes at
+ * claim time, the row must stay queued with 0 attempts across the suppression
+ * window (or defer to retry with 0 attempts and the refusal error if the switch
+ * flipped after claim), and then publish once after restore.
  */
 export class PublishRefusalProbe implements Probe {
   protected key: string | null = null;
   private requestId: string | null = null;
+  private armedAt = 0;
 
   constructor(
     protected readonly db: Querier,
     private readonly label: string,
     private readonly seq: number = Date.now(),
     private readonly persona?: PersonaWorkSnapshot,
+    private readonly clock: Clock = new SystemClock(),
+    private readonly suppressMs: number = DEFAULT_SUPPRESS_MS,
   ) {}
 
   async arm(): Promise<void> {
     const key = drillPostUri(this.label, this.seq);
+    this.armedAt = this.clock.now();
     const result = await this.db.query(
       `WITH mention AS (
          INSERT INTO handled_mentions (mention_key, status, author, bot_id)
@@ -239,17 +243,36 @@ export class PublishRefusalProbe implements Probe {
     this.key = key;
   }
 
-  private async row(): Promise<{ status: string; last_error: string | null }> {
+  private async row(): Promise<{ status: string; attempts: number; last_error: string | null }> {
     if (!this.requestId) throw new ProbeViolationError("probe not armed");
-    const r = await this.db.query("SELECT status, last_error FROM publish_requests WHERE id = $1", [this.requestId]);
-    const row = r.rows[0] as { status?: unknown; last_error?: unknown } | undefined;
+    const r = await this.db.query("SELECT status, attempts, last_error FROM publish_requests WHERE id = $1", [
+      this.requestId,
+    ]);
+    const row = r.rows[0] as { status?: unknown; attempts?: unknown; last_error?: unknown } | undefined;
     if (!row) throw new ProbeViolationError("probe publish_requests row vanished");
-    return { status: String(row.status), last_error: typeof row.last_error === "string" ? row.last_error : null };
+    return {
+      status: String(row.status),
+      attempts: Number(row.attempts ?? 0),
+      last_error: typeof row.last_error === "string" ? row.last_error : null,
+    };
   }
 
   async effect(): Promise<boolean> {
     const row = await this.row();
-    return row.status === "retry" && row.last_error === "Error: replies switch on";
+    if (row.status === "published") {
+      throw new ProbeViolationError(`publish succeeded while ${this.label} switch on`);
+    }
+    if (row.status === "failed") return false;
+    if (row.attempts > 0) {
+      throw new ProbeViolationError(`publish burned attempt (attempts=${row.attempts}) while ${this.label} switch on`);
+    }
+    if (row.status === "retry" && row.last_error !== null && row.last_error.includes("replies switch on")) {
+      return true;
+    }
+    if (row.status === "queued") {
+      return this.clock.now() - this.armedAt >= this.suppressMs;
+    }
+    return false;
   }
 
   async recovered(): Promise<boolean> {
@@ -284,14 +307,18 @@ export class PublishRefusalProbe implements Probe {
  */
 class StandalonePublishRefusalProbe implements Probe {
   private requestId: string | null = null;
+  private armedAt = 0;
 
   constructor(
     private readonly db: Querier,
     private readonly gate: "proactive" | "weekly",
     private readonly seq: number,
+    private readonly clock: Clock = new SystemClock(),
+    private readonly suppressMs: number = DEFAULT_SUPPRESS_MS,
   ) {}
 
   async arm(): Promise<void> {
+    this.armedAt = this.clock.now();
     const content = `kill-switch drill ${this.gate} probe ${this.seq} (safe to delete)`;
     const key = standaloneMentionKey({ content, kind: "short" });
     const approvedBy = this.gate === "weekly" ? WEEKLY_APPROVED_BY : "killswitch-drill";
@@ -313,16 +340,32 @@ class StandalonePublishRefusalProbe implements Probe {
 
   async effect(): Promise<boolean> {
     if (!this.requestId) throw new ProbeViolationError("probe not armed");
-    const result = await this.db.query("SELECT status, last_error FROM publish_requests WHERE id = $1", [this.requestId]);
-    const row = result.rows[0];
+    const result = await this.db.query("SELECT status, attempts, last_error FROM publish_requests WHERE id = $1", [
+      this.requestId,
+    ]);
+    const row = result.rows[0] as { status?: unknown; attempts?: unknown; last_error?: unknown } | undefined;
     if (!row) throw new ProbeViolationError("probe publish_requests row vanished");
-    return row.status === "retry" && row.last_error === `Error: ${this.gate} switch on`;
+    const status = String(row.status);
+    const attempts = Number(row.attempts ?? 0);
+    const lastError = typeof row.last_error === "string" ? row.last_error : null;
+    if (status === "published") {
+      throw new ProbeViolationError(`standalone publish succeeded while ${this.gate} switch on`);
+    }
+    if (status === "failed") return false;
+    if (attempts > 0) {
+      throw new ProbeViolationError(`standalone publish burned attempt (attempts=${attempts}) while ${this.gate} switch on`);
+    }
+    if (status === "retry" && lastError !== null && lastError.includes(`${this.gate} switch on`)) {
+      return true;
+    }
+    if (status === "queued") {
+      return this.clock.now() - this.armedAt >= this.suppressMs;
+    }
+    return false;
   }
 
   async recovered(): Promise<boolean> {
     if (!this.requestId) throw new ProbeViolationError("probe not armed");
-    // The worker commits status before running its hooks. Avoid racing cleanup
-    // with insertion of the published record or completion of the weekly slot.
     const result = await this.db.query(
       `SELECT 1 FROM publish_requests p JOIN published b ON b.publish_request_id = p.id
        WHERE p.id = $1 AND p.status = 'published' AND (p.approved_by <> 'weekly' OR EXISTS (
@@ -350,14 +393,24 @@ class StandalonePublishRefusalProbe implements Probe {
 }
 
 export class ProactivePublishRefusalProbe extends StandalonePublishRefusalProbe {
-  constructor(db: Querier, seq = Date.now()) {
-    super(db, "proactive", seq);
+  constructor(
+    db: Querier,
+    seq = Date.now(),
+    clock: Clock = new SystemClock(),
+    suppressMs: number = DEFAULT_SUPPRESS_MS,
+  ) {
+    super(db, "proactive", seq, clock, suppressMs);
   }
 }
 
 export class WeeklyPublishRefusalProbe extends StandalonePublishRefusalProbe {
-  constructor(db: Querier, seq = Date.now()) {
-    super(db, "weekly", seq);
+  constructor(
+    db: Querier,
+    seq = Date.now(),
+    clock: Clock = new SystemClock(),
+    suppressMs: number = DEFAULT_SUPPRESS_MS,
+  ) {
+    super(db, "weekly", seq, clock, suppressMs);
   }
 }
 
@@ -862,8 +915,10 @@ export function buildProbes(
   const clock = new SystemClock();
   const seq = Date.now();
   for (const name of args.only) {
-    if (name === "global") probes.global = new PublishRefusalProbe(querier, "global", seq, persona());
-    else if (name === "replies") probes.replies = new PublishRefusalProbe(querier, "replies", seq, persona());
+    if (name === "global")
+      probes.global = new PublishRefusalProbe(querier, "global", seq, persona(), clock, args.suppressMs);
+    else if (name === "replies")
+      probes.replies = new PublishRefusalProbe(querier, "replies", seq, persona(), clock, args.suppressMs);
     else if (name === "generation")
       probes.generation = new WorkSuppressionProbe(querier, clock, args.suppressMs, seq, persona());
     else if (name === "consumption") {
@@ -871,8 +926,10 @@ export function buildProbes(
       probes.consumption = new IngestHealthProbe(args.healthUrl, args.pollStaleMs);
     } else if (name === "scout") probes.scout = new ScoutToolProbe(store, probeConfigs().scoutCfg);
     else if (name === "web") probes.web = new WebToolProbe(store, probeConfigs().webCfg);
-    else if (name === "proactive") probes.proactive = new ProactivePublishRefusalProbe(querier, seq);
-    else if (name === "weekly") probes.weekly = new WeeklyPublishRefusalProbe(querier, seq);
+    else if (name === "proactive")
+      probes.proactive = new ProactivePublishRefusalProbe(querier, seq, clock, args.suppressMs);
+    else if (name === "weekly")
+      probes.weekly = new WeeklyPublishRefusalProbe(querier, seq, clock, args.suppressMs);
   }
   return probes;
 }

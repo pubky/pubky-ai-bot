@@ -1,6 +1,14 @@
 import { buildPost, buildUri, editPost } from "pubky-social-specs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existingReply, isDirNotFound, SessionTransport, signinOrSignup } from "./homeserver.js";
+import {
+  assertSigningKeyMatchesBotPk,
+  existingReply,
+  isDirNotFound,
+  openTransport,
+  publicBotPk,
+  SessionTransport,
+  signinOrSignup,
+} from "./homeserver.js";
 import { log } from "./log.js";
 import { POSTS_PREFIX } from "./types.js";
 
@@ -227,5 +235,54 @@ describe("signinOrSignup", () => {
     ).rejects.toThrow(/timeout/);
     expect(signups).toBe(0);
     expect(opts.signupToken).toBe("once");
+  });
+});
+
+describe("assertSigningKeyMatchesBotPk and openTransport identity check", () => {
+  const secretHexA = "11".repeat(32);
+  const secretHexB = "22".repeat(32);
+
+  it("returns the derived public key when JEB_BOT_PK matches or is unset", () => {
+    const derivedA = publicBotPk(secretHexA);
+    expect(derivedA).toMatch(/^[a-z0-9]{52}$/);
+    expect(assertSigningKeyMatchesBotPk(secretHexA, derivedA)).toBe(derivedA);
+    expect(assertSigningKeyMatchesBotPk(secretHexA, `  ${derivedA}  `)).toBe(derivedA);
+    expect(assertSigningKeyMatchesBotPk(secretHexA, undefined)).toBe(derivedA);
+    expect(assertSigningKeyMatchesBotPk(secretHexA, "")).toBe(derivedA);
+  });
+
+  it("throws a mismatch error without echoing secret or raw unvalidated JEB_BOT_PK input", () => {
+    const derivedA = publicBotPk(secretHexA);
+    const derivedB = publicBotPk(secretHexB);
+    expect(derivedA).not.toBe(derivedB);
+    const accidentalSecretInBotPk = "ff".repeat(32);
+    let errMsg = "";
+    try {
+      assertSigningKeyMatchesBotPk(secretHexA, accidentalSecretInBotPk);
+    } catch (e) {
+      errMsg = e instanceof Error ? e.message : String(e);
+    }
+    expect(errMsg).toContain(derivedA);
+    expect(errMsg).toMatch(/JEB_BOT_PK/);
+    expect(errMsg).not.toContain(secretHexA);
+    expect(errMsg).not.toContain(accidentalSecretInBotPk);
+  });
+
+  it("rejects non-32-byte hex secrets before key derivation", () => {
+    expect(() => assertSigningKeyMatchesBotPk("abcd", undefined)).toThrow(/32-byte hex/);
+  });
+
+  it("openTransport fails fast on JEB_BOT_PK mismatch before any network signin", async () => {
+    const derivedB = publicBotPk(secretHexB);
+    await expect(
+      openTransport({
+        secretKeyHex: secretHexA,
+        homeserverPk: derivedB,
+        testnet: false,
+        nexusUrl: "https://nexus.staging.pubky.app",
+        writerEpoch: "v0",
+        expectedBotPk: derivedB,
+      }),
+    ).rejects.toThrow(/JEB_BOT_PK/);
   });
 });

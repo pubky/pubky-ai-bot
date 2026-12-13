@@ -26,6 +26,8 @@ export type HandledMentionRow = {
 
 export type CursorState = { lastTs: number; firstBootDone: boolean };
 
+export type MaintenanceWindow = { startedAtMs: number; endedAtMs: number };
+
 /**
  * Queue subset ingest uses: cursor, handled_mentions claim, work enqueue,
  * plus ping/switch/migrate/close that the ingest loop already called on Store.
@@ -37,6 +39,8 @@ export interface IngestStore {
   switchOn(name: "consumption"): Promise<boolean>;
   getCursor(botId: string, nexusUrl: string): Promise<CursorState>;
   setCursor(botId: string, nexusUrl: string, lastTs: number, firstBootDone: boolean): Promise<void>;
+  listMaintenanceWindows?(botId: string, nexusUrl: string): Promise<MaintenanceWindow[]>;
+  recordMaintenanceSkip?(mentionKey: string, author: string, botId: string, sourceUri?: string): Promise<void>;
   get(mentionKey: string): Promise<HandledMentionRow | null>;
   claim(mentionKey: string, author: string, botId: string, sourceUri?: string): Promise<"claimed" | "exists" | "historical">;
   hasActiveWork(mentionKey: string, staleMs: number): Promise<boolean>;
@@ -55,6 +59,17 @@ export async function getCursor(db: Queryable, botId: string, nexusUrl: string):
   return { lastTs: Number(row.last_ts), firstBootDone: row.first_boot_done };
 }
 
+/** Read-only cursor lookup that never inserts a row on miss (used by fail-closed verification). */
+export async function readCursor(db: Queryable, botId: string, nexusUrl: string): Promise<CursorState> {
+  const r = await db.query(
+    `SELECT last_ts, first_boot_done FROM cursor_state WHERE bot_id = $1 AND nexus_url = $2`,
+    [botId, nexusUrl],
+  );
+  const row = r.rows[0] as { last_ts: string | number; first_boot_done: boolean } | undefined;
+  if (!row) return { lastTs: 0, firstBootDone: false };
+  return { lastTs: Number(row.last_ts), firstBootDone: row.first_boot_done === true };
+}
+
 export async function setCursor(
   db: Queryable,
   botId: string,
@@ -66,6 +81,64 @@ export async function setCursor(
     `INSERT INTO cursor_state (bot_id, nexus_url, last_ts, first_boot_done) VALUES ($1, $2, $3, $4)
        ON CONFLICT (bot_id, nexus_url) DO UPDATE SET last_ts = EXCLUDED.last_ts, first_boot_done = EXCLUDED.first_boot_done`,
     [botId, nexusUrl, lastTs, firstBootDone],
+  );
+}
+
+export async function listMaintenanceWindows(
+  db: Queryable,
+  botId: string,
+  nexusUrl: string,
+  limit = 100,
+): Promise<MaintenanceWindow[]> {
+  const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+  const r = await db.query(
+    `SELECT started_at_ms, ended_at_ms
+       FROM public.maintenance_windows
+       WHERE bot_id = $1 AND nexus_url = $2
+       ORDER BY ended_at_ms DESC
+       LIMIT $3`,
+    [botId, nexusUrl, safeLimit],
+  );
+  return r.rows.map((row) => ({
+    startedAtMs: Number(row.started_at_ms),
+    endedAtMs: Number(row.ended_at_ms),
+  }));
+}
+
+export async function insertMaintenanceWindow(
+  db: Queryable,
+  botId: string,
+  nexusUrl: string,
+  startedAtMs: number,
+  endedAtMs: number,
+): Promise<void> {
+  if (!Number.isSafeInteger(startedAtMs) || !Number.isSafeInteger(endedAtMs) || startedAtMs < 0 || endedAtMs < startedAtMs) {
+    throw new Error(`invalid maintenance window [${startedAtMs}, ${endedAtMs}]`);
+  }
+  await db.query(
+    `INSERT INTO public.maintenance_windows (bot_id, nexus_url, started_at_ms, ended_at_ms)
+       VALUES ($1, $2, $3, $4)`,
+    [botId, nexusUrl, startedAtMs, endedAtMs],
+  );
+}
+
+/**
+ * Record a maintenance-window skip in handled_mentions under the canonical
+ * `postIdentityKey` while preserving the observed public `source_uri`, without
+ * enqueuing work or overwriting any prior row for the same mention_key.
+ */
+export async function recordMaintenanceSkip(
+  db: Queryable,
+  mentionKey: string,
+  author: string,
+  botId: string,
+  sourceUri?: string,
+): Promise<void> {
+  await db.query(
+    `INSERT INTO handled_mentions (mention_key, status, author, bot_id, source_uri, skip_reason)
+       VALUES ($1, 'skipped', $2, $3, $4, 'maintenance_window')
+       ON CONFLICT (mention_key) DO NOTHING`,
+    [mentionKey, author, botId, sourceUri ?? null],
   );
 }
 

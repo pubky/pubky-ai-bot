@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { Store } from "./db.js";
 import { publicBotPk } from "./homeserver.js";
-import { ingestChildEnv, reasonChildEnv } from "./keys.js";
+import { ingestChildEnv, publishChildEnv, reasonChildEnv } from "./keys.js";
 import { assertContractGuard } from "./contract-guard.js";
 import type { ContractEnv, DebugLastContext } from "pubky-bot-contract";
 
@@ -12,13 +12,16 @@ export { assertContractGuard };
 
 /**
  * Child env for the contract harness: the same explicit allowlists the
- * `--role all` supervisor uses (src/keys.ts). Only allowlisted JEB_* /
- * DATABASE_URL vars reach ingest/reason — no PUBKY_BOT_* key material, no
- * JEB_SIGNUP_TOKEN / ADMIN_TOKEN / JEB_ADMIN_PORT, and no unrelated parent
- * secrets (AWS_SECRET_ACCESS_KEY, GITHUB_TOKEN, NPM_TOKEN, ...).
+ * `--role all` supervisor uses (src/keys.ts). Only allowlisted vars reach each
+ * child role: ingest and reason never receive PUBKY_BOT_* key material,
+ * JEB_SIGNUP_TOKEN, ADMIN_TOKEN, or JEB_ADMIN_PORT; publish never receives
+ * JEB_GITHUB_TOKEN, GITHUB_TOKEN, GH_TOKEN, or unrelated parent secrets
+ * (AWS_SECRET_ACCESS_KEY, NPM_TOKEN, ...).
  */
-export function contractChildEnv(base: NodeJS.ProcessEnv, role: "ingest" | "reason"): NodeJS.ProcessEnv {
-  return role === "reason" ? reasonChildEnv(base) : ingestChildEnv(base);
+export function contractChildEnv(base: NodeJS.ProcessEnv, role: "ingest" | "reason" | "publish"): NodeJS.ProcessEnv {
+  if (role === "reason") return reasonChildEnv(base);
+  if (role === "publish") return publishChildEnv(base);
+  return ingestChildEnv(base);
 }
 
 export default class JebAdapter {
@@ -64,10 +67,16 @@ export default class JebAdapter {
     };
     spawnRole("ingest", contractChildEnv(base, "ingest"));
     spawnRole("reason", contractChildEnv(base, "reason"));
-    spawnRole("publish", {
-      ...base,
-      PUBKY_BOT_SECRET_KEY_HEX: env.secretKeyHex,
-    });
+    spawnRole(
+      "publish",
+      contractChildEnv(
+        {
+          ...base,
+          PUBKY_BOT_SECRET_KEY_HEX: env.secretKeyHex,
+        },
+        "publish",
+      ),
+    );
   }
 
   async stop(): Promise<void> {

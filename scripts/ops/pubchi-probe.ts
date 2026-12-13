@@ -45,15 +45,33 @@ export const DEFAULT_PROBE_CASES = [
 export const C6_DRAFT_DEADLINE_MS = 30_000;
 export const PROBE_FETCH_TIMEOUT_MS = 45_000;
 
+export type RoutingSnapshot = {
+  primary: string;
+  fallback: string | null;
+  fallbackCount: number;
+  lastAnsweredRole: string | null;
+  lastAnsweredModel: string | null;
+  answeredByModel: Record<string, number>;
+  totalAnswered: number;
+};
+
 export type RoutingCheck = {
   fallbackDelta: number;
   lastAnsweredRole: string | null;
+  primaryDelta?: number;
+  totalAnsweredDelta?: number;
+  primaryModel?: string | null;
+  lastAnsweredModel?: string | null;
 };
+
+export type RoutingStatus = "verified" | "fallback_used" | "inconclusive";
 
 export type ProbeCaseResult = {
   id: string;
   status: number | null;
   pass: boolean;
+  inconclusive?: boolean;
+  routing_status?: RoutingStatus;
   skipped?: string;
   failure_reason?: string;
   latency_ms: number | null;
@@ -63,6 +81,8 @@ export type ProbeCaseResult = {
   draft_kind: string | null;
   draft_chars: number | null;
   fallback_delta?: number | null;
+  primary_delta?: number | null;
+  total_answered_delta?: number | null;
   evidence_count: number | null;
   citations_count: number | null;
   sources_count: number | null;
@@ -91,6 +111,23 @@ export function resolveKeyGeneration(botDoc: Record<string, unknown> | null | un
     return raw;
   }
   return 1;
+}
+
+export function buildRoutingCheck(
+  before: RoutingSnapshot | null,
+  after: RoutingSnapshot | null,
+): RoutingCheck | undefined {
+  if (!before || !after) return undefined;
+  const primaryBefore = before.answeredByModel[after.primary] ?? 0;
+  const primaryAfter = after.answeredByModel[after.primary] ?? 0;
+  return {
+    fallbackDelta: after.fallbackCount - before.fallbackCount,
+    primaryDelta: primaryAfter - primaryBefore,
+    totalAnsweredDelta: after.totalAnswered - before.totalAnswered,
+    lastAnsweredRole: after.lastAnsweredRole,
+    lastAnsweredModel: after.lastAnsweredModel,
+    primaryModel: after.primary,
+  };
 }
 
 export function evaluateProbeCase(
@@ -122,6 +159,9 @@ export function evaluateProbeCase(
     );
 
   let failureReason: string | undefined;
+  let inconclusive = false;
+  let routingStatus: RoutingStatus | undefined;
+
   if (status !== 200) {
     failureReason = `HTTP ${status}${errorCode ? ` (${errorCode})` : ""}`;
   } else if (summary.length === 0) {
@@ -148,11 +188,43 @@ export function evaluateProbeCase(
           draftChars <= 0
         ) {
           failureReason = "expected section=draft_post with draft_post.kind (short|long) and non-empty content";
+        } else if (!routingCheck) {
+          inconclusive = true;
+          routingStatus = "inconclusive";
+          failureReason = "inconclusive: missing c6-draft routing evidence (before/after /healthz model_routing unavailable)";
         } else if (
-          routingCheck &&
-          (routingCheck.fallbackDelta > 0 || routingCheck.lastAnsweredRole === "fallback")
+          routingCheck.fallbackDelta < 0 ||
+          (routingCheck.primaryDelta !== undefined && routingCheck.primaryDelta < 0) ||
+          (routingCheck.totalAnsweredDelta !== undefined && routingCheck.totalAnsweredDelta < 0)
         ) {
+          inconclusive = true;
+          routingStatus = "inconclusive";
+          failureReason = `inconclusive: c6-draft routing counters regressed across /healthz samples (fallbackDelta=${routingCheck.fallbackDelta}, primaryDelta=${routingCheck.primaryDelta ?? "null"}, totalAnsweredDelta=${routingCheck.totalAnsweredDelta ?? "null"})`;
+        } else if (
+          (routingCheck.totalAnsweredDelta !== undefined && routingCheck.totalAnsweredDelta > 1) ||
+          ((routingCheck.primaryDelta ?? 0) > 0 &&
+            (routingCheck.fallbackDelta > 0 || routingCheck.lastAnsweredRole === "fallback"))
+        ) {
+          // Mixed primary + fallback traffic or concurrent requests cannot uniquely attribute this draft.
+          inconclusive = true;
+          routingStatus = "inconclusive";
+          failureReason = `inconclusive: concurrent or mixed routing traffic cannot attribute c6-draft (primaryDelta=${routingCheck.primaryDelta ?? "null"}, fallbackDelta=${routingCheck.fallbackDelta}, totalAnsweredDelta=${routingCheck.totalAnsweredDelta ?? "null"}, lastAnsweredRole=${routingCheck.lastAnsweredRole ?? "null"})`;
+        } else if (routingCheck.fallbackDelta > 0 || routingCheck.lastAnsweredRole === "fallback") {
+          routingStatus = "fallback_used";
           failureReason = `c6-draft must use primaryOnly without fallback (fallbackDelta=${routingCheck.fallbackDelta}, lastAnsweredRole=${routingCheck.lastAnsweredRole ?? "null"})`;
+        } else if (
+          routingCheck.lastAnsweredRole !== "primary" ||
+          routingCheck.primaryDelta !== 1 ||
+          routingCheck.totalAnsweredDelta !== 1 ||
+          (routingCheck.primaryModel &&
+            routingCheck.lastAnsweredModel &&
+            routingCheck.lastAnsweredModel !== routingCheck.primaryModel)
+        ) {
+          inconclusive = true;
+          routingStatus = "inconclusive";
+          failureReason = `inconclusive: process-wide /healthz counters cannot uniquely attribute c6-draft to primaryOnly (primaryDelta=${routingCheck.primaryDelta ?? "null"}, totalAnsweredDelta=${routingCheck.totalAnsweredDelta ?? "null"}, lastAnsweredRole=${routingCheck.lastAnsweredRole ?? "null"})`;
+        } else {
+          routingStatus = "verified";
         }
         break;
       case "web":
@@ -179,6 +251,8 @@ export function evaluateProbeCase(
     id,
     status,
     pass: failureReason === undefined,
+    ...(inconclusive ? { inconclusive: true } : {}),
+    ...(routingStatus ? { routing_status: routingStatus } : {}),
     ...(failureReason ? { failure_reason: failureReason } : {}),
     latency_ms: latencyMs,
     run_id: typeof payload.run_id === "string" ? payload.run_id : null,
@@ -186,7 +260,15 @@ export function evaluateProbeCase(
     section,
     draft_kind: draftKind,
     draft_chars: draftChars,
-    ...(routingCheck ? { fallback_delta: routingCheck.fallbackDelta } : {}),
+    ...(routingCheck
+      ? {
+          fallback_delta: routingCheck.fallbackDelta,
+          ...(routingCheck.primaryDelta !== undefined ? { primary_delta: routingCheck.primaryDelta } : {}),
+          ...(routingCheck.totalAnsweredDelta !== undefined
+            ? { total_answered_delta: routingCheck.totalAnsweredDelta }
+            : {}),
+        }
+      : {}),
     evidence_count: evidence ? evidence.length : null,
     citations_count: citations ? citations.length : null,
     sources_count: sources ? sources.length : null,
@@ -240,7 +322,7 @@ function loadOwnerSeed(identityFile: string, mnemonicFile: string): { seed: Uint
   return { seed: new Uint8Array(bip39.mnemonicToSeedSync(mnemonic).subarray(0, 32)), declaredPubky: declared };
 }
 
-async function fetchHealthRouting(api: string): Promise<{ fallbackCount: number; lastAnsweredRole: string | null } | null> {
+export async function fetchHealthRouting(api: string): Promise<RoutingSnapshot | null> {
   try {
     const res = await fetch(`${api}/healthz`, {
       headers: { accept: "application/json" },
@@ -249,10 +331,34 @@ async function fetchHealthRouting(api: string): Promise<{ fallbackCount: number;
     if (!res.ok) return null;
     const body = (await res.json()) as Record<string, unknown>;
     const mr = body.model_routing && typeof body.model_routing === "object" ? (body.model_routing as Record<string, unknown>) : null;
-    if (!mr || typeof mr.fallbackCount !== "number") return null;
+    if (
+      !mr ||
+      typeof mr.primary !== "string" ||
+      mr.primary.length === 0 ||
+      typeof mr.fallbackCount !== "number" ||
+      !Number.isInteger(mr.fallbackCount) ||
+      mr.fallbackCount < 0 ||
+      !mr.answeredByModel ||
+      typeof mr.answeredByModel !== "object" ||
+      Array.isArray(mr.answeredByModel)
+    ) {
+      return null;
+    }
+    const answeredByModel: Record<string, number> = {};
+    let totalAnswered = 0;
+    for (const [k, v] of Object.entries(mr.answeredByModel as Record<string, unknown>)) {
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 0) return null;
+      answeredByModel[k] = v;
+      totalAnswered += v;
+    }
     return {
+      primary: mr.primary,
+      fallback: typeof mr.fallback === "string" && mr.fallback.length > 0 ? mr.fallback : null,
       fallbackCount: mr.fallbackCount,
       lastAnsweredRole: typeof mr.lastAnsweredRole === "string" ? mr.lastAnsweredRole : null,
+      lastAnsweredModel: typeof mr.lastAnsweredModel === "string" ? mr.lastAnsweredModel : null,
+      answeredByModel,
+      totalAnswered,
     };
   } catch {
     return null;
@@ -351,13 +457,7 @@ async function main(): Promise<void> {
     const beforeRouting = id === "c6-draft" ? await fetchHealthRouting(api) : null;
     const res = await ask(api, owner, bot, keyGeneration, seed, spec.body);
     const afterRouting = id === "c6-draft" ? await fetchHealthRouting(api) : null;
-    const routingCheck =
-      beforeRouting && afterRouting
-        ? {
-            fallbackDelta: Math.max(0, afterRouting.fallbackCount - beforeRouting.fallbackCount),
-            lastAnsweredRole: afterRouting.lastAnsweredRole,
-          }
-        : undefined;
+    const routingCheck = id === "c6-draft" ? buildRoutingCheck(beforeRouting, afterRouting) : undefined;
     results.push(evaluateProbeCase(id, res.status, res.latency_ms, res.payload, routingCheck));
   }
 
@@ -368,6 +468,7 @@ async function main(): Promise<void> {
     bot,
     key_generation: keyGeneration,
     pass: results.every((r) => r.pass),
+    inconclusive: results.some((r) => r.inconclusive === true),
     asks: results,
   };
   const text = `${JSON.stringify(report, null, 2)}\n`;

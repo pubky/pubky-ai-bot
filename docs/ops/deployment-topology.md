@@ -34,9 +34,9 @@ Cloud Run).
 
 | Service / child | Port variable | Default | Bind variable / host | Endpoints |
 |---|---|---|---|---|
-| Jeb `ingest` child | `JEB_PORT` (fallback `JEB_HEALTH_PORT`); **ignores `PORT`** | unset (disabled) | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `lastPollAgeMs`), `GET /metrics` |
-| Jeb `reason` child | `JEB_PORT + 1` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz`, `GET /metrics` |
-| Jeb `publish` child (health) | `JEB_PORT + 2` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz`, `GET /metrics` |
+| Jeb `ingest` child | `JEB_PORT` (fallback `JEB_HEALTH_PORT`); **ignores `PORT`** | unset (disabled) | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `role: "ingest"`, `lastPollAgeMs`), `GET /metrics` |
+| Jeb `reason` child | `JEB_PORT + 1` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `role: "reason"`, `lastPollAgeMs`), `GET /metrics` |
+| Jeb `publish` child (health) | `JEB_PORT + 2` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `role: "publish"`, `lastPollAgeMs`, `publisher_auth: "ok"|"failed"`, `writer_epoch: "confirmed"|"checking"|"paused"`, `held_publishes`), `GET /metrics` |
 | Jeb `publish` child (knowledge) | `JEB_KNOWLEDGE_PORT` | `8091` | `JEB_KNOWLEDGE_BIND` (default `::`) | `POST /internal/knowledge/retrieve` (private network only; checks `Host` == `JEB_KNOWLEDGE_PRIVATE_HOST` + bearer token) |
 | Jeb `publish` child (admin, optional) | `JEB_ADMIN_PORT` | **none** (disabled when unset) | Always **`127.0.0.1`** (`listenAdmin` refuses non-loopback hosts regardless of `JEB_BIND`) | `POST /admin/switch/{name}` (`Authorization: Bearer $ADMIN_TOKEN`) |
 | Pubchi runtime | `PUBCHI_PORT`, falling back to `PORT` | `3015` | `PUBCHI_BIND` (default `127.0.0.1`; non-loopback requires `PUBCHI_BIND_DANGEROUS=1`) | `GET /healthz`, `POST /v1/query`, `POST /v1/feed` |
@@ -60,7 +60,7 @@ separate servers) with distinct non-superuser roles.
 
 | Database | Extensions required | Schema ledger | Roles | Bootstrap SQL |
 |---|---|---|---|---|
-| Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (42 files in `src/infrastructure/database/migrations/`, head `122_publish_holds.sql`) | `jeb_app` (non-superuser owner of `jeb`; optional `JEB_DB_URL_INGEST` / `JEB_DB_URL_REASON` for split read/write roles) | `ops/sql/bootstrap-jeb.sql` |
+| Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (43 files in `src/infrastructure/database/migrations/`, head `123_maintenance_windows.sql`) | `jeb_app` (non-superuser owner of `jeb`; optional `JEB_DB_URL_INGEST` / `JEB_DB_URL_REASON` for split read/write roles) | `ops/sql/bootstrap-jeb.sql` |
 | Pubchi (`pubchi`) | none (`plpgsql` only) | `public.pubchi_migrations` (2 files in `src/infrastructure/database/pubchi-migrations/`, head version `2`) | `pubchi_migrator` (non-superuser owner, used only by `--role pubchi-migrate`); `pubchi_runtime` (least-privilege DML only, no DDL, no `CREATE` on `public`) | `ops/sql/bootstrap-pubchi-init.sql`, then `--role pubchi-migrate`, then `ops/sql/bootstrap-pubchi-grants.sql` |
 
 ### Exact Pubchi runtime least-privilege grant matrix

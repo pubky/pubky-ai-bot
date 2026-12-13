@@ -321,30 +321,42 @@ describe("WorkSuppressionProbe", () => {
 });
 
 describe("PublishRefusalProbe", () => {
-  it("maps publisher row states to effect/recovery signals", async () => {
-    let row: Record<string, unknown> = { status: "queued", last_error: null };
+  it("maps publisher row states to effect/recovery signals with stable attempt counts", async () => {
+    let row: Record<string, unknown> = { status: "queued", attempts: 0, last_error: null };
     const queries: string[] = [];
+    const clock = new FakeClock(0);
     const db: Querier = {
       query: (text, params) => {
         queries.push(text);
-        if (text.startsWith("SELECT status, last_error")) return Promise.resolve({ rows: [row] });
+        if (text.startsWith("SELECT status, attempts, last_error")) return Promise.resolve({ rows: [row] });
         if (text.includes("INSERT INTO publish_requests")) return Promise.resolve({ rows: [{ id: 1 }] });
         void params;
         return Promise.resolve({ rows: [] });
       },
     };
-    const probe = new PublishRefusalProbe(db, "unit", 7);
+    const probe = new PublishRefusalProbe(db, "unit", 7, undefined, clock, 10_000);
     await probe.arm();
     expect(queries.some((q) => q.includes("INSERT INTO handled_mentions"))).toBe(true);
     expect(queries.some((q) => q.includes("INSERT INTO publish_requests"))).toBe(true);
     expect(await probe.effect()).toBe(false);
     expect(await probe.recovered()).toBe(false);
-    row = { status: "failed", last_error: "Error: replies switch on" };
+    row = { status: "failed", attempts: 0, last_error: "Error: replies switch on" };
     expect(await probe.effect()).toBe(false);
-    row = { status: "retry", last_error: "Error: replies switch on" };
+    // Burning an attempt or publishing while switch is ON is counter-evidence.
+    row = { status: "retry", attempts: 1, last_error: "PublishBlockedError: replies switch on" };
+    await expect(probe.effect()).rejects.toThrow(ProbeViolationError);
+    row = { status: "published", attempts: 1, last_error: null };
+    await expect(probe.effect()).rejects.toThrow(ProbeViolationError);
+    // Post-claim deferral with 0 attempts burned satisfies effect immediately.
+    row = { status: "retry", attempts: 0, last_error: "PublishBlockedError: replies switch on" };
     expect(await probe.effect()).toBe(true);
     expect(await probe.recovered()).toBe(false);
-    row = { status: "published", last_error: null };
+    // Claim-time suppression (row stays queued with 0 attempts across suppressMs) also satisfies effect.
+    row = { status: "queued", attempts: 0, last_error: null };
+    expect(await probe.effect()).toBe(false);
+    await clock.sleep(10_000);
+    expect(await probe.effect()).toBe(true);
+    row = { status: "published", attempts: 1, last_error: null };
     expect(await probe.recovered()).toBe(true);
     await probe.cleanup();
     expect(queries.some((q) => q.includes("DELETE FROM publish_requests"))).toBe(true);
@@ -555,7 +567,8 @@ describe("kill-switch drill (test database)", () => {
 
   it("enforces the 60 s deadline with a fake clock and still restores + cleans up", async () => {
     const clock = new FakeClock();
-    const probe = new PublishRefusalProbe(querier(), "drill-timeout", 41414);
+    // Simulate a stuck/timed-out probe by using a suppressMs longer than the 60 s deadline.
+    const probe = new PublishRefusalProbe(querier(), "drill-timeout", 41414, undefined, clock, 120_000);
     const snap = await controller.snapshot();
     const results = await executeDrill(
       ["replies"],
@@ -580,7 +593,7 @@ describe("kill-switch drill (test database)", () => {
     class SimulatedPublisher extends PublishRefusalProbe {
       override async effect(): Promise<boolean> {
         await this.db.query(
-          "UPDATE publish_requests SET status = 'retry', last_error = 'Error: replies switch on' WHERE mention_key = $1",
+          "UPDATE publish_requests SET status = 'retry', attempts = 0, last_error = 'PublishBlockedError: replies switch on' WHERE mention_key = $1",
           [this.key],
         );
         return super.effect();
@@ -590,7 +603,7 @@ describe("kill-switch drill (test database)", () => {
         return super.recovered();
       }
     }
-    const probe = new SimulatedPublisher(db, "drill-happy", 51515);
+    const probe = new SimulatedPublisher(db, "drill-happy", 51515, undefined, clock, 10_000);
     const snap = await controller.snapshot();
     const results = await executeDrill(
       ["replies"],
@@ -743,7 +756,7 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
   });
 
   it.each(["global", "replies", "proactive", "weekly"] as const)(
-    "%s reaches the intended refusal, publishes once on v1 after restore and cleans up",
+    "%s skips paused claims, handles switch-flip-after-claim deferral with 0 attempts burned, publishes once on v1 after restore and cleans up",
     async (name) => {
       const args = parseArgs(["--only", name], { DATABASE_URL: url } as NodeJS.ProcessEnv);
       const probe = buildProbes(args, store, () => snapshot)[name]!;
@@ -771,6 +784,18 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
       await controller.set(name, true);
       try {
         await withProbe(probe, async () => {
+          // 1. Claim-time scope filtering: claimPublish with the active pause scope returns null.
+          const pausedScopes =
+            name === "global"
+              ? { hardPaused: true, replies: true }
+              : name === "replies"
+                ? { replies: true, allowConfirmWithTarget: true }
+                : name === "proactive"
+                  ? { proactive: true, allowConfirmWithTarget: true }
+                  : { weekly: true, allowConfirmWithTarget: true };
+          expect(await store.claimPublish(5, 120_000, pausedScopes)).toBeNull();
+
+          // 2. Switch-flip-after-claim: a claimed row hits publishOne's recheck and defers with 0 attempts burned.
           const row = await store.claimPublish(5);
           if (!row) throw new Error("probe was not claimable");
           key = row.mention_key;
@@ -779,12 +804,20 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
           try {
             await publishOne(store, home, cfg, row, hooks);
           } catch (error) {
-            await store.markPublishRetry(row.id, String(error), row.attempts);
+            await store.markPublishDeferred(row.id, row.attempts, String(error), row.claim_token);
           }
-          const refused = await store.pool.query("SELECT status, last_error FROM publish_requests WHERE id = $1", [row.id]);
-          expect(refused.rows[0]).toEqual({ status: "retry", last_error: `Error: ${reason}` });
+          const refused = await store.pool.query<{ status: string; attempts: number; reserving_claims: number; last_error: string | null }>(
+            "SELECT status, attempts, reserving_claims, last_error FROM publish_requests WHERE id = $1",
+            [row.id],
+          );
+          expect(refused.rows[0]?.status).toBe("retry");
+          expect(refused.rows[0]?.attempts).toBe(0);
+          expect(refused.rows[0]?.reserving_claims).toBe(0);
+          expect(refused.rows[0]?.last_error).toContain(reason);
           expect(await probe.effect()).toBe(true);
           expect(writes).toBe(0);
+
+          // 3. After restore: publishes once on v1 and cleans up cleanly.
           await controller.restore(baseline);
           await store.pool.query("UPDATE publish_requests SET next_attempt_at = now() WHERE id = $1", [row.id]);
           const retry = await store.claimPublish(5);

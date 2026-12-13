@@ -1,9 +1,13 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { describe, expect, it } from "vitest";
 import {
+  buildRoutingCheck,
   C6_DRAFT_DEADLINE_MS,
   DEFAULT_PROBE_CASES,
   evaluateProbeCase,
   extractErrorCode,
+  fetchHealthRouting,
   resolveKeyGeneration,
 } from "../scripts/ops/pubchi-probe.js";
 
@@ -70,23 +74,66 @@ describe("scripts/ops/pubchi-probe evaluation helpers", () => {
     expect(present.citations_count).toBe(1);
   });
 
-  it("enforces c6-draft kind, content, and 30s latency ceiling", () => {
-    const ok = evaluateProbeCase("c6-draft", 200, 5000, {
+  it("enforces c6-draft kind, content, 30s latency ceiling, and fail-closed routing evidence", () => {
+    const validDraftPayload = {
       run_id: "r5",
       summary: "Draft ready.",
       section: "draft_post",
       draft_post: { kind: "short", content: "Hello Pubky." },
-    });
+    };
+
+    const verifiedRouting = {
+      fallbackDelta: 0,
+      primaryDelta: 1,
+      totalAnsweredDelta: 1,
+      lastAnsweredRole: "primary",
+      lastAnsweredModel: "kimi-k3.1-pro",
+      primaryModel: "kimi-k3.1-pro",
+    };
+
+    const ok = evaluateProbeCase("c6-draft", 200, 5000, validDraftPayload, verifiedRouting);
     expect(ok.pass).toBe(true);
+    expect(ok.inconclusive).toBeUndefined();
+    expect(ok.routing_status).toBe("verified");
     expect(ok.draft_kind).toBe("short");
     expect(ok.draft_chars).toBe(12);
 
-    const slow = evaluateProbeCase("c6-draft", 200, C6_DRAFT_DEADLINE_MS, {
-      run_id: "r6",
-      summary: "Draft ready.",
-      section: "draft_post",
-      draft_post: { kind: "short", content: "Too slow." },
+    // Missing routing evidence must fail closed as inconclusive (never a green pass).
+    const missingRouting = evaluateProbeCase("c6-draft", 200, 5000, validDraftPayload);
+    expect(missingRouting.pass).toBe(false);
+    expect(missingRouting.inconclusive).toBe(true);
+    expect(missingRouting.routing_status).toBe("inconclusive");
+    expect(missingRouting.failure_reason).toMatch(/inconclusive/i);
+
+    // Process-wide ambiguity (0 answers on sampled replica or >1 concurrent answers) is inconclusive.
+    const zeroDelta = evaluateProbeCase("c6-draft", 200, 5000, validDraftPayload, {
+      ...verifiedRouting,
+      primaryDelta: 0,
+      totalAnsweredDelta: 0,
     });
+    expect(zeroDelta.pass).toBe(false);
+    expect(zeroDelta.inconclusive).toBe(true);
+    expect(zeroDelta.routing_status).toBe("inconclusive");
+
+    const concurrentTraffic = evaluateProbeCase("c6-draft", 200, 5000, validDraftPayload, {
+      ...verifiedRouting,
+      primaryDelta: 2,
+      totalAnsweredDelta: 2,
+    });
+    expect(concurrentTraffic.pass).toBe(false);
+    expect(concurrentTraffic.inconclusive).toBe(true);
+    expect(concurrentTraffic.routing_status).toBe("inconclusive");
+
+    const regressedCounter = evaluateProbeCase("c6-draft", 200, 5000, validDraftPayload, {
+      ...verifiedRouting,
+      primaryDelta: -1,
+      totalAnsweredDelta: -1,
+    });
+    expect(regressedCounter.pass).toBe(false);
+    expect(regressedCounter.inconclusive).toBe(true);
+    expect(regressedCounter.routing_status).toBe("inconclusive");
+
+    const slow = evaluateProbeCase("c6-draft", 200, C6_DRAFT_DEADLINE_MS, validDraftPayload, verifiedRouting);
     expect(slow.pass).toBe(false);
     expect(slow.failure_reason).toMatch(/exceeded/);
 
@@ -100,10 +147,85 @@ describe("scripts/ops/pubchi-probe evaluation helpers", () => {
         section: "draft_post",
         draft_post: { kind: "short", content: "Fallback draft." },
       },
-      { fallbackDelta: 1, lastAnsweredRole: "fallback" },
+      {
+        fallbackDelta: 1,
+        primaryDelta: 0,
+        totalAnsweredDelta: 1,
+        lastAnsweredRole: "fallback",
+        lastAnsweredModel: "kimi-k3",
+        primaryModel: "kimi-k3.1-pro",
+      },
     );
     expect(fallbackUsed.pass).toBe(false);
+    expect(fallbackUsed.inconclusive).toBeUndefined();
+    expect(fallbackUsed.routing_status).toBe("fallback_used");
     expect(fallbackUsed.failure_reason).toMatch(/primaryOnly/);
+
+    // Mixed primary + fallback concurrent traffic must report inconclusive (never definite fallback or green pass).
+    for (const lastRole of ["primary", "fallback"] as const) {
+      const mixedTraffic = evaluateProbeCase("c6-draft", 200, 5000, validDraftPayload, {
+        fallbackDelta: 1,
+        primaryDelta: 1,
+        totalAnsweredDelta: 2,
+        lastAnsweredRole: lastRole,
+        lastAnsweredModel: lastRole === "primary" ? "kimi-k3.1-pro" : "kimi-k3",
+        primaryModel: "kimi-k3.1-pro",
+      });
+      expect(mixedTraffic.pass, `mixed lastRole=${lastRole}`).toBe(false);
+      expect(mixedTraffic.inconclusive, `mixed lastRole=${lastRole}`).toBe(true);
+      expect(mixedTraffic.routing_status, `mixed lastRole=${lastRole}`).toBe("inconclusive");
+      expect(mixedTraffic.failure_reason).toMatch(/inconclusive/i);
+    }
+  });
+
+  it("fetchHealthRouting + buildRoutingCheck fail closed when /healthz routing fields are absent", async () => {
+    let body: unknown = {
+      ok: true,
+      model_routing: {
+        primary: "kimi-k3.1-pro",
+        fallback: "kimi-k3",
+        fallbackCount: 0,
+        lastAnsweredRole: "primary",
+        lastAnsweredModel: "kimi-k3.1-pro",
+        answeredByModel: { "kimi-k3.1-pro": 3 },
+      },
+    };
+    let status = 200;
+    const server = createServer((_req, res) => {
+      res.writeHead(status, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const { port } = server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${port}`;
+    try {
+      const before = await fetchHealthRouting(base);
+      expect(before).not.toBeNull();
+      body = {
+        ok: true,
+        model_routing: {
+          primary: "kimi-k3.1-pro",
+          fallback: "kimi-k3",
+          fallbackCount: 0,
+          lastAnsweredRole: "primary",
+          lastAnsweredModel: "kimi-k3.1-pro",
+          answeredByModel: { "kimi-k3.1-pro": 4 },
+        },
+      };
+      const after = await fetchHealthRouting(base);
+      const check = buildRoutingCheck(before, after);
+      expect(check).toMatchObject({ fallbackDelta: 0, primaryDelta: 1, totalAnsweredDelta: 1, lastAnsweredRole: "primary" });
+
+      // Missing answeredByModel -> null snapshot -> undefined routingCheck -> inconclusive.
+      body = { ok: true, model_routing: { primary: "kimi-k3.1-pro", fallbackCount: 0 } };
+      expect(await fetchHealthRouting(base)).toBeNull();
+      expect(buildRoutingCheck(before, null)).toBeUndefined();
+
+      status = 503;
+      expect(await fetchHealthRouting(base)).toBeNull();
+    } finally {
+      await new Promise<void>((r) => server.close(() => r()));
+    }
   });
 
   it("validates web (rejecting graph sources-only responses), rank-users, and non-200 error capture", () => {

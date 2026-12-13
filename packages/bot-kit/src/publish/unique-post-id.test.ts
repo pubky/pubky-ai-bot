@@ -23,6 +23,7 @@ function stubStore(): PublishStore & { ids: string[] } {
     failExhaustedArtifactTags: async () => 0,
     markPublishDone: async () => true,
     markPublishRetry: async () => undefined,
+    markPublishDeferred: async () => 0,
     markPublishFailed: async () => undefined,
     markPublishFailedAuth: async () => undefined,
     markPublishScrubbed: async () => undefined,

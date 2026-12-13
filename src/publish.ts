@@ -40,6 +40,7 @@ export {
   validatePublishShape,
   standalonePostId,
   standaloneMentionKey,
+  PublishBlockedError,
   TagsBlockedError,
   PersistedPostIdError,
   type PublishStore,

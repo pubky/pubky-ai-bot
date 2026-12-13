@@ -64,7 +64,7 @@ function adminCredential(req: IncomingMessage, expected: string): boolean {
   return tokenOk(cookies[ADMIN_COOKIE], expected);
 }
 
-const SWITCH_ALLOWED = new Set(["consumption", "generation", "replies", "scout", "web", "proactive", "weekly", "collections", "global"]);
+const SWITCH_ALLOWED = new Set(["consumption", "generation", "replies", "scout", "web", "proactive", "weekly", "weekly_schedule", "collections", "global"]);
 
 async function handleSwitchPost(req: IncomingMessage, res: ServerResponse, store: Store, name: string): Promise<void> {
   if (!SWITCH_ALLOWED.has(name)) {
@@ -145,7 +145,7 @@ export function listenAdmin(
         res.end(out.body);
         return;
       }
-      const m = /^\/admin\/switch\/([a-z]+)$/.exec(url.pathname);
+      const m = /^\/admin\/switch\/([a-z_]+)$/.exec(url.pathname);
       if (req.method !== "POST" || !m) {
         res.writeHead(404);
         res.end();

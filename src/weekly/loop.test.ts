@@ -75,6 +75,30 @@ describe("weeklyTick compose-failure latch", () => {
     expect(runWeeklySeries).toHaveBeenCalledTimes(2);
     expect(await getWeeklyPost(store.pool, "feedback", "2026-W37")).toBeNull();
   });
+
+  it("stops new weekly scheduling when weekly_schedule switch is on while leaving weekly send switch off", async () => {
+    await store.pool.query(`DELETE FROM weekly_posts WHERE week_key = '2026-W37'`);
+    vi.mocked(runWeeklySeries).mockReset();
+    await store.setSwitch("weekly_schedule", true);
+    try {
+      expect(await store.switchOn("weekly")).toBe(false);
+      expect(await store.switchOn("weekly_schedule")).toBe(true);
+      const cfg = {
+        weeklyEnabled: true,
+        weeklyTz: "Europe/London",
+        weeklyTokenCap: 400_000,
+        dailyTokenBudget: 1_000_000,
+        botPk: AUTHOR,
+        model: "test",
+      } as Config;
+      const nexus = { notifications: async () => [], post: async () => null } as unknown as Nexus;
+      const now = new Date("2026-09-13T10:00:00+01:00");
+      await weeklyTick({ cfg, store, nexus, now, lastTagCollectMs: now.getTime(), composeRetryMs: 5 });
+      expect(runWeeklySeries).not.toHaveBeenCalled();
+    } finally {
+      await store.setSwitch("weekly_schedule", false);
+    }
+  });
 });
 
 describe("weekly tick single-flight", () => {

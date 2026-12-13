@@ -187,6 +187,28 @@ export class SessionTransport implements Transport {
   }
 }
 
+export function publicBotPk(secretKeyHex: string): string {
+  if (!/^[0-9a-fA-F]{64}$/.test(secretKeyHex)) throw new Error("secret must be 32-byte hex");
+  const raw = Buffer.from(secretKeyHex, "hex");
+  return Keypair.fromSecret(raw).publicKey.z32();
+}
+
+/**
+ * Derive the public key from `secretKeyHex` and fail fast when `configuredBotPk`
+ * is set and disagrees. Never echoes secret material or raw unvalidated
+ * configured input in the thrown error.
+ */
+export function assertSigningKeyMatchesBotPk(secretKeyHex: string, configuredBotPk?: string): string {
+  const derived = publicBotPk(secretKeyHex);
+  const configured = configuredBotPk?.trim();
+  if (configured && configured !== derived) {
+    throw new Error(
+      `JEB_BOT_PK does not match public key derived from signing key (derived=${derived})`,
+    );
+  }
+  return derived;
+}
+
 export async function openTransport(opts: {
   secretKeyHex: string;
   homeserverPk: string;
@@ -194,20 +216,15 @@ export async function openTransport(opts: {
   testnet: boolean;
   nexusUrl: string;
   writerEpoch: WriterEpoch;
+  expectedBotPk?: string;
 }): Promise<Transport> {
+  const botPk = assertSigningKeyMatchesBotPk(opts.secretKeyHex, opts.expectedBotPk);
   const raw = Buffer.from(opts.secretKeyHex, "hex");
-  if (raw.length !== 32) throw new Error("secret must be 32 bytes");
   const keypair = Keypair.fromSecret(raw);
-  const botPk = keypair.publicKey.z32();
   const pubky = opts.testnet ? Pubky.testnet() : new Pubky();
   const signer = pubky.signer(keypair);
   const session = await signinOrSignup(signer, opts, botPk);
   return new SessionTransport(botPk, session, pubky, signer, { writerEpoch: opts.writerEpoch, nexusUrl: opts.nexusUrl });
-}
-
-export function publicBotPk(secretKeyHex: string): string {
-  const raw = Buffer.from(secretKeyHex, "hex");
-  return Keypair.fromSecret(raw).publicKey.z32();
 }
 
 export async function publishReply(

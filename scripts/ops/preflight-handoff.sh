@@ -7,14 +7,18 @@
 # raw libpq/psql/curl stderr (failures are mapped to fixed safe categories), and
 # exits non-zero when any check fails or when zero checks run.
 #
-# Inputs (environment variables; unset inputs skip their section):
-#   JEB_HEALTHZ_URL                  e.g. https://jeb.example/healthz (ingest / JEB_PORT)
-#   JEB_REASON_HEALTHZ_URL           optional; internal JEB_PORT+1 /healthz
-#   JEB_PUBLISH_HEALTHZ_URL          optional; internal JEB_PORT+2 /healthz
+# Inputs (environment variables; unset non-health sections skip explicitly):
+#   JEB_HEALTHZ_URL                  ingest /healthz (JEB_PORT); required unless --db-only
+#   JEB_REASON_HEALTHZ_URL           reason /healthz (JEB_PORT+1); required unless --db-only
+#   JEB_PUBLISH_HEALTHZ_URL          publish /healthz (JEB_PORT+2); required unless --db-only (verifies publisher_auth:"ok")
 #   PUBCHI_HEALTHZ_URL               e.g. https://pubchi.example/healthz
 #   PUBCHI_EXPECTED_PRIMARY          default kimi-k3.1-pro
 #   PUBCHI_EXPECTED_FALLBACK         default kimi-k3
 #   JEB_MAX_POLL_AGE_MS              default 30000
+#
+# Flags:
+#   --db-only                        run database checks only (for Stage C3 before Jeb starts);
+#                                    default mode ALWAYS requires all three Jeb /healthz URLs + publisher_auth:"ok"
 #   JEB_DATABASE_URL                 Jeb database URL (checked as current_user)
 #   PUBCHI_RUNTIME_DATABASE_URL      Pubchi runtime role URL (grants checked as current_user)
 #   PUBCHI_MIGRATOR_DATABASE_URL     optional; checked for non-superuser, DB ownership, ledger head
@@ -30,6 +34,18 @@
 # that built the deployed images.
 
 set -u
+DB_ONLY=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --db-only) DB_ONLY=1 ;;
+    *)
+      printf 'unknown argument: %s\n' "$1" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
 PASS=0
 FAIL=0
 SKIP=0
@@ -98,55 +114,137 @@ is_json_object() {
   printf '%s' "$1" | jq -e 'type == "object"' >/dev/null 2>&1
 }
 
-# ---------- health: Jeb ----------
-if [ -n "${JEB_HEALTHZ_URL:-}" ]; then
-  fetch_url "$JEB_HEALTHZ_URL"
+# ---------- health: Jeb (all three processes + role + publisher_auth + writer_epoch + held_publishes; no silent skips) ----------
+check_jeb_ingest_health() {
+  local url="$1"
+  if [ -z "$url" ]; then
+    bad "jeb ingest /healthz (JEB_HEALTHZ_URL unset)"
+    return
+  fi
+  fetch_url "$url"
   if [ "$HTTP_CODE" = "200" ]; then
-    ok "jeb /healthz 200"
+    ok "jeb ingest /healthz 200"
   else
-    bad "jeb /healthz (http_${HTTP_CODE})"
+    bad "jeb ingest /healthz (http_${HTTP_CODE})"
   fi
   if is_json_object "$HTTP_BODY"; then
-    ok_val="$(printf '%s' "$HTTP_BODY" | jq -r '.ok // empty' 2>/dev/null || true)"
-    if [ "$ok_val" = "true" ]; then
-      ok "jeb ok:true"
+    if printf '%s' "$HTTP_BODY" | jq -e '.ok == true' >/dev/null 2>&1; then
+      ok "jeb ingest ok:true"
     else
-      bad "jeb ok flag (unexpected_health_value)"
+      bad "jeb ingest ok flag (unexpected_health_value)"
     fi
-    age="$(printf '%s' "$HTTP_BODY" | jq -r '.lastPollAgeMs // empty' 2>/dev/null || true)"
+    if printf '%s' "$HTTP_BODY" | jq -e '.role == "ingest"' >/dev/null 2>&1; then
+      ok "jeb ingest role:ingest"
+    else
+      bad "jeb ingest role (mismatch_or_missing)"
+    fi
+    age="$(printf '%s' "$HTTP_BODY" | jq -r 'if (.lastPollAgeMs | type) == "number" and (.lastPollAgeMs | floor) == .lastPollAgeMs and .lastPollAgeMs >= 0 then (.lastPollAgeMs | tostring) else empty end' 2>/dev/null || true)"
     if [ -n "$age" ] && [[ "$age" =~ ^[0-9]+$ ]] && [ "$age" -le "${JEB_MAX_POLL_AGE_MS:-30000}" ]; then
-      ok "jeb lastPollAgeMs=$age"
+      ok "jeb ingest lastPollAgeMs=$age"
     elif [ -n "$age" ] && [[ "$age" =~ ^[0-9]+$ ]]; then
-      bad "jeb lastPollAgeMs=$age (poll_age_exceeded)"
+      bad "jeb ingest lastPollAgeMs=$age (poll_age_exceeded)"
     else
-      bad "jeb lastPollAgeMs (missing_or_invalid)"
+      bad "jeb ingest lastPollAgeMs (missing_or_invalid)"
     fi
   else
-    bad "jeb /healthz body (invalid_json)"
-  fi
-else
-  skip "jeb health (JEB_HEALTHZ_URL unset)"
-fi
-
-check_auxiliary_jeb_health() {
-  local label="$1"
-  local url="$2"
-  fetch_url "$url"
-  if [ "$HTTP_CODE" = "200" ] && is_json_object "$HTTP_BODY" && [ "$(printf '%s' "$HTTP_BODY" | jq -r '.ok // empty' 2>/dev/null || true)" = "true" ]; then
-    ok "jeb $label /healthz 200 ok:true"
-  else
-    bad "jeb $label /healthz (http_${HTTP_CODE})"
+    bad "jeb ingest /healthz body (invalid_json)"
   fi
 }
 
-if [ -n "${JEB_REASON_HEALTHZ_URL:-}" ]; then
-  check_auxiliary_jeb_health "reason" "$JEB_REASON_HEALTHZ_URL"
-fi
-if [ -n "${JEB_PUBLISH_HEALTHZ_URL:-}" ]; then
-  check_auxiliary_jeb_health "publish" "$JEB_PUBLISH_HEALTHZ_URL"
+check_jeb_reason_health() {
+  local url="$1"
+  if [ -z "$url" ]; then
+    bad "jeb reason /healthz (JEB_REASON_HEALTHZ_URL unset)"
+    return
+  fi
+  fetch_url "$url"
+  if [ "$HTTP_CODE" = "200" ]; then
+    ok "jeb reason /healthz 200"
+  else
+    bad "jeb reason /healthz (http_${HTTP_CODE})"
+  fi
+  if is_json_object "$HTTP_BODY"; then
+    if printf '%s' "$HTTP_BODY" | jq -e '.ok == true' >/dev/null 2>&1; then
+      ok "jeb reason ok:true"
+    else
+      bad "jeb reason ok flag (unexpected_health_value)"
+    fi
+    if printf '%s' "$HTTP_BODY" | jq -e '.role == "reason"' >/dev/null 2>&1; then
+      ok "jeb reason role:reason"
+    else
+      bad "jeb reason role (mismatch_or_missing)"
+    fi
+    age="$(printf '%s' "$HTTP_BODY" | jq -r 'if (.lastPollAgeMs | type) == "number" and (.lastPollAgeMs | floor) == .lastPollAgeMs and .lastPollAgeMs >= 0 then (.lastPollAgeMs | tostring) else empty end' 2>/dev/null || true)"
+    if [ -n "$age" ] && [[ "$age" =~ ^[0-9]+$ ]]; then
+      ok "jeb reason lastPollAgeMs=$age"
+    else
+      bad "jeb reason lastPollAgeMs (missing_or_invalid)"
+    fi
+  else
+    bad "jeb reason /healthz body (invalid_json)"
+  fi
+}
+
+check_jeb_publish_health() {
+  local url="$1"
+  if [ -z "$url" ]; then
+    bad "jeb publish /healthz (JEB_PUBLISH_HEALTHZ_URL unset)"
+    return
+  fi
+  fetch_url "$url"
+  if [ "$HTTP_CODE" = "200" ]; then
+    ok "jeb publish /healthz 200"
+  else
+    bad "jeb publish /healthz (http_${HTTP_CODE})"
+  fi
+  if is_json_object "$HTTP_BODY"; then
+    if printf '%s' "$HTTP_BODY" | jq -e '.ok == true' >/dev/null 2>&1; then
+      ok "jeb publish ok:true"
+    else
+      bad "jeb publish ok flag (unexpected_health_value)"
+    fi
+    if printf '%s' "$HTTP_BODY" | jq -e '.role == "publish"' >/dev/null 2>&1; then
+      ok "jeb publish role:publish"
+    else
+      bad "jeb publish role (mismatch_or_missing)"
+    fi
+    if printf '%s' "$HTTP_BODY" | jq -e '.publisher_auth == "ok"' >/dev/null 2>&1; then
+      ok "jeb publish publisher_auth:ok"
+    elif printf '%s' "$HTTP_BODY" | jq -e '.publisher_auth == "failed"' >/dev/null 2>&1; then
+      bad "jeb publish publisher_auth (failed)"
+    else
+      bad "jeb publish publisher_auth (missing_or_invalid)"
+    fi
+    if printf '%s' "$HTTP_BODY" | jq -e '.writer_epoch == "confirmed"' >/dev/null 2>&1; then
+      ok "jeb publish writer_epoch:confirmed"
+    elif printf '%s' "$HTTP_BODY" | jq -e '.writer_epoch == "checking"' >/dev/null 2>&1; then
+      bad "jeb publish writer_epoch (checking)"
+    elif printf '%s' "$HTTP_BODY" | jq -e '.writer_epoch == "paused"' >/dev/null 2>&1; then
+      bad "jeb publish writer_epoch (paused)"
+    else
+      bad "jeb publish writer_epoch (missing_or_invalid)"
+    fi
+    if printf '%s' "$HTTP_BODY" | jq -e '(.held_publishes | type) == "number" and .held_publishes == 0' >/dev/null 2>&1; then
+      ok "jeb publish held_publishes=0"
+    elif printf '%s' "$HTTP_BODY" | jq -e '(.held_publishes | type) == "number" and .held_publishes > 0' >/dev/null 2>&1; then
+      held_cnt="$(printf '%s' "$HTTP_BODY" | jq -r '.held_publishes | tostring' 2>/dev/null || printf 'nonzero')"
+      bad "jeb publish held_publishes=$held_cnt (nonzero_holds)"
+    else
+      bad "jeb publish held_publishes (unknown_or_missing)"
+    fi
+  else
+    bad "jeb publish /healthz body (invalid_json)"
+  fi
+}
+
+if [ "$DB_ONLY" -eq 0 ]; then
+  check_jeb_ingest_health "${JEB_HEALTHZ_URL:-}"
+  check_jeb_reason_health "${JEB_REASON_HEALTHZ_URL:-}"
+  check_jeb_publish_health "${JEB_PUBLISH_HEALTHZ_URL:-}"
 fi
 
 # ---------- health: Pubchi ----------
+if [ "$DB_ONLY" -eq 0 ]; then
 if [ -n "${PUBCHI_HEALTHZ_URL:-}" ]; then
   fetch_url "$PUBCHI_HEALTHZ_URL"
   if [ "$HTTP_CODE" = "200" ]; then
@@ -156,8 +254,7 @@ if [ -n "${PUBCHI_HEALTHZ_URL:-}" ]; then
   fi
   if is_json_object "$HTTP_BODY"; then
     for f in ok config database migrations; do
-      val="$(printf '%s' "$HTTP_BODY" | jq -r ".$f // empty" 2>/dev/null || true)"
-      if [ "$val" = "true" ]; then
+      if printf '%s' "$HTTP_BODY" | jq -e --arg f "$f" '.[$f] == true' >/dev/null 2>&1; then
         ok "pubchi $f:true"
       else
         bad "pubchi $f (not_true)"
@@ -197,6 +294,7 @@ if [ -n "${PUBCHI_HEALTHZ_URL:-}" ]; then
   fi
 else
   skip "pubchi health (PUBCHI_HEALTHZ_URL unset)"
+fi
 fi
 
 # ---------- database helpers ----------
@@ -313,13 +411,37 @@ if [ -n "${JEB_DATABASE_URL:-}" ]; then
       bad "jeb role non-superuser check ($(db_err_code superuser_or_unknown))"
     fi
 
-    for t in handled_mentions publish_requests published work_queue knowledge_chunks; do
+    for t in handled_mentions publish_requests published work_queue knowledge_chunks maintenance_windows; do
       if n="$(psqlq "$JEB_DATABASE_URL" "select count(*) from public.$t")" && [[ "$n" =~ ^[0-9]+$ ]]; then
         ok "jeb table $t rows=$n"
       else
         bad "jeb table $t readable ($(db_err_code unreadable_table))"
       fi
     done
+
+    for t in maintenance_windows publisher_history_cutover; do
+      if g="$(psqlq "$JEB_DATABASE_URL" "select has_table_privilege('public','public.$t','SELECT')")" && [ "$g" = "t" ]; then
+        ok "jeb table $t PUBLIC SELECT granted"
+      else
+        bad "jeb table $t PUBLIC SELECT ($(db_err_code privilege_missing))"
+      fi
+    done
+
+    if held="$(psqlq "$JEB_DATABASE_URL" "select count(*) from public.publish_requests where status='held'")" && [ "$held" = "0" ]; then
+      ok "jeb held_publishes=0"
+    elif [ -n "${held:-}" ] && [[ "$held" =~ ^[0-9]+$ ]]; then
+      bad "jeb held_publishes=$held (nonzero_holds)"
+    else
+      bad "jeb held_publishes ($(db_err_code unknown_holds))"
+    fi
+
+    if pending_col="$(psqlq "$JEB_DATABASE_URL" "select count(*) from public.collection_rules where cardinality(pending_items) > 0")" && [ "$pending_col" = "0" ]; then
+      ok "jeb pending_collection_updates=0"
+    elif [ -n "${pending_col:-}" ] && [[ "$pending_col" =~ ^[0-9]+$ ]]; then
+      bad "jeb pending_collection_updates=$pending_col (nonzero_pending_collections)"
+    else
+      bad "jeb pending_collection_updates ($(db_err_code unknown_pending_collections))"
+    fi
   else
     skip "jeb database (psql not installed)"
   fi
@@ -467,6 +589,7 @@ else
 fi
 
 # ---------- variable names ----------
+if [ "$DB_ONLY" -eq 0 ]; then
 check_names() {
   local label="$1"
   local file="$2"
@@ -496,7 +619,7 @@ check_names() {
 if [ -n "${JEB_ENV_NAMES_FILE:-}" ]; then
   check_names jeb "$JEB_ENV_NAMES_FILE" \
     "DATABASE_URL PUBKY_BOT_SECRET_KEY_HEX JEB_BOT_PK JEB_MODEL_API_KEY JEB_MODEL JEB_MODEL_BASE_URL JEB_HOMESERVER JEB_NEXUS_URL JEB_SCOUT_URL JEB_PORT ADMIN_TOKEN JEB_KNOWLEDGE_ENDPOINT_ENABLED JEB_KNOWLEDGE_PRIVATE_HOST PUBCHI_KNOWLEDGE_TOKEN" \
-    "PUBKY_BOT_MNEMONIC PUBKY_BOT_SECRET_KEY_FILE"
+    "PUBKY_BOT_MNEMONIC PUBKY_BOT_SECRET_KEY_FILE JEB_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN"
 else
   skip "jeb variable names (JEB_ENV_NAMES_FILE unset)"
 fi
@@ -569,6 +692,7 @@ if [ -n "${KNOWLEDGE_PROBE_URL:-}" ] && [ -n "${PUBCHI_KNOWLEDGE_TOKEN:-}" ]; th
   fi
 else
   skip "knowledge endpoint probe (KNOWLEDGE_PROBE_URL or PUBCHI_KNOWLEDGE_TOKEN unset)"
+fi
 fi
 
 printf '\n%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"

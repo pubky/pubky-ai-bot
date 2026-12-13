@@ -61,11 +61,18 @@ export class Nexus {
     return new URL(this.base).host;
   }
 
-  async notifications(botPk: string, end: number | null, limit = 20): Promise<Notification[]> {
+  async notifications(
+    botPk: string,
+    end: number | null,
+    limit = 20,
+    opts?: { start?: number; skip?: number },
+  ): Promise<Notification[]> {
     const id = assertAuthorId(botPk);
     const url = new URL(`/v0/user/${id}/notifications`, this.base);
     url.searchParams.set("limit", String(limit));
     if (end !== null && end > 0) url.searchParams.set("end", String(end));
+    if (opts?.start !== undefined && opts.start > 0) url.searchParams.set("start", String(opts.start));
+    if (opts?.skip !== undefined && opts.skip > 0) url.searchParams.set("skip", String(opts.skip));
     const { status, body } = await fetchJson(url, this.timeoutMs);
     if (status !== 200) throw new Error(`notifications ${status}`);
     if (!Array.isArray(body)) return [];
@@ -73,6 +80,37 @@ export class Nexus {
     for (const item of body) {
       const parsed = notificationSchema.safeParse(item);
       if (parsed.success) out.push(parsed.data as Notification);
+    }
+    return out;
+  }
+
+  /**
+   * Strict notification fetch for maintenance-window accounting: fails closed on
+   * non-200 status, non-array JSON, or any schema-invalid entry so malformed
+   * Nexus responses can never look like an empty or short terminal page.
+   */
+  async notificationsStrict(
+    botPk: string,
+    end: number | null,
+    limit = 100,
+    opts?: { start?: number; skip?: number },
+  ): Promise<Notification[]> {
+    const id = assertAuthorId(botPk);
+    const url = new URL(`/v0/user/${id}/notifications`, this.base);
+    url.searchParams.set("limit", String(limit));
+    if (end !== null && end > 0) url.searchParams.set("end", String(end));
+    if (opts?.start !== undefined && opts.start > 0) url.searchParams.set("start", String(opts.start));
+    if (opts?.skip !== undefined && opts.skip > 0) url.searchParams.set("skip", String(opts.skip));
+    const { status, body } = await fetchJson(url, this.timeoutMs);
+    if (status !== 200) throw new Error(`notifications_http_${status}`);
+    if (!Array.isArray(body)) throw new Error("notifications_invalid_response_not_array");
+    const out: Notification[] = [];
+    for (let i = 0; i < body.length; i++) {
+      const parsed = notificationSchema.safeParse(body[i]);
+      if (!parsed.success) {
+        throw new Error(`notifications_invalid_entry_at_${i}`);
+      }
+      out.push(parsed.data as Notification);
     }
     return out;
   }
