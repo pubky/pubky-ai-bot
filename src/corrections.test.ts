@@ -12,7 +12,7 @@ import {
 } from "./corrections.js";
 import { parsePostUri } from "./types.js";
 
-const url = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const url = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 const BOT = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const USER = "cccccccccccccccccccccccccccccccccccccccccccccccccccc";
 

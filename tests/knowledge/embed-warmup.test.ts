@@ -48,7 +48,7 @@ describe("search_knowledge missing cache", () => {
   it("returns a typed knowledge unavailable tool error", async () => {
     process.env.JEB_MODEL_LOCAL_ONLY = "1";
     process.env.JEB_MODEL_CACHE = path.join(os.tmpdir(), `jeb-no-models-${Date.now()}`);
-    const url = process.env.JEB_KNOWLEDGE_TEST_DATABASE_URL?.trim() || "postgres://johncarvalho@127.0.0.1:5432/jeb_knowledge_unit";
+    const url = process.env.JEB_KNOWLEDGE_TEST_DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_knowledge_unit";
     const pool = new pg.Pool({ connectionString: url, max: 2 });
     try {
       const { execute } = createSearchKnowledgeExecute({ pool });
@@ -79,7 +79,7 @@ describe("reason role contract spawn", () => {
         JEB_BOT_PK: "iamjir7im98qnwu3t45zohk7ir5w9wx71679w6e9so6eiq8sriwo",
         DATABASE_URL:
           process.env.JEB_KNOWLEDGE_TEST_DATABASE_URL ||
-          "postgres://johncarvalho@127.0.0.1:5432/jeb_knowledge_unit",
+          "postgres://127.0.0.1:5432/jeb_knowledge_unit",
       },
       stdio: ["ignore", "pipe", "pipe"],
     });

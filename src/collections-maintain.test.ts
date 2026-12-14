@@ -5,7 +5,7 @@ import { recordPublishedStandalone, seedCollectionRules } from "./collections-ma
 import { appendItemIdempotent } from "./bot-kit/collections/rules.js";
 import { collectionMentionKey } from "./post.js";
 
-const DB = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 const URI = "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/COLLECT000001";
 
 describe("jeb collection maintenance", () => {

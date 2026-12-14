@@ -18,7 +18,7 @@ import type { SourceEntry } from "../../src/knowledge/types.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, "fixtures");
-const KNOWLEDGE_TEST_DEFAULT = "postgres://johncarvalho@127.0.0.1:5432/jeb_knowledge_unit";
+const KNOWLEDGE_TEST_DEFAULT = "postgres://127.0.0.1:5432/jeb_knowledge_unit";
 
 function knowledgeTestDatabaseUrl(): string {
   const url = process.env.JEB_KNOWLEDGE_TEST_DATABASE_URL?.trim() || KNOWLEDGE_TEST_DEFAULT;

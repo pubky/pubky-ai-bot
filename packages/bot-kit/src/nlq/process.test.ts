@@ -10,7 +10,7 @@ import { runNlqProcess } from "./process.js";
 import { startNlqScoutStub } from "./stub.js";
 import { resetScoutSchemaCacheForTests } from "../scout/schema-cache.js";
 
-const DB = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 const store = new Store(DB);
 
 beforeAll(async () => {

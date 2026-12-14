@@ -40,7 +40,7 @@ import {
 import { createRunPublishHooks } from "./publish.js";
 import { loadRuntimePersona, type RuntimePersona } from "./personas/runtime.js";
 
-const url = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const url = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 
 async function failQueuedPublish(store: Store): Promise<void> {
   await store.pool.query(

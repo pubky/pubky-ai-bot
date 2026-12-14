@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "./db.js";
 import { claimPublish, markPublishDeferred } from "./bot-kit/publish/publish-store.js";
 
-const url = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const url = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 let store: Store;
 
 describe("idempotency state machine", () => {

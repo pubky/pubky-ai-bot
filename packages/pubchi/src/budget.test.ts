@@ -179,7 +179,7 @@ describe("owner-keyed budgets", () => {
   });
 });
 
-const pgUrl = process.env.DATABASE_URL?.trim() || "postgres://johncarvalho@127.0.0.1:5432/jeb_pubchi_w3";
+const pgUrl = process.env.DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_pubchi_w3";
 
 describe("postgres token budget", () => {
   const pool = new pg.Pool({ connectionString: pgUrl });

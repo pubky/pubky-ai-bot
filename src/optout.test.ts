@@ -19,7 +19,7 @@ import { lintVoice } from "./voice.js";
 const USER = "1111111111111111111111111111111111111111111111111111";
 const USERB = "2222222222222222222222222222222222222222222222222222";
 const BOT = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const DB = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 
 describe("opt-out matcher", () => {
   it.each([

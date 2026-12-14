@@ -3,7 +3,7 @@ import pg from "pg";
 import { CLOCK_SKEW_SECONDS } from "@pubky/pubchi-schemas";
 import { NONCE_RETENTION_SECONDS, postgresNonceStore, sweepExpiredNonces } from "./nonce.js";
 
-const pgUrl = process.env.DATABASE_URL?.trim() || "postgres://johncarvalho@127.0.0.1:5432/jeb_pubchi_w3";
+const pgUrl = process.env.DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_pubchi_w3";
 
 describe("pubchi_nonces cleanup", () => {
   const pool = new pg.Pool({ connectionString: pgUrl });

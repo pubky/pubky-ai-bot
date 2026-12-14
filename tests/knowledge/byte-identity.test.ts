@@ -17,7 +17,7 @@ import { retrieveKnowledge as preMoveRetrieve } from "./pre-move/retrieve.js";
 import { KnowledgeStore as PreMoveStore } from "./pre-move/store.js";
 
 const url =
-  process.env.JEB_KNOWLEDGE_TEST_DATABASE_URL?.trim() || "postgres://johncarvalho@127.0.0.1:5432/jeb_kit11_knowledge_unit";
+  process.env.JEB_KNOWLEDGE_TEST_DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_kit11_knowledge_unit";
 
 const QUERIES = [
   "how does a homeserver store the database",

@@ -5,7 +5,7 @@ import { configFromProcessEnv } from "../config.js";
 import { ScoutClient } from "./client.js";
 import { createScoutTools } from "./tools.js";
 
-const DB = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_stage1_test";
+const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_stage1_test";
 
 async function main(): Promise<void> {
   const store = new Store(DB);

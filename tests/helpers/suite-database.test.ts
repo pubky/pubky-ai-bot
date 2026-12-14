@@ -19,10 +19,10 @@ describe("suite database URL", () => {
   it("rewrites jeb_stage1_test to the legacy jeb_vitest name when suffix is empty", () => {
     expect(
       suiteDatabaseUrl({
-        DATABASE_URL: "postgres://johncarvalho@127.0.0.1:5432/jeb_stage1_test",
+        DATABASE_URL: "postgres://local_dev@127.0.0.1:5432/jeb_stage1_test",
         JEB_SUITE_DATABASE_SUFFIX: "",
       }),
-    ).toBe("postgres://johncarvalho@127.0.0.1:5432/jeb_vitest");
+    ).toBe("postgres://local_dev@127.0.0.1:5432/jeb_vitest");
   });
 
   it("derives a stable default suffix from the worktree root", () => {
@@ -49,13 +49,13 @@ describe("suite database URL", () => {
 
   it("defaults to a per-worktree name when DATABASE_URL is unset", () => {
     const url = suiteDatabaseUrl({}, "/worktrees/alpha");
-    expect(url).toBe(`postgres://johncarvalho@127.0.0.1:5432/${SUITE_DATABASE_NAME}_${defaultSuiteDatabaseSuffix("/worktrees/alpha")}`);
+    expect(url).toBe(`postgres://127.0.0.1:5432/${SUITE_DATABASE_NAME}_${defaultSuiteDatabaseSuffix("/worktrees/alpha")}`);
     expect(databaseName(DEFAULT_SUITE_DATABASE_URL)).toBe(SUITE_DATABASE_NAME);
   });
 
   it("pins DATABASE_URL and drops per-role URLs so a reason worker cannot inherit jeb_stage1_test", () => {
     const env: NodeJS.ProcessEnv = {
-      DATABASE_URL: "postgres://johncarvalho@127.0.0.1:5432/jeb_stage1_test",
+      DATABASE_URL: "postgres://local_dev@127.0.0.1:5432/jeb_stage1_test",
       JEB_DB_URL_REASON: "postgres://reason@127.0.0.1:5432/jeb_stage1_test",
       JEB_DB_URL_INGEST: "postgres://ingest@127.0.0.1:5432/jeb_stage1_test",
     };
@@ -64,7 +64,7 @@ describe("suite database URL", () => {
     expect(env.DATABASE_URL).toBe(url);
     expect(env.JEB_DB_URL_REASON).toBeUndefined();
     expect(env.JEB_DB_URL_INGEST).toBeUndefined();
-    expect(env.JEB_EVAL_DATABASE_URL).toBe("postgres://johncarvalho@127.0.0.1:5432/jeb_stage1_test");
+    expect(env.JEB_EVAL_DATABASE_URL).toBe("postgres://local_dev@127.0.0.1:5432/jeb_stage1_test");
   });
 
   it("this worker is connected to jeb_vitest, not jeb_stage1_test", async () => {

@@ -8,7 +8,7 @@ import {
 import { lintVoice } from "./voice.js";
 import { Store } from "./db.js";
 
-const DB = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 
 describe("fallback templates", () => {
   for (const reason of FALLBACK_CLASSES) {

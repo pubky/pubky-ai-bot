@@ -14,7 +14,7 @@ import { publishOne } from "../.prove-emit/bot-kit/publish/publisher.js";
 import { createRunPublishHooks } from "../.prove-emit/publish.js";
 import { standaloneMentionKey } from "../.prove-emit/bot-kit/publish/publisher.js";
 
-const url = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_stage1_test";
+const url = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_stage1_test";
 if (/railway|prod|production/i.test(url)) {
   throw new Error("refusing to run recovery integration against a production-looking DATABASE_URL");
 }

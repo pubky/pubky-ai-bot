@@ -10,7 +10,7 @@ import { WebToolError } from "./error.js";
 import type pg from "pg";
 import { EVIDENCE_MAP_ADDENDUM } from "../answer.js";
 
-const DB = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 
 function allowingPool(): pg.Pool {
   return {

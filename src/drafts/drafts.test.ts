@@ -15,7 +15,7 @@ import type { Config } from "../config.js";
 import type { Draft } from "./types.js";
 import type { Transport } from "../homeserver.js";
 
-const DB = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_formats_test";
+const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_formats_test";
 const USER = "1111111111111111111111111111111111111111111111111111";
 const POST = "AAAAAAAAAAAAA";
 

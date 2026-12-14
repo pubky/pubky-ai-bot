@@ -352,7 +352,7 @@ export function evalDatabaseUrl(): string {
   return (
     process.env.JEB_EVAL_DATABASE_URL?.trim() ||
     process.env.DATABASE_URL?.trim() ||
-    "postgres://johncarvalho@127.0.0.1:5432/jeb_eval"
+    "postgres://127.0.0.1:5432/jeb_eval"
   );
 }
 

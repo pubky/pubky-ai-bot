@@ -17,7 +17,7 @@ import { SCOUT_TOOLS, type AllowedTool } from "./intent.js";
 import { cyphersForTool } from "./tool-deps.js";
 import { startNlqScoutStub } from "./stub.js";
 
-const DB = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 const USER = "1111111111111111111111111111111111111111111111111111";
 const USERB = "2222222222222222222222222222222222222222222222222222";
 const POST = `pubky://${USER}/pub/pubky.app/posts/AAAAAAAAAAAAA`;

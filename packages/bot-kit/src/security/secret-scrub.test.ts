@@ -238,7 +238,7 @@ describe("credentialed_url rule", () => {
     expect(rules(`connect via ${url}`)).toContain("credentialed_url");
   });
   it("ignores urls without passwords", () => {
-    expect(scanForSecrets("postgres://johncarvalho@127.0.0.1:5432/jeb", { env: {} }).clean).toBe(true);
+    expect(scanForSecrets("postgres://local_dev@127.0.0.1:5432/jeb", { env: {} }).clean).toBe(true);
     expect(scanForSecrets("mysql://root@127.0.0.1:3306/jeb", { env: {} }).clean).toBe(true);
   });
 });
@@ -259,7 +259,7 @@ describe("env_secret and signup_token rules", () => {
     JEB_GITHUB_TOKEN: "jeb-gh-readonly-token",
     JEB_SIGNUP_TOKEN: "signup-token-value-987",
     ADMIN_TOKEN: "admin-token-value-555",
-    DATABASE_URL: "postgres://johncarvalho:pw@127.0.0.1:5432/jeb_secret_db",
+    DATABASE_URL: "postgres://local_dev:pw@127.0.0.1:5432/jeb_secret_db",
   };
   it("flags the literal value of a configured secret env var", () => {
     expect(rules("the key is model-key-value-123456 ok", env)).toContain("env_secret");
@@ -300,7 +300,7 @@ describe("env_assignment rule (configured secret-class names only)", () => {
   const env = {
     JEB_MODEL_API_KEY: "model-key-value-123456",
     ADMIN_TOKEN: "admin-token-value-555",
-    DATABASE_URL: "postgres://johncarvalho:pw@127.0.0.1:5432/jeb_secret_db",
+    DATABASE_URL: "postgres://local_dev:pw@127.0.0.1:5432/jeb_secret_db",
     PUBKY_BOT_SECRET_KEY_HEX: HEX,
   };
   it("flags ENV_NAME=value and ENV_NAME: value for configured secret-class names", () => {
@@ -444,7 +444,7 @@ describe("realistic Jeb replies — zero hits across ALL rules (FP corpus)", () 
     JEB_MODEL_API_KEY: "model-key-value-123456",
     JEB_SIGNUP_TOKEN: "signup-token-value-987",
     ADMIN_TOKEN: "admin-token-value-555",
-    DATABASE_URL: "postgres://johncarvalho:pw@127.0.0.1:5432/jeb_secret_db",
+    DATABASE_URL: "postgres://local_dev:pw@127.0.0.1:5432/jeb_secret_db",
   };
   const replies: Array<[string, string]> = [
     [

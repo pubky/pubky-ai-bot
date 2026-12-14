@@ -7,7 +7,7 @@ import { Store } from "../../src/db.js";
 export const SUITE_DATABASE_NAME = "jeb_vitest";
 
 /** Shared local-dev default; host/user come from DATABASE_URL when set. */
-export const DEFAULT_SUITE_DATABASE_URL = `postgres://johncarvalho@127.0.0.1:5432/${SUITE_DATABASE_NAME}`;
+export const DEFAULT_SUITE_DATABASE_URL = `postgres://127.0.0.1:5432/${SUITE_DATABASE_NAME}`;
 
 const FORBIDDEN_DATABASE_NAMES = new Set(["jeb_stage1_test", "jeb", "postgres"]);
 const SUITE_DATABASE_SUFFIX_PATTERN = /^[a-z0-9_]{1,16}$/;

@@ -14,7 +14,7 @@ import type { PostView } from "./types.js";
 const USER = "1111111111111111111111111111111111111111111111111111";
 const USER2 = "2222222222222222222222222222222222222222222222222222";
 const BOT = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const DB = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 
 const post = (author: string, id: string) => `pubky://${author}/pub/pubky.app/posts/${id}`;
 
