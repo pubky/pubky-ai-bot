@@ -5,12 +5,12 @@ Phase 0 read-only Pubchi gateway. Keyless, sessionless: it verifies signed
 `who-tagged-me` / `build-feed` within frozen budgets. Wire contracts live in
 `@pubky/pubchi-schemas`.
 
-Ask feed-building requests such as “build a feed of bitcoin posts from people
-I follow” are planned as `kind: "feed"`, validated through the same
-`FeedProposalV2` path as `/v1/feed`, and returned as the proposal body itself
-from `/v1/query`. The App opens its feed builder from that proposal; the
-service never writes or installs the feed. The proposal has no `purpose` key:
-that is the existing `/v1/feed`/`FeedProposalV2` contract.
+For requests such as “build a feed of bitcoin posts from people I follow”,
+`/v1/query` returns the proposal directly, using the same validation as
+`/v1/feed`. Ask returns `FeedProposalV2` when `PUBCHI_FEED_PROPOSAL_V2=1`
+and `FeedProposalV1` otherwise. Both routes return `FEED_DISABLED` when
+the feed switch is on. The App opens the proposal in its feed builder.
+The service never writes or installs the feed.
 
 ## Tag suggestion snapshots
 

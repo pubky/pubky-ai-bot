@@ -6,7 +6,6 @@ import {
   type PubchiAnswerV1,
   type PubchiEvidenceV1,
   FEED_CATALOG,
-  type FeedProposalV2,
   type PubchiCitation,
   parseAskBody,
   type TenantV1,
@@ -40,7 +39,7 @@ import { hasUnsupportedGraphClaim } from "../bot-kit/nlq/claim-patterns.js";
 import { getActiveScoutSchema } from "../bot-kit/scout/schema-cache.js";
 import type { ComposedQueryBudget } from "../bot-kit/scout/budget.js";
 import type { PostView } from "../bot-kit/types.js";
-import { runFeed } from "./feed.js";
+import { runFeed, type FeedOk } from "./feed.js";
 import { countCitedParticipants, resolveThreadNames, shortKey, THREAD_NAME_LOOKUP_MAX, type NameLookupBudget } from "./thread-names.js";
 import { FEED_HANDOFF_COPY, FEED_INVALID_COPY } from "./plan-executor.js";
 import { c5QuestionKind, parseTarget, runTagSuggestions, type C5Nexus, type C5Scout } from "./tags.js";
@@ -58,11 +57,11 @@ export { renderExecutionScope };
 
 export type AskNlqFn = (req: NlqRequest, opts: NlqServiceOptions) => Promise<NlqResult>;
 export type AskTiming = { nexus_ms?: number; nlq_ms?: number; brain_ms?: number };
-export type AskOk = { ok: true; result: PubchiAnswerV1; timings?: AskTiming; settlementTokens?: number; feedProposal?: FeedProposalV2 };
+export type AskOk = { ok: true; result: PubchiAnswerV1; timings?: AskTiming; settlementTokens?: number; feedProposal?: FeedOk["result"] };
 export type AskFail = {
   ok: false;
   code: ServiceErrorCode;
-  stage: "query" | "upstream";
+  stage: "query" | "feed" | "upstream";
   cause: string;
   timings?: AskTiming;
   settlementTokens?: number;
@@ -1036,6 +1035,7 @@ export async function runAsk(opts: {
   ownerContext?: OwnerContext;
   ownerContextRejection?: OwnerContextRejection;
   budgetReserved?: number;
+  feedSwitchOn?: () => Promise<boolean>;
   scoutBudget?: { reserve(owner: string, queries: number, now?: Date): Promise<boolean> };
   composedQueryBudget?: ComposedQueryBudget;
   plannerCohort?: (owner: string) => boolean;
@@ -1340,9 +1340,19 @@ export async function runAsk(opts: {
       return { ok: false, code: "UPSTREAM_UNAVAILABLE", stage: "upstream", cause: nlq.outcome, settlementTokens: nlq.brainTokens };
     }
   }
-  let feedProposal: FeedProposalV2 | undefined;
+  let feedProposal: FeedOk["result"] | undefined;
   let feedTokens = 0;
   if (nlq.planKind === "feed") {
+    // The planner can discover feed intent after the ask reservation.
+    if (await opts.feedSwitchOn?.()) {
+      return {
+        ok: false,
+        code: "FEED_DISABLED",
+        stage: "feed",
+        cause: "feed_switch",
+        settlementTokens: nlq.brainTokens ?? 0,
+      };
+    }
     const feed = await runFeed({
       tenant: opts.tenant,
       body: { question, proposal_version: 2 },
@@ -1352,8 +1362,8 @@ export async function runAsk(opts: {
       ownerContext: opts.ownerContext,
     });
     if (feed.ok) {
-      feedProposal = feed.result.version === 2 ? feed.result : undefined;
-      nlq.message = feedProposal ? FEED_HANDOFF_COPY : FEED_INVALID_COPY;
+      feedProposal = feed.result;
+      nlq.message = FEED_HANDOFF_COPY;
       feedTokens = feed.settlementTokens ?? 0;
       consumedTokens += feedTokens;
     } else {

@@ -791,7 +791,10 @@ describe("ask response contracts", () => {
     ]).has(key))).toBe(true);
   });
 
-  it("returns feed-intent asks as the same V2 proposal body as build-feed", async () => {
+  async function askForFeed(version: "0" | "1", disabled: boolean) {
+    process.env.PUBCHI_FEED_PROPOSAL_V2 = version;
+    const brain = countingBrain(() => JSON.stringify(TWO_HOP_BITCOIN_FEED));
+    const budget = memoryTokenBudget({ dailyCeiling: 200_000, perRequestCap: 10_000 });
     const body = { question: "build a bitcoin feed from people I follow" };
     const feedDraft = {
       name: "Bitcoin follows",
@@ -805,6 +808,7 @@ describe("ask response contracts", () => {
       planned: [],
       results: [],
       planKind: "feed",
+      brainTokens: 17,
       message: "I drafted a feed from that request. Open the feed builder to review and save it.",
       feed: feedDraft,
     });
@@ -812,8 +816,28 @@ describe("ask response contracts", () => {
       "POST",
       "/v1/query",
       payload(signedRequest("ask", body, "a2".repeat(32)), body),
-      baseListenOpts({ nlq }),
+      baseListenOpts({ nlq, budget, brain: brain.brain, feedSwitchOn: async () => disabled }),
     );
+    return { out, brain, budget };
+  }
+
+  it.each(["0", "1"] as const)("stops feed-intent asks when feeds are paused (v2=%s)", async (version) => {
+    const { out, brain, budget } = await askForFeed(version, true);
+    expect(out.status).toBe(503);
+    expect(out.body).toEqual({ error: "FEED_DISABLED" });
+    expect(brain.calls).toBe(0);
+    expect(budget.spent.get(`pubchi:${TEST_OWNER}`)).toBe(17);
+  });
+
+  it("returns a valid V1 proposal for feed-intent asks during a V2 rollback", async () => {
+    const { out, brain } = await askForFeed("0", false);
+    expect(out.status).toBe(200);
+    expect(parseFeedProposalV1(out.body).ok).toBe(true);
+    expect(brain.calls).toBe(1);
+  });
+
+  it("returns feed-intent asks as the same V2 proposal body as build-feed", async () => {
+    const { out } = await askForFeed("1", false);
     expect(out.status).toBe(200);
     expect((out.body as { schema?: unknown }).schema).toBe("pubchi-feed-proposal");
     expect((out.body as { version?: unknown }).version).toBe(2);

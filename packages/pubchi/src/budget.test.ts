@@ -246,6 +246,17 @@ describe("postgres token budget", () => {
     }
   });
 
+  it("enforces the owner ceiling on the first reservation of a UTC day", async () => {
+    const tenant = testTenant({ owner: `first-reservation-${Date.now()}` });
+    const budget = postgresTokenBudget(pool, { dailyCeiling: 5, perRequestCap: 10 });
+    try {
+      expect(await budget.reserve(tenant, 6)).toEqual({ ok: false, code: "BUDGET_EXCEEDED" });
+      expect((await budget.reserve(tenant, 5)).ok).toBe(true);
+    } finally {
+      await pool.query("DELETE FROM pubchi_budget_day WHERE mention_key = $1", [ownerBudgetKey(tenant.owner)]);
+    }
+  });
+
   it("atomic reserve rejects a concurrent overshoot", async () => {
     const client = await pool.connect();
     const owner = `k1owner${Date.now().toString(16).padEnd(52, "a").slice(0, 52)}`;

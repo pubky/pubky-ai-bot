@@ -271,7 +271,8 @@ export function postgresTokenBudget(
         if (client) await client.query("BEGIN");
         const r = await db.query<{ reserved: string; utc_day: string }>(
           `INSERT INTO pubchi_budget_day (mention_key, utc_day, reserved)
-           VALUES ($1, ${UTC_DAY_SQL}, $2)
+           SELECT $1, ${UTC_DAY_SQL}, $2::bigint
+           WHERE $2::bigint <= $3::bigint
            ON CONFLICT (mention_key, utc_day) DO UPDATE
            SET reserved = pubchi_budget_day.reserved + EXCLUDED.reserved
            WHERE pubchi_budget_day.reserved + EXCLUDED.reserved <= $3

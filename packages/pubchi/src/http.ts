@@ -562,6 +562,7 @@ export async function handlePubchiRequest(
           ? ownerContextRejectionV2(parts.request) ?? undefined
           : undefined,
         budgetReserved: reserved.reservation.tokens,
+        feedSwitchOn: opts.feedSwitchOn,
         knowledge: opts.knowledge,
         knowledgeBudget: opts.knowledgeBudget,
         webSearch: opts.webSearchForOwner?.(tenant.owner),
