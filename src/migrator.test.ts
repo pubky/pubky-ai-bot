@@ -4,7 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import { adminDatabaseUrl, DEFAULT_SUITE_DATABASE_URL } from "../tests/helpers/suite-database.js";
 import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
 import { Store } from "./db.js";
 
@@ -13,16 +14,45 @@ function findPgBinary(name: "pg_dump" | "pg_restore", major: number): string {
     `/opt/homebrew/opt/postgresql@${major}/bin/${name}`,
     `/usr/lib/postgresql/${major}/bin/${name}`,
   ];
-  return candidates.find((bin) => fs.existsSync(bin)) ?? name;
+  const bin = candidates.find((candidate) => fs.existsSync(candidate)) ?? name;
+  let version: string;
+  try {
+    version = execFileSync(bin, ["--version"], { encoding: "utf8" }).trim();
+  } catch (cause) {
+    throw new Error(`Cannot run ${bin} --version. Install the PostgreSQL ${major} client tools.`, { cause });
+  }
+  const reportedMajor = version.match(/\(PostgreSQL\)\s+(\d+)(?:\.|\s|$)/)?.[1];
+  if (Number(reportedMajor) !== major) {
+    throw new Error(`Expected ${name} for PostgreSQL ${major}, got ${version} from ${bin}.`);
+  }
+  return bin;
 }
 
-const adminUrl = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const adminUrl = process.env.DATABASE_URL ?? DEFAULT_SUITE_DATABASE_URL;
 
 function adminConnection(): string {
-  const u = new URL(adminUrl.replace(/^postgres(ql)?:\/\//, "http://"));
-  u.pathname = "/postgres";
-  return `postgres://${u.username}${u.password ? `:${u.password}` : ""}@${u.host}${u.pathname}`;
+  return adminDatabaseUrl(adminUrl);
 }
+
+it.each(["pg_dump", "pg_restore"] as const)("requires a matching %s version on PATH", (name) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-pg-client-"));
+  const install = (version: string) => {
+    const script = `#!/bin/sh\n[ "$1" = "--version" ] && echo "${name} (PostgreSQL) ${version}"\n`;
+    fs.writeFileSync(path.join(dir, name), script, { mode: 0o755 });
+  };
+  try {
+    vi.stubEnv("PATH", dir);
+    // A fictitious server major forces PATH lookup even on machines with versioned clients.
+    expect(() => findPgBinary(name, 999)).toThrow(`Cannot run ${name} --version`);
+    install("17.2");
+    expect(() => findPgBinary(name, 999)).toThrow(`Expected ${name} for PostgreSQL 999, got ${name} (PostgreSQL) 17.2`);
+    install("999.1");
+    expect(findPgBinary(name, 999)).toBe(name);
+  } finally {
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("DatabaseMigrator advisory lock", () => {
   const dbName = `jeb_miglock_${Date.now()}`;
@@ -777,9 +807,11 @@ describe("DatabaseMigrator advisory lock", () => {
       const { rows: [{ major }] } = await dstStore.pool.query<{ major: number }>(
         "SELECT current_setting('server_version_num')::int / 10000 AS major",
       );
-      execFileSync(findPgBinary("pg_dump", major), ["-Fc", "-f", dumpFile, makeUrl(srcDb)], { stdio: "pipe" });
+      const dump = findPgBinary("pg_dump", major);
+      const restore = findPgBinary("pg_restore", major);
+      execFileSync(dump, ["-Fc", "-f", dumpFile, makeUrl(srcDb)], { stdio: "pipe" });
       execFileSync(
-        findPgBinary("pg_restore", major),
+        restore,
         ["--no-owner", "--no-acl", "--no-comments", "--exit-on-error", "-d", makeUrl(dstDb), dumpFile],
         { stdio: "pipe" },
       );
