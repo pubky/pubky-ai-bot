@@ -27,6 +27,7 @@ import { log } from "./log.js";
 import { timestampMsFromPostId } from "./bot-kit/crockford.js";
 import { interactionArtifactApprover } from "./bot-kit/tags/policy.js";
 import {
+  applyArtifactTagOne as kitApplyArtifactTagOne,
   publishOne as kitPublishOne,
   tagOne as kitTagOne,
   runPublish as runPublishLoop,
@@ -180,6 +181,71 @@ describe("publisher hard pause during authentication", () => {
       }
     },
   );
+
+  it.each(["startup", "resume"])("handles a failed first sign-in on %s", async (phase) => {
+    vi.useFakeTimers();
+    const exit = vi.spyOn(process, "exit").mockImplementation(() => { throw new Error("publisher exited"); });
+    const error = vi.spyOn(log, "error").mockImplementation(() => {});
+    const hooks = createRunPublishHooks(() => null);
+    hooks.incrementAuthFailed = vi.fn();
+    let paused = phase === "resume";
+    const store = {
+      migrate: async () => {}, close: async () => {}, countHeldPublishes: async () => 0,
+      globalSwitchOn: async () => paused, switchOn: async () => false,
+      failExhaustedPublishes: async () => 0, failExhaustedArtifactTags: async () => 0,
+      claimPublish: vi.fn(async () => null), claimPendingTags: async () => null,
+      claimPendingArtifactTag: async () => null,
+    };
+    const home = new FakeTransport();
+    const renew = vi.spyOn(home, "reauth");
+    const outage = new Error("ENOTFOUND private-host");
+    const open = vi.spyOn(homeserver, "openTransport")
+      .mockRejectedValueOnce(outage).mockRejectedValueOnce(outage).mockResolvedValue(home);
+    let health!: () => Record<string, unknown> | Promise<Record<string, unknown>>;
+    const start = () => runPublishLoop({
+      databaseUrl: url, disabledEnv: false, maxPublishAttempts: 5, port: 1,
+      nexusUrl: "http://localhost", writerEpoch: "v0", secretKeyHex: "55".repeat(32),
+    }, {
+      createStore: () => store as unknown as PublishStore, hooks,
+      listenHealth: (_port, _lastPoll, _host, extra) => { health = extra!; return createServer(); },
+      listenAdmin: () => { throw new Error("unexpected admin listener"); },
+      closeServer: async () => {},
+    });
+    if (phase === "startup") {
+      await expect(start()).rejects.toThrow("publisher exited");
+      expect(exit).toHaveBeenCalledWith(1);
+      return;
+    }
+
+    const stop = await start();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(open).not.toHaveBeenCalled();
+      paused = false;
+      await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS);
+      expect(exit).not.toHaveBeenCalled();
+      expect(await health()).toMatchObject({ publisher_auth: "failed" });
+      await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS - 1);
+      expect(open).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(hooks.incrementAuthFailed).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledWith({ reason: "transient" }, expect.any(String));
+      paused = true;
+      await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS);
+      expect(open).toHaveBeenCalledTimes(2);
+      expect(store.claimPublish).not.toHaveBeenCalled();
+      paused = false;
+      await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS);
+      expect(open).toHaveBeenCalledTimes(3);
+      expect(renew).not.toHaveBeenCalled();
+      expect(await health()).toMatchObject({ publisher_auth: "ok", writer_epoch: "confirmed" });
+      expect(store.claimPublish).toHaveBeenCalledTimes(1);
+    } finally {
+      await stop();
+    }
+  });
 
   it.each(["global", "persona", "during renewal"])("defers a 401 without further I/O on a %s pause", async (mode) => {
     let paused = false;
@@ -1051,6 +1117,41 @@ class ContentCaptureTransport implements Transport {
   async reauth(): Promise<void> {}
   async deleteJson(): Promise<void> {}
 }
+
+describe("rejected tag logging", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it.each(["reply", "artifact"])("keeps the rejected %s label out of warnings", async (kind) => {
+    const label = "test-signup-token";
+    const uri = "pubky://cccccccccccccccccccccccccccccccccccccccccccccccccccc/pub/pubky.app/posts/00000000000S1";
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    vi.spyOn(log, "child").mockReturnValue(log);
+    const hooks = createRunPublishHooks(() => null);
+    const home = new FakeTransport();
+    const store = {
+      // The artifact path checks policy first. Rotate the test token between
+      // that check and the independent final check at the signing boundary.
+      switchOn: async () => { vi.stubEnv("JEB_SIGNUP_TOKEN", label); return false; },
+      markTagsDone: vi.fn(), markArtifactTagFailed: vi.fn(),
+    };
+    if (kind === "reply") {
+      await kitTagOne(store as unknown as PublishStore, home, cfg,
+        { id: 1, mention_key: uri, reply_uri: uri, categories: [label] }, { tagVocabulary: [] }, hooks);
+      expect(store.markTagsDone).toHaveBeenCalledWith(1, []);
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "secret-scrubber" }), expect.any(String));
+    } else {
+      await kitApplyArtifactTagOne(store as unknown as PublishStore, home, cfg,
+        { id: 1, post_uri: uri, label, approved_by: "op" }, hooks);
+      expect(store.markArtifactTagFailed).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ rules: ["signup_token"] }), expect.any(String));
+    }
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(label);
+    expect(home.puts).toBe(0);
+  });
+});
 
 describe("publisher secret scrubber (last gate before the PUT)", () => {
   let store: Store;

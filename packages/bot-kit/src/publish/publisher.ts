@@ -394,7 +394,7 @@ export async function tagOne(
     if (denied) {
       recordOpenTagDenial(denied, hooks.incrementSecurityEvent);
       lg.warn(
-        { event: "security_event", reason: denied, label },
+        { event: "security_event", reason: denied },
         "open-tag denylist dropped outbound tag label",
       );
       continue;
@@ -510,7 +510,7 @@ export async function applyArtifactTagOne(
     const rules = scan.hits.map((h) => h.rule);
     for (const rule of rules) hooks.incrementSecurityEvent(rule);
     await store.markArtifactTagFailed(row.id, "secret-scrubber dropped outbound tag label", row.claim_token);
-    log.warn({ event: "security_event", rules, uri: row.post_uri, label: row.label }, "secret-scrubber dropped outbound artifact tag");
+    log.warn({ event: "security_event", rules }, "secret-scrubber dropped outbound artifact tag");
     return;
   }
   await store.withArtifactTag(row.post_uri, row.label, async (tag) => {
@@ -862,9 +862,9 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     if (hardPaused) nextEpochProbeAt = 0;
     return hardPaused;
   };
-  const signIn = async (): Promise<Transport | undefined> => {
+  const signIn = async (phase: "startup" | "resume"): Promise<Transport | undefined> => {
     try {
-      return await openTransport({
+      const session = await openTransport({
         secretKeyHex: cfg.secretKeyHex ?? "",
         homeserverPk: cfg.homeserverPk ?? "",
         signupToken: cfg.signupToken,
@@ -876,16 +876,24 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
         writerEpoch: cfg.writerEpoch,
         expectedBotPk: cfg.botPk,
       });
+      authFailed = false;
+      return session;
     } catch (e) {
       if (e instanceof PublishBlockedError) return;
-      const botPk = cfg.botPk || publicBotPk(cfg.secretKeyHex ?? "");
-      log.error({ reason: classifyAuthFailure(e, botPk) }, "publisher auth failed");
-      process.exit(1);
+      if (!authFailed) {
+        const botPk = cfg.botPk || publicBotPk(cfg.secretKeyHex ?? "");
+        log.error({ reason: classifyAuthFailure(e, botPk) }, "publisher auth failed");
+        if (phase === "startup") process.exit(1);
+        hooks.incrementAuthFailed();
+      }
+      // The parent does not restart this child. Keep health/admin live and
+      // use the same retry interval as session renewal, without claiming work.
+      authFailed = true;
     }
   };
   // Keep fail-fast sign-in on normal boot. A paused publisher can still serve
   // health and admin requests, then open its first session after resume.
-  if (!transport && !(await refreshHardPause())) transport = await signIn();
+  if (!transport && !(await refreshHardPause())) transport = await signIn("startup");
   let timer: ReturnType<typeof setTimeout> | null = null;
   let tickInFlight: Promise<void> | null = null;
   const health =
@@ -941,7 +949,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
         // opening a new session solely to drain a paused boot.
         if (!transport) {
           if (stopped) return;
-          transport = await signIn();
+          transport = await signIn("resume");
           if (!transport || stopped || await refreshHardPause()) return;
         }
 
