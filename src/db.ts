@@ -143,8 +143,11 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return r.rows[0]?.on_flag === true;
   }
 
-  async switchOn(name: SwitchName): Promise<boolean> {
-    return switchOnSql(this.ingestDb(), name);
+  async switchOn(name: SwitchName | "global"): Promise<boolean> {
+    // Maintenance SQL and the admin listener can change these switches in
+    // another process. A cached result cannot authorize a write or resume.
+    const readOnly = name === "scout" || name === "web" || name === "feed";
+    return switchOnSql(this.ingestDb(), name, readOnly ? undefined : { cacheTtlMs: 0 });
   }
 
   async setSwitch(name: SwitchName | "global", on: boolean): Promise<void> {
@@ -891,7 +894,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
         const row = await getArtifactTagSql(client, postUri, label);
         return await run(row && {
           ...row,
-          switchOn: (name) => switchOnSql(client, name),
+          switchOn: (name) => switchOnSql(client, name, { cacheTtlMs: 0 }),
           personaSwitchOn: (personaId, stage) => personaSwitchOnSql(client, personaId, stage),
           markPublished: (uri, token) => markArtifactTagDoneSql(client, row.id, uri, token),
           beginRevocation: async () => {

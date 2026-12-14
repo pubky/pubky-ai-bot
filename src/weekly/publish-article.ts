@@ -56,7 +56,10 @@ export async function enqueueWeeklyArticle(
     // Composition can outlive the scheduling check. Serialize admission with
     // snapshot-and-drain so it either sees this request or prevents it.
     await client.query("SELECT pg_advisory_xact_lock($1)", [JEB_MAINTENANCE_SWITCH_LOCK]);
-    if (await switchOnSql(client, "weekly_schedule") || await switchOnSql(client, "weekly")) {
+    if (
+      await switchOnSql(client, "weekly_schedule", { cacheTtlMs: 0 }) ||
+      await switchOnSql(client, "weekly", { cacheTtlMs: 0 })
+    ) {
       await client.query("ROLLBACK");
       return { markdown, inserted: false };
     }

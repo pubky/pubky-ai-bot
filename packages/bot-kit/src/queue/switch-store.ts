@@ -28,7 +28,7 @@ export async function killSwitchOn(db: Queryable): Promise<boolean> {
 
 export async function switchOn(
   db: Queryable,
-  name: SwitchName,
+  name: SwitchName | "global",
   opts?: { cacheTtlMs?: number; now?: () => number },
 ): Promise<boolean> {
   const ttlMs = opts?.cacheTtlMs ?? SWITCH_CACHE_TTL_MS;
