@@ -7,7 +7,7 @@ import { enqueueCollectionUpsert, enqueueStandalonePost } from "./publisher.js";
 
 function stubStore(): PublishStore & { ids: string[] } {
   const ids: string[] = [];
-  const store = {
+  const store: PublishStore & { ids: string[] } = {
     ids,
     ping: async () => true,
     migrate: async () => undefined,
@@ -16,12 +16,14 @@ function stubStore(): PublishStore & { ids: string[] } {
     setSwitch: async () => undefined,
     get: async () => null,
     mark: async () => undefined,
+    withCollectionUpdate: async (_key, run) => run(store),
     supersedePublishForReplace: async () => undefined,
     claimPublish: async () => null,
     failExhaustedPublishes: async () => 0,
     failExhaustedArtifactTags: async () => 0,
-    markPublishDone: async () => undefined,
+    markPublishDone: async () => true,
     markPublishRetry: async () => undefined,
+    markPublishDeferred: async () => 0,
     markPublishFailed: async () => undefined,
     markPublishFailedAuth: async () => undefined,
     markPublishScrubbed: async () => undefined,
@@ -37,6 +39,7 @@ function stubStore(): PublishStore & { ids: string[] } {
     markArtifactTagDeferUnanswered: async () => undefined,
     markArtifactTagFailed: async () => undefined,
     getArtifactTag: async () => null,
+    withArtifactTag: async (_uri, _label, run) => run(null),
     markArtifactTagRevoked: async () => undefined,
     mergeEvidencePhaseMs: async () => undefined,
     appendEvidenceSecurityEvents: async () => undefined,
@@ -47,8 +50,8 @@ function stubStore(): PublishStore & { ids: string[] } {
       if (row.replacePostId) ids.push(row.replacePostId);
       return true;
     },
-  };
-  return store as PublishStore & { ids: string[] };
+  } as PublishStore & { ids: string[] };
+  return store;
 }
 
 describe("same-millisecond post id allocation", () => {

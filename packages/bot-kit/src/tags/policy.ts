@@ -1,5 +1,6 @@
 import { getValidationLimits } from "pubky-app-specs";
 import { scanForSecrets } from "../security/secret-scrub.js";
+import { tryParsePostUri } from "../types.js";
 import { isDeniedPersonTag, isDeniedSlurTag, isPubkyIdTag } from "./denylist.js";
 
 /** Operator style cap. Homeserver spec is stricter (`tagLabelMaxLength`, currently 20). */
@@ -20,9 +21,7 @@ export function autoArtifactSourceMention(approvedBy: string, targetUri: string)
   if (value === AUTO_ARTIFACT_APPROVER) return targetUri;
   if (!value.startsWith(AUTO_INTERACTION_APPROVER_PREFIX)) return null;
   const source = value.slice(AUTO_INTERACTION_APPROVER_PREFIX.length);
-  return /^pubky:\/\/[a-z0-9]{52}\/pub\/pubky\.app\/posts\/[A-Z0-9]{13}$/.test(source)
-    ? source
-    : null;
+  return tryParsePostUri(source) ? source : null;
 }
 
 export function tagLabelMaxChars(): number {

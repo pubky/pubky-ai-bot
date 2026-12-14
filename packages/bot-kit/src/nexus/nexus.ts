@@ -13,7 +13,15 @@ import {
   socialPostViewSchema,
   influencersSchema,
 } from "../nexus-schema.js";
-import { parsePostUri, parseSocialPostUri, type Notification, type PostView, type UserDetails } from "../types.js";
+import {
+  parsePostUri,
+  parseSocialPostUri,
+  postIdentityKey,
+  samePost,
+  type Notification,
+  type PostView,
+  type UserDetails,
+} from "../types.js";
 
 export type StreamSorting = "timeline" | "total_engagement";
 
@@ -61,6 +69,20 @@ export function canonicalNexusPostUri(uri: string): string | null {
   return null;
 }
 
+/** Jeb retains the actual stored URI after verifying the post identity. */
+export function parsePostView(body: unknown): PostView | null {
+  const view = postViewSchema.safeParse(body);
+  if (!view.success) return null;
+  const { details } = view.data;
+  if (details.uri !== details.uri.trim()) return null;
+  try {
+    const { author, postId } = parsePostUri(details.uri);
+    return author === details.author && postId === details.id ? view.data : null;
+  } catch {
+    return null;
+  }
+}
+
 export class Nexus {
   constructor(
     private readonly base: string,
@@ -77,10 +99,7 @@ export class Nexus {
   }
 
   private postView(body: unknown): PostView | null {
-    if (this.version === "v0") {
-      const view = postViewSchema.safeParse(body);
-      return view.success ? view.data : null;
-    }
+    if (this.version === "v0") return parsePostView(body);
     const view = socialPostViewSchema.safeParse(body);
     if (!view.success || view.data.details.deleted) return null;
     const { details, relationships } = view.data;
@@ -107,18 +126,51 @@ export class Nexus {
     return new URL(this.base).host;
   }
 
-  async notifications(botPk: string, end: number | null, limit = 20): Promise<Notification[]> {
+  async notifications(
+    botPk: string,
+    end: number | null,
+    limit = 20,
+    opts?: { start?: number; skip?: number },
+  ): Promise<Notification[]> {
+    return this.notificationPage(botPk, end, limit, opts, false);
+  }
+
+  /** Never treat malformed pages as short terminal pages during ingest or maintenance. */
+  async notificationsStrict(
+    botPk: string,
+    end: number | null,
+    limit = 100,
+    opts?: { start?: number; skip?: number },
+  ): Promise<Notification[]> {
+    return this.notificationPage(botPk, end, limit, opts, true);
+  }
+
+  private async notificationPage(
+    botPk: string,
+    end: number | null,
+    limit: number,
+    opts: { start?: number; skip?: number } | undefined,
+    strict: boolean,
+  ): Promise<Notification[]> {
     const id = assertAuthorId(botPk);
     const url = this.url(`user/${id}/notifications`);
     url.searchParams.set("limit", String(limit));
     if (end !== null && end > 0) url.searchParams.set("end", String(end));
+    if (opts?.start !== undefined && opts.start > 0) url.searchParams.set("start", String(opts.start));
+    if (opts?.skip !== undefined && opts.skip > 0) url.searchParams.set("skip", String(opts.skip));
     const { status, body } = await fetchJson(url, this.timeoutMs);
-    if (status !== 200) throw new Error(`notifications ${status}`);
-    if (!Array.isArray(body)) return [];
+    if (status !== 200) throw new Error(strict ? `notifications_http_${status}` : `notifications ${status}`);
+    if (!Array.isArray(body)) {
+      if (strict) throw new Error("notifications_invalid_response_not_array");
+      return [];
+    }
     const out: Notification[] = [];
-    for (const item of body) {
+    for (const [i, item] of body.entries()) {
       const parsed = notificationSchema.safeParse(item);
-      if (!parsed.success) continue;
+      if (!parsed.success) {
+        if (strict) throw new Error(`notifications_invalid_entry_at_${i}`);
+        continue;
+      }
       if (this.version === "v1") {
         for (const [key, value] of Object.entries(parsed.data.body)) {
           if (key.endsWith("_uri") && typeof value === "string") {
@@ -145,7 +197,9 @@ export class Nexus {
     if (status === 404) return null;
     if (status !== 200) throw new Error(`post ${status}`);
     const view = this.postView(body);
-    return this.version === "v1" && view?.details.uri !== uri ? null : view;
+    if (!view) return null;
+    const matches = this.version === "v1" ? view.details.uri === uri : samePost(view.details.uri, uri);
+    return matches ? view : null;
   }
 
   async userDetails(id: string, signal?: AbortSignal): Promise<UserDetails | null> {
@@ -317,16 +371,22 @@ export async function walkAncestors(
   max = 25,
 ): Promise<{ chain: PostView[]; unresolvedParent: boolean }> {
   const chain: PostView[] = [leaf];
-  const seen = new Set<string>([leaf.details.uri]);
+  const seen = new Set<string>([postIdentityKey(leaf.details.uri)]);
   let current = leaf;
   while (chain.length < max) {
     const parent = current.relationships?.replied;
     if (!parent) return { chain, unresolvedParent: false };
-    if (seen.has(parent)) break;
+    let key: string;
+    try {
+      key = postIdentityKey(parent);
+    } catch {
+      return { chain, unresolvedParent: true };
+    }
+    if (seen.has(key)) break;
     const next = await nexus.post(parent);
     if (!next) return { chain, unresolvedParent: true };
     chain.push(next);
-    seen.add(next.details.uri);
+    seen.add(key);
     current = next;
   }
   return { chain, unresolvedParent: false };

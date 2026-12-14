@@ -7,7 +7,7 @@ The live profile link title stays **How I work**; it points at this announcement
 Regenerate the article from code before every publish:
 
 ```bash
-cd /Volumes/vibedrive/vibes-dev/pubky-ai-bot-dashboard
+cd $WORKSPACE/pubky-ai-bot-dashboard
 npm run announcement
 npm run content:check
 ```
@@ -97,16 +97,17 @@ signing boundary (`applyArtifactTagOne`). A row with null/blank
 `approved_by` is failed and never PUT. SQL enforces
 `CHECK (btrim(approved_by) <> '')` (migration 102).
 
-Revoke is last-writer-wins: it marks the approval row `revoked` **first**,
-then DELETEs the homeserver tag (bot keyspace). A publisher PUT that
-already claimed the row (`publishing`) cannot resurrect it —
-`markArtifactTagDone` only succeeds while status is `publishing`, and
-`markArtifactTagRetry` / `markArtifactTagFailed` refuse `revoked` rows. A
-lost race DELETEs the just-PUT tag and keeps `revoked`. Revoke of an
-already-published tag is the normal case. Revoke without an approval row is
-refused (no `--force`); apply the tag first, then revoke. Exhausted
-`retry`/`publishing` artifact rows are reaped to `failed` each publisher
-tick (`failExhaustedArtifactTags`), matching `failExhaustedPublishes`.
+Both post addresses share the five-label limit and one approval per label.
+Jeb keeps the originally approved URI to address legacy v0 tag files.
+Migration keeps prior duplicate rows as `superseded` for audit and deletion.
+Previously accepted labels above the cap retain their approvals. New approvals
+resume when the active count falls below five.
+
+During revoke, the approval shows `revoking` until its homeserver files have
+been deleted. If deletion fails or the writer is paused, inspect `--role tags
+list` and rerun the same revoke command after service resumes. Both post
+addresses work. A completed deletion shows `revoked` and permits reapproval.
+Publishers and operator commands serialize signed tag writes for the same post.
 
 A kit `applyTags` call that includes a transport may PUT an artifact tag
 while leaving the row `queued`. Finalization is the claiming publisher's
@@ -155,9 +156,22 @@ A published post carrying self-tag `pubky-weekly` lands in Pubky Weekly; a
 post tagged `loopky` lands in Loopky. No code coupling to weekly series —
 rules match tags alone.
 
-The publisher appends after a successful standalone (non-collection) PUT.
-Appends are idempotent. Kill switch `collections` (`JEB_SWITCH_COLLECTIONS`
-or the DB switch) blocks reconcile, append, rebuild, and collection PUTs.
+After a standalone PUT succeeds, the publisher marks any matching weekly rows
+published first. It stores the article in `published` and records pending URIs
+for all matching collections in the same transaction. Each collection then
+updates its membership and queues its revision together. The two public URI
+formats for a migrated post count as one member, with the v1 URI preferred.
+
+If a collection is in flight, reserved or held, other collections still
+update. Its pending list keeps the newest additions up to the collection
+limit. The publisher retries pending additions on startup, every minute and
+when another matching article is published. A held request still requires
+operator reconciliation before another revision can replace it.
+
+The `collections` switch (`JEB_SWITCH_COLLECTIONS` or the DB switch) pauses
+membership changes, reconciliation, rebuilds and collection PUTs. Articles
+published during the pause retain their pending additions. The next retry
+after the switch is cleared applies them without republishing the articles.
 
 ```bash
 npm start -- --role collections list
@@ -165,8 +179,10 @@ npm start -- --role collections show <key>
 npm start -- --role collections rebuild <key>
 ```
 
-`rebuild` re-derives membership from `published` rows and the rule, then
-enqueues an upsert.
+Use `rebuild` to repair a collection that was already out of sync before
+migration 122. Once any outstanding reservation is resolved, it derives
+membership from the rule and `published` rows and queues the update in the
+same transaction.
 
 ## Drafts review
 

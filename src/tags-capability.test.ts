@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyTags } from "./reply-tags.js";
 import type { Transport } from "./homeserver.js";
 import type { ArtifactTagListRow, ArtifactTagRow, TagEvent, TagStore } from "./bot-kit/tags/tag-store.js";
+import type { LockedArtifactTag } from "./bot-kit/publish/publish-store.js";
 import type { SwitchName } from "./switches.js";
 
 const BOT_PK = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -57,7 +58,18 @@ class FakeTagStore implements TagStore {
   async getArtifactTag(postUri: string, label: string): Promise<ArtifactTagRow | null> {
     const row = [...this.queued].reverse().find((q) => q.postUri === postUri && q.label === label);
     if (!row) return null;
-    return { id: row.id, status: row.status, tag_uri: row.tag_uri };
+    return { id: row.id, post_uri: row.postUri, source_uris: [row.postUri], status: row.status, tag_uri: row.tag_uri };
+  }
+  async withArtifactTag<T>(postUri: string, label: string, run: (tag: LockedArtifactTag | null) => Promise<T>): Promise<T> {
+    const row = await this.getArtifactTag(postUri, label);
+    return run(row && {
+      ...row,
+      switchOn: (name) => this.switchOn(name),
+      personaSwitchOn: async () => false,
+      markPublished: (uri) => this.markArtifactTagDone(row.id, uri),
+      beginRevocation: async () => { throw new Error("unexpected revoke"); },
+      finishRevocation: async () => { throw new Error("unexpected revoke"); },
+    });
   }
   selfTagUris: Array<{ replyUri: string; tagUris: string[] }> = [];
 
@@ -186,7 +198,7 @@ describe("applyTags capability gates", () => {
     expect(t.tagPuts).toHaveLength(0);
   });
 
-  it("applyTags rolls back a PUT when the artifact row is revoked before done", async () => {
+  it("skips the write when the approval has been revoked", async () => {
     const t = new TagFakeTransport();
     const store = new FakeTagStore();
     const origGet = store.getArtifactTag.bind(store);
@@ -199,8 +211,8 @@ describe("applyTags capability gates", () => {
       { targetUri: FOREIGN_URI, labels: ["debate"], mode: "artifact", approvedBy: "op" },
       { store, transport: t },
     );
-    expect(t.tagPuts).toHaveLength(1);
-    expect(t.deleted).toHaveLength(1);
+    expect(t.tagPuts).toHaveLength(0);
+    expect(t.deleted).toHaveLength(0);
     expect(out.uris).toEqual([]);
   });
 
@@ -213,27 +225,6 @@ describe("applyTags capability gates", () => {
     );
     expect(t.tagPuts).toHaveLength(1);
     expect(out.uris).toHaveLength(1);
-    expect(store.queued[0]?.status).toBe("queued");
-  });
-
-  it("applyTags rollback DELETE failure does not throw (F-N1)", async () => {
-    const t = new TagFakeTransport();
-    const store = new FakeTagStore();
-    const origGet = store.getArtifactTag.bind(store);
-    store.getArtifactTag = async (postUri, label) => {
-      const row = await origGet(postUri, label);
-      if (!row) return null;
-      return { ...row, status: "revoked" };
-    };
-    t.deleteJson = async () => {
-      throw new Error("homeserver delete failed");
-    };
-    const out = await applyTags(
-      { targetUri: FOREIGN_URI, labels: ["debate"], mode: "artifact", approvedBy: "op" },
-      { store, transport: t },
-    );
-    expect(t.tagPuts).toHaveLength(1);
-    expect(out.uris).toEqual([]);
     expect(store.queued[0]?.status).toBe("queued");
   });
 

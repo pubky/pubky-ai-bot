@@ -38,6 +38,14 @@ function mention(
 }
 
 describe("reply tag scope", () => {
+  it.each(["pubky.app", "social/v1"])("normalizes the ID in an explicit %s post citation", (root) => {
+    const uri = `pubky://gujx6qd8ksydh1makdphd3bxu351d9b8waqka8hfg6q7hnqkxexo/pub/${root}/posts/`;
+    const normalized = `${uri}00363DRJZP1EC`;
+    const cites = explicitInteractionUrisFromAnswer(`See ${uri}00363drjzp1ec?ref=thread and ${normalized}/00363DRJZP1ED.json`);
+    expect(cites).toEqual([normalized]);
+    expect(interactionTargetUris({ mention: mention("Read this."), explicitAnswerUris: cites })).toEqual([mentionUri, normalized]);
+  });
+
   it("builds the proposal only from the new pan mention and its answer", () => {
     const prompt = tagProposalPrompt({
       intent: "answer",

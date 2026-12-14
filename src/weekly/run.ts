@@ -1,3 +1,4 @@
+import { postIdentityKey } from "../types.js";
 import type { Config } from "../config.js";
 import type { Store } from "../db.js";
 import { log } from "../log.js";
@@ -5,7 +6,7 @@ import type { Nexus } from "../nexus.js";
 import { createScoutTools } from "../scout/tools.js";
 import { ScoutClient } from "../scout/client.js";
 import { classifyJebMentions, emptyClassifierCounts, type ClassifierKindCounts } from "./classify-mentions.js";
-import { buildFeedbackArticle, sundayFeedbackUris } from "./feedback-article.js";
+import { buildFeedbackArticle, sundayFeedbackPostKeys } from "./feedback-article.js";
 import { gatherProjectCandidates, type CandidatePost } from "./gather.js";
 import { learnCandidateProjects } from "./learn.js";
 import { enqueueWeeklyArticle } from "./publish-article.js";
@@ -187,14 +188,14 @@ export async function runUpdatesSeries(opts: {
   const newcomers = await learnCandidateProjects(opts.store.pool, candidates, projects, {
     persist: !opts.dryRun,
   });
-  const sundayUris = new Set<string>();
+  const sundayPostKeys = new Set<string>();
   try {
     const stored = await listUnincludedFeedbackSinceSafe(
       opts.store.pool,
       new Date(win.sinceMs),
       new Date(win.untilMs),
     );
-    for (const uri of sundayFeedbackUris(stored)) sundayUris.add(uri);
+    for (const key of sundayFeedbackPostKeys(stored)) sundayPostKeys.add(key);
   } catch (e) {
     log.warn({ err: String(e) }, "weekly updates: stored feedback lookup failed");
   }
@@ -204,7 +205,7 @@ export async function runUpdatesSeries(opts: {
       new Date(win.sinceMs),
       new Date(win.untilMs),
     );
-    for (const uri of sundayFeedbackUris(storedMore)) sundayUris.add(uri);
+    for (const key of sundayFeedbackPostKeys(storedMore)) sundayPostKeys.add(key);
   } catch (e) {
     log.warn({ err: String(e) }, "weekly updates: stored feedback lookup for Jeb section failed");
   }
@@ -214,7 +215,7 @@ export async function runUpdatesSeries(opts: {
   let tokens = 0;
   for (const project of active) {
     let posts = candidates.filter((c) => c.projectIds.includes(project.id));
-    if (project.id === "jeb") posts = posts.filter((p) => !sundayUris.has(p.uri));
+    if (project.id === "jeb") posts = posts.filter((p) => !sundayPostKeys.has(postIdentityKey(p.uri)));
     posts = posts.slice(0, 8);
     if (posts.length === 0) {
       quiet.push(project);

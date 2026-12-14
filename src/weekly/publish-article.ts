@@ -1,5 +1,8 @@
+import { buildUri } from "pubky-social-specs";
+import { writerConfigFromEnv } from "../writer-config.js";
 import type { Config } from "../config.js";
-import type { Store } from "../db.js";
+import { JEB_MAINTENANCE_SWITCH_LOCK } from "../bot-kit/maintenance.js";
+import { switchOnSql, type Store } from "../db.js";
 import { scanOutboundText } from "../outbound-gate.js";
 import { enqueueStandalonePost, standaloneMentionKey } from "../publish.js";
 import { isValidTagLabel } from "../reply-tags.js";
@@ -46,55 +49,67 @@ export async function enqueueWeeklyArticle(
     .filter((t) => isValidTagLabel(t));
   const content = longPostContent(prepared.title, prepared.body);
   const mentionKey = standaloneMentionKey({ content, kind: "long" });
-  const claimed = await claimWeeklySlot(store.pool, opts.series, opts.weekKey, mentionKey);
-  if (!claimed) {
-    const existing = await store.pool.query(
-      `SELECT status, post_uri, mention_key FROM weekly_posts WHERE series = $1 AND week_key = $2`,
-      [opts.series, opts.weekKey],
-    );
-    const row = existing.rows[0];
-    return {
-      markdown,
-      mentionKey: row?.mention_key ?? mentionKey,
-      postUri: row?.post_uri ?? undefined,
-      inserted: false,
-    };
-  }
-
-  let queued;
+  const epoch = writerConfigFromEnv().writerEpoch;
+  const client = await store.pool.connect();
   try {
-    queued = await enqueueStandalonePost(store, {
-      content,
-      kind: "long",
-      botPk: cfg.botPk,
-      approvedBy: WEEKLY_APPROVED_BY,
-      categories: tags,
+    await client.query("BEGIN");
+    // Composition can outlive the scheduling check. Serialize admission with
+    // snapshot-and-drain so it either sees this request or prevents it.
+    await client.query("SELECT pg_advisory_xact_lock($1)", [JEB_MAINTENANCE_SWITCH_LOCK]);
+    if (
+      await switchOnSql(client, "weekly_schedule", { cacheTtlMs: 0 }) ||
+      await switchOnSql(client, "weekly", { cacheTtlMs: 0 })
+    ) {
+      await client.query("ROLLBACK");
+      return { markdown, inserted: false };
+    }
+    const claimed = await claimWeeklySlot(client, opts.series, opts.weekKey, mentionKey);
+    if (!claimed) {
+      const existing = await client.query(
+        `SELECT post_uri, mention_key FROM weekly_posts WHERE series = $1 AND week_key = $2`,
+        [opts.series, opts.weekKey],
+      );
+      await client.query("COMMIT");
+      const row = existing.rows[0];
+      return { markdown, mentionKey: row?.mention_key ?? mentionKey, postUri: row?.post_uri ?? undefined, inserted: false };
+    }
+
+    const botPk = cfg.botPk;
+    const queued = await enqueueStandalonePost(store, {
+      content, kind: "long", botPk, approvedBy: WEEKLY_APPROVED_BY, categories: tags, client,
     });
-  } catch (e) {
-    await store.pool.query(
-      `DELETE FROM weekly_posts WHERE series = $1 AND week_key = $2 AND status = 'queued' AND post_uri IS NULL`,
-      [opts.series, opts.weekKey],
-    );
-    throw e;
+    let postUri = botPk ? (epoch === "v1" ? buildUri(botPk, "post", queued.postId)
+      : `pubky://${botPk}/pub/pubky.app/posts/${queued.postId}`) : null;
+    let published = false;
+    if (!queued.inserted) {
+      const current = await client.query(
+        `SELECT p.status, h.reply_uri FROM publish_requests p LEFT JOIN handled_mentions h USING (mention_key)
+         WHERE p.mention_key = $1 AND p.status IN ('queued','retry','publishing','published','held') FOR UPDATE OF p`,
+        [queued.mentionKey],
+      );
+      published = current.rows[0]?.status === "published";
+      if (published && current.rows[0]?.reply_uri) postUri = current.rows[0].reply_uri;
+    }
+    if (postUri) {
+      await client.query(
+        `INSERT INTO handled_mentions (mention_key, status, author, bot_id, reply_uri)
+         VALUES ($1, 'processing', $2, $2, $3)
+         ON CONFLICT (mention_key) DO NOTHING`,
+        [queued.mentionKey, botPk, postUri],
+      );
+    }
+    await finishWeeklySlot(client, opts.series, opts.weekKey, {
+      status: published ? "published" : "queued", postUri, mentionKey: queued.mentionKey, tags,
+    });
+    if (opts.article.feedbackIds?.length && postUri) {
+      await markFeedbackIncluded(client, opts.article.feedbackIds, postUri);
+    }
+    await client.query("COMMIT");
+    return { markdown, mentionKey: queued.mentionKey, postUri: postUri ?? undefined, inserted: queued.inserted };
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
   }
-  const botPk = cfg.botPk;
-  const postUri = botPk ? `pubky://${botPk}/pub/pubky.app/posts/${queued.postId}` : null;
-  if (postUri) {
-    await store.pool.query(
-      `INSERT INTO handled_mentions (mention_key, status, author, bot_id, reply_uri)
-       VALUES ($1, 'processing', $2, $2, $3)
-       ON CONFLICT (mention_key) DO UPDATE SET reply_uri = EXCLUDED.reply_uri`,
-      [queued.mentionKey, botPk, postUri],
-    );
-  }
-  await finishWeeklySlot(store.pool, opts.series, opts.weekKey, {
-    status: queued.inserted ? "queued" : "published",
-    postUri,
-    mentionKey: queued.mentionKey,
-    tags,
-  });
-  if (opts.article.feedbackIds && opts.article.feedbackIds.length > 0 && postUri) {
-    await markFeedbackIncluded(store.pool, opts.article.feedbackIds, postUri);
-  }
-  return { markdown, mentionKey: queued.mentionKey, postUri: postUri ?? undefined, inserted: queued.inserted };
 }

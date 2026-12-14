@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,14 @@ import pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
 import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
 import { Store } from "./db.js";
+
+function findPgBinary(name: "pg_dump" | "pg_restore", major: number): string {
+  const candidates = [
+    `/opt/homebrew/opt/postgresql@${major}/bin/${name}`,
+    `/usr/lib/postgresql/${major}/bin/${name}`,
+  ];
+  return candidates.find((bin) => fs.existsSync(bin)) ?? name;
+}
 
 const adminUrl = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
 
@@ -96,6 +105,53 @@ describe("DatabaseMigrator advisory lock", () => {
     } finally {
       await a.close();
       await b.close();
+    }
+  });
+
+  it("upgrades existing holds without exposing them to legacy workers or losing either unique index", async () => {
+    const name = dbName + "_held";
+    const admin = new pg.Client({ connectionString: adminConnection() });
+    await admin.connect();
+    try {
+      await admin.query(`CREATE DATABASE ${name}`);
+      created.push(name);
+    } finally {
+      await admin.end();
+    }
+    const source = fileURLToPath(new URL("./infrastructure/database/migrations", import.meta.url));
+    const legacy = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-pre-held-"));
+    fixtureDirectories.push(legacy);
+    for (const file of fs.readdirSync(source)) {
+      if (file.endsWith(".sql") && parseInt(file, 10) < 122) {
+        fs.copyFileSync(path.join(source, file), path.join(legacy, file));
+      }
+    }
+    const pool = new pg.Pool({ connectionString: new URL("/" + name, adminConnection()).href });
+    try {
+      await new DatabaseMigrator(pool, legacy).runMigrations();
+      await pool.query(`INSERT INTO publish_requests (mention_key, parent_uri, content, status, attempts, recovery_action)
+        VALUES ('prior', 'prior', 'answer', 'retry', 5, 'hold'), ('normal', 'normal', 'next', 'retry', 1, NULL)`);
+      const migrator = new DatabaseMigrator(pool);
+      await migrator.runMigrations();
+      await migrator.runMigrations();
+      const rows = await pool.query("SELECT mention_key, status, attempts FROM publish_requests ORDER BY id");
+      expect(rows.rows).toEqual([
+        { mention_key: "prior", status: "held", attempts: 5 },
+        { mention_key: "normal", status: "retry", attempts: 1 },
+      ]);
+      const indexes = await pool.query(`SELECT indexdef FROM pg_indexes WHERE schemaname='public'
+        AND indexname IN ('publish_requests_active_mention_key', 'publish_requests_active_persona_mention')`);
+      expect(indexes.rows).toHaveLength(2);
+      for (const { indexdef } of indexes.rows) expect(indexdef).toContain("'held'");
+      const duplicate = await pool.query(`INSERT INTO publish_requests (mention_key, parent_uri, content)
+        VALUES ('prior', 'prior', 'legacy fallback')
+        ON CONFLICT (mention_key) WHERE status IN ('queued','retry','publishing','published') DO NOTHING`);
+      expect(duplicate.rowCount).toBe(0);
+      await pool.query("UPDATE migrations SET filename='117_maintenance_windows.sql' WHERE id=117");
+      expect(await migrator.allMigrationsApplied()).toBe(false);
+      await expect(migrator.runMigrations()).rejects.toThrow(/117_maintenance_windows/);
+    } finally {
+      await pool.end();
     }
   });
 
@@ -545,6 +601,222 @@ describe("DatabaseMigrator advisory lock", () => {
       await blocker.query("ROLLBACK").catch(() => undefined);
       await blocker.end().catch(() => undefined);
       await store.close();
+    }
+  }, 30_000);
+
+  it("migrates cleanly both fresh (0 -> 123) and staged upgrade (116 -> 122 -> 123) with zero ID collisions", async () => {
+    const freshDb = `jeb_migfresh123_${Date.now()}`;
+    const upgradeDb = `jeb_migup123_${Date.now()}`;
+    const admin = new pg.Client({ connectionString: adminConnection() });
+    await admin.connect();
+    try {
+      await admin.query(`CREATE DATABASE ${freshDb}`);
+      created.push(freshDb);
+      await admin.query(`CREATE DATABASE ${upgradeDb}`);
+      created.push(upgradeDb);
+    } finally {
+      await admin.end();
+    }
+    const u = new URL(adminUrl.replace(/^postgres(ql)?:\/\//, "http://"));
+    const makeUrl = (name: string) =>
+      `postgres://${u.username}${u.password ? `:${u.password}` : ""}@${u.host}/${name}`;
+    const previousBotPk = process.env.JEB_BOT_PK;
+    process.env.JEB_BOT_PK = "a".repeat(52);
+    const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "jeb-mig-116-122-"));
+    const migSrc = path.join(path.dirname(fileURLToPath(import.meta.url)), "infrastructure/database/migrations");
+    const dir116 = path.join(tmpDir, "to116");
+    const dir122 = path.join(tmpDir, "to122");
+    await fs.promises.mkdir(dir116, { recursive: true });
+    await fs.promises.mkdir(dir122, { recursive: true });
+    const allFiles = (await fs.promises.readdir(migSrc)).filter((f) => f.endsWith(".sql") && !f.startsWith("._"));
+    for (const f of allFiles) {
+      const num = parseInt(f.split("_")[0] ?? "0", 10);
+      if (num <= 116) await fs.promises.copyFile(path.join(migSrc, f), path.join(dir116, f));
+      if (num <= 122) await fs.promises.copyFile(path.join(migSrc, f), path.join(dir122, f));
+    }
+
+    const freshStore = new Store(makeUrl(freshDb));
+    const upgradeStore = new Store(makeUrl(upgradeDb));
+    try {
+      await new DatabaseMigrator(freshStore.pool).runMigrations();
+      const freshHead = await freshStore.pool.query<{ id: number; filename: string }>(
+        "SELECT id, filename FROM public.migrations ORDER BY id DESC LIMIT 1",
+      );
+      expect(freshHead.rows[0]).toEqual({ id: 123, filename: "123_maintenance_windows.sql" });
+
+      await new DatabaseMigrator(upgradeStore.pool, dir116).runMigrations();
+      expect(
+        (await upgradeStore.pool.query<{ max: number }>("SELECT max(id)::int AS max FROM public.migrations")).rows[0]
+          ?.max,
+      ).toBe(116);
+
+      // Stage C1 pause-drain + global-pause SQL must work cleanly on a legacy
+      // schema-116 DB (before 122_publish_holds.sql adds collection_rules.pending_items),
+      // survive the 116 -> 122 -> 123 migration with its snapshot intact, and restore cleanly.
+      const opsSqlDir = path.resolve(process.cwd(), "ops/sql");
+      await upgradeStore.pool.query(
+        "INSERT INTO public.switches (name, on_flag) VALUES ('proactive', TRUE) ON CONFLICT (name) DO UPDATE SET on_flag = TRUE",
+      );
+      await upgradeStore.pool.query(await fs.promises.readFile(path.join(opsSqlDir, "maintenance-pause-drain.sql"), "utf8"));
+      await upgradeStore.pool.query(await fs.promises.readFile(path.join(opsSqlDir, "maintenance-global-pause.sql"), "utf8"));
+
+      await new DatabaseMigrator(upgradeStore.pool, dir122).runMigrations();
+      expect(
+        (await upgradeStore.pool.query<{ max: number }>("SELECT max(id)::int AS max FROM public.migrations")).rows[0]
+          ?.max,
+      ).toBe(122);
+      await new DatabaseMigrator(upgradeStore.pool).runMigrations();
+      const upHead = await upgradeStore.pool.query<{ id: number; filename: string }>(
+        "SELECT id, filename FROM public.migrations ORDER BY id DESC LIMIT 1",
+      );
+      expect(upHead.rows[0]).toEqual({ id: 123, filename: "123_maintenance_windows.sql" });
+
+      await upgradeStore.pool.query(
+        await fs.promises.readFile(path.join(opsSqlDir, "maintenance-restore-switches.sql"), "utf8"),
+      );
+      const restored = await upgradeStore.pool.query<{ name: string; on_flag: boolean }>(
+        "SELECT name, on_flag FROM public.switches ORDER BY name",
+      );
+      expect(restored.rows).toEqual([{ name: "proactive", on_flag: true }]);
+
+      for (const s of [freshStore, upgradeStore]) {
+        const cols = await s.pool.query<{ table_name: string; column_name: string }>(
+          `SELECT table_name, column_name FROM information_schema.columns
+           WHERE table_schema = 'public'
+             AND ((table_name = 'handled_mentions' AND column_name = 'source_uri')
+               OR (table_name = 'publish_requests' AND column_name IN ('write_target', 'reserving_claims', 'claim_token', 'claim_send_started'))
+               OR (table_name = 'artifact_tags' AND column_name IN ('claim_token', 'claim_send_started')))
+           ORDER BY table_name, column_name`,
+        );
+        expect(cols.rows).toHaveLength(7);
+        const tables = await s.pool.query<{ reg: string | null }>(
+          `SELECT to_regclass('public.maintenance_windows')::text AS reg`,
+        );
+        expect(tables.rows[0]?.reg).toBe("maintenance_windows");
+        const priv = await s.pool.query<{ ok: boolean }>(
+          `SELECT has_table_privilege('public', 'public.maintenance_windows', 'SELECT') AS ok`,
+        );
+        expect(priv.rows[0]?.ok).toBe(true);
+      }
+    } finally {
+      if (previousBotPk === undefined) delete process.env.JEB_BOT_PK;
+      else process.env.JEB_BOT_PK = previousBotPk;
+      await freshStore.close();
+      await upgradeStore.close();
+      await fs.promises.rm(tmpDir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("head-123 pg_dump -Fc + pg_restore --no-acl strips PUBLIC SELECT grants; bootstrap-jeb-grants.sql and DatabaseMigrator both restore least-privilege ingest access", async () => {
+    const stamp = Date.now();
+    const srcDb = `jeb_noacl_src_${stamp}`;
+    const dstDb = `jeb_noacl_dst_${stamp}`;
+    const ingestRole = `jeb_noacl_ingest_${stamp}`;
+    const previousBotPk = process.env.JEB_BOT_PK;
+    process.env.JEB_BOT_PK = "9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y";
+
+    const admin = new pg.Client({ connectionString: adminConnection() });
+    await admin.connect();
+    try {
+      for (const name of [srcDb, dstDb]) {
+        await admin.query(`DROP DATABASE IF EXISTS ${name}`);
+        await admin.query(`CREATE DATABASE ${name}`);
+        created.push(name);
+      }
+      await admin.query(`CREATE ROLE ${ingestRole} NOLOGIN`);
+    } finally {
+      await admin.end();
+    }
+
+    const u = new URL(adminUrl.replace(/^postgres(ql)?:\/\//, "http://"));
+    const makeUrl = (name: string) =>
+      `postgres://${u.username}${u.password ? `:${u.password}` : ""}@${u.host}/${name}`;
+
+    const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "jeb-noacl-test-"));
+    const dumpFile = path.join(tmpDir, "head123.dump");
+    const srcStore = new Store(makeUrl(srcDb));
+    const dstStore = new Store(makeUrl(dstDb));
+    try {
+      // 1. Migrate source DB to head 123 (includes migrations 119 + 123 PUBLIC SELECT grants).
+      await new DatabaseMigrator(srcStore.pool).runMigrations();
+      await srcStore.pool.query(
+        `INSERT INTO public.maintenance_windows (bot_id, nexus_url, started_at_ms, ended_at_ms)
+         VALUES ('bot1', 'http://nexus.invalid', 1700000000000, 1700000060000)`,
+      );
+
+      // 2. Dump source and restore into destination with --no-owner --no-acl (exact Stage C3 / Rollback flags).
+      // Newer clients can emit settings the target server rejects, e.g. transaction_timeout on PG16.
+      const { rows: [{ major }] } = await dstStore.pool.query<{ major: number }>(
+        "SELECT current_setting('server_version_num')::int / 10000 AS major",
+      );
+      execFileSync(findPgBinary("pg_dump", major), ["-Fc", "-f", dumpFile, makeUrl(srcDb)], { stdio: "pipe" });
+      execFileSync(
+        findPgBinary("pg_restore", major),
+        ["--no-owner", "--no-acl", "--no-comments", "--exit-on-error", "-d", makeUrl(dstDb), dumpFile],
+        { stdio: "pipe" },
+      );
+
+      // Verify restored ledger is already at head 123 and grant typical least-privilege ingest access
+      // (WITHOUT explicit grants on maintenance_windows or publisher_history_cutover).
+      const head = await dstStore.pool.query<{ max: number }>("SELECT max(id)::int AS max FROM public.migrations");
+      expect(head.rows[0]?.max).toBe(123);
+      await dstStore.pool.query(`GRANT USAGE ON SCHEMA public TO ${ingestRole}`);
+      await dstStore.pool.query(
+        `GRANT SELECT, INSERT, UPDATE ON public.cursor_state, public.handled_mentions, public.work_queue TO ${ingestRole}`,
+      );
+      await dstStore.pool.query(`GRANT SELECT ON public.switches, public.kill_switch, public.publish_requests TO ${ingestRole}`);
+
+      const assertRoleSelect = async (expectAllowed: boolean) => {
+        const client = await dstStore.pool.connect();
+        try {
+          await client.query(`SET ROLE ${ingestRole}`);
+          for (const tbl of ["maintenance_windows", "publisher_history_cutover"]) {
+            if (expectAllowed) {
+              const r = await client.query(`SELECT count(*)::int AS n FROM public.${tbl}`);
+              expect(Number(r.rows[0]?.n)).toBeGreaterThanOrEqual(0);
+            } else {
+              await expect(client.query(`SELECT count(*) FROM public.${tbl}`)).rejects.toThrow(/permission denied/i);
+            }
+          }
+        } finally {
+          await client.query("RESET ROLE").catch(() => undefined);
+          client.release();
+        }
+      };
+
+      // 3. Prove --no-acl stripped BOTH PUBLIC SELECT grants on the restored head-123 DB.
+      await assertRoleSelect(false);
+
+      // 4. Prove ops/sql/bootstrap-jeb-grants.sql restores BOTH grants idempotently.
+      const grantsSql = await fs.promises.readFile(
+        path.resolve(process.cwd(), "ops/sql/bootstrap-jeb-grants.sql"),
+        "utf8",
+      );
+      await dstStore.pool.query(grantsSql);
+      await assertRoleSelect(true);
+
+      // 5. Revoke again (simulating another head-123 --no-acl restore with 0 pending migrations)
+      //    and prove DatabaseMigrator.runMigrations() also heals BOTH grants independently of the ledger.
+      await dstStore.pool.query("REVOKE SELECT ON public.maintenance_windows FROM PUBLIC");
+      await dstStore.pool.query("REVOKE SELECT ON public.publisher_history_cutover FROM PUBLIC");
+      await assertRoleSelect(false);
+      await new DatabaseMigrator(dstStore.pool).runMigrations();
+      await assertRoleSelect(true);
+    } finally {
+      if (previousBotPk === undefined) delete process.env.JEB_BOT_PK;
+      else process.env.JEB_BOT_PK = previousBotPk;
+      await dstStore.pool.query(`REVOKE ALL ON ALL TABLES IN SCHEMA public FROM ${ingestRole}`).catch(() => undefined);
+      await dstStore.pool.query(`REVOKE USAGE ON SCHEMA public FROM ${ingestRole}`).catch(() => undefined);
+      await srcStore.close();
+      await dstStore.close();
+      const dropAdmin = new pg.Client({ connectionString: adminConnection() });
+      await dropAdmin.connect();
+      try {
+        await dropAdmin.query(`DROP ROLE IF EXISTS ${ingestRole}`);
+      } finally {
+        await dropAdmin.end();
+      }
+      await fs.promises.rm(tmpDir, { recursive: true, force: true });
     }
   }, 30_000);
 });

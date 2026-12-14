@@ -1,11 +1,12 @@
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
-const here = dirname(fileURLToPath(import.meta.url));
 const packagesRoot = resolve(process.cwd(), "packages");
+// Pubchi reaches Bot Kit as `../bot-kit`, which exists only in the `src/` symlink layout. The walk
+// stays on those paths: a real path under `packages/pubchi/src` has no `../bot-kit` beside it.
+const layoutRoot = resolve(process.cwd(), "src", "pubchi");
 const importFromAppRoot = /(?:from\s+|import\s*(?:\(\s*)?)["'](?:\.\.\/\.\.\/src\/|@pubky\/)/;
 
 async function sourceFiles(directory: string): Promise<string[]> {
@@ -34,6 +35,9 @@ describe("package import boundaries", () => {
 const FORBIDDEN_PATH =
   /\/bot-kit\/(?:src\/)?publish\/|\/bot-kit\/(?:src\/)?tags\/|homeserver(?!-read)/;
 
+// Label validation only. Neither file takes a transport or writes a tag.
+const ALLOWED_TAG_FILES = /\/bot-kit\/(?:src\/)?tags\/(?:policy|denylist)\.ts$/;
+
 const IMPORT_SPEC = /(?:from\s+|import\s+)["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)/g;
 
 function importSpecs(src: string): string[] {
@@ -46,7 +50,7 @@ function resolveImport(spec: string, fromFile: string): string | null {
   const candidates = [base, `${base}.ts`, base.replace(/\.js$/, ".ts"), join(base, "index.ts")];
   for (const candidate of candidates) {
     try {
-      if (statSync(candidate).isFile()) return realpathSync(candidate);
+      if (statSync(candidate).isFile()) return candidate;
     } catch {
       // try next
     }
@@ -78,15 +82,28 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
     expect(importSpecs(`await import('./d.js');`)).toEqual(["./d.js"]);
   });
 
+  it("resolves a Bot Kit import from a Pubchi file to a path the forbidden pattern matches", () => {
+    const from = join(layoutRoot, "process.ts");
+    for (const spec of ["../bot-kit/publish/publisher.js", "../bot-kit/publish/homeserver.js", "../bot-kit/tags/apply.js"]) {
+      const resolved = resolveImport(spec, from);
+      expect(resolved, spec).not.toBeNull();
+      const file = (resolved ?? "").replace(/\\/g, "/");
+      expect(FORBIDDEN_PATH.test(file), file).toBe(true);
+      expect(ALLOWED_TAG_FILES.test(file), file).toBe(false);
+    }
+  });
+
   it("transitive graph from process/http/index reaches no publish, tags, or session homeserver", () => {
     const entries = ["process.ts", "http.ts", "index.ts"].map((name) => {
-      const full = join(here, name);
+      const full = join(layoutRoot, name);
       expect(existsSync(full), full).toBe(true);
-      return realpathSync(full);
+      return full;
     });
-    const reached = walk(entries);
-    expect(reached.size).toBeGreaterThan(10);
-    const hits = [...reached].filter((file) => FORBIDDEN_PATH.test(file.replace(/\\/g, "/")));
+    const reached = [...walk(entries)].map((file) => file.replace(/\\/g, "/"));
+    expect(reached.length).toBeGreaterThan(10);
+    // Fails closed if the walk stops following Pubchi into Bot Kit.
+    expect(reached.filter((file) => file.includes("/bot-kit/")).length).toBeGreaterThan(10);
+    const hits = reached.filter((file) => FORBIDDEN_PATH.test(file) && !ALLOWED_TAG_FILES.test(file));
     expect(hits).toEqual([]);
     for (const file of reached) {
       if (file.endsWith(".test.ts") || file.endsWith("test-helpers.ts")) continue;

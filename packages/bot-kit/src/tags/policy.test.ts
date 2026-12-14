@@ -80,6 +80,15 @@ describe("tag denylist", () => {
     expect(isAutoArtifactApprover("op")).toBe(false);
   });
 
+  it("preserves a Social v1 interaction source and rejects non-post addresses", () => {
+    const source = "pubky://a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko/pub/social/v1/posts/00363DRJZP1EC";
+    const target = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/0000000000002`;
+    expect(autoArtifactSourceMention(interactionArtifactApprover(source), target)).toBe(source);
+    for (const invalid of [source + "?q=1", source + "/00363DRJZP1ED.json", source.replace("/pub/", "/priv/")]) {
+      expect(autoArtifactSourceMention(interactionArtifactApprover(invalid), target)).toBeNull();
+    }
+  });
+
   it("does not increment secret-scrubber twice at the caller", () => {
     const hits: string[] = [];
     recordOpenTagDenial("secret-scrubber", (rule) => hits.push(rule));

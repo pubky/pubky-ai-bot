@@ -1,3 +1,4 @@
+import { tryParsePostUri } from "../types.js";
 import { postAppUrl } from "../links.js";
 import type { createScoutTools } from "../scout/tools.js";
 
@@ -27,9 +28,11 @@ export function asPosts(out: unknown): Array<{
 }
 
 export function postLink(uri: string, appUrl: string): string {
-  const m = /^pubky:\/\/([a-z0-9]{52})\/pub\/pubky\.app\/posts\/([A-Z0-9]{13})$/i.exec(uri.trim());
-  if (!m) return "";
-  return postAppUrl(m[1], m[2].toUpperCase(), appUrl);
+  const post = tryParsePostUri(uri.trim());
+  if (post) return postAppUrl(post.author, post.postId, appUrl);
+  // Older Scout evidence sometimes rendered legacy references with lowercase IDs.
+  const legacy = /^pubky:\/\/([a-z0-9]{52})\/pub\/pubky\.app\/posts\/([a-z0-9]{13})$/i.exec(uri.trim());
+  return legacy ? postAppUrl(legacy[1], legacy[2].toUpperCase(), appUrl) : "";
 }
 
 export function sinceYesterdayMs(now = Date.now()): number {

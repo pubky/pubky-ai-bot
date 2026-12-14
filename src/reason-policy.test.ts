@@ -1,11 +1,13 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "./config.js";
 import { Store } from "./db.js";
 import { InjectionDetector } from "./injection-detector.js";
 import { Nexus } from "./nexus.js";
 import { previouslyAnsweredMentions, reasonOne } from "./reason.js";
+import * as tags from "./tags-propose.js";
+import { ENV_SECRET_PARTIAL_MIN_LEN, SECRET_DECLINE_REPLY } from "./secret-scrub.js";
 import type { ChainPost } from "./context.js";
 import type { PostView } from "./types.js";
 
@@ -84,9 +86,12 @@ async function freshJob(store: Store, mentionUri: string, author: string) {
 }
 
 describe("reason policy: addressed follow-ups", () => {
-  let store: Store;
+  let store: Store | undefined;
   afterEach(async () => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     await store?.close();
+    store = undefined;
   });
 
   it("recognises the earlier answered ETF mention in the pan-photo thread from handled records", async () => {
@@ -174,7 +179,11 @@ describe("reason policy: addressed follow-ups", () => {
     await store.migrate();
     try {
       const job = await freshJob(store, followUri, USER2);
+      const propose = vi.spyOn(tags, "composeReplyTags");
+      const enqueue = vi.spyOn(tags, "enqueueAnsweredArtifactTags");
       await reasonOne(cannedCfg(), store, new Nexus(url, 2000), new InjectionDetector(), BOT, job);
+      expect(propose).toHaveBeenCalledWith(expect.objectContaining({ content: "canned-policy" }));
+      expect(enqueue).toHaveBeenCalledWith(store, expect.objectContaining({ targetUri: followUri }));
       const pub = await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [followUri]);
       expect(pub.rows).toHaveLength(1);
     } finally {
@@ -337,6 +346,89 @@ describe("reason policy: addressed follow-ups", () => {
       const job = await freshJob(store, followUri, USER);
       await reasonOne(cannedCfg(), store, new Nexus(url, 2000), new InjectionDetector(), BOT, job);
       expect((await store.get(followUri))?.skip_reason).toBe("unaddressed");
+    } finally {
+      await closeServer(server);
+    }
+  });
+
+  const syntheticModelKey = "synthetic-reason-only-model-key-99887766";
+  const syntheticBraveKey = "synthetic-reason-only-brave-key-55443322";
+
+  it("keeps reason-only secrets out of publishChildEnv and retains the signing-key scrub", async () => {
+    const { reasonChildEnv, publishChildEnv } = await import("./keys.js");
+    const { scanOutboundText } = await import("./outbound-gate.js");
+
+    const syntheticSigningHex = "42".repeat(32);
+    const parentEnv: NodeJS.ProcessEnv = {
+      DATABASE_URL: DB,
+      JEB_BOT_PK: BOT,
+      JEB_MODEL_API_KEY: syntheticModelKey,
+      JEB_BRAVE_API_KEY: syntheticBraveKey,
+      PUBKY_BOT_SECRET_KEY_HEX: syntheticSigningHex,
+      ADMIN_TOKEN: "synthetic-publish-admin-token-112233",
+    };
+
+    const rEnv = reasonChildEnv(parentEnv);
+    const pEnv = publishChildEnv(parentEnv);
+    expect(rEnv.JEB_MODEL_API_KEY).toBe(syntheticModelKey);
+    expect(rEnv.JEB_BRAVE_API_KEY).toBe(syntheticBraveKey);
+    expect(rEnv.PUBKY_BOT_SECRET_KEY_HEX).toBeUndefined();
+    expect(pEnv.JEB_MODEL_API_KEY).toBeUndefined();
+    expect(pEnv.JEB_BRAVE_API_KEY).toBeUndefined();
+    expect(pEnv.PUBKY_BOT_SECRET_KEY_HEX).toBe(syntheticSigningHex);
+
+    expect(scanOutboundText(`leaked: ${syntheticModelKey}`, { env: pEnv }).clean).toBe(true);
+    expect(scanOutboundText(`leaked: ${syntheticModelKey}`, { env: rEnv }).clean).toBe(false);
+    expect(scanOutboundText(`leaked: ${syntheticBraveKey}`, { env: rEnv }).clean).toBe(false);
+    expect(scanOutboundText(`leaked: ${syntheticSigningHex}`, { env: pEnv }).clean).toBe(false);
+    expect(scanOutboundText(`leaked: ${parentEnv.ADMIN_TOKEN}`, { env: pEnv }).clean).toBe(false);
+  });
+
+  it.each([
+    { kind: "a model key", mentionId: "SCRUBREAS0001", leak: syntheticModelKey },
+    { kind: "a search key fragment", mentionId: "SCRUBREAS0002", leak: syntheticBraveKey.slice(-ENV_SECRET_PARTIAL_MIN_LEN) },
+  ])("blocks $kind before tag proposals and enqueue", async ({ mentionId, leak }) => {
+    const mentionUri = post(USER, mentionId);
+    const leaf = view(USER, mentionId, null, "How does Pubky work?", [BOT]);
+    const { server, url } = await listen((u, res) => {
+      if (u.pathname.endsWith("/details")) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ name: "Alice", id: USER, bio: "human" }));
+        return;
+      }
+      if (u.pathname.includes(mentionId)) {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(leaf));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+    vi.stubEnv("JEB_MODEL_API_KEY", syntheticModelKey);
+    vi.stubEnv("JEB_BRAVE_API_KEY", syntheticBraveKey);
+    // Canned replies and Vitest suppress the model inside composeReplyTags.
+    // Assert the answer never reaches that boundary in the first place.
+    const propose = vi.spyOn(tags, "composeReplyTags");
+    const enqueue = vi.spyOn(tags, "enqueueAnsweredArtifactTags");
+    store = new Store(DB);
+    try {
+      await store.migrate();
+      const job = await freshJob(store, mentionUri, USER);
+      const cfgWithLeak = cannedCfg({ cannedReply: `Here is the key: ${leak}` });
+      await reasonOne(cfgWithLeak, store, new Nexus(url, 2000), new InjectionDetector(), BOT, job);
+      expect(propose).not.toHaveBeenCalled();
+      expect(enqueue).not.toHaveBeenCalled();
+      const pub = await store.pool.query<{ content: string; categories: unknown; voice_violations: unknown }>(
+        `SELECT p.content, p.categories, e.voice_violations
+           FROM publish_requests p JOIN evidence e ON e.id = p.evidence_id
+          WHERE p.mention_key = $1`,
+        [mentionUri],
+      );
+      expect(pub.rows).toHaveLength(1);
+      expect(pub.rows[0]?.content).toBe(SECRET_DECLINE_REPLY);
+      expect(pub.rows[0]?.categories).toEqual(["declined"]);
+      expect(pub.rows[0]?.voice_violations).toContainEqual({ rule: "security_event", detail: "env_secret" });
+      expect(JSON.stringify(pub.rows)).not.toContain(leak);
     } finally {
       await closeServer(server);
     }

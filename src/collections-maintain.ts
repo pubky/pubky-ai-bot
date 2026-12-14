@@ -1,15 +1,16 @@
 import {
-  appendItemIdempotent,
+  capNewestItems,
   JEB_COLLECTION_RULES,
   matchingCollectionKeys,
   ruleByKey,
   type CollectionRule,
   type PublishedPost,
 } from "./bot-kit/collections/rules.js";
-import { collectionItemLimit } from "./bot-kit/publish/post.js";
+import { collectionItemLimit, collectionMentionKey, distinctCollectionItems } from "./bot-kit/publish/post.js";
+import { enqueueLockedCollectionUpsert } from "./bot-kit/publish/publisher.js";
+import { hasActivePublish } from "./bot-kit/queue/ingest-store.js";
 import type { Store } from "./db.js";
 import { log } from "./log.js";
-import { enqueueCollectionUpsert } from "./publish.js";
 import { envSwitchOn } from "./switches.js";
 
 export const COLLECTIONS_APPROVER = "jeb";
@@ -40,37 +41,16 @@ export async function seedCollectionRules(store: Store): Promise<number> {
   return store.seedCollectionRules(JEB_COLLECTION_RULES);
 }
 
-/** Ensure every seeded collection has a queued/published envelope (empty items allowed). */
+/** Reconcile seeds and drain any additions left behind by a restart. */
 export async function reconcileCollections(store: Store): Promise<{ created: string[]; skipped: string[] }> {
   if (await collectionsBlocked(store)) {
     log.info({ event: "collections_reconcile" }, "collections switch on; skip reconcile");
     return { created: [], skipped: JEB_COLLECTION_RULES.map((r) => r.collection_key) };
   }
   await seedCollectionRules(store);
-  const created: string[] = [];
-  const skipped: string[] = [];
-  for (const rule of JEB_COLLECTION_RULES) {
-    const items = await store.listCollectionItemUris(rule.collection_key);
-    const existing = await store.latestCollectionRequest(rule.collection_key);
-    if (existing && (existing.status === "queued" || existing.status === "retry" || existing.status === "publishing" || existing.status === "published")) {
-      skipped.push(rule.collection_key);
-      continue;
-    }
-    try {
-      await enqueueCollectionUpsert(store, {
-        title: rule.title,
-        description: rule.description,
-        itemUris: items.slice(-collectionItemLimit()),
-        layout: "list",
-        approvedBy: COLLECTIONS_APPROVER,
-      });
-      created.push(rule.collection_key);
-    } catch (e) {
-      log.warn({ err: String(e), rule: rule.collection_key }, "collections reconcile: rule failed");
-      skipped.push(rule.collection_key);
-    }
-  }
-  return { created, skipped };
+  const keys = JEB_COLLECTION_RULES.map((r) => r.collection_key);
+  const created = await maintainCollections(store, keys, "reconcile");
+  return { created, skipped: keys.filter((key) => !created.includes(key)) };
 }
 
 export async function recordPublishedStandalone(
@@ -85,7 +65,10 @@ export async function recordPublishedStandalone(
     publishRequestId: number;
   },
 ): Promise<void> {
+  const keys = matchingCollectionKeys({ uri: row.uri, kind: row.kind, self_tags: row.selfTags, series: row.series });
+  await store.seedCollectionRules(JEB_COLLECTION_RULES.filter((rule) => keys.includes(rule.collection_key)));
   await store.upsertPublished({
+    collectionKeys: keys,
     uri: row.uri,
     postId: row.postId,
     kind: row.kind,
@@ -98,53 +81,68 @@ export async function recordPublishedStandalone(
 
 export async function appendPublishedToCollections(store: Store, post: PublishedPost): Promise<string[]> {
   if (await collectionsBlocked(store)) return [];
-  await seedCollectionRules(store);
-  const keys = matchingCollectionKeys(post);
-  const appended: string[] = [];
+  return maintainCollections(store, matchingCollectionKeys(post), { append: post.uri });
+}
+
+/** Only retry outstanding additions. An unchanged or held collection must never be republished by a timer. */
+export async function retryPendingCollections(store: Store): Promise<string[]> {
+  if (await collectionsBlocked(store)) return [];
+  return maintainCollections(store, await store.pendingCollectionKeys(), "retry");
+}
+
+type CollectionAction = "reconcile" | "retry" | "rebuild" | { append: string };
+
+async function maintainCollections(store: Store, keys: string[], action: CollectionAction): Promise<string[]> {
+  const changed: string[] = [];
   for (const key of keys) {
-    const changed = await appendUriToCollection(store, key, post.uri);
-    if (changed) appended.push(key);
+    try {
+      if ((await updateCollection(store, key, action)).queued) changed.push(key);
+    } catch (error) {
+      log.warn({ err: String(error), rule: key }, "collection update deferred");
+    }
   }
-  return appended;
+  return changed;
 }
 
 export async function appendUriToCollection(store: Store, key: string, uri: string): Promise<boolean> {
-  const rule = (await store.getCollectionRule(key)) ?? ruleByKey(key);
-  if (!rule) throw new Error(`unknown collection ${key}`);
-  const current = await store.listCollectionItemUris(key);
-  const next = appendItemIdempotent(current, uri, collectionItemLimit());
-  if (!next.appended) return false;
-  await store.replaceCollectionItems(key, next.items);
-  await enqueueCollectionUpsert(store, {
-    title: rule.title,
-    description: rule.description,
-    itemUris: next.items,
-    layout: "list",
-    approvedBy: COLLECTIONS_APPROVER,
-  });
-  return true;
+  return (await updateCollection(store, key, { append: uri })).queued;
 }
 
 export async function rebuildCollection(store: Store, key: string): Promise<{ items: string[]; queued: boolean }> {
-  if (await collectionsBlocked(store)) {
-    throw new Error("collections switch is on");
-  }
+  if (await collectionsBlocked(store)) throw new Error("collections switch is on");
   await seedCollectionRules(store);
+  return updateCollection(store, key, "rebuild");
+}
+
+async function updateCollection(store: Store, key: string, action: CollectionAction) {
   const rule = (await store.getCollectionRule(key)) ?? ruleByKey(key);
   if (!rule) throw new Error(`unknown collection ${key}`);
-  const published = await store.listPublished();
-  const items: string[] = [];
-  for (const p of published) {
-    if (matchingCollectionKeys(p, [rule]).length > 0) items.push(p.uri);
-  }
-  const capped = items.slice(-collectionItemLimit());
-  await store.replaceCollectionItems(key, capped);
-  const queued = await enqueueCollectionUpsert(store, {
-    title: rule.title,
-    description: rule.description,
-    itemUris: capped,
-    layout: "list",
-    approvedBy: COLLECTIONS_APPROVER,
+  const mentionKey = collectionMentionKey(rule.title);
+  return store.withCollectionUpdate(mentionKey, async (queue, client) => {
+    // A failed or refused enqueue rolls back this drain, the old request and membership.
+    const pending = await store.takePendingCollectionItems(key, client);
+    let items: string[];
+    if (action === "rebuild") {
+      const published = await store.listPublished(client);
+      items = distinctCollectionItems(published.filter((post) => matchingCollectionKeys(post, [rule]).length).map((p) => p.uri));
+    } else {
+      const current = await store.listCollectionItemUris(key, client);
+      const additions = typeof action === "object" ? [...pending, action.append] : pending;
+      items = distinctCollectionItems([...current, ...additions]);
+      const unchanged = items.length === current.length && items.every((uri, index) => uri === current[index]);
+      if (unchanged && (action !== "reconcile" || await hasActivePublish(client, mentionKey))) {
+        return { items: current, queued: false };
+      }
+    }
+    items = capNewestItems(items, collectionItemLimit());
+    await enqueueLockedCollectionUpsert(queue, {
+      title: rule.title,
+      description: rule.description,
+      itemUris: items,
+      layout: "list",
+      approvedBy: COLLECTIONS_APPROVER,
+    });
+    await store.replaceCollectionItems(key, items, client);
+    return { items, queued: true };
   });
-  return { items: capped, queued: queued.inserted };
 }

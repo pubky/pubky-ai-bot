@@ -8,7 +8,7 @@ import {
   type PersonaWorkSnapshot,
   type RuntimePersona,
 } from "./personas/runtime.js";
-import { extractPubkey, parsePostUri, type MentionKind, type PostView } from "./types.js";
+import { extractPubkey, parsePostUri, postIdentityKey, samePost, type MentionKind, type PostView } from "./types.js";
 
 export function mentionUrisFromArgv(argv: string[]): string[] {
   const out: string[] = [];
@@ -105,17 +105,20 @@ export async function requeueOne(args: {
     return { line: `skipped ${trimmed}: ${reason}`, ok: false };
   }
   if (!post) return { line: `skipped ${trimmed}: not found`, ok: false };
+  const sourceUri = post.details.uri;
+  if (!samePost(sourceUri, trimmed)) return { line: `skipped ${trimmed}: post identity mismatch`, ok: false };
+  const key = postIdentityKey(trimmed);
   const kind = classifyRequeueKind(post, args.botPk);
   if (!kind) return { line: `skipped ${trimmed}: not addressed to bot`, ok: false };
   const author = post.details.author;
-  const resolved = await resolveRequeuePersonaSnapshot(args.store, trimmed, args.persona);
+  const resolved = await resolveRequeuePersonaSnapshot(args.store, key, args.persona);
   if (!resolved.ok) return { line: `skipped ${trimmed}: ${resolved.reason}`, ok: false };
   const persona = resolved.snapshot;
 
   let replacePostId: string | undefined;
   let replaceReplyUri: string | undefined;
   if (args.replace) {
-    const stored = await args.store.get(trimmed);
+    const stored = await args.store.get(key);
     let replyUri = args.replyOverride?.trim() || stored?.reply_uri || "";
     if (!replyUri) {
       return {
@@ -133,22 +136,21 @@ export async function requeueOne(args: {
     }
     replaceReplyUri = replyUri;
     replacePostId = parsePostUri(replyUri).postId.toUpperCase();
-    await args.store.reopenMentionForReplace(trimmed, author, args.botPk);
-    await args.store.supersedePublishForReplace(trimmed);
-    const payload = { mentionKey: trimmed, replace_post_id: replacePostId, persona };
-    const inserted = await args.store.enqueueWork(trimmed, author, kind, payload);
-    if (!inserted) await args.store.mergeWorkPayload(trimmed, payload);
+    await args.store.reopenMentionForReplace(key, author, args.botPk, sourceUri);
+    const payload = { mentionKey: key, replace_post_id: replacePostId, persona };
+    const inserted = await args.store.enqueueWork(key, author, kind, payload);
+    if (!inserted) await args.store.mergeWorkPayload(key, payload);
     return { line: `requeued ${trimmed} replacing ${replaceReplyUri}`, ok: true };
   }
 
-  const reopened = await args.store.reopenMentionForRequeue(trimmed, author, args.botPk);
+  const reopened = await args.store.reopenMentionForRequeue(key, author, args.botPk, sourceUri);
   if (reopened === "published") return { line: `skipped ${trimmed}: already published`, ok: false };
   if (reopened === "historical") {
     return { line: `skipped ${trimmed}: handled by a historical Jeb identity`, ok: false };
   }
-  const payload = { mentionKey: trimmed, persona };
-  const inserted = await args.store.enqueueWork(trimmed, author, kind, payload);
-  if (!inserted) await args.store.mergeWorkPayload(trimmed, payload);
+  const payload = { mentionKey: key, persona };
+  const inserted = await args.store.enqueueWork(key, author, kind, payload);
+  if (!inserted) await args.store.mergeWorkPayload(key, payload);
   return { line: `requeued ${trimmed}`, ok: true };
 }
 

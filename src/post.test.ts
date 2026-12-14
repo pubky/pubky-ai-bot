@@ -137,6 +137,19 @@ describe("standalone post builder", () => {
 });
 
 describe("post script --dry-run", () => {
+  it("warns about the v0 reply parent and requires an unambiguous attachment edit", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "jeb-edit-"));
+    const file = path.join(dir, "short.txt");
+    await writeFile(file, "Edited text.", "utf8");
+    const args = ["--dry-run", "--file", file, "--clear-attachments"];
+    const env = { JEB_BOT_PK: BOT, JEB_WRITER_EPOCH: "v0" };
+    await expect(runPostScript(args, env)).rejects.toThrow(/requires --edit/);
+    args.push("--edit", "0035N8NR4ATE0");
+    const result = await runPostScript(args, env);
+    expect(result.stderr).toContain("editing a reply will drop its parent");
+    await expect(runPostScript([...args, "--attach", "extra.gif"], env)).rejects.toThrow(/cannot be combined/);
+  });
+
   it("prints validated JSON and path for a short post", { timeout: 60_000 }, async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "jeb-post-"));
     const file = path.join(dir, "short.txt");

@@ -1,8 +1,11 @@
 import { Keypair, Pubky, PublicKey } from "@synonymdev/pubky";
 import { isNotRegistered } from "../security/auth-error.js";
 import { log } from "../log.js";
-import { buildCollectionPost, buildReplyPost, buildStandalonePost, type CollectionLayout, type StandalonePostKind } from "./post.js";
-import { POSTS_PREFIX } from "../types.js";
+import { parseUri, buildUri, decodeObject } from "pubky-social-specs";
+import type { CollectionLayout, StandalonePostKind } from "./post.js";
+import { PublishReconciliationRequired, writePost, type PostHead } from "./post-write.js";
+import { isStorageNotFound, resolveWriterEpoch, WriterEpochUnavailable, type WriterEpoch } from "./writer-epoch.js";
+import { POSTS_PREFIX, samePost } from "../types.js";
 
 export interface Published {
   path: string;
@@ -16,9 +19,13 @@ export interface Transport {
   /** Raw bytes PUT (pubky-app HomeserverService.putBlob → session.storage.putBytes). No content-type header. */
   putBytes(path: string, body: Uint8Array): Promise<void>;
   getJson(path: string): Promise<unknown>;
+  getBytes?(path: string): Promise<Uint8Array>;
   /** Delete a homeserver path (tag revoke). */
   deleteJson(path: string): Promise<void>;
-  listPosts(opts?: { untilParent?: string }): Promise<Array<{ parent?: string; uri: string }>>;
+  listPosts(opts?: { untilParent?: string; epoch?: WriterEpoch }): Promise<Array<{ parent?: string; uri: string }>>;
+  writerEpoch?(): Promise<WriterEpoch>;
+  postHead?(id: string): Promise<PostHead | null>;
+  listPostVersions?(id: string, root?: "public" | "private"): Promise<string[]>;
   reauth(): Promise<void>;
 }
 
@@ -38,7 +45,7 @@ export type SigninSigner = {
 /** Sign in, or signup once when the identity has no homeserver yet. */
 export async function signinOrSignup(
   signer: SigninSigner,
-  opts: { homeserverPk: string; signupToken?: string },
+  opts: { homeserverPk: string; signupToken?: string; beforeSignup?: () => Promise<void> },
   botPk: string,
   resolveHomeserver: (pk: string) => unknown = (pk) => PublicKey.from(pk),
 ): Promise<Session> {
@@ -46,6 +53,7 @@ export async function signinOrSignup(
     return await signer.signin();
   } catch (e) {
     if (!isNotRegistered(e, botPk) || !opts.signupToken || !opts.homeserverPk) throw e;
+    await opts.beforeSignup?.();
     const session = await signer.signup(resolveHomeserver(opts.homeserverPk), opts.signupToken);
     delete process.env.JEB_SIGNUP_TOKEN;
     opts.signupToken = undefined;
@@ -62,6 +70,7 @@ export class SessionTransport implements Transport {
     private session: Session,
     private readonly pubky: Pubky,
     private readonly signer: ReturnType<Pubky["signer"]>,
+    private readonly writerConfig: { writerEpoch: WriterEpoch; nexusUrl: string },
   ) {}
 
   async putJson(path: string, json: unknown): Promise<void> {
@@ -73,7 +82,13 @@ export class SessionTransport implements Transport {
   }
 
   async getJson(path: string): Promise<unknown> {
-    return this.session.storage.getJson(path as never);
+    const json = await this.session.storage.getJson(path as never);
+    if (json == null) throw new Error("homeserver returned an empty JSON object value");
+    return json;
+  }
+
+  getBytes(path: string): Promise<Uint8Array> {
+    return this.session.storage.getBytes(path as never);
   }
 
   async deleteJson(path: string): Promise<void> {
@@ -84,67 +99,134 @@ export class SessionTransport implements Transport {
     this.session = await this.signer.signin();
   }
 
-  /**
-   * Lists posts under the bot's posts prefix, newest first, paging until the
-   * listing is exhausted or `untilParent` is found (early exit). Errors
-   * propagate: a failed listing must never be treated as "no posts" — the
-   * idempotent republish reconcile depends on this (fail-closed; the publish
-   * loop retries with backoff). The one exception is "directory not found":
-   * before the first PUT the posts directory does not exist yet, which is a
-   * definitive empty listing, not an unknown one.
-   */
-  async listPosts(opts?: { untilParent?: string }): Promise<Array<{ parent?: string; uri: string }>> {
-    const addr = `pubky${this.botPk}${POSTS_PREFIX}`;
-    const PAGE = 200;
-    const MAX_PAGES = 25;
-    const out: Array<{ parent?: string; uri: string }> = [];
+  writerEpoch(): Promise<WriterEpoch> {
+    return resolveWriterEpoch(this, this.writerConfig.writerEpoch, this.writerConfig.nexusUrl);
+  }
+
+  private async *listPaths(prefix: string): AsyncGenerator<string> {
+    const origin = `pubky://${this.botPk}`;
+    const address = `pubky${this.botPk}${prefix}`;
     let cursor: string | null = null;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      let listed: unknown;
+    for (;;) {
+      let urls: string[];
       try {
-        listed = await this.pubky.publicStorage.list(addr as never, cursor, true, PAGE, false);
-      } catch (e) {
-        if (isDirNotFound(e)) return out;
-        throw e;
+        urls = prefix.startsWith("/priv/")
+          ? await this.session.storage.list(prefix as never, cursor, true, 200, false)
+          : await this.pubky.publicStorage.list(address as never, cursor, true, 200, false);
+      } catch (error) {
+        if (cursor === null && (isDirNotFound(error) || isStorageNotFound(error))) return;
+        throw error;
       }
-      const urls = Array.isArray(listed) ? listed.map(String) : [];
-      if (urls.length === 0) break;
+      if (!Array.isArray(urls)) throw new Error("invalid homeserver post listing");
+      if (!urls.length) return;
       for (const url of urls) {
-        const id = url.split("/").filter(Boolean).pop();
-        if (!id) continue;
-        const json = (await this.pubky.publicStorage.getJson(url as never)) as { parent?: string };
-        const rec = { parent: json.parent, uri: `pubky://${this.botPk}${POSTS_PREFIX}${id}` };
-        out.push(rec);
-        if (opts?.untilParent && rec.parent === opts.untilParent) return out;
+        const normalized = url.startsWith("pubky://") ? url : url.replace(/^pubky/, "pubky://");
+        if (!normalized.startsWith(origin + prefix)) throw new Error("homeserver listed a post outside the requested tree");
+        yield normalized.slice(origin.length);
       }
-      if (urls.length < PAGE) break;
-      const next = urls[urls.length - 1] ?? null;
-      if (!next || next === cursor) break;
+      const next = urls[urls.length - 1]!;
+      if (next === cursor) throw new Error("homeserver post cursor did not advance");
       cursor = next;
     }
+  }
+
+  async listPostVersions(id: string, root: "public" | "private" = "public"): Promise<string[]> {
+    const uri = buildUri(this.botPk, "post", id);
+    const paths: string[] = [];
+    const prefix = uri.slice(`pubky://${this.botPk}`.length).replace(/^\/pub\//, root === "private" ? "/priv/" : "/pub/");
+    for await (const path of this.listPaths(prefix + "/")) {
+      const at = parseUri(`pubky://${this.botPk}${path}`);
+      if (at.kind === "post" && at.id === id && at.editId) paths.push(path);
+    }
+    // The edit id is the first 13 bytes of the last component, before an optional slug.
+    return paths.sort().reverse();
+  }
+
+  async postHead(id: string): Promise<PostHead | null> {
+    const [path] = await this.listPostVersions(id);
+    if (!path) return null;
+    const body = await this.getBytes(path);
+    decodeObject(`pubky://${this.botPk}${path}`, body, "post");
+    return { path, json: JSON.parse(new TextDecoder().decode(body)), body };
+  }
+
+  async listPosts(opts?: { untilParent?: string; epoch?: WriterEpoch }): Promise<Array<{ parent?: string; uri: string }>> {
+    const out: Array<{ parent?: string; uri: string }> = [];
+    const matches = (parent: string | undefined) => !!parent && !!opts?.untilParent &&
+      (parent === opts.untilParent || samePost(parent, opts.untilParent));
+    const socialIds = new Set<string>();
+    let unreadable: string | undefined;
+    if (opts?.epoch === "v1") {
+      for await (const path of this.listPaths("/pub/social/v1/posts/")) {
+        let at;
+        try { at = parseUri(`pubky://${this.botPk}${path}`); }
+        catch { unreadable ??= path; continue; }
+        // Reverse lexical LIST orders a post's largest edit id first, including slugged revisions.
+        if (at.kind !== "post" || !at.editId || socialIds.has(at.id)) continue;
+        socialIds.add(at.id);
+        const bytes = await this.getBytes(path);
+        let current;
+        try { current = decodeObject(`pubky://${this.botPk}${path}`, bytes, "post"); }
+        catch { unreadable ??= path; continue; }
+        const parent = current.parent ?? undefined;
+        out.push({ parent, uri: buildUri(this.botPk, "post", at.id) });
+        if (matches(parent)) return out;
+      }
+    }
+    for await (const path of this.listPaths(POSTS_PREFIX)) {
+      if (socialIds.has(path.slice(POSTS_PREFIX.length))) continue;
+      const uri = `pubky://${this.botPk}${path}`;
+      const json = await this.pubky.publicStorage.getJson(uri as never) as { parent?: string };
+      out.push({ parent: json.parent, uri });
+      if (matches(json.parent)) {
+        if (opts?.epoch === "v1") throw new PublishReconciliationRequired(`previous reply has no migrated v1 version; reconcile ${uri} before publishing`);
+        return out;
+      }
+    }
+    if (unreadable) throw new PublishReconciliationRequired(`cannot verify historical replies; unreadable path: ${unreadable}`);
     return out;
   }
+}
+
+export function publicBotPk(secretKeyHex: string): string {
+  if (!/^[0-9a-fA-F]{64}$/.test(secretKeyHex)) throw new Error("secret must be 32-byte hex");
+  const raw = Buffer.from(secretKeyHex, "hex");
+  return Keypair.fromSecret(raw).publicKey.z32();
+}
+
+/**
+ * Derive the public key from `secretKeyHex` and fail fast when `configuredBotPk`
+ * is set and disagrees. Never echoes secret material or raw unvalidated
+ * configured input in the thrown error.
+ */
+export function assertSigningKeyMatchesBotPk(secretKeyHex: string, configuredBotPk?: string): string {
+  const derived = publicBotPk(secretKeyHex);
+  const configured = configuredBotPk?.trim();
+  if (configured && configured !== derived) {
+    throw new Error(
+      `JEB_BOT_PK does not match public key derived from signing key (derived=${derived})`,
+    );
+  }
+  return derived;
 }
 
 export async function openTransport(opts: {
   secretKeyHex: string;
   homeserverPk: string;
   signupToken?: string;
+  beforeSignup?: () => Promise<void>;
   testnet: boolean;
+  nexusUrl: string;
+  writerEpoch: WriterEpoch;
+  expectedBotPk?: string;
 }): Promise<Transport> {
+  const botPk = assertSigningKeyMatchesBotPk(opts.secretKeyHex, opts.expectedBotPk);
   const raw = Buffer.from(opts.secretKeyHex, "hex");
-  if (raw.length !== 32) throw new Error("secret must be 32 bytes");
   const keypair = Keypair.fromSecret(raw);
-  const botPk = keypair.publicKey.z32();
   const pubky = opts.testnet ? Pubky.testnet() : new Pubky();
   const signer = pubky.signer(keypair);
   const session = await signinOrSignup(signer, opts, botPk);
-  return new SessionTransport(botPk, session, pubky, signer);
-}
-
-export function publicBotPk(secretKeyHex: string): string {
-  const raw = Buffer.from(secretKeyHex, "hex");
-  return Keypair.fromSecret(raw).publicKey.z32();
+  return new SessionTransport(botPk, session, pubky, signer, { writerEpoch: opts.writerEpoch, nexusUrl: opts.nexusUrl });
 }
 
 export async function publishReply(
@@ -153,42 +235,31 @@ export async function publishReply(
   content: string,
   replacePostId?: string | null,
 ): Promise<Published> {
-  const built = buildReplyPost(t.botPk, parentUri, content, replacePostId);
-  await t.putJson(built.path, built.json);
-  const read = await t.getJson(built.path);
-  if (!read || typeof read !== "object") throw new Error("readback failed");
-  return { path: built.path, uri: built.uri, json: built.json };
+  return writePost(t, { type: "reply", parent: parentUri, content, id: replacePostId ?? undefined });
 }
 
-export async function existingReply(t: Transport, parentUri: string): Promise<string | null> {
-  const posts = await t.listPosts({ untilParent: parentUri });
-  return posts.find((p) => p.parent === parentUri)?.uri ?? null;
+export async function getWriterEpoch(t: Transport): Promise<WriterEpoch> {
+  // Legacy injected test transports model only the v0 tree.
+  try {
+    return t.writerEpoch ? await t.writerEpoch() : "v0";
+  } catch (error) {
+    throw WriterEpochUnavailable.from(error);
+  }
 }
 
-/** PUT a standalone (non-reply) post at a caller-chosen 13-char id so retries overwrite. */
-export async function publishStandalone(
-  t: Transport,
-  content: string,
-  kind: StandalonePostKind,
-  postId: string,
-  attachments: string[] | null,
+export async function existingReply(t: Transport, parentUri: string, epoch: WriterEpoch = "v0"): Promise<string | null> {
+  const posts = await t.listPosts({ untilParent: parentUri, epoch });
+  return posts.find((p) => p.parent === parentUri || (!!p.parent && samePost(p.parent, parentUri)))?.uri ?? null;
+}
+
+export function publishStandalone(
+  t: Transport, content: string, kind: StandalonePostKind, postId: string, attachments: string[] | null, edit = false,
 ): Promise<Published> {
-  const built = buildStandalonePost(t.botPk, content, kind, attachments, postId);
-  await t.putJson(built.path, built.json);
-  const read = await t.getJson(built.path);
-  if (!read || typeof read !== "object") throw new Error("readback failed");
-  return { path: built.path, uri: built.url, json: built.json };
+  return writePost(t, { type: "standalone", content, kind, id: postId, attachments, edit });
 }
 
-/** PUT a kind=collection post at a deterministic id so retries and upserts overwrite. */
-export async function publishCollection(
-  t: Transport,
-  opts: { title: string; description: string; itemUris: string[]; layout?: CollectionLayout },
-  postId: string,
+export function publishCollection(
+  t: Transport, opts: { title: string; description: string; itemUris: string[]; layout?: CollectionLayout }, postId: string,
 ): Promise<Published> {
-  const built = buildCollectionPost(t.botPk, opts, postId);
-  await t.putJson(built.path, built.json);
-  const read = await t.getJson(built.path);
-  if (!read || typeof read !== "object") throw new Error("readback failed");
-  return { path: built.path, uri: built.url, json: built.json };
+  return writePost(t, { type: "collection", id: postId, collection: opts });
 }

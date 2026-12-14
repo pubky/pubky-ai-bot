@@ -3,7 +3,7 @@ import type { Config } from "../config.js";
 import type { Store } from "../db.js";
 import { log } from "../log.js";
 import type { Nexus } from "../nexus.js";
-import { parsePostUri } from "../types.js";
+import { parsePostUri, postIdentityKey } from "../types.js";
 import { isJebAuthor, isUnusableContent } from "./content.js";
 import { sanitizeFeedbackQuote } from "./sanitize-quote.js";
 import { authorExcluded, upsertFeedbackItem } from "./store.js";
@@ -72,7 +72,8 @@ export async function collectTaggedFeedback(opts: {
           source: "tag",
           included_in_post_uri: null,
         };
-        if (!byUri.has(postUri)) byUri.set(postUri, item);
+        const key = postIdentityKey(postUri);
+        if (!byUri.has(key)) byUri.set(key, item);
         if (persist) {
           const result = await upsertFeedbackItem(opts.store.pool, {
             postUri,

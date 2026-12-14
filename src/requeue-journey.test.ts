@@ -76,7 +76,7 @@ class RecordingHomeserver implements Transport {
       throw new Error("homeserver PUT failed");
     }
     const body = json as { parent?: string; content?: string };
-    this.files.set(filePath, { parent: body.parent, content: body.content });
+    this.files.set(filePath, body);
   }
 
   async putBytes(): Promise<void> {}
@@ -221,7 +221,7 @@ describe("operator requeue carries the persona snapshot through reason and publi
       const mention = await store.get(uri);
       expect(mention?.status).toBe("published");
       const replyId = mention!.reply_uri!.split("/").pop()!;
-      expect(transport.replyAt(replyId)).toEqual({ parent: uri, content: reasonCfg().cannedReply });
+      expect(transport.replyAt(replyId)).toMatchObject({ parent: uri, content: reasonCfg().cannedReply });
     } finally {
       await closeServer(server);
     }
@@ -287,7 +287,7 @@ describe("operator requeue carries the persona snapshot through reason and publi
       expect((await store.get(uri))?.reply_uri).toBe(replyUri);
 
       await publishNext(transport);
-      expect(transport.replyAt(replyId)).toEqual({ parent: uri, content: reasonCfg().cannedReply });
+      expect(transport.replyAt(replyId)).toMatchObject({ parent: uri, content: reasonCfg().cannedReply });
       expect((await transport.listPosts()).filter((p) => p.parent === uri)).toHaveLength(1);
       const mention = await store.get(uri);
       expect(mention?.status).toBe("published");

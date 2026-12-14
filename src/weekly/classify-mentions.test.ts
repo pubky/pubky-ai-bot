@@ -105,7 +105,7 @@ describe("classifyJebMentions", () => {
     const store = {
       pool: {
         query: async (sql: string) => {
-          if (sql.includes("FROM feedback_items")) return { rows: [{ post_uri: uri }] };
+          if (sql.includes("FROM feedback_items")) return { rows: [{ post_key: uri }] };
           return { rows: [{ total: "0" }] };
         },
       },

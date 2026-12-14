@@ -55,11 +55,40 @@ export interface DebugLastContext {
 export const Z32 = /^[a-z0-9]{52}$/;
 export const POST_ID = /^[A-Z0-9]{13}$/i;
 
-export function parsePostUri(uri: string): { author: string; postId: string } {
-  // Case-sensitive scheme + author (reject `PUBKY://` / uppercase z32). Post id stays uppercase.
-  const m = /^pubky:\/\/([a-z0-9]{52})\/pub\/pubky\.app\/posts\/([A-Z0-9]{13})$/.exec(uri.trim());
-  if (!m?.[1] || !m[2]) throw new Error(`Not a canonical post URI`);
-  return { author: m[1].toLowerCase(), postId: m[2] };
+type PostAddress = { author: string; postId: string };
+
+export function tryParsePostUri(uri: string): PostAddress | null {
+  // Legacy database rows may contain surrounding whitespace. V1 object addresses from Nexus must be canonical.
+  const legacy = /^pubky:\/\/([a-z0-9]{52})\/pub\/pubky\.app\/posts\/([A-Z0-9]{13})$/.exec(uri.trim());
+  if (legacy?.[1] && legacy[2]) return { author: legacy[1], postId: legacy[2] };
+  try {
+    const parsed = parseUri(uri);
+    if (parsed.root === "public" && parsed.kind === "post" && !parsed.editId &&
+        uri === `pubky://${parsed.owner}${parsed.path}`) {
+      return { author: parsed.owner, postId: parsed.id };
+    }
+  } catch {
+    // Unrecognized or non-canonical object address.
+  }
+  return null;
+}
+
+export function parsePostUri(uri: string): PostAddress {
+  const post = tryParsePostUri(uri);
+  if (!post) throw new Error("Not a canonical post URI");
+  return post;
+}
+
+/** Opaque database key. A homeserver lookup or a reply must use the observed public URI. */
+export function postIdentityKey(uri: string): string {
+  const { author, postId } = parsePostUri(uri);
+  return `pubky://${author}${POSTS_PREFIX}${postId}`;
+}
+
+export function samePost(a: string, b: string): boolean {
+  const left = tryParsePostUri(a);
+  const right = tryParsePostUri(b);
+  return !!left && !!right && left.author === right.author && left.postId === right.postId;
 }
 
 export function parseSocialPostUri(uri: string): { author: string; postId: string } {

@@ -32,9 +32,15 @@ export class DatabaseMigrator {
     `);
   }
 
+  private async appliedFilenames(): Promise<Map<number, string>> {
+    const { rows } = await this.pool.query<{ id: number; filename: string }>(
+      "SELECT id, filename FROM public.migrations ORDER BY id",
+    );
+    return new Map(rows.map(({ id, filename }) => [id, filename]));
+  }
+
   async getAppliedMigrations(): Promise<number[]> {
-    const rows = await this.pool.query<{ id: number }>("SELECT id FROM public.migrations ORDER BY id");
-    return rows.rows.map((row) => row.id);
+    return [...(await this.appliedFilenames()).keys()];
   }
 
   /** Read-only readiness check for roles that must never execute DDL. */
@@ -43,9 +49,9 @@ export class DatabaseMigrator {
       "SELECT to_regclass('public.migrations')::text AS table_name",
     );
     if (!table.rows[0]?.table_name) return false;
-    const applied = new Set(await this.getAppliedMigrations());
+    const applied = await this.appliedFilenames();
     const all = await this.loadMigrations();
-    return all.every((migration) => applied.has(migration.id));
+    return all.every(({ id, filename }) => applied.get(id) === filename);
   }
 
   async loadMigrations(): Promise<Migration[]> {
@@ -57,6 +63,8 @@ export class DatabaseMigrator {
         const match = filename.match(/^(\d+)_/);
         if (!match) continue;
         const id = parseInt(match[1], 10);
+        const prior = migrations.find((migration) => migration.id === id);
+        if (prior) throw new Error(`duplicate Jeb migration id ${id}: ${prior.filename} and ${filename}`);
         const sql = await fs.readFile(path.join(this.migrationsPath, filename), "utf-8");
         const mode = sql.includes("-- migrate:persona-expand")
           ? "persona-expand"
@@ -102,6 +110,17 @@ export class DatabaseMigrator {
   }
 
   private async runMigrationsLocked(): Promise<void> {
+    await this.createMigrationsTable();
+    const applied = await this.appliedFilenames();
+    const all = await this.loadMigrations();
+    // Branches may independently allocate the same ID. Never accept the
+    // other branch's schema just because its ledger has the expected ID.
+    for (const { id, filename } of all) {
+      const recorded = applied.get(id);
+      if (recorded !== undefined && recorded !== filename) {
+        throw new Error(`Jeb migration ${id} was applied as ${recorded}, expected ${filename}`);
+      }
+    }
     const cols = await this.pool.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'cursor_state'`,
     );
@@ -110,9 +129,7 @@ export class DatabaseMigrator {
       await this.pool.query("DROP TABLE public.cursor_state");
     }
 
-    await this.createMigrationsTable();
-    const applied = await this.getAppliedMigrations();
-    if (applied.length === 0) {
+    if (applied.size === 0) {
       const old = await this.pool.query<{ column_name: string }>(
         `SELECT column_name FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = 'token_usage' AND column_name = 'mention_id'`,
@@ -121,8 +138,7 @@ export class DatabaseMigrator {
         await this.pool.query("DROP TABLE IF EXISTS public.token_usage CASCADE");
       }
     }
-    const all = await this.loadMigrations();
-    const pending = all.filter((m) => !applied.includes(m.id));
+    const pending = all.filter((m) => !applied.has(m.id));
     for (const migration of pending) {
       if (migration.mode === "persona-expand") {
         await this.runPersonaExpand();
@@ -165,6 +181,30 @@ export class DatabaseMigrator {
         client.release();
       }
     }
+    await this.ensurePublicReadGrants();
+  }
+
+  /**
+   * Re-assert PUBLIC SELECT grants for tables introduced by migrations 119 and
+   * 123 independently of the migration ledger. Restoring a head-123 archive
+   * with `pg_restore --no-acl` preserves ledger rows while stripping table
+   * ACLs; running this idempotently ensures least-privilege ingest/reason roles
+   * retain read access without re-running DDL.
+   */
+  private async ensurePublicReadGrants(): Promise<void> {
+    await this.pool.query(`
+      DO $$
+      DECLARE
+        tbl TEXT;
+      BEGIN
+        FOREACH tbl IN ARRAY ARRAY['publisher_history_cutover', 'maintenance_windows'] LOOP
+          IF to_regclass('public.' || tbl) IS NOT NULL
+             AND NOT has_table_privilege('public', 'public.' || tbl, 'SELECT') THEN
+            EXECUTE format('GRANT SELECT ON public.%I TO PUBLIC', tbl);
+          END IF;
+        END LOOP;
+      END $$;
+    `);
   }
 
   private async recordAppliedMigration(migration: Migration): Promise<void> {

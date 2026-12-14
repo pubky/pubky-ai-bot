@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderFeedbackArticle } from "./feedback-article.js";
+import { renderFeedbackArticle, sundayFeedbackPostKeys } from "./feedback-article.js";
 import { parseRelevance, parseUpdatesBullets, renderUpdatesArticle, rewriteProjectPubkys, sourceLine } from "./updates-article.js";
 import { refreshQuotedItems } from "./feedback-article.js";
 import type { CandidatePost } from "./gather.js";
@@ -26,6 +26,19 @@ function item(partial: Partial<FeedbackItem>): FeedbackItem {
 }
 
 describe("feedback article renderer", () => {
+  it("keeps valid feedback and corrections when a historical reference is malformed", () => {
+    const items = [item({ id: 1, post_uri: "invalid", quote: "Stored quote." }), item({ id: 2 })];
+    expect([...sundayFeedbackPostKeys(items)]).toEqual([POST]);
+    const article = renderFeedbackArticle({
+      weekKey: "2026-W36", items, appUrl: "https://pubky.app",
+      corrections: [{ reply_uri: "invalid", reason: "Corrected the port." }],
+    });
+    expect(article.itemIds).toEqual([1, 2]);
+    expect(article.body).toContain("- “Stored quote.”\n");
+    expect(article.body).toContain("- Corrected the port.\n");
+    expect(article.body).not.toContain("invalid");
+  });
+
   it("groups by kind and renders app links", () => {
     const article = renderFeedbackArticle({
       weekKey: "2026-W36",

@@ -5,8 +5,10 @@ import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import { Worker } from "node:worker_threads";
 import type { CoreMessage } from "ai";
+import { parseUri } from "pubky-social-specs";
+import { tryParsePostUri } from "./types.js";
 import type { Config } from "./config.js";
-import type { ChainPost } from "./context.js";
+import { parseArticleBody, type ChainPost } from "./bot-kit/context/context.js";
 import { detectImageContentType, type ImageContentType } from "./upload.js";
 import { emitImageEvent } from "./image-observability.js";
 
@@ -40,7 +42,6 @@ export type ImageContextDeps = {
 type DownloadDeps = ImageContextDeps;
 
 const PUBKY_FILE = /^pubky:\/\/([a-z0-9]{52})\/pub\/pubky\.app\/files\/([A-Z0-9]{13})$/;
-const PUBKY_POST = /^pubky:\/\/([a-z0-9]{52})\/pub\/pubky\.app\/posts\/([A-Z0-9]{13})$/;
 const MARKDOWN_IMAGE = /!\[[^\]]*]\(([^)\s]+)(?:\s+["'][^"']*["'])?\)/g;
 
 export function isPublicIp(address: string): boolean {
@@ -385,30 +386,31 @@ export async function downloadImage(candidate: ImageCandidate, cfg: ImageConfig,
 }
 
 function pubkyToCdn(raw: string, cfg: ImageConfig): URL | null {
+  const base = `${cfg.imageCdnUrl.replace(/\/$/, "")}/`;
   const match = PUBKY_FILE.exec(raw.trim());
-  if (!match) return null;
-  return new URL(`files/${encodeURIComponent(match[1]!)}/${encodeURIComponent(match[2]!)}/main`, `${cfg.imageCdnUrl.replace(/\/$/, "")}/`);
-}
-
-function articleBody(post: ChainPost): string {
-  if (post.kind !== "long") return post.content;
+  if (match) return new URL(`files/${match[1]}/${match[2]}/main`, base);
+  if (!raw.startsWith("pubky://")) return null;
   try {
-    const parsed = JSON.parse(post.content) as { body?: unknown };
-    return typeof parsed.body === "string" ? parsed.body : post.content;
+    const file = parseUri(raw);
+    if (file.root !== "public" || file.kind !== "file" || raw !== `pubky://${file.owner}${file.path}`) return null;
+    const name = file.path.slice(file.path.lastIndexOf("/") + 1);
+    const socialBase = base.replace(/(?:\/static)?\/$/, "/v1/static/");
+    return new URL(`files/${encodeURIComponent(file.owner)}/${encodeURIComponent(name)}/main`, socialBase);
   } catch {
-    return post.content;
+    return null;
   }
 }
 
 export function candidatesFromPost(post: ChainPost, source: ImageSource, cfg: ImageConfig): ImageCandidate[] {
   const attachments = post.attachments ?? [];
-  if (!PUBKY_POST.test(post.uri)) return [];
+  if (!tryParsePostUri(post.uri)) return [];
   const raw: Array<{ value: string; slot: string }> = attachments.map((value, index) => ({
     value,
     slot: `attachment:${index}`,
   }));
   let markdownIndex = 0;
-  for (const match of articleBody(post).matchAll(MARKDOWN_IMAGE)) {
+  const markdown = post.articleBody ?? parseArticleBody(post) ?? post.content;
+  for (const match of markdown.matchAll(MARKDOWN_IMAGE)) {
     const value = match[1]!;
     const slot = /^attachment:(0|[1-9][0-9]*)$/.exec(value);
     raw.push({
@@ -449,7 +451,7 @@ function postsFromEvidence(value: unknown, out: ChainPost[], depth = 0, state = 
   if (typeof value !== "object") return;
   const row = value as Record<string, unknown>;
   const details = row.details && typeof row.details === "object" ? row.details as Record<string, unknown> : row;
-  const explicitUri = typeof details.uri === "string" && PUBKY_POST.test(details.uri)
+  const explicitUri = typeof details.uri === "string" && tryParsePostUri(details.uri)
     ? details.uri
     : typeof details.author_id === "string" && /^[a-z0-9]{52}$/.test(details.author_id) &&
         typeof details.post_id === "string" && /^[A-Z0-9]{13}$/.test(details.post_id)
@@ -483,7 +485,7 @@ function postRefsFromEvidence(value: unknown, out: Set<string>, depth = 0, state
     return;
   }
   const row = value as Record<string, unknown>;
-  if (typeof row.uri === "string" && PUBKY_POST.test(row.uri)) {
+  if (typeof row.uri === "string" && tryParsePostUri(row.uri)) {
     out.add(row.uri);
   } else if (typeof row.author_id === "string" && /^[a-z0-9]{52}$/.test(row.author_id) &&
       typeof row.post_id === "string" && /^[A-Z0-9]{13}$/.test(row.post_id)) {

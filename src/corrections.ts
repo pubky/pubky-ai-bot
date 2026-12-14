@@ -102,8 +102,8 @@ export async function insertCorrection(
     throw new Error("reply URI author is not JEB_BOT_PK");
   }
   const found = await pool.query<{ mention_key: string }>(
-    `SELECT mention_key FROM handled_mentions WHERE reply_uri = $1 LIMIT 1`,
-    [input.replyUri],
+    `SELECT mention_key FROM handled_mentions WHERE reply_uri = ANY($1::text[]) LIMIT 1`,
+    [[`pubky://${parsed.author}/pub/pubky.app/posts/${parsed.postId}`, `pubky://${parsed.author}/pub/social/v1/posts/${parsed.postId}`]],
   );
   const mentionKey = found.rows[0]?.mention_key;
   if (!mentionKey) {

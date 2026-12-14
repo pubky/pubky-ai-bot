@@ -110,8 +110,10 @@ export function extractPostUri(text: string, socialV1: boolean): string | undefi
   if (!groups) return undefined;
   const owner = groups.pubkyAuthor ?? groups.httpsAuthor;
   const id = groups.pubkyPost ?? groups.httpsPost;
-  if (!socialV1) {
-    return groups.postNamespace === "social/v1" ? undefined : `pubky://${owner}/pub/pubky.app/posts/${id}`;
+  // Jeb can read either namespace. Keep an explicit v1 link intact, while
+  // unversioned App permalinks still use the caller's default namespace.
+  if (!socialV1 && groups.postNamespace !== "social/v1") {
+    return `pubky://${owner}/pub/pubky.app/posts/${id}`;
   }
   if (groups.postNamespace === "pubky.app") return undefined;
   try {

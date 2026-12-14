@@ -1,7 +1,7 @@
 #!/usr/bin/env npx tsx
 /**
  * Operator tool: publish Jeb's transparent bot profile
- * (/pub/pubky.app/profile.json) under the bot key. Run once, or on change.
+ * under the bot key in its configured writer epoch.
  *
  *   npm run profile:publish            # PUT via the SDK
  *   npm run profile:publish -- --dry-run   # print the JSON, no network, no key needed
@@ -14,25 +14,25 @@
  * JEB_PROFILE_BIO / JEB_PROFILE_STATUS. Key loading is src/keys.ts.
  * Refuses under JEB_CONTRACT_MODE=1 and under the replies/global kill switches.
  *
- * --image-uri <pubky://bot/pub/pubky.app/files/ID>: reuse an already-uploaded avatar.
- * --image <path>: PNG/JPEG/WebP ≤ 1 MiB. PUT raw bytes (session.storage.putBytes,
- * no content-type header) at the blob path, PUT file JSON whose src is the
- * blob URI, then set profile.image to the file URI — same order as pubky-app.
+ * --image-uri <uri> reuses a public file owned by the bot.
+ * --image <path> accepts an image up to 1 MiB. v0 writes a blob and file descriptor.
+ * v1 writes the image bytes once at a content-addressed public file URI.
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Store } from "../src/db.js";
-import { openTransport, publicBotPk } from "../src/homeserver.js";
+import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../src/homeserver.js";
 import { secretFromEnv } from "../src/keys.js";
 import {
   assertProfilePublishAllowed,
   buildBotProfile,
-  planAvatarUpload,
+  MAX_AVATAR_BYTES,
   resolveHowIWorkPostUri,
+  writeV1BotProfile,
 } from "../src/profile.js";
 import { loadRuntimePersona } from "../src/personas/runtime.js";
-import { assertUploadBytesClean } from "../src/upload.js";
-import { parseKeptAttachment } from "../src/post.js";
+import { assertUploadBytesClean, describeMedia, ownMediaReference, planMediaUpload, putMedia, type MediaUpload } from "../src/upload.js";
+import { writerConfigFromEnv } from "../src/writer-config.js";
 import { assertOutboundClean } from "../src/outbound-gate.js";
 import { envSwitchOn } from "../src/switches.js";
 
@@ -58,7 +58,8 @@ async function main(): Promise<void> {
   assertProfilePublishAllowed({ contractMode: process.env.JEB_CONTRACT_MODE === "1", repliesSwitchOn: false });
 
   const secret = dryRun ? trySecret() : secretFromEnv();
-  const botPk = secret ? publicBotPk(secret) : process.env.JEB_BOT_PK?.trim();
+  const configuredBotPk = process.env.JEB_BOT_PK?.trim();
+  const botPk = secret ? assertSigningKeyMatchesBotPk(secret, configuredBotPk) : configuredBotPk;
   if (!botPk || !/^[a-z0-9]{52}$/.test(botPk)) {
     throw new Error("bot id unknown: set key material (publisher env) or JEB_BOT_PK");
   }
@@ -78,16 +79,18 @@ async function main(): Promise<void> {
         : persona.snapshot.binding.identity.policy_url,
     requested: howIWorkRequested,
   });
-  const imageUri = flagValue("--image-uri", "an existing pubky://<bot>/pub/pubky.app/files/<id> URI");
+  const writerConfig = writerConfigFromEnv();
+  const epoch = writerConfig.writerEpoch;
+  const imageUri = flagValue("--image-uri", "an existing public file URI under the bot key");
   if (imagePath && imageUri) throw new Error("use --image or --image-uri, not both");
-  const keptImage = imageUri ? parseKeptAttachment(imageUri, botPk) : null;
-  let avatar: ReturnType<typeof planAvatarUpload> | undefined;
+  const keptImage = imageUri ? ownMediaReference(imageUri, botPk) : null;
+  let avatar: MediaUpload | undefined;
   if (imagePath) {
     const bytes = new Uint8Array(await readFile(imagePath));
     // Text/unknown payloads are secret-scanned before any PUT under the bot
     // key (recognized binary image types are exempt).
     assertUploadBytesClean(bytes);
-    avatar = planAvatarUpload(botPk, bytes, path.basename(imagePath));
+    avatar = planMediaUpload(epoch, botPk, bytes, path.basename(imagePath), { maxBytes: MAX_AVATAR_BYTES, label: "avatar" });
   }
 
   const profile = buildBotProfile(
@@ -97,18 +100,14 @@ async function main(): Promise<void> {
       policyUrl,
     },
     { name: copy.name, bio: copy.bio, status: copy.status, image: avatar?.fileUrl ?? keptImage },
+    epoch,
   );
   // Outbound gate: refuse to put secret-shaped text under the bot key,
   // even by hand. Rule ids only; the matched text is never printed.
   assertOutboundClean(JSON.stringify(profile.json));
 
   if (dryRun) {
-    if (avatar) {
-      process.stdout.write(`blob path: ${avatar.blobPath}\n`);
-      process.stdout.write(`blob uri: ${avatar.blobUrl}\n`);
-      process.stdout.write(`file path: ${avatar.filePath}\n`);
-      process.stdout.write(`file uri: ${avatar.fileUrl}\n`);
-    }
+    if (avatar) process.stdout.write(describeMedia(botPk, avatar));
     process.stdout.write(`${JSON.stringify(profile.json, null, 2)}\n`);
     return;
   }
@@ -132,15 +131,19 @@ async function main(): Promise<void> {
     homeserverPk: process.env.JEB_HOMESERVER?.trim() ?? "",
     signupToken: process.env.JEB_SIGNUP_TOKEN?.trim() || undefined,
     testnet: process.env.JEB_TESTNET === "1",
+    ...writerConfig,
+    expectedBotPk: configuredBotPk,
   });
-  if (avatar) {
-    await transport.putBytes(avatar.blobPath, avatar.bytes);
-    await transport.putJson(avatar.filePath, avatar.fileJson);
-    process.stdout.write(`file uri: ${avatar.fileUrl}\n`);
+  if (await getWriterEpoch(transport) !== epoch) throw new Error("writer epoch changed before publishing profile");
+  if (epoch === "v1") {
+    await writeV1BotProfile(transport, profile, avatar);
+  } else {
+    if (avatar) await putMedia(transport, avatar);
+    await transport.putJson(profile.path, profile.json);
+    const read = await transport.getJson(profile.path);
+    if (!read || typeof read !== "object") throw new Error("profile readback failed");
   }
-  await transport.putJson(profile.path, profile.json);
-  const read = await transport.getJson(profile.path);
-  if (!read || typeof read !== "object") throw new Error("profile readback failed");
+  if (avatar) process.stdout.write(`file uri: ${avatar.fileUrl}\n`);
   process.stdout.write(`profile published at ${profile.url}\n`);
 }
 

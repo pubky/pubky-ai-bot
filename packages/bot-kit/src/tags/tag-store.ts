@@ -8,6 +8,7 @@ import {
   markArtifactTagRetry,
   markArtifactTagRevoked,
   type ArtifactTagRow,
+  type ArtifactTagWriter,
 } from "../publish/publish-store.js";
 
 export type { Queryable, ArtifactTagRow };
@@ -52,7 +53,7 @@ export type TagEvent = {
  * SQL the Tagky capability needs: artifact tag queue rows, revoke, self-tag
  * persistence, and the suggested-event write. Jeb's Store implements this.
  */
-export interface TagStore {
+export interface TagStore extends ArtifactTagWriter {
   switchOn(name: SwitchName): Promise<boolean>;
   insertArtifactTag(row: { postUri: string; label: string; approvedBy: string }): Promise<boolean>;
   getArtifactTag(postUri: string, label: string): Promise<ArtifactTagRow | null>;

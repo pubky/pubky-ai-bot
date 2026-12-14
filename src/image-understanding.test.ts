@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "./config.js";
+import { asChainPost, PER_POST_CHARS } from "./context.js";
 import { log } from "./log.js";
 import {
   ImageContext,
@@ -42,6 +43,21 @@ afterEach(async () => {
 });
 
 describe("image candidate extraction", () => {
+  it("maps a Social v1 file to the v1 CDN while retaining the post URI as provenance", () => {
+    const owner = "a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko";
+    const uri = `pubky://${owner}/pub/social/v1/posts/00363DRJZP1EC`;
+    const filename = "7BKXG1FPF2D680NCPW5D82BAGM.png";
+    const attachment = `pubky://${owner}/pub/social/v1/files/${filename}`;
+    const candidates = candidatesFromPost({
+      uri, author: owner, name: "A", createdAt: 1, content: "",
+      attachments: [attachment, attachment.replace("/pub/", "/priv/"), attachment + "?q=1"],
+    }, "mention", cfg);
+    expect(candidates.map((image) => image.url.href)).toEqual([
+      `https://cdn.example/v1/static/files/${owner}/${filename}/main`,
+    ]);
+    expect(candidates[0]?.provenance.postUri).toBe(uri);
+  });
+
   it("resolves Pubky attachments and article attachment slots through the public CDN path", () => {
     const out = candidatesFromPost({
       uri: POST, createdAt: 1, author: AUTHOR, name: "u", kind: "long",
@@ -52,6 +68,38 @@ describe("image candidate extraction", () => {
       `https://cdn.example/static/files/${AUTHOR}/0000000000001/main`,
       `https://cdn.example/static/files/${AUTHOR}/0000000000001/main`,
     ]);
+  });
+
+  it.each(["article", "long"])("reads captioned Markdown only from the %s body", (kind) => {
+    const body = '![pixel](https://images.example/body.png "caption")';
+    const title = "![ignore](https://images.example/title.png)";
+    const post = { uri: POST, createdAt: 1, author: AUTHOR, name: "u", kind };
+    for (const content of [body, `{example} ${body}`, JSON.stringify({ title, body })]) {
+      const out = candidatesFromPost({ ...post, content }, "evidence", cfg);
+      expect(out.map((image) => image.url.href)).toEqual(["https://images.example/body.png"]);
+    }
+  });
+
+  it.each(["article", "long"])("decodes %s posts before clipping and limits both text and image discovery", (kind) => {
+    const content = JSON.stringify({
+      title: "![ignore](https://images.example/title.png)",
+      body: '![pixel](https://images.example/body.png "caption")' + "x".repeat(PER_POST_CHARS) +
+        "![late](https://images.example/late.png)",
+    });
+    const post = asChainPost({
+      details: { uri: POST, author: AUTHOR, id: "0000000000001", indexed_at: 1, kind, content },
+    });
+    expect(post.content).toBe(content.slice(0, PER_POST_CHARS));
+    const out = candidatesFromPost(post, "thread", cfg);
+    expect(out.map((image) => image.url.href)).toEqual(["https://images.example/body.png"]);
+  });
+
+  it("ignores image-like metadata in malformed article envelopes", () => {
+    const title = "![ignore](https://images.example/title.png)";
+    for (const content of [JSON.stringify({ title, body: 42 }), `{"title":"${title}",`]) {
+      const post = { uri: POST, createdAt: 1, author: AUTHOR, name: "u", kind: "article", content };
+      expect(candidatesFromPost(post, "mention", cfg)).toEqual([]);
+    }
   });
 
   it("accepts only explicit HTTPS hosts and ignores cleartext, data, private Pubky paths, and other hosts", () => {

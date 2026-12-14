@@ -1,4 +1,5 @@
 import pg from "pg";
+import { postIdentityKey } from "./types.js";
 import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
 import type { SwitchName } from "./switches.js";
 import type { Draft, DraftEvidence, DraftFormat, DraftRow, DraftStatus } from "./drafts/types.js";
@@ -9,8 +10,12 @@ import {
   getHandledMention,
   hasActivePublish as hasActivePublishSql,
   hasActiveWork as hasActiveWorkSql,
+  insertMaintenanceWindow as insertMaintenanceWindowSql,
+  listMaintenanceWindows as listMaintenanceWindowsSql,
+  recordMaintenanceSkip as recordMaintenanceSkipSql,
   setCursor as setCursorSql,
   type IngestStore,
+  type MaintenanceWindow,
   type MentionStatus,
   type Queryable as IngestQueryable,
 } from "./bot-kit/queue/ingest-store.js";
@@ -41,11 +46,13 @@ import {
   type WorkStore,
 } from "./bot-kit/queue/work-store.js";
 import type { PolicyStore } from "./bot-kit/policy/policy.js";
-import { collectionMentionKey } from "./bot-kit/publish/post.js";
+import { collectionItemLimit, collectionMentionKey } from "./bot-kit/publish/post.js";
 import {
   claimPendingArtifactTag as claimPendingArtifactTagSql,
   claimPendingTags as claimPendingTagsSql,
   claimPublish as claimPublishSql,
+  holdPublish as holdPublishSql,
+  countHeldPublishes as countHeldPublishesSql,
   clearFailFirst as clearFailFirstSql,
   failExhaustedArtifactTags as failExhaustedArtifactTagsSql,
   failExhaustedPublishes as failExhaustedPublishesSql,
@@ -58,15 +65,26 @@ import {
   markArtifactTagFailed as markArtifactTagFailedSql,
   markArtifactTagRetry as markArtifactTagRetrySql,
   markArtifactTagRevoked as markArtifactTagRevokedSql,
+  markArtifactTagSendStarted as markArtifactTagSendStartedSql,
+  markPublishDeferred as markPublishDeferredSql,
   markPublishDone as markPublishDoneSql,
   markPublishFailed as markPublishFailedSql,
   markPublishFailedAuth as markPublishFailedAuthSql,
   markPublishRetry as markPublishRetrySql,
   markPublishScrubbed as markPublishScrubbedSql,
+  markPublishSendStarted as markPublishSendStartedSql,
   markTagRetry as markTagRetrySql,
   markTagsDone as markTagsDoneSql,
+  reclaimUnstartedStaleArtifactTags as reclaimUnstartedStaleArtifactTagsSql,
+  reclaimUnstartedStalePublishes as reclaimUnstartedStalePublishesSql,
   setPublishCategories as setPublishCategoriesSql,
   supersedePublishForReplace as supersedePublishForReplaceSql,
+  reserveWriteTarget as reserveWriteTargetSql,
+  deferForWriterEpoch as deferForWriterEpochSql,
+  type LockedArtifactTag,
+  type PublishClaimRow,
+  type PublishPausedScopes,
+  type CollectionQueue,
   type PublishStore,
 } from "./bot-kit/publish/publish-store.js";
 import {
@@ -120,8 +138,16 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return killSwitchOnSql(this.ingestDb());
   }
 
-  async switchOn(name: SwitchName): Promise<boolean> {
-    return switchOnSql(this.ingestDb(), name);
+  async globalSwitchOn(): Promise<boolean> {
+    const r = await this.pool.query<{ on_flag: boolean }>("SELECT on_flag FROM switches WHERE name = 'global'");
+    return r.rows[0]?.on_flag === true;
+  }
+
+  async switchOn(name: SwitchName | "global"): Promise<boolean> {
+    // Maintenance SQL and the admin listener can change these switches in
+    // another process. A cached result cannot authorize a write or resume.
+    const readOnly = name === "scout" || name === "web" || name === "feed";
+    return switchOnSql(this.ingestDb(), name, readOnly ? undefined : { cacheTtlMs: 0 });
   }
 
   async setSwitch(name: SwitchName | "global", on: boolean): Promise<void> {
@@ -152,12 +178,30 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     await setCursorSql(this.ingestDb(), botId, nexusUrl, lastTs, firstBootDone);
   }
 
+  async listMaintenanceWindows(botId: string, nexusUrl: string, limit?: number): Promise<MaintenanceWindow[]> {
+    return listMaintenanceWindowsSql(this.ingestDb(), botId, nexusUrl, limit);
+  }
+
+  async insertMaintenanceWindow(
+    botId: string,
+    nexusUrl: string,
+    startedAtMs: number,
+    endedAtMs: number,
+  ): Promise<void> {
+    await insertMaintenanceWindowSql(this.ingestDb(), botId, nexusUrl, startedAtMs, endedAtMs);
+  }
+
+  async recordMaintenanceSkip(mentionKey: string, author: string, botId: string, sourceUri?: string): Promise<void> {
+    await recordMaintenanceSkipSql(this.ingestDb(), mentionKey, author, botId, sourceUri);
+  }
+
   async claim(
     mentionKey: string,
     author: string,
     botId: string,
+    sourceUri?: string,
   ): Promise<"claimed" | "exists" | "historical"> {
-    return claimSql(this.ingestDb(), mentionKey, author, botId);
+    return claimSql(this.ingestDb(), mentionKey, author, botId, sourceUri);
   }
 
   /**
@@ -168,13 +212,16 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     mentionKey: string,
     author: string,
     botId: string,
+    sourceUri?: string,
   ): Promise<"reopened" | "published" | "historical"> {
     const r = await this.pool.query(
-      `INSERT INTO handled_mentions (mention_key, status, author, bot_id, skip_reason, fallback_reason, notice_suppressed, quota_notice)
-       VALUES ($1, 'processing', $2, $3, NULL, NULL, FALSE, NULL)
+      `INSERT INTO handled_mentions (mention_key, status, author, bot_id, source_uri, skip_reason, fallback_reason, notice_suppressed, quota_notice)
+       VALUES ($1, 'processing', $2, $3, $4, NULL, NULL, FALSE, NULL)
        ON CONFLICT (mention_key) DO UPDATE
          SET status = 'processing',
+             publisher_tracks_reply = FALSE,
              author = EXCLUDED.author,
+             source_uri = COALESCE(EXCLUDED.source_uri, handled_mentions.source_uri),
              skip_reason = NULL,
              fallback_reason = NULL,
              notice_suppressed = FALSE,
@@ -183,7 +230,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
          WHERE handled_mentions.status <> 'published'
            AND handled_mentions.bot_id = EXCLUDED.bot_id
        RETURNING mention_key`,
-      [mentionKey, author, botId],
+      [mentionKey, author, botId, sourceUri ?? null],
     );
     if (r.rowCount === 1) return "reopened";
     const existing = await this.pool.query<{ bot_id: string | null; status: string }>(
@@ -199,30 +246,63 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
    * Operator in-place re-answer: reopen even a published row (keep reply_uri)
    * so reason/publish can overwrite the existing reply.
    */
-  async reopenMentionForReplace(mentionKey: string, author: string, botId: string): Promise<void> {
-    const r = await this.pool.query(
-      `INSERT INTO handled_mentions (mention_key, status, author, bot_id, skip_reason, fallback_reason, notice_suppressed, quota_notice)
-       VALUES ($1, 'processing', $2, $3, NULL, NULL, FALSE, NULL)
-       ON CONFLICT (mention_key) DO UPDATE
-         SET status = 'processing',
-             author = EXCLUDED.author,
-             skip_reason = NULL,
-             fallback_reason = NULL,
-             notice_suppressed = FALSE,
-             quota_notice = NULL,
-             updated_at = now()
-         WHERE handled_mentions.bot_id = EXCLUDED.bot_id
-       RETURNING mention_key`,
-      [mentionKey, author, botId],
-    );
-    if (r.rowCount === 0) {
-      const existing = await this.pool.query<{ bot_id: string | null }>(
-        "SELECT bot_id FROM handled_mentions WHERE mention_key = $1",
-        [mentionKey],
+  async reopenMentionForReplace(mentionKey: string, author: string, botId: string, sourceUri?: string): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await supersedePublishForReplaceSql(client, mentionKey);
+      const r = await client.query(
+        `INSERT INTO handled_mentions (mention_key, status, author, bot_id, source_uri, skip_reason, fallback_reason, notice_suppressed, quota_notice)
+         VALUES ($1, 'processing', $2, $3, $4, NULL, NULL, FALSE, NULL)
+         ON CONFLICT (mention_key) DO UPDATE
+           SET status = 'processing',
+               author = EXCLUDED.author,
+               source_uri = COALESCE(EXCLUDED.source_uri, handled_mentions.source_uri),
+               skip_reason = NULL,
+               fallback_reason = NULL,
+               notice_suppressed = FALSE,
+               quota_notice = NULL,
+               updated_at = now()
+           WHERE handled_mentions.bot_id = EXCLUDED.bot_id
+         RETURNING mention_key`,
+        [mentionKey, author, botId, sourceUri ?? null],
       );
-      if (existing.rows[0]?.bot_id && existing.rows[0].bot_id !== botId) {
-        throw new Error("refusing to replace a mention handled by a historical Jeb identity");
+      if (r.rowCount === 0) {
+        const existing = await client.query<{ bot_id: string | null }>(
+          "SELECT bot_id FROM handled_mentions WHERE mention_key = $1",
+          [mentionKey],
+        );
+        // A row without an identity stays published, and the publisher would drop its replacement.
+        throw new Error(existing.rows[0]?.bot_id
+          ? "refusing to replace a mention handled by a historical Jeb identity"
+          : "refusing to replace a mention without a recorded Jeb identity");
       }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async withCollectionUpdate<T>(mentionKey: string, run: (queue: CollectionQueue, client: Queryable) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [mentionKey]);
+      const result = await run({
+        getPublishRequestPostId: (key) => getPublishRequestPostIdSql(client, key),
+        supersedePublishForReplace: (key) => supersedePublishForReplaceSql(client, key),
+        insertPublishRequest: (row) => insertPublishRequestSql(client, row),
+      }, client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
     }
   }
 
@@ -233,6 +313,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
 
   async get(mentionKey: string): Promise<{
     status: MentionStatus;
+    source_uri?: string | null;
     reply_uri: string | null;
     root_uri: string | null;
     updated_at: Date;
@@ -280,17 +361,19 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   /** Mentions past the reply deadline with no active publish request yet. */
   async listOverdueUnpublished(deadlineMs: number): Promise<Array<{
     mention_key: string;
+    source_uri: string | null;
     author: string;
     work_id: number | null;
     replace_post_id: string | null;
   }>> {
     const r = await this.pool.query<{
       mention_key: string;
+      source_uri: string | null;
       author: string;
       work_id: string | null;
       replace_post_id: string | null;
     }>(
-      `SELECT h.mention_key, h.author, w.id::text AS work_id,
+      `SELECT h.mention_key, h.source_uri, h.author, w.id::text AS work_id,
               w.payload->>'replace_post_id' AS replace_post_id
        FROM handled_mentions h
        LEFT JOIN work_queue w ON w.mention_key = h.mention_key AND w.status IN ('queued', 'claimed')
@@ -298,12 +381,13 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
          AND COALESCE(w.created_at, h.created_at) < now() - ($1::text || ' milliseconds')::interval
          AND NOT EXISTS (
            SELECT 1 FROM publish_requests p
-           WHERE p.mention_key = h.mention_key AND p.status IN ('queued', 'retry', 'publishing', 'published')
+           WHERE p.mention_key = h.mention_key AND p.status IN ('queued', 'retry', 'publishing', 'published', 'held')
          )`,
       [String(deadlineMs)],
     );
     return r.rows.map((row) => ({
       mention_key: row.mention_key,
+      source_uri: row.source_uri,
       author: row.author,
       work_id: row.work_id === null ? null : Number(row.work_id),
       replace_post_id: row.replace_post_id,
@@ -577,6 +661,26 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     });
   }
 
+  async deferForWriterEpoch(
+    queue: "publish" | "artifact",
+    id: number,
+    attempts: number,
+    backoffMs: number,
+    claimToken?: number,
+  ): Promise<void> {
+    await deferForWriterEpochSql(this.ingestDb(), queue, id, attempts, backoffMs, claimToken);
+  }
+
+  async reserveWriteTarget(
+    id: number,
+    attempt: number,
+    target: NonNullable<PublishClaimRow["write_target"]>,
+    previous?: NonNullable<PublishClaimRow["write_target"]>,
+    claimToken?: number,
+  ) {
+    return reserveWriteTargetSql(this.ingestDb(), id, attempt, target, previous, claimToken);
+  }
+
   async getPublishRequestPostId(mentionKey: string): Promise<string | null> {
     return getPublishRequestPostIdSql(this.ingestDb(), mentionKey);
   }
@@ -588,25 +692,24 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
    * in publishOne, so a PUT that succeeded before the crash is recorded as
    * published instead of being re-published.
    */
-  async claimPublish(maxAttempts: number, staleMs = 120_000): Promise<{
-    id: number;
-    mention_key: string;
-    parent_uri: string;
-    content: string;
-    evidence_id: number | null;
-    attempts: number;
-    fail_first_attempt: boolean;
-    scrubbed: boolean;
-    replace_post_id: string | null;
-    standalone: boolean;
-    post_kind: string | null;
-    attachments: string[] | null;
-    collection_id: string | null;
-    approved_by: string | null;
-    categories: string[];
-    persona_snapshot: unknown | null;
-  } | null> {
-    return claimPublishSql(this.ingestDb(), maxAttempts, staleMs);
+  async claimPublish(
+    maxAttempts: number,
+    staleMs = 120_000,
+    pausedScopes?: PublishPausedScopes,
+  ): Promise<PublishClaimRow | null> {
+    return claimPublishSql(this.ingestDb(), maxAttempts, staleMs, pausedScopes);
+  }
+
+  async markPublishSendStarted(id: number, attempt: number, claimToken?: number): Promise<void> {
+    await markPublishSendStartedSql(this.ingestDb(), id, attempt, claimToken);
+  }
+
+  async reclaimUnstartedStalePublishes(staleMs = 120_000): Promise<number> {
+    return reclaimUnstartedStalePublishesSql(this.ingestDb(), staleMs);
+  }
+
+  async reclaimUnstartedStaleArtifactTags(staleMs = 120_000): Promise<number> {
+    return reclaimUnstartedStaleArtifactTagsSql(this.ingestDb(), staleMs);
   }
 
   /**
@@ -622,8 +725,16 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return failExhaustedArtifactTagsSql(this.ingestDb(), maxAttempts, staleMs);
   }
 
-  async markPublishDone(id: number): Promise<void> {
-    await markPublishDoneSql(this.ingestDb(), id);
+  async holdPublish(id: number, attempt: number, reason: string, claimToken?: number): Promise<void> {
+    await holdPublishSql(this.ingestDb(), id, attempt, reason, claimToken);
+  }
+
+  async countHeldPublishes(): Promise<number> {
+    return countHeldPublishesSql(this.ingestDb());
+  }
+
+  async markPublishDone(id: number, result: { attempt: number; replyUri?: string; claimToken?: number }): Promise<boolean> {
+    return markPublishDoneSql(this.ingestDb(), id, result);
   }
 
   async mergeEvidencePhaseMs(evidenceId: number | null, patch: Record<string, number>): Promise<void> {
@@ -660,8 +771,18 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     await setPublishCategoriesSql(this.ingestDb(), id, categories);
   }
 
-  async markPublishRetry(id: number, err: string, attempts: number): Promise<void> {
-    await markPublishRetrySql(this.ingestDb(), id, err, attempts);
+  async markPublishRetry(id: number, err: string, attempts: number, claimToken?: number): Promise<void> {
+    await markPublishRetrySql(this.ingestDb(), id, err, attempts, claimToken);
+  }
+
+  async markPublishDeferred(
+    id: number,
+    attempt: number,
+    err: string,
+    claimToken?: number,
+    backoffMs?: number,
+  ): Promise<number> {
+    return markPublishDeferredSql(this.ingestDb(), id, attempt, err, claimToken, backoffMs);
   }
 
   async clearFailFirst(id: number): Promise<void> {
@@ -694,12 +815,12 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   /** Terminal failure for a row that must never be retried (e.g. invalid shape). */
-  async markPublishFailed(id: number, err: string): Promise<void> {
-    await markPublishFailedSql(this.ingestDb(), id, err);
+  async markPublishFailed(id: number, err: string, attempt: number, claimToken?: number): Promise<void> {
+    await markPublishFailedSql(this.ingestDb(), id, err, attempt, claimToken);
   }
 
-  async markPublishFailedAuth(id: number, err: string): Promise<void> {
-    await markPublishFailedAuthSql(this.ingestDb(), id, err);
+  async markPublishFailedAuth(id: number, err: string, attempt: number, claimToken?: number): Promise<void> {
+    await markPublishFailedAuthSql(this.ingestDb(), id, err, attempt, claimToken);
   }
 
   async insertArtifactTag(row: { postUri: string; label: string; approvedBy: string }): Promise<boolean> {
@@ -711,26 +832,36 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     post_uri: string;
     label: string;
     attempts: number;
+    claim_token?: number;
     approved_by: string | null;
     created_at: Date;
   } | null> {
     return claimPendingArtifactTagSql(this.ingestDb(), maxAttempts, staleMs);
   }
 
-  async markArtifactTagDone(id: number, tagUri: string): Promise<number> {
-    return markArtifactTagDoneSql(this.ingestDb(), id, tagUri);
+  async markArtifactTagSendStarted(id: number, attempt: number, claimToken?: number): Promise<void> {
+    await markArtifactTagSendStartedSql(this.ingestDb(), id, attempt, claimToken);
   }
 
-  async markArtifactTagRetry(id: number, err: string, attempts: number): Promise<void> {
-    await markArtifactTagRetrySql(this.ingestDb(), id, err, attempts);
+  async markArtifactTagDone(id: number, tagUri: string, claimToken?: number): Promise<number> {
+    return markArtifactTagDoneSql(this.ingestDb(), id, tagUri, claimToken);
   }
 
-  async markArtifactTagDeferUnanswered(id: number, err: string): Promise<void> {
-    await markArtifactTagDeferUnansweredSql(this.ingestDb(), id, err);
+  async markArtifactTagRetry(id: number, err: string, attempts: number, claimToken?: number): Promise<void> {
+    await markArtifactTagRetrySql(this.ingestDb(), id, err, attempts, claimToken);
   }
 
-  async markArtifactTagFailed(id: number, err: string): Promise<void> {
-    await markArtifactTagFailedSql(this.ingestDb(), id, err);
+  async markArtifactTagDeferUnanswered(
+    id: number,
+    err: string,
+    attempt?: number,
+    claimToken?: number,
+  ): Promise<number> {
+    return markArtifactTagDeferUnansweredSql(this.ingestDb(), id, err, attempt, claimToken);
+  }
+
+  async markArtifactTagFailed(id: number, err: string, claimToken?: number): Promise<void> {
+    await markArtifactTagFailedSql(this.ingestDb(), id, err, claimToken);
   }
 
   async listArtifactTags(): Promise<
@@ -743,15 +874,41 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     await recordTagEventSql(this.ingestDb(), event);
   }
 
-  async getArtifactTag(
-    postUri: string,
-    label: string,
-  ): Promise<{ id: number; status: string; tag_uri: string | null } | null> {
+  async getArtifactTag(postUri: string, label: string) {
     return getArtifactTagSql(this.ingestDb(), postUri, label);
   }
 
   async markArtifactTagRevoked(id: number): Promise<void> {
     await markArtifactTagRevokedSql(this.ingestDb(), id);
+  }
+
+  /** Serialize PUT and DELETE across processes, including CLI writers. Use the
+   * same connection for all state changes; revoking survives a network error. */
+  async withArtifactTag<T>(postUri: string, label: string, run: (tag: LockedArtifactTag | null) => Promise<T>): Promise<T> {
+    const key = postIdentityKey(postUri);
+    const client = await this.pool.connect();
+    let unlocked = false;
+    try {
+      await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [key]);
+      try {
+        const row = await getArtifactTagSql(client, postUri, label);
+        return await run(row && {
+          ...row,
+          switchOn: (name) => switchOnSql(client, name, { cacheTtlMs: 0 }),
+          personaSwitchOn: (personaId, stage) => personaSwitchOnSql(client, personaId, stage),
+          markPublished: (uri, token) => markArtifactTagDoneSql(client, row.id, uri, token),
+          beginRevocation: async () => {
+            await client.query("UPDATE artifact_tags SET status = 'revoking', updated_at = now() WHERE id = $1", [row.id]);
+          },
+          finishRevocation: () => markArtifactTagRevokedSql(client, row.id),
+        });
+      } finally {
+        await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [key]);
+        unlocked = true;
+      }
+    } finally {
+      client.release(!unlocked);
+    }
   }
 
   async markSelfTagsDone(replyUri: string, tagUris: string[]): Promise<void> {
@@ -1115,7 +1272,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
          SELECT 1 FROM handled_mentions
          WHERE mention_key = $1 AND status = 'published' AND reply_uri IS NOT NULL
        ) AS ok`,
-      [postUri],
+      [postIdentityKey(postUri)],
     );
     return r.rows[0]?.ok === true;
   }
@@ -1201,36 +1358,38 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     };
   }
 
-  async listCollectionItemUris(key: string): Promise<string[]> {
-    const r = await this.pool.query<{ post_uri: string }>(
+  async listCollectionItemUris(key: string, db: Queryable = this.pool): Promise<string[]> {
+    const r = await db.query<{ post_uri: string }>(
       `SELECT post_uri FROM collection_items WHERE collection_key = $1 ORDER BY position, added_at`,
       [key],
     );
     return r.rows.map((row) => row.post_uri);
   }
 
-  async replaceCollectionItems(key: string, uris: string[]): Promise<void> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(`DELETE FROM collection_items WHERE collection_key = $1`, [key]);
-      for (let i = 0; i < uris.length; i++) {
-        await client.query(
-          `INSERT INTO collection_items (collection_key, post_uri, position) VALUES ($1, $2, $3)`,
-          [key, uris[i], i],
-        );
-      }
-      await client.query("COMMIT");
-    } catch (e) {
-      try {
-        await client.query("ROLLBACK");
-      } catch {
-        /* ignore */
-      }
-      throw e;
-    } finally {
-      client.release();
-    }
+  async replaceCollectionItems(key: string, uris: string[], client: Queryable): Promise<void> {
+    await client.query(`DELETE FROM collection_items WHERE collection_key = $1`, [key]);
+    await client.query(
+      `INSERT INTO collection_items (collection_key, post_uri, position)
+       SELECT $1, uri, ordinal - 1 FROM unnest($2::text[]) WITH ORDINALITY AS items(uri, ordinal)`,
+      [key, uris],
+    );
+  }
+
+  async pendingCollectionKeys(): Promise<string[]> {
+    const r = await this.pool.query<{ collection_key: string }>(
+      "SELECT collection_key FROM collection_rules WHERE cardinality(pending_items) > 0 ORDER BY collection_key",
+    );
+    return r.rows.map((row) => row.collection_key);
+  }
+
+  /** Hold the rule row until commit so a concurrent publication cannot be cleared by this batch. */
+  async takePendingCollectionItems(key: string, client: Queryable): Promise<string[]> {
+    const r = await client.query<{ pending_items: string[] }>(
+      "SELECT pending_items FROM collection_rules WHERE collection_key = $1 FOR UPDATE", [key],
+    );
+    const pending = r.rows[0]?.pending_items ?? [];
+    if (pending.length) await client.query("UPDATE collection_rules SET pending_items = '{}' WHERE collection_key = $1", [key]);
+    return pending;
   }
 
   async upsertPublished(row: {
@@ -1241,9 +1400,13 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     selfTags: string[];
     series: string | null;
     publishRequestId: number;
+    collectionKeys: string[];
   }): Promise<void> {
+    // The published article and its outstanding additions survive a crash together.
+    // Like collection_items, the pending list keeps at most the newest SDK limit.
     await this.pool.query(
-      `INSERT INTO published (uri, post_id, kind, content, self_tags, series, publish_request_id)
+      `WITH article AS (
+       INSERT INTO published (uri, post_id, kind, content, self_tags, series, publish_request_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7)
        ON CONFLICT (uri) DO UPDATE SET
          post_id = EXCLUDED.post_id,
@@ -1252,15 +1415,22 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
          self_tags = EXCLUDED.self_tags,
          series = EXCLUDED.series,
          publish_request_id = EXCLUDED.publish_request_id,
-         published_at = now()`,
-      [row.uri, row.postId, row.kind, row.content, row.selfTags, row.series, row.publishRequestId],
+         published_at = now()
+       )
+       UPDATE collection_rules
+       SET pending_items = (array_append(pending_items, $1))[greatest(1, cardinality(pending_items) + 2 - $9):]
+       WHERE collection_key IN (
+         SELECT collection_key FROM collection_rules WHERE collection_key = ANY($8::text[])
+         ORDER BY collection_key FOR UPDATE
+       ) AND NOT $1 = ANY(pending_items)`,
+      [row.uri, row.postId, row.kind, row.content, row.selfTags, row.series, row.publishRequestId, row.collectionKeys, collectionItemLimit()],
     );
   }
 
-  async listPublished(): Promise<
+  async listPublished(db: Queryable = this.pool): Promise<
     Array<{ uri: string; kind: "short" | "long"; self_tags: string[]; series: string | null }>
   > {
-    const r = await this.pool.query(
+    const r = await db.query(
       `SELECT uri, kind, self_tags, series FROM published ORDER BY published_at, uri`,
     );
     return r.rows.map((row) => ({

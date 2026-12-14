@@ -64,7 +64,7 @@ function adminCredential(req: IncomingMessage, expected: string): boolean {
   return tokenOk(cookies[ADMIN_COOKIE], expected);
 }
 
-const SWITCH_ALLOWED = new Set(["consumption", "generation", "replies", "scout", "web", "proactive", "weekly", "collections", "global"]);
+const SWITCH_ALLOWED = new Set(["consumption", "generation", "replies", "scout", "web", "proactive", "weekly", "weekly_schedule", "collections", "global"]);
 
 async function handleSwitchPost(req: IncomingMessage, res: ServerResponse, store: Store, name: string): Promise<void> {
   if (!SWITCH_ALLOWED.has(name)) {
@@ -86,6 +86,8 @@ async function handleSwitchPost(req: IncomingMessage, res: ServerResponse, store
   res.end(JSON.stringify({ name, on }));
 }
 
+const ADMIN_LOOPBACK_HOSTS = new Set(["127.0.0.1", "::1", "localhost"]);
+
 export function listenAdmin(
   port: number,
   token: string | undefined,
@@ -93,6 +95,9 @@ export function listenAdmin(
   host = "127.0.0.1",
   _cfg?: Config,
 ): Server {
+  if (!ADMIN_LOOPBACK_HOSTS.has(host)) {
+    throw new Error(`listenAdmin refuses non-loopback host: ${host}`);
+  }
   const server = createServer(async (req, res) => {
     try {
       if (!token) {
@@ -140,7 +145,7 @@ export function listenAdmin(
         res.end(out.body);
         return;
       }
-      const m = /^\/admin\/switch\/([a-z]+)$/.exec(url.pathname);
+      const m = /^\/admin\/switch\/([a-z_]+)$/.exec(url.pathname);
       if (req.method !== "POST" || !m) {
         res.writeHead(404);
         res.end();

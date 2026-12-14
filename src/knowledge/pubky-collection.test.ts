@@ -1,6 +1,6 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   assertPinnedHost,
   HTTP_COLLECTION_MAX_BYTES,
@@ -46,6 +46,61 @@ function entry(port: number, extra?: Partial<SourceEntry>): SourceEntry {
     ...extra,
   };
 }
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe("Social v1 collection ingest", () => {
+  const collectionId = "0035HNW0W7TTG";
+  const articleId = "0036485SW9WGW";
+  const otherId = "003642HQY6RE6";
+  const legacy = (id: string) => `pubky://${AUTHOR}/pub/pubky.app/posts/${id}`;
+  const social = (id: string) => `pubky://${AUTHOR}/pub/social/v1/posts/${id}`;
+
+  function migratedPost(kind: string, id: string, content: unknown) {
+    const view = JSON.parse(post(kind, id, content));
+    view.details.uri = social(id);
+    return view;
+  }
+
+  it("reads a migrated collection through its legacy manifest URI and cites each article once", async () => {
+    vi.stubEnv("JEB_APP_URL", "https://pubky.app");
+    const pages = new Map([
+      [collectionId, migratedPost("collection", collectionId, {
+        name: "Articles",
+        description: null,
+        items: [{ uri: social(articleId) }, { uri: legacy(articleId) }, { uri: legacy(otherId) }],
+      })],
+      [articleId, migratedPost("long", articleId, { title: "First", body: "Stored article.", cover_image: null })],
+      [otherId, JSON.parse(post("long", otherId, "Legacy plain text."))],
+    ]);
+    const requests: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: URL) => {
+      requests.push(url.pathname);
+      const page = pages.get(url.pathname.split("/").at(-1)!);
+      return page ? Response.json(page) : new Response(null, { status: 404 });
+    }));
+    const docs = await loadCollectionDocuments(entry(1234, { location: legacy(collectionId) }));
+    expect(docs.map((d) => [d.path, d.text, d.sourceUrl])).toEqual([
+      [`${AUTHOR}/${articleId}`, "# First\n\nStored article.", `https://pubky.app/post/${AUTHOR}/${articleId}`],
+      [`${AUTHOR}/${otherId}`, `# ${otherId}\n\nLegacy plain text.`, `https://pubky.app/post/${AUTHOR}/${otherId}`],
+    ]);
+    expect(requests).toHaveLength(3);
+  });
+
+  it("rejects a substituted collection and skips members whose response identifies another post", async () => {
+    const collection = migratedPost("collection", collectionId, { items: [{ uri: social(articleId) }] });
+    const mismatch = migratedPost("long", otherId, "unrelated");
+    const fetcher = vi.fn().mockResolvedValueOnce(Response.json(collection)).mockResolvedValueOnce(Response.json(mismatch));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(loadCollectionDocuments(entry(1234, { location: social(collectionId) }))).resolves.toEqual([]);
+    const wrongAuthor = { ...collection, details: { ...collection.details, author: "a".repeat(52) } };
+    fetcher.mockResolvedValueOnce(Response.json(wrongAuthor));
+    await expect(loadCollectionDocuments(entry(1234, { location: legacy(collectionId) }))).rejects.toThrow();
+  });
+});
 
 describe("pubky-collection D1/D6", () => {
   it("pins against the configured nexus host, not a foreign URL host", () => {

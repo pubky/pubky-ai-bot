@@ -10,12 +10,13 @@ import {
   maxProcessedTs,
   runIngest as kitRunIngest,
   type IngestStore,
+  type MaintenanceWindow,
 } from "./bot-kit/ingest.js";
 import type { Notification } from "./types.js";
 import { loadRuntimePersona, personaWorkSnapshot } from "./personas/runtime.js";
 
 export { maxProcessedTs };
-export type { IngestStore };
+export type { IngestStore, MaintenanceWindow };
 
 export async function ingestOne(
   store: Store,
@@ -27,6 +28,8 @@ export async function ingestOne(
     version: string;
     hash: string;
   },
+  maintenanceWindows?: readonly MaintenanceWindow[],
+  nowMs?: number,
 ): Promise<boolean> {
   return kitIngestOne(
     store,
@@ -35,6 +38,8 @@ export async function ingestOne(
     workStaleMs,
     (status) => metrics.incrementMentions(status),
     personaSnapshot,
+    maintenanceWindows,
+    nowMs,
   );
 }
 

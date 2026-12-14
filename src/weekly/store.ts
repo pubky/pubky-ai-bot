@@ -1,4 +1,7 @@
+import { writerConfigFromEnv } from "../writer-config.js";
+import { buildUri } from "pubky-social-specs";
 import type pg from "pg";
+import { postIdentityKey } from "../types.js";
 import { buildStandalonePost } from "../bot-kit/publish/post.js";
 import { standaloneMentionKey } from "../bot-kit/publish/publisher.js";
 import { timestampMsFromPostId } from "../bot-kit/crockford.js";
@@ -80,7 +83,9 @@ export async function upsertFeedbackItem(
   const r = await db.query<{ inserted: boolean }>(
     `INSERT INTO feedback_items (post_uri, author_pk, kinds, quote, week_key, source)
      VALUES ($1, $2, $3::text[], $4, $5, $6)
-     ON CONFLICT (post_uri) DO UPDATE SET
+     ON CONFLICT (post_key) DO UPDATE SET
+       post_uri = CASE WHEN feedback_items.post_uri = feedback_items.post_key
+                       THEN EXCLUDED.post_uri ELSE feedback_items.post_uri END,
        kinds = (
          SELECT ARRAY(SELECT DISTINCT unnest(feedback_items.kinds || EXCLUDED.kinds))
        ),
@@ -301,11 +306,13 @@ export async function weeklyTokensUsed(db: WeeklyQueryable, mentionKeyPrefix: st
 
 export async function existingFeedbackUris(db: WeeklyQueryable, uris: string[]): Promise<Set<string>> {
   if (uris.length === 0) return new Set();
-  const r = await db.query<{ post_uri: string }>(
-    `SELECT post_uri FROM feedback_items WHERE post_uri = ANY($1::text[])`,
-    [uris],
+  const keys = uris.map(postIdentityKey);
+  const r = await db.query<{ post_key: string }>(
+    `SELECT post_key FROM feedback_items WHERE post_key = ANY($1::text[])`,
+    [keys],
   );
-  return new Set(r.rows.map((row) => row.post_uri));
+  const found = new Set(r.rows.map((row) => row.post_key));
+  return new Set(uris.filter((_, i) => found.has(keys[i]!)));
 }
 
 export async function authorExcluded(
@@ -347,12 +354,23 @@ export async function markWeeklyPublished(
   mentionKey: string,
   postUri?: string | null,
 ): Promise<number> {
+  // The queue may reserve a v0 URI before the account migrates. Record the actual
+  // published URI on both the weekly and all feedback rows covered by that article.
   const r = await db.query(
-    `UPDATE weekly_posts SET status = 'published', post_uri = COALESCE($2, post_uri)
-     WHERE mention_key = $1`,
+    `WITH previous AS MATERIALIZED (
+       SELECT series, week_key, post_uri FROM weekly_posts WHERE mention_key = $1 FOR UPDATE
+     ), published AS (
+       UPDATE weekly_posts w SET status = 'published', post_uri = COALESCE($2, w.post_uri)
+       FROM previous p WHERE (w.series,w.week_key) = (p.series,p.week_key)
+       RETURNING p.post_uri AS previous_uri, w.post_uri AS actual_uri
+     ), feedback AS (
+       UPDATE feedback_items f SET included_in_post_uri = p.actual_uri FROM published p
+       WHERE f.included_in_post_uri = p.previous_uri AND p.previous_uri IS DISTINCT FROM p.actual_uri
+     )
+     SELECT count(*)::int AS count FROM published`,
     [mentionKey, postUri ?? null],
   );
-  return r.rowCount ?? 0;
+  return Number(r.rows[0]?.count ?? 0);
 }
 
 /** Latest skipped unpublished week per series (operator health). */
@@ -455,7 +473,9 @@ export async function recoverLegacyWeeklyPost(
     }
     const replacementId = buildStandalonePost(opts.botPk, old.content, "long").id;
     const replacementMentionKey = `weekly-recovery:${standaloneMentionKey({ content: old.content, kind: "long" })}`;
-    const replacementUri = `pubky://${opts.botPk}/pub/pubky.app/posts/${replacementId}`;
+    const replacementUri = writerConfigFromEnv().writerEpoch === "v1"
+      ? buildUri(opts.botPk, "post", replacementId)
+      : `pubky://${opts.botPk}/pub/pubky.app/posts/${replacementId}`;
     if (opts.dryRun) {
       await c.query("ROLLBACK");
       return { status: "dry-run", oldUri, replacementUri };

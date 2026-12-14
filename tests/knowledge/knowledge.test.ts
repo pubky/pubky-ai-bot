@@ -493,7 +493,13 @@ describe("pubky-collection ingest (fixture stub)", () => {
         "utf8",
       ),
     };
+    let articleUnavailable = false;
     const server = createServer((req, res) => {
+      if (articleUnavailable && req.url?.endsWith("/0035HNW0W7BBB")) {
+        res.writeHead(503);
+        res.end();
+        return;
+      }
       const body = files[req.url ?? ""];
       if (!body) {
         res.writeHead(404);
@@ -539,6 +545,12 @@ describe("pubky-collection ingest (fixture stub)", () => {
       const second = emptyMetrics();
       await ingestSource(store, src, embedder, { full: false, metrics: second });
       expect(second.skippedUnchanged).toBe(2);
+      articleUnavailable = true;
+      const partial = emptyMetrics();
+      await ingestSource(store, src, embedder, { full: false, metrics: partial });
+      expect(partial.skippedUnchanged).toBe(1);
+      expect(partial.deleted).toBe(0);
+      articleUnavailable = false;
       const slim = JSON.parse(fs.readFileSync(path.join(fixtures, "collection.json"), "utf8")) as {
         details: { content: string };
       };

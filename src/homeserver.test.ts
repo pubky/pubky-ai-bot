@@ -1,5 +1,14 @@
+import { buildPost, buildUri, editPost } from "pubky-social-specs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { existingReply, isDirNotFound, SessionTransport, signinOrSignup } from "./homeserver.js";
+import {
+  assertSigningKeyMatchesBotPk,
+  existingReply,
+  isDirNotFound,
+  openTransport,
+  publicBotPk,
+  SessionTransport,
+  signinOrSignup,
+} from "./homeserver.js";
 import { log } from "./log.js";
 import { POSTS_PREFIX } from "./types.js";
 
@@ -27,7 +36,7 @@ function transportWith(storage: FakeStorage): SessionTransport {
       },
     },
   };
-  return new SessionTransport(BOT, {} as never, pubky as never, {} as never);
+  return new SessionTransport(BOT, {} as never, pubky as never, {} as never, { writerEpoch: "v0", nexusUrl: "http://localhost" });
 }
 
 describe("SessionTransport.listPosts (F-05)", () => {
@@ -62,7 +71,7 @@ describe("SessionTransport.listPosts (F-05)", () => {
     const t = transportWith(storage);
     const posts = await t.listPosts();
     expect(posts).toHaveLength(201);
-    expect(storage.listCalls).toHaveLength(2);
+    expect(storage.listCalls).toHaveLength(3);
     expect(storage.listCalls[0].cursor).toBeNull();
     expect(storage.listCalls[0].reverse).toBe(true);
     expect(storage.listCalls[1].cursor, "second page keyed by last entry of first page").toBe(page1[199]);
@@ -82,6 +91,31 @@ describe("SessionTransport.listPosts (F-05)", () => {
     const found = await existingReply(transportWith(storage), "pubky://x/pub/pubky.app/posts/0000000000007");
     expect(found).toBe(`pubky://${BOT}${POSTS_PREFIX}P003`);
     expect(storage.listCalls, "no further pages fetched after a match").toHaveLength(1);
+  });
+});
+
+describe("Social v1 homeserver recovery", () => {
+  const owner = "8kkppkmiubfq4pxn6f73nqrhhhgkb5xyfprntc9si3np9ydbotto";
+  const author = "dzswkfy7ek3bqnoc89jxuqqfbzhjrj6mi8qthgbxxcqkdugm3rio";
+
+  it("follows a capped listing, reads only the newest slugged version and verifies the parent alias", async () => {
+    const parent = buildPost(author, { content: "Parent" });
+    const original = buildPost(owner, { content: "No longer the head" });
+    const revised = editPost(owner, original.url, { ...original.object, parent: buildUri(author, "post", parent.id) }, { slug: "latest" });
+    const unrelated = buildPost(owner, { content: "Latest unrelated post" });
+    const files = new Map([unrelated, revised, original].map((p) => [p.path, p.body]));
+    const getBytes = vi.fn((path: string) => files.get(path));
+    const ordered = [...files.keys()].sort().reverse().map((p) => `pubky://${owner}${p}`);
+    const list = vi.fn((_address: string, cursor: string | null) => {
+      const index = cursor ? ordered.indexOf(cursor) + 1 : 0;
+      return ordered.slice(index, index + 1);
+    });
+    const home = new SessionTransport(owner, { storage: { getBytes } } as never, { publicStorage: { list } } as never, {} as never, { writerEpoch: "v1", nexusUrl: "http://localhost" });
+    const found = await existingReply(home, `pubky://${author}/pub/pubky.app/posts/${parent.id}`, "v1");
+    expect(found).toBe(buildUri(owner, "post", original.id));
+    expect(list.mock.calls.length).toBeGreaterThan(1);
+    expect(getBytes).toHaveBeenCalledWith(revised.path);
+    expect(getBytes).not.toHaveBeenCalledWith(original.path);
   });
 });
 
@@ -201,5 +235,54 @@ describe("signinOrSignup", () => {
     ).rejects.toThrow(/timeout/);
     expect(signups).toBe(0);
     expect(opts.signupToken).toBe("once");
+  });
+});
+
+describe("assertSigningKeyMatchesBotPk and openTransport identity check", () => {
+  const secretHexA = "11".repeat(32);
+  const secretHexB = "22".repeat(32);
+
+  it("returns the derived public key when JEB_BOT_PK matches or is unset", () => {
+    const derivedA = publicBotPk(secretHexA);
+    expect(derivedA).toMatch(/^[a-z0-9]{52}$/);
+    expect(assertSigningKeyMatchesBotPk(secretHexA, derivedA)).toBe(derivedA);
+    expect(assertSigningKeyMatchesBotPk(secretHexA, `  ${derivedA}  `)).toBe(derivedA);
+    expect(assertSigningKeyMatchesBotPk(secretHexA, undefined)).toBe(derivedA);
+    expect(assertSigningKeyMatchesBotPk(secretHexA, "")).toBe(derivedA);
+  });
+
+  it("throws a mismatch error without echoing secret or raw unvalidated JEB_BOT_PK input", () => {
+    const derivedA = publicBotPk(secretHexA);
+    const derivedB = publicBotPk(secretHexB);
+    expect(derivedA).not.toBe(derivedB);
+    const accidentalSecretInBotPk = "ff".repeat(32);
+    let errMsg = "";
+    try {
+      assertSigningKeyMatchesBotPk(secretHexA, accidentalSecretInBotPk);
+    } catch (e) {
+      errMsg = e instanceof Error ? e.message : String(e);
+    }
+    expect(errMsg).toContain(derivedA);
+    expect(errMsg).toMatch(/JEB_BOT_PK/);
+    expect(errMsg).not.toContain(secretHexA);
+    expect(errMsg).not.toContain(accidentalSecretInBotPk);
+  });
+
+  it("rejects non-32-byte hex secrets before key derivation", () => {
+    expect(() => assertSigningKeyMatchesBotPk("abcd", undefined)).toThrow(/32-byte hex/);
+  });
+
+  it("openTransport fails fast on JEB_BOT_PK mismatch before any network signin", async () => {
+    const derivedB = publicBotPk(secretHexB);
+    await expect(
+      openTransport({
+        secretKeyHex: secretHexA,
+        homeserverPk: derivedB,
+        testnet: false,
+        nexusUrl: "https://nexus.staging.pubky.app",
+        writerEpoch: "v0",
+        expectedBotPk: derivedB,
+      }),
+    ).rejects.toThrow(/JEB_BOT_PK/);
   });
 });
