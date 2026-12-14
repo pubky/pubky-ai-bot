@@ -3,7 +3,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { Store } from "./db.js";
 import { ingestOne } from "./ingest.js";
 import { Nexus, walkAncestors } from "./nexus.js";
-import { queueReapedTimeoutFallback } from "./reason.js";
+import { queueReapedTimeoutFallback, reapDeadlineFallbacks, reasonOne, type WorkItem } from "./reason.js";
+import { applyWorkOutcome } from "./bot-kit/queue/reason-loop.js";
+import { InjectionDetector } from "./injection-detector.js";
 import { parsePostUri, postIdentityKey, samePost, type PostView } from "./types.js";
 import { gatherProjectCandidates } from "./weekly/gather.js";
 import { renderFeedbackArticle } from "./weekly/feedback-article.js";
@@ -56,6 +58,36 @@ describe("mixed-epoch public post references", () => {
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
+  it.each([404, 200, 503])("keeps the available chain when a grandparent is unavailable (%i)", async (status) => {
+    const parent = legacy.replace(author, bot);
+    const grandId = "003641VSSK0KG";
+    const grand = social.replace(id, grandId);
+    vi.stubGlobal("fetch", vi.fn()
+      .mockResolvedValueOnce(Response.json({
+        details: { ...post.details, uri: parent, author: bot }, relationships: { replied: grand },
+      }))
+      .mockResolvedValueOnce(Response.json({
+        details: { ...post.details, uri: grand, id: grandId, deleted: true },
+      }, { status })));
+    const walked = await walkAncestors(nexus, { ...post, relationships: { replied: parent } });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(walked.chain.map((p) => p.details.uri)).toEqual([social, parent]);
+    expect(walked.unresolvedParent).toBe(true);
+  });
+
+  it("omits deleted posts from both post reads and streams", async () => {
+    const deleted = { details: { ...post.details, deleted: true } };
+    for (const api of [nexus, new Nexus("http://localhost", 1000, "v1")]) {
+      serve(deleted);
+      expect(await api.post(social)).toBeNull();
+      serve([deleted]);
+      expect(await api.streamPosts()).toEqual([]);
+      expect(await api.postReplies(author, id, 10)).toEqual([]);
+    }
+    serve({ posts: [post, deleted] });
+    expect(await nexus.postReplies(author, id, 10)).toEqual({ posts: [post] });
+  });
+
   it("merges weekly tag, author and mention discovery and links the observed source", async () => {
     const fake = new Nexus("http://localhost", 1000);
     vi.spyOn(fake, "searchPostsByTag").mockResolvedValue([{ post_key: `${author}:${id}`, score: 2 }]);
@@ -94,9 +126,86 @@ describe("durable post identity", () => {
     finally { await store.close(); }
   });
 
+  describe("mention source availability", () => {
+    afterEach(clearRegressionRows);
+    const cfg = {
+      blocklist: new Set<string>(), workMaxAttempts: 1, model: "canned", cannedReply: "Test response.",
+      maxRepliesPerThread: 12, maxPerUserPerHour: 100, modelDelayMs: 0,
+      dailyTokenBudget: 10_000_000, userDailyTokenBudget: 1_000_000,
+    } as Config;
+    const notification = (uri: string) => ({
+      timestamp: indexedAt, body: { type: "mention", post_uri: uri, mentioned_by: author },
+    });
+
+    async function processSource(response: Response) {
+      vi.stubGlobal("fetch", vi.fn(async () => Response.json({ name: "User", id: author, bio: "" }))
+        .mockResolvedValueOnce(response));
+      const { rows: [job] } = await store.pool.query<WorkItem>(
+        `UPDATE work_queue SET status = 'claimed', claimed_at = now()
+         WHERE mention_key = $1 AND status = 'queued' RETURNING *, $2::text AS source_uri`, [legacy, social],
+      );
+      expect(job).toBeDefined();
+      const outcome = await reasonOne(cfg, store, nexus, new InjectionDetector(), bot, job);
+      await applyWorkOutcome(store, job, outcome ?? { status: "complete" }, cfg.workMaxAttempts);
+    }
+
+    it.each([404, 200])("skips a deleted mention once across a restart and a v0 replay (%i)", async (status) => {
+      await ingestOne(store, bot, notification(social));
+      await processSource(Response.json({ details: { ...post.details, deleted: true } }, { status }));
+      const restarted = new Store(process.env.DATABASE_URL!);
+      try {
+        await ingestOne(restarted, bot, notification(legacy));
+        const row = await restarted.pool.query("SELECT status, skip_reason FROM handled_mentions WHERE mention_key = $1", [legacy]);
+        expect(row.rows).toEqual([{ status: "skipped", skip_reason: "post_deleted" }]);
+        expect((await restarted.pool.query("SELECT status FROM work_queue WHERE mention_key = $1", [legacy])).rows)
+          .toEqual([{ status: "done" }]);
+        expect((await restarted.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [legacy])).rows).toEqual([]);
+      } finally { await restarted.close(); }
+    });
+
+    it("leaves an unread mention for the worker after a long pause, then answers once on recovery", async () => {
+      await ingestOne(store, bot, notification(social));
+      await store.pool.query("UPDATE work_queue SET created_at = now() - interval '1 day' WHERE mention_key = $1", [legacy]);
+      await reapDeadlineFallbacks(store, 60_000, new Map());
+      await processSource(Response.json({}, { status: 503 }));
+      await reapDeadlineFallbacks(store, 60_000, new Map());
+      await processSource(Response.json({ ...post, relationships: { mentioned: [bot] } }));
+      await ingestOne(store, bot, notification(legacy));
+      const pubs = await store.pool.query("SELECT parent_uri, content FROM publish_requests WHERE mention_key = $1", [legacy]);
+      expect(pubs.rows).toEqual([{ parent_uri: social, content: cfg.cannedReply }]);
+    });
+
+    it("does not queue a timeout for a deleted source after a crash before enqueue", async () => {
+      expect(await store.claim(legacy, author, bot, social)).toBe("claimed");
+      serve({});
+      expect(await queueReapedTimeoutFallback(store, legacy, nexus)).toBe(false);
+      expect((await store.get(legacy))?.status).toBe("processing");
+      serve({ details: { ...post.details, deleted: true } });
+      expect(await queueReapedTimeoutFallback(store, legacy, nexus)).toBe(false);
+      expect(await store.get(legacy)).toMatchObject({ status: "skipped", skip_reason: "post_deleted" });
+      expect((await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [legacy])).rows).toEqual([]);
+    });
+
+    it.each([
+      ["malformed", 200, {}],
+      ["wrong post marked deleted", 200, { details: { ...post.details, author: bot, uri: social.replace(author, bot), deleted: true } }],
+      ["temporarily unavailable", 503, {}],
+    ] as const)("retries a %s source without treating it as deleted", async (_, status, body) => {
+      await ingestOne(store, bot, notification(social));
+      await processSource(Response.json(body, { status }));
+      expect((await store.get(legacy))?.status).toBe("processing");
+      expect((await store.pool.query("SELECT status, attempts FROM work_queue WHERE mention_key = $1", [legacy])).rows)
+        .toEqual([{ status: "queued", attempts: 1 }]);
+      await processSource(Response.json(body, { status }));
+      expect((await store.get(legacy))?.status).toBe("failed");
+      expect((await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [legacy])).rows).toEqual([]);
+    });
+  });
+
   it("recovers a v1 mention after a crash before enqueue and ignores a replay under its old address", async () => {
     expect(await store.claim(legacy, author, bot, social)).toBe("claimed");
-    expect(await queueReapedTimeoutFallback(store, legacy)).toBe(true);
+    serve(post);
+    expect(await queueReapedTimeoutFallback(store, legacy, nexus)).toBe(true);
     const rows = await store.pool.query("SELECT parent_uri FROM publish_requests WHERE mention_key = $1", [legacy]);
     expect(rows.rows).toEqual([{ parent_uri: social }]);
     await store.mark(legacy, "published", { replyUri: `pubky://${bot}/pub/pubky.app/posts/00363DRJZP1ED` });

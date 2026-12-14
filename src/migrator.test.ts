@@ -44,6 +44,34 @@ describe("DatabaseMigrator advisory lock", () => {
     }
   }, 60_000);
 
+  it.each([true, false])("preserves legacy main data with a migration ledger present=%s", async (withLedger) => {
+    const name = `jeb_legacy_${Date.now()}`;
+    const admin = new pg.Client({ connectionString: adminConnection() });
+    await admin.connect();
+    try {
+      await admin.query(`CREATE DATABASE ${name}`);
+      created.push(name);
+    } finally { await admin.end(); }
+    const pool = new pg.Pool({ connectionString: new URL(`/${name}`, adminConnection()).href });
+    try {
+      await pool.query(`
+        CREATE TABLE mentions (mention_id text UNIQUE, post_id text);
+        CREATE TABLE token_usage (mention_id text REFERENCES mentions(mention_id), total_tokens int);
+        INSERT INTO mentions VALUES ('legacy', 'source');
+        INSERT INTO token_usage VALUES ('legacy', 42);
+      `);
+      if (withLedger) {
+        await pool.query(`
+          CREATE TABLE migrations (id integer PRIMARY KEY, filename text NOT NULL);
+          INSERT INTO migrations VALUES (1, '001_initial_schema.sql');
+        `);
+      }
+      await expect(new DatabaseMigrator(pool).runMigrations()).rejects.toThrow(/legacy|001_initial_schema/i);
+      expect((await pool.query("SELECT * FROM token_usage")).rows).toEqual([{ mention_id: "legacy", total_tokens: 42 }]);
+      expect((await pool.query("SELECT to_regclass('public.handled_mentions') AS new_table")).rows[0].new_table).toBeNull();
+    } finally { await pool.end(); }
+  });
+
   it("two concurrent migrate calls on a fresh database both succeed", async () => {
     const admin = new pg.Client({ connectionString: adminConnection() });
     await admin.connect();

@@ -110,6 +110,16 @@ export class DatabaseMigrator {
   }
 
   private async runMigrationsLocked(): Promise<void> {
+    // The pre-Jeb application used its own 001 schema. A restore without its
+    // ledger must not enter the empty-database cleanup below.
+    const legacy = await this.pool.query(`
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'mentions' AND column_name = 'mention_id'
+        AND to_regclass('public.handled_mentions') IS NULL
+    `);
+    if (legacy.rows.length) {
+      throw new Error("Legacy mentions schema detected. Use a separate Jeb database and preserve the original database.");
+    }
     await this.createMigrationsTable();
     const applied = await this.appliedFilenames();
     const all = await this.loadMigrations();

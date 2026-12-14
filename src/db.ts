@@ -333,10 +333,9 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   /**
    * R-01(a): reap work rows whose claim went stale (crash/restart of the
    * reason process between claimWork and finishWork). Rows under the attempt
-   * cap go back to `queued` with attempts + 1; rows at the cap go terminal
-   * `failed` and their `handled_mentions` row is marked `failed` too, so a
-   * later mention can re-claim it. Idempotent: re-running reasonOne re-marks
-   * the mention and the publish path dedupes on the active request.
+   * cap go back to `queued` with attempts + 1. Exhausted work rows become
+   * `failed`. The reason loop verifies the source before queuing a fallback
+   * or marking the mention as deleted.
    */
   async reapStaleWork(
     staleMs: number,
@@ -348,7 +347,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   /**
-   * R-01(b): fail `handled_mentions` rows stuck in `processing` with no
+   * R-01(b): find `handled_mentions` rows stuck in `processing` with no
    * active work row and no active publish request past the same window
    * (e.g. a crash between the ingest claim and the enqueue). Runs after
    * reapStaleWork in the reason tick, so a requeued row still protects its
@@ -378,6 +377,9 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
        FROM handled_mentions h
        LEFT JOIN work_queue w ON w.mention_key = h.mention_key AND w.status IN ('queued', 'claimed')
        WHERE h.status = 'processing'
+         -- The reason worker sets root_uri after reading the mention. A backlog
+         -- can be older than the deadline before the first source lookup.
+         AND h.root_uri IS NOT NULL
          AND COALESCE(w.created_at, h.created_at) < now() - ($1::text || ' milliseconds')::interval
          AND NOT EXISTS (
            SELECT 1 FROM publish_requests p

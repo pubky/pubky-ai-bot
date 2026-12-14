@@ -22,6 +22,19 @@ Intents: `answer` (default), `summarize`, `explain_pubky`, `research_pubky`, `re
 
 Env-driven (`JEB_*`). See `.env.example` (names only). Never commit a real `.env`.
 
+**Upgrading from the original application.** Check the database before starting
+Jeb. The original `001_initial_schema.sql` used `mentions` and `deleted_posts`.
+Keep that database and its migration history intact. Jeb uses a separate
+`001_jeb_foundation.sql` schema with `handled_mentions`. For an existing Jeb
+identity, restore its corresponding Jeb database and follow the
+[handoff guide](docs/ops/infra-handoff.md) before enabling writes.
+
+Jeb records an HTTP 404 or a verified deletion as `skipped` with
+`skip_reason = 'post_deleted'`. Invalid or mismatched source responses and
+temporary Nexus errors are retried up to `JEB_WORK_MAX_ATTEMPTS`. Exhausted
+lookups are marked `failed` and can be requeued. An unavailable ancestor only
+shortens the thread context.
+
 Jeb accepts mentions and replies from both social epochs. `JEB_WRITER_EPOCH` selects the format of Jeb's own writes and defaults to `v0`. To migrate an existing bot, stop new intake, scheduled jobs and operator writes. Let the current publisher drain the queue, resolve held requests and stop all writers. Then run the official social migrator on the same account. Review the migration report and skipped objects. Once the private completion record, public v1 profile and Nexus epoch agree, set `JEB_WRITER_EPOCH=v1` for every Jeb writer and resume. After the epoch change Nexus ignores writes from a v0-only release. [Migration tool](https://github.com/pubky/pubky-social-specs/tree/9e29ffa99a8490121ecc1feed914314282d49d89/migrator)
 
 #### Recover a pending publish during migration

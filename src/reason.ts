@@ -181,15 +181,31 @@ export function createVisualReservationReaper(
 export async function queueReapedTimeoutFallback(
   store: Store,
   mentionKey: string,
+  nexus: Pick<Nexus, "post">,
   persona?: PersonaWorkSnapshot,
 ): Promise<boolean> {
+  const mention = await store.get(mentionKey);
+  if (mention?.status !== "processing") return false;
+  // A crash between claim and enqueue can leave a source nobody has read.
+  const sourceUri = mention.source_uri ?? mentionKey;
+  let source;
+  try {
+    source = await nexus.post(sourceUri, { strict: true });
+  } catch {
+    // Keep the orphan eligible for the next sweep.
+    return false;
+  }
+  if (!source) {
+    await store.mark(mentionKey, "skipped", { skipReason: "post_deleted" });
+    return false;
+  }
   const replacePostId = replacePostIdFromWorkPayload({
     replace_post_id: await store.latestWorkReplacePostId(mentionKey),
   });
   return queueFallbackReply({
     store,
     mentionKey,
-    parentUri: (await store.get(mentionKey))?.source_uri ?? mentionKey,
+    parentUri: source.details.uri,
     reason: "timeout",
     replacePostId,
     persona,
@@ -276,8 +292,8 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
     store,
     handle: async (job) => {
       if (await rejectInvalidPersonaWorkSnapshot(store, job, persona)) return { status: "fail" };
-      await reasonOne(cfg, store, nexus, detector, botPk, job, generationBlocked, answerAborts, persona);
-      return { status: "complete" };
+      const outcome = await reasonOne(cfg, store, nexus, detector, botPk, job, generationBlocked, answerAborts, persona);
+      return outcome ?? { status: "complete" };
     },
     workStaleMs: cfg.workStaleMs,
     workMaxAttempts: cfg.workMaxAttempts,
@@ -296,12 +312,9 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
       }
     },
     afterReap: async (reaped, staleMentions) => {
-      for (const key of reaped.exhaustedKeys) {
+      for (const key of new Set([...reaped.exhaustedKeys, ...staleMentions])) {
         answerAborts.get(key)?.abort();
-        await queueReapedTimeoutFallback(store, key, personaWorkSnapshot(persona));
-      }
-      for (const key of staleMentions) {
-        await queueReapedTimeoutFallback(store, key, personaWorkSnapshot(persona));
+        await queueReapedTimeoutFallback(store, key, nexus, personaWorkSnapshot(persona));
       }
     },
     shouldClaim: async () => !(await claimBlocked()),
@@ -352,6 +365,7 @@ export async function reasonOne(
     id: number;
     mention_key: string;
     source_uri?: string | null;
+    attempts?: number;
     author: string;
     payload?: unknown;
     persona_id?: string;
@@ -362,7 +376,7 @@ export async function reasonOne(
   generationBlocked?: () => Promise<boolean>,
   answerAborts?: Map<string, AbortController>,
   persona?: RuntimePersona,
-): Promise<void> {
+): Promise<WorkOutcome | void> {
   const lg = withMention(job.mention_key);
   const personaSnapshot = persona ? personaWorkSnapshot(persona) : undefined;
   const gates = createPersonaStageGates(store, persona?.snapshot.pack.id);
@@ -454,9 +468,22 @@ export async function reasonOne(
     }
 
     const contextStarted = Date.now();
-    const view = await nexus.post(sourceUri);
+    let view;
+    try {
+      view = await nexus.post(sourceUri, { strict: true });
+    } catch {
+      // The queue polls every 40 ms. Back off before handing the item back.
+      const attempts = job.attempts ?? 0;
+      lg.warn({ attempts }, "could not verify mention source");
+      if (attempts < cfg.workMaxAttempts) {
+        await delay(Math.min(500 * 2 ** attempts, 5_000));
+        return { status: "retry" };
+      }
+      await store.mark(job.mention_key, "failed");
+      return { status: "fail" };
+    }
     if (!view) {
-      await store.mark(job.mention_key, "skipped");
+      await store.mark(job.mention_key, "skipped", { skipReason: "post_deleted" });
       await store.finishWork(job.id, "done");
       lg.info("missing post");
       return;

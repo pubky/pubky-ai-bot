@@ -4,7 +4,6 @@ import { z } from "zod";
 import {
   assertAuthorId,
   notificationSchema,
-  postViewSchema,
   tagSearchHitSchema,
   userDetailsSchema,
   socialUserDetailsSchema,
@@ -69,9 +68,11 @@ export function canonicalNexusPostUri(uri: string): string | null {
   return null;
 }
 
-/** Jeb retains the actual stored URI after verifying the post identity. */
-export function parsePostView(body: unknown): PostView | null {
-  const view = postViewSchema.safeParse(body);
+type StoredPost = z.infer<typeof socialPostViewSchema>;
+
+/** Both Nexus APIs can return a tombstone with HTTP 200. Validate its identity first. */
+function storedPost(body: unknown): StoredPost | null {
+  const view = socialPostViewSchema.safeParse(body);
   if (!view.success) return null;
   const { details } = view.data;
   if (details.uri !== details.uri.trim()) return null;
@@ -81,6 +82,12 @@ export function parsePostView(body: unknown): PostView | null {
   } catch {
     return null;
   }
+}
+
+/** Jeb retains the actual stored URI after verifying the post identity. */
+export function parsePostView(body: unknown): PostView | null {
+  const view = storedPost(body);
+  return view?.details.deleted ? null : view;
 }
 
 export class Nexus {
@@ -98,10 +105,10 @@ export class Nexus {
     return this.version === "v1" ? parseSocialPostUri : parsePostUri;
   }
 
-  private postView(body: unknown): PostView | null {
-    if (this.version === "v0") return parsePostView(body);
+  private postView(body: unknown): StoredPost | null {
+    if (this.version === "v0") return storedPost(body);
     const view = socialPostViewSchema.safeParse(body);
-    if (!view.success || view.data.details.deleted) return null;
+    if (!view.success) return null;
     const { details, relationships } = view.data;
     const uri = canonicalNexusPostUri(details.uri);
     if (!uri) return null;
@@ -117,7 +124,7 @@ export class Nexus {
     const out: PostView[] = [];
     for (const item of body) {
       const post = this.postView(item);
-      if (post) out.push(post);
+      if (post && !post.details.deleted) out.push(post);
     }
     return out;
   }
@@ -183,12 +190,14 @@ export class Nexus {
     return out;
   }
 
-  async post(uri: string): Promise<PostView | null> {
+  /** Strict callers can only treat a 404 or a matching tombstone as missing. */
+  async post(uri: string, opts?: { strict?: boolean }): Promise<PostView | null> {
     const parseAddress = this.postAddress;
     let parsed;
     try {
       parsed = parseAddress(uri);
-    } catch {
+    } catch (error) {
+      if (opts?.strict) throw error;
       return null;
     }
     assertAuthorId(parsed.author);
@@ -197,9 +206,12 @@ export class Nexus {
     if (status === 404) return null;
     if (status !== 200) throw new Error(`post ${status}`);
     const view = this.postView(body);
-    if (!view) return null;
-    const matches = this.version === "v1" ? view.details.uri === uri : samePost(view.details.uri, uri);
-    return matches ? view : null;
+    const matches = view && (this.version === "v1" ? view.details.uri === uri : samePost(view.details.uri, uri));
+    if (!matches) {
+      if (opts?.strict) throw new Error("Invalid or mismatched Nexus post");
+      return null;
+    }
+    return view.details.deleted ? null : view;
   }
 
   async userDetails(id: string, signal?: AbortSignal): Promise<UserDetails | null> {
@@ -253,7 +265,10 @@ export class Nexus {
     url.searchParams.set("limit", String(limit));
     const { status, body } = await fetchJson(url, this.timeoutMs);
     if (status !== 200) throw new Error(`replies ${status}`);
-    return this.version === "v1" ? this.postList(body) : body;
+    if (this.version === "v0" && body && typeof body === "object" && "posts" in body) {
+      return { ...body, posts: this.postList(body.posts) };
+    }
+    return this.postList(body);
   }
 
   async searchPostsByTag(tag: string, limit: number, opts?: TagSearchOpts): Promise<TagSearchHit[]> {
@@ -383,7 +398,8 @@ export async function walkAncestors(
       return { chain, unresolvedParent: true };
     }
     if (seen.has(key)) break;
-    const next = await nexus.post(parent);
+    // A missing ancestor truncates context without discarding the verified leaf.
+    const next = await nexus.post(parent).catch(() => null);
     if (!next) return { chain, unresolvedParent: true };
     chain.push(next);
     seen.add(key);

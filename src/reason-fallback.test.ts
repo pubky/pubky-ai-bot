@@ -308,7 +308,8 @@ describe("guaranteed fallback reply", () => {
     });
     await store.finishWork(job.id, "failed");
 
-    expect(await queueReapedTimeoutFallback(store, uri)).toBe(true);
+    const reader = { post: async () => view(USER, "FALLBACKREAP1", "question") };
+    expect(await queueReapedTimeoutFallback(store, uri, reader)).toBe(true);
     const publish = await store.pool.query<{ replace_post_id: string | null }>(
       `SELECT replace_post_id
        FROM publish_requests
