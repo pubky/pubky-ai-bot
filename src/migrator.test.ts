@@ -8,18 +8,12 @@ import { afterAll, describe, expect, it } from "vitest";
 import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
 import { Store } from "./db.js";
 
-function findPgBinary(name: "pg_dump" | "pg_restore"): string {
+function findPgBinary(name: "pg_dump" | "pg_restore", major: number): string {
   const candidates = [
-    `/opt/homebrew/opt/postgresql@17/bin/${name}`,
-    `/opt/homebrew/opt/postgresql@16/bin/${name}`,
-    `/usr/lib/postgresql/17/bin/${name}`,
-    `/usr/lib/postgresql/16/bin/${name}`,
-    name,
+    `/opt/homebrew/opt/postgresql@${major}/bin/${name}`,
+    `/usr/lib/postgresql/${major}/bin/${name}`,
   ];
-  for (const bin of candidates) {
-    if (bin === name || fs.existsSync(bin)) return bin;
-  }
-  return name;
+  return candidates.find((bin) => fs.existsSync(bin)) ?? name;
 }
 
 const adminUrl = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
@@ -751,9 +745,13 @@ describe("DatabaseMigrator advisory lock", () => {
       );
 
       // 2. Dump source and restore into destination with --no-owner --no-acl (exact Stage C3 / Rollback flags).
-      execFileSync(findPgBinary("pg_dump"), ["-Fc", "-f", dumpFile, makeUrl(srcDb)], { stdio: "pipe" });
+      // Newer clients can emit settings the target server rejects, e.g. transaction_timeout on PG16.
+      const { rows: [{ major }] } = await dstStore.pool.query<{ major: number }>(
+        "SELECT current_setting('server_version_num')::int / 10000 AS major",
+      );
+      execFileSync(findPgBinary("pg_dump", major), ["-Fc", "-f", dumpFile, makeUrl(srcDb)], { stdio: "pipe" });
       execFileSync(
-        findPgBinary("pg_restore"),
+        findPgBinary("pg_restore", major),
         ["--no-owner", "--no-acl", "--no-comments", "--exit-on-error", "-d", makeUrl(dstDb), dumpFile],
         { stdio: "pipe" },
       );
