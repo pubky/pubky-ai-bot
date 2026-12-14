@@ -341,7 +341,7 @@ export async function restoreSwitchesFromSnapshot(
  * Read-only (never inserts into `cursor_state` or `handled_mentions`).
  * Fails closed on:
  * - missing/mismatched maintenance_switch_snapshot or Unix-seconds timestamps,
- * - inactive global pause (when `requireSavedPause` is true, the default),
+ * - inactive global pause or missing initialized bot/Nexus cursor (when `requireSavedPause` is true),
  * - malformed Nexus responses or malformed known `mention`/`reply` events,
  * - pagination truncation, far-future `windowEndMs`, active queues/holds/pending
  *   collection updates, or any unaccounted pre-maintenance mention.
@@ -394,6 +394,8 @@ export async function verifyPreMaintenanceAccounted(opts: {
 
   const globalPaused = await isGlobalPauseActive(opts.db);
   const cursor = await readCursor(opts.db, opts.botPk, opts.nexusUrl);
+  // A cutover must resume the exact ingest cursor, never bootstrap a new URL or bot.
+  const missingCursor = requireSavedPause && !cursor.firstBootDone;
   const activeQueues = await activeQueueCounts(opts.db);
   const priorWindows = await listMaintenanceWindows(opts.db, opts.botPk, opts.nexusUrl, 500);
   const pageSize = Math.max(1, Math.min(200, Math.floor(opts.pageSize ?? 100)));
@@ -403,7 +405,7 @@ export async function verifyPreMaintenanceAccounted(opts: {
   const seen = new Set<string>();
   let truncated = false;
 
-  for (let page = 0; page < maxPages; page++) {
+  for (let page = 0; !missingCursor && page < maxPages; page++) {
     const batch = await opts.nexus.notificationsStrict(
       opts.botPk,
       cursor.lastTs > 0 ? cursor.lastTs : null,
@@ -520,6 +522,8 @@ export async function verifyPreMaintenanceAccounted(opts: {
   let reason: string | undefined;
   if (requireSavedPause && !globalPaused) {
     reason = "global pause is not active; run maintenance-global-pause before advancing cursor";
+  } else if (missingCursor) {
+    reason = "no initialized cursor for this bot and Nexus URL; check the exact ingest settings, including trailing slashes";
   } else if (truncated) {
     reason = `notification listing truncated after ${maxPages} pages (${collected.length} items); cannot verify all pre-maintenance mentions`;
   } else if (malformed.length > 0) {
@@ -555,7 +559,7 @@ export async function verifyPreMaintenanceAccounted(opts: {
  * failure), then inside a REQUIRED active transaction under
  * `pg_advisory_xact_lock(2026121001)`:
  *   1. Re-verify the exact same saved `maintenance_switch_snapshot` (`FOR UPDATE`),
- *      active global pause, and drained queues/holds/pending collections.
+ *      active global pause, unchanged initialized cursor, and drained queues/holds/pending collections.
  *   2. Atomically record any intentional prior-window skips in `handled_mentions`.
  *   3. Record `[windowStartMs, windowEndMs]` in `public.maintenance_windows`.
  *   4. Advance `public.cursor_state.last_ts` to `GREATEST(last_ts, nextCursorTs)`.
@@ -616,6 +620,20 @@ export async function advanceCursorForMaintenanceWindow(opts: {
             ok: false,
             reason: "global pause was cleared before cursor advance commit",
           },
+        };
+      }
+      // Lock the cursor verified before Nexus pagination through the final advance.
+      const locked = await tx.query(
+        `SELECT 1 FROM public.cursor_state
+         WHERE bot_id = $1 AND nexus_url = $2 AND first_boot_done AND last_ts = $3
+         FOR UPDATE`,
+        [opts.botPk, opts.nexusUrl, verification.cursor.lastTs],
+      );
+      if (locked.rowCount !== 1) {
+        return {
+          advanced: false,
+          cursor: verification.cursor,
+          verification: { ...verification, ok: false, reason: "ingest cursor changed or vanished before cursor advance" },
         };
       }
     }

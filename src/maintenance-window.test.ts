@@ -112,6 +112,7 @@ describe("Stage C1/C4 SQL switch preservation and queue-drain guards", () => {
   let store: Store;
 
   const resetSwitchTables = async () => {
+    await store.pool.query("DELETE FROM public.cursor_state WHERE bot_id = $1 AND nexus_url = $2", [TEST_BOT, NEXUS_URL]);
     await store.pool.query("DELETE FROM public.maintenance_switch_snapshot");
     await store.pool.query("DELETE FROM public.switches");
     await store.pool.query("UPDATE public.kill_switch SET disabled = FALSE WHERE id = 1");
@@ -332,6 +333,7 @@ describe("Stage C1/C4 SQL switch preservation and queue-drain guards", () => {
     const betweenAttemptMention = makeMention(firstWindowStartMs + 10, firstWindowStartMs + 15);
     await execSqlFile(store, "maintenance-global-pause.sql");
 
+    await store.setCursor(TEST_BOT, NEXUS_URL, firstWindowStartMs - 1_000, true);
     const v = await verifyPreMaintenanceAccounted({
       db: store.pool as unknown as Queryable,
       nexus: { notificationsStrict: async () => [betweenAttemptMention.notification] },
@@ -472,6 +474,75 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     expect(isInMaintenanceWindow(afterNormal.notification, windows, W_END + 120_000)).toBe(false);
   });
 
+  it("requires an initialized cursor for the exact saved-pause bot and Nexus URL before fetching", async () => {
+    await seedSavedPause(store, W_START);
+    await store.setCursor(TEST_BOT, NEXUS_URL, W_START - 1_000, true);
+    const otherUrl = NEXUS_URL + "/";
+    const opts = {
+      db: store.pool as unknown as Queryable,
+      withTransaction: withTx,
+      nexus: {
+        notificationsStrict: async () => {
+          throw new Error("unexpected Nexus request");
+        },
+      },
+      botPk: TEST_BOT,
+      nexusUrl: otherUrl,
+      windowEndMs: W_END,
+      nowMs: W_END + 1_000,
+    };
+    for (const pair of [{ botPk: TEST_BOT, nexusUrl: otherUrl }, { botPk: AUTHOR, nexusUrl: NEXUS_URL }]) {
+      const result = await advanceCursorForMaintenanceWindow({ ...opts, ...pair });
+      expect(result.advanced).toBe(false);
+      expect(result.verification.reason).toContain("no initialized cursor");
+      expect(await store.listMaintenanceWindows(pair.botPk, pair.nexusUrl)).toEqual([]);
+      const rows = await store.pool.query(
+        "SELECT 1 FROM public.cursor_state WHERE bot_id = $1 AND nexus_url = $2",
+        [pair.botPk, pair.nexusUrl],
+      );
+      expect(rows.rowCount).toBe(0);
+    }
+    await store.setCursor(TEST_BOT, otherUrl, 0, false);
+    const uninitialized = await advanceCursorForMaintenanceWindow(opts);
+    expect(uninitialized.advanced).toBe(false);
+    expect(uninitialized.verification.reason).toContain("no initialized cursor");
+    const pending = await store.pool.query(
+      "SELECT first_boot_done FROM public.cursor_state WHERE bot_id = $1 AND nexus_url = $2",
+      [TEST_BOT, otherUrl],
+    );
+    expect(pending.rows).toEqual([{ first_boot_done: false }]);
+    expect(await store.listMaintenanceWindows(TEST_BOT, otherUrl)).toEqual([]);
+    expect((await store.getCursor(TEST_BOT, NEXUS_URL)).lastTs).toBe(W_START - 1_000);
+  });
+
+  it.each(["deleted", "advanced"])("rejects a cursor %s during Nexus verification", async (change) => {
+    await seedSavedPause(store, W_START);
+    await store.setCursor(TEST_BOT, NEXUS_URL, W_START - 1_000, true);
+    const result = await advanceCursorForMaintenanceWindow({
+      db: store.pool as unknown as Queryable,
+      withTransaction: withTx,
+      nexus: {
+        notificationsStrict: async () => {
+          if (change === "deleted") {
+            await store.pool.query("DELETE FROM public.cursor_state WHERE bot_id = $1", [TEST_BOT]);
+          } else {
+            await store.setCursor(TEST_BOT, NEXUS_URL, W_START, true);
+          }
+          return [];
+        },
+      },
+      botPk: TEST_BOT,
+      nexusUrl: NEXUS_URL,
+      windowEndMs: W_END,
+      nowMs: W_END + 1_000,
+    });
+    expect(result.advanced).toBe(false);
+    expect(result.verification.reason).toContain("cursor changed or vanished");
+    expect(await store.listMaintenanceWindows(TEST_BOT, NEXUS_URL)).toEqual([]);
+    const rows = await store.pool.query("SELECT last_ts FROM public.cursor_state WHERE bot_id = $1", [TEST_BOT]);
+    expect(rows.rows.map((row) => Number(row.last_ts))).toEqual(change === "deleted" ? [] : [W_START]);
+  });
+
   it("refuses to advance cursor when any pre-maintenance notification is unaccounted or still processing", async () => {
     await seedSavedPause(store, W_START);
     await store.setCursor(TEST_BOT, NEXUS_URL, W_START - 30_000, true);
@@ -599,6 +670,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     ).rejects.toThrow(/Unix milliseconds required/);
 
     // 4. Global pause inactive -> returns advanced=false with zero DB writes.
+    await store.setCursor(TEST_BOT, NEXUS_URL, W_START - 60_000, true);
     await store.pool.query("UPDATE public.kill_switch SET disabled = FALSE WHERE id = 1");
     const notPaused = await advanceCursorForMaintenanceWindow({
       db: store.pool as unknown as Queryable,
@@ -1009,6 +1081,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     const realNexusUrl = `http://127.0.0.1:${port}`;
     const realNexus = new Nexus(realNexusUrl, 2_000);
     try {
+      await store.setCursor(TEST_BOT, realNexusUrl, W_START - 60_000, true);
       await expect(
         advanceCursorForMaintenanceWindow({
           db: store.pool as unknown as Queryable,
@@ -1039,11 +1112,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
         }),
       ).rejects.toThrow(/notifications_invalid_entry/);
 
-      const cursorRows = await store.pool.query(
-        "SELECT 1 FROM public.cursor_state WHERE bot_id = $1 AND nexus_url = $2",
-        [TEST_BOT, realNexusUrl],
-      );
-      expect(cursorRows.rowCount, "failed verification must not mutate cursor_state").toBe(0);
+      expect(await store.getCursor(TEST_BOT, realNexusUrl)).toEqual({ lastTs: W_START - 60_000, firstBootDone: true });
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
       await store.pool.query("DELETE FROM public.cursor_state WHERE bot_id = $1 AND nexus_url = $2", [
@@ -1055,6 +1124,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
 
   it("blocks cursor advance on active artifact_tags, held publishes, pending collections, and far-future windowEndMs", async () => {
     await seedSavedPause(store, W_START);
+    await store.setCursor(TEST_BOT, NEXUS_URL, W_START - 60_000, true);
     const uri = makeMention(W_START - 10_000, W_START - 9_000).uri;
     const emptyNexus: NotificationPageClient = { notificationsStrict: async () => [] };
 
@@ -1126,11 +1196,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     });
     expect(resColl.advanced).toBe(false);
     expect(resColl.verification.reason).toContain("pending_collections=1");
-    const cursorRows = await store.pool.query(
-      "SELECT 1 FROM public.cursor_state WHERE bot_id = $1 AND nexus_url = $2",
-      [TEST_BOT, NEXUS_URL],
-    );
-    expect(cursorRows.rowCount).toBe(0);
+    expect(await store.getCursor(TEST_BOT, NEXUS_URL)).toEqual({ lastTs: W_START - 60_000, firstBootDone: true });
   });
 
   it("least-privilege ingest role reads maintenance_windows via PUBLIC grant and fails poll freshness if SELECT is revoked", async () => {
