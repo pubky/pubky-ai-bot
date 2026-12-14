@@ -69,6 +69,17 @@ describe("Pubchi App chip routing", () => {
     }
   });
 
+  it("keeps a direct Social v1 post address when Jeb plans a thread summary", async () => {
+    const uri = `pubky://${OWNER}/pub/social/v1/posts/0035NV17R994G`;
+    const result = await planNlq(
+      { question: `summarize ${uri}?`, pubchiMode: false },
+      { tables: INTENT_REGEX_TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
+    );
+    expect(result).toMatchObject({ ok: true, planned: [{ tool: "scout_get_thread", args: { uri } }] });
+    expect(extractPostUri(`summarize ${uri}/0035NV17R994G.json`, false)).toBeUndefined();
+    expect(extractPostUri(`summarize ${uri.replace("social/v1", "pubky.app")}`, true)).toBeUndefined();
+  });
+
   it.each(["", "?", "/", "/?", ".", "#reply", "?utm=1"])(
     "summarizes a post address followed by %j in each caller's namespace",
     async (tail) => {
