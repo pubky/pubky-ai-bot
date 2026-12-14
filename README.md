@@ -125,7 +125,7 @@ node dist/main.js --role all
 
 ## Tests
 
-`npm test` creates and migrates a dedicated database named `jeb_vitest` (not `jeb_stage1_test`) and fails at startup if another process is already using it. See `docs/test-database.md`.
+`npm test` creates and migrates a dedicated `jeb_vitest_<suffix>` database per worktree and fails at startup if another process is already using it. See [test database setup](docs/test-database.md).
 
 ```bash
 npx tsc --noEmit
@@ -209,11 +209,11 @@ The adapter starts `--role ingest|reason|publish` child processes from `dist/mai
 
 ## Docker
 
-`Dockerfile`, `Dockerfile.pubchi`, `Dockerfile.pubchi-migrate`, and
-`docker-compose.yml` are maintained in the repository root. All three
-Dockerfiles pin the same `node:20-bookworm-slim@sha256:2cf067cfed83d5ea958367df9f966191a942351a2df77d6f0193e162b5febfc0`
-base digest and set `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` during `npm ci` for
-clean `linux/amd64` builds (`npm run test:docker` verifies all three).
+Jeb, Pubchi, and the Pubchi migrator use the Node 26 LTS release in [`.nvmrc`](.nvmrc).
+Run `nvm use` for local development. CI reads the same file. All three
+Dockerfiles pin the corresponding Debian Bookworm slim image by digest and
+set `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` during `npm ci` for `linux/amd64`
+builds. Run `npm run test:docker` to check the pins and build settings.
 
 `docker-compose.yml` runs a local reference stack (non-root, `read_only` +
 `cap_drop: [ALL]`, `pgvector/pgvector:pg17` for Jeb on `127.0.0.1:5432`,
@@ -222,8 +222,6 @@ dedicated `postgres:17-alpine` for Pubchi on `127.0.0.1:5433`, separate
 admin on `publish` only, plus `pubchi-migrate` and `pubchi` wired to Jeb's
 private `8091` knowledge endpoint). Compose does not bind-mount source or
 `.env`.
-
-Jeb, Pubchi, and the Pubchi migrator use the Node 26 LTS release in [`.nvmrc`](.nvmrc). Run `nvm use` for local development. CI reads the same file, and the Dockerfiles pin the corresponding Debian Bookworm slim image by digest.
 
 Build the Jeb image with `docker build --target jeb -t jeb .`. Build the dedicated Pubchi runtime and migrator using [their Dockerfiles](docs/pubchi-docker.md).
 
