@@ -12,7 +12,7 @@ Stage 1 week 2 ticket 8. Corpus is public-only. Internal strategy documents, ann
 
 ## Ecosystem status pages
 
-`content/knowledge/*.md` (source `jeb-ecosystem-status`) holds dated summaries of released versions and capabilities: the ecosystem overview, Pubky Core, Pubky apps and services, Paykit, Locks, Pubky Market, Bitkit, and how to answer roadmap questions. Each page links its public sources. Ingest clones them from `deploy/pubchi-v1`, so a change takes effect after it merges and the source is re-ingested. When a listed component ships a release, update the version, date and "as of" line in the same pass.
+`content/knowledge/*.md` (source `jeb-ecosystem-status`) holds dated summaries of released versions and capabilities: the ecosystem overview, Pubky Core, Pubky apps and services, Paykit, Locks, Pubky Market, Bitkit, and how to answer roadmap questions. Each page links its public sources. Ingest clones them from `pubky/pubky-ai-bot` on `main`, so a change takes effect after it merges and the source is re-ingested. When a listed component ships a release, update the version, date and "as of" line in the same pass.
 
 Only public material belongs there: released repositories, public release notes, the live sites and the published Terms. No private repositories, draft releases, unreleased proposals or internal schedules.
 

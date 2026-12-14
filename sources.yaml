@@ -367,15 +367,15 @@ sources:
     product: pubky
     component: knowledge
     kind: git
-    location: https://github.com/BitcoinErrorLog/pubky-ai-bot
-    ref: deploy/pubchi-v1
-    cite_base: https://github.com/BitcoinErrorLog/pubky-ai-bot/blob/deploy/pubchi-v1
+    location: https://github.com/pubky/pubky-ai-bot
+    ref: main
+    cite_base: https://github.com/pubky/pubky-ai-bot/blob/main
     include: ["content/knowledge/*.md"]
     exclude: []
     status: released
     audience: user
     confidentiality: public
-    owner: BitcoinErrorLog
+    owner: pubky
 
   - id: paykit-rs-docs
     product: paykit

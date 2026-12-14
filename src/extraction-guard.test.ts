@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_SOURCE_URL,
   extractionGuard,
   extractionGuardChainAware,
   isBareFollowUp,
@@ -187,7 +186,7 @@ describe("fixed answers", () => {
     if (v.action !== "fixed") return;
     expect(v.rule).toBe("fixed_operator");
     expect(v.reply).toContain("Synonym");
-    expect(v.reply).toContain(DEFAULT_SOURCE_URL);
+    expect(v.reply).toContain("https://github.com/pubky/pubky-ai-bot");
   });
 });
 

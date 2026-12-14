@@ -53,7 +53,7 @@ describe("bot profile object", () => {
   });
   it("builds and validates via PubkySpecsBuilder.createUser", () => {
     const p = buildBotProfile(BOT, {
-      sourceUrl: "https://github.com/BitcoinErrorLog/pubky-ai-bot",
+      sourceUrl: "https://github.com/pubky/pubky-ai-bot",
       policyUrl: "pubky://example/pub/pubky.app/posts/0000000000001",
     });
     expect(p.path).toBe(PROFILE_PATH);

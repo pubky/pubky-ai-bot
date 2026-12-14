@@ -44,12 +44,12 @@ The profile bio already includes the compact tag vocabulary. The How I work link
 
 ```bash
 # dry-run
-JEB_SOURCE_URL='https://github.com/BitcoinErrorLog/pubky-ai-bot' \
+JEB_SOURCE_URL='https://github.com/pubky/pubky-ai-bot' \
 JEB_HOW_I_WORK_POST_URI='pubky://<botpk>/pub/pubky.app/posts/<ID>' \
   npm run profile:publish -- --dry-run --how-i-work "$JEB_HOW_I_WORK_POST_URI"
 
 # live PUT
-JEB_SOURCE_URL='https://github.com/BitcoinErrorLog/pubky-ai-bot' \
+JEB_SOURCE_URL='https://github.com/pubky/pubky-ai-bot' \
 JEB_HOW_I_WORK_POST_URI='pubky://<botpk>/pub/pubky.app/posts/<ID>' \
   npm run profile:publish -- --how-i-work "$JEB_HOW_I_WORK_POST_URI"
 ```

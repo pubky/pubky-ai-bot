@@ -9,31 +9,17 @@ reference (with pre-filled non-secret templates under `ops/env/`), and
 [secret-reissue-checklist.md](secret-reissue-checklist.md) for credential
 ownership and verification.
 
-Two decisions are deliberately separate:
+## Build source and deployment
 
-- **Where the services run** (this document): current host today, target
-  infrastructure after cutover.
-- **Canonical master repository and build source**:
-  - **Short-term bridge for initial infra cutover:** build from a tagged,
-    tested commit on `BitcoinErrorLog/pubky-ai-bot:deploy/pubchi-v1`.
-  - **Canonical master repository going forward:** ongoing development and
-    production deployments must move to **`pubky/pubky-ai-bot` (`main`)** in
-    the `pubky` organization once the fork lineage and CI are consolidated and
-    verified there (tracked in
-    [pubky/pubky-ai-bot#3](https://github.com/pubky/pubky-ai-bot/issues/3)),
-    rather than remaining in a personal fork.
-  - Concrete branch differences today:
-    - `BitcoinErrorLog/pubky-ai-bot:deploy/pubchi-v1` builds with Node 20
-      Dockerfiles (`Dockerfile`, `Dockerfile.pubchi`,
-      `Dockerfile.pubchi-migrate`) that set
-      `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` for clean `linux/amd64` builds, and
-      contains both `src/infrastructure/database/migrations/` and
-      `src/infrastructure/database/pubchi-migrations/`.
-    - `pubky/pubky-ai-bot:main` is still the older Nov 2025 codebase and does
-      not yet include `Dockerfile.pubchi*`, `packages/`, or Pubchi migrations.
-    - `pubky/pubky-ai-bot:integration/pubchi-pr49-pr50` uses Node 26.14.0
-      Dockerfiles with `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` and GitHub Actions
-      CI.
+The canonical source for all three images is [pubky/pubky-ai-bot on main](https://github.com/pubky/pubky-ai-bot/tree/main).
+Use a tagged commit that has passed CI and staging verification. The Node version
+comes from `.nvmrc`. Record the commit and each image digest with the deployment.
+
+Merging code does not change the running services. Confirm the repository,
+branch, commit and image digests on the active host before a cutover. If the
+operator is still using the bridge on `BitcoinErrorLog/pubky-ai-bot:deploy/pubchi-v1`,
+record the exact bridge revision for rollback. Keep the hosting change and
+the bot account migration separate.
 
 Owners by handle: `SpontaneousOverthrow` (target infrastructure),
 `BitcoinErrorLog` (current operator, repository, key custody), `infin1t3`
@@ -57,7 +43,7 @@ Pubchi API origin at cutover.
 | # | Prerequisite | Owner | Done when |
 |---|---|---|---|
 | P1 | Target runtime for a long-running single-replica Jeb container (multi-port, child processes, outbound internet, private network to Pubchi) and managed PostgreSQL 16+ with `pgvector >= 0.8` and `pg_trgm` | `SpontaneousOverthrow` | Platform, region, and PostgreSQL offering chosen (see [§9](#9-open-questions-for-the-platform-operator)) |
-| P2 | Source branch selected for initial cutover (`BitcoinErrorLog/pubky-ai-bot:deploy/pubchi-v1` tagged commit) and consolidation target (`pubky/pubky-ai-bot:main` once CI + lineage land) | `BitcoinErrorLog`, `infin1t3` | Build pipeline points at the tagged bridge commit; migration to `pubky/pubky-ai-bot:main` tracked |
+| P2 | Verify the active revision and select the target revision | `BitcoinErrorLog`, `infin1t3` | Current revision recorded for rollback and target build pinned to a tested tag from `pubky/pubky-ai-bot:main` |
 | P3 | Build pipeline producing all three images (`Dockerfile`, `Dockerfile.pubchi`, `Dockerfile.pubchi-migrate`) with pinned base digests and commit SHA labels | `SpontaneousOverthrow` | Images built for `linux/amd64` from a tagged commit, digests recorded |
 | P4 | Secret store entries for [secret-reissue-checklist.md](secret-reissue-checklist.md) | per row | Checklist rows 1 to 8 and 10 ready for staging |
 | P5 | Private DNS name for Jeb's `8091` knowledge endpoint (`JEB_KNOWLEDGE_PRIVATE_HOST`) | `SpontaneousOverthrow` | Name resolves only inside the target private network |
