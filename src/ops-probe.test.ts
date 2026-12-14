@@ -9,7 +9,31 @@ import {
   extractErrorCode,
   fetchHealthRouting,
   resolveKeyGeneration,
+  selectProbeCases,
 } from "../scripts/ops/pubchi-probe.js";
+
+describe("probe post targets", () => {
+  const uri = "pubky://fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy/pub/social/v1/posts/0035NV17R994G";
+  const legacy = uri.replace("social/v1", "pubky.app");
+
+  it.each([
+    ["c5-tags", "PROBE_C5_URI"],
+    ["image-only", "PROBE_IMAGE_ONLY_URI"],
+    ["image-only-thread", "PROBE_IMAGE_ONLY_URI"],
+  ])("validates the selected %s target even when skips are allowed", (id, name) => {
+    for (const invalid of [legacy, `${uri}/0035NV17R994G.json`, `${uri}?draft`]) {
+      expect(() => selectProbeCases([id], { [name]: invalid, PROBE_ALLOW_SKIP: "1" })).toThrow(name);
+    }
+    expect(selectProbeCases([id], {})).toMatchObject([{ id, spec: { requires: name } }]);
+  });
+
+  it("uses the Social v1 URI and ignores invalid targets for unselected cases", () => {
+    const [tags] = selectProbeCases(["c5-tags"], { PROBE_C5_URI: uri, PROBE_IMAGE_ONLY_URI: legacy });
+    expect(tags.spec.body.target).toEqual({ kind: "post", uri });
+    const [image] = selectProbeCases(["image-only-thread"], { PROBE_C5_URI: legacy, PROBE_IMAGE_ONLY_URI: uri });
+    expect(image.spec.body.question).toBe(`Summarize this thread ${uri}`);
+  });
+});
 
 describe("scripts/ops/pubchi-probe evaluation helpers", () => {
   it("defaults to the full acceptance case set", () => {

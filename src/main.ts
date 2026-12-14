@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { configFromProcessEnv, parseRole, type Config } from "./config.js";
 import { Store } from "./db.js";
@@ -10,7 +10,7 @@ import { assertNoPublisherForbiddenEnv, ingestChildEnv, publishChildEnv, reasonC
 import { log } from "./log.js";
 import { runKnowledgeIngest } from "./knowledge/run-ingest.js";
 import { mentionUrisFromArgv, replaceFlagFromArgv, replyUriFromArgv, runRequeue } from "./requeue.js";
-import { SHUTDOWN_GRACE_MS } from "./shutdown.js";
+import { superviseRoles } from "./role-supervisor.js";
 import { runCollectionsCli } from "./collections.js";
 import { runTagsCli } from "./tags.js";
 import { assertPubchiProductionConfig } from "./pubchi-production.js";
@@ -26,7 +26,7 @@ import {
 import { envSwitchOn } from "./switches.js";
 import pg from "pg";
 
-async function runAll(cfg: Config): Promise<() => Promise<void>> {
+async function runAll(cfg: Config): Promise<0 | 1> {
   const botPk = assertSigningKeyMatchesBotPk(cfg.secretKeyHex, cfg.botPk);
   const parentStore = new Store(cfg.databaseUrl);
   await parentStore.migrate();
@@ -39,45 +39,20 @@ async function runAll(cfg: Config): Promise<() => Promise<void>> {
     await parentStore.close();
   }
   const self = fileURLToPath(import.meta.url);
-  const children: ChildProcess[] = [];
-  const spawnRole = (role: "ingest" | "reason" | "publish", env: NodeJS.ProcessEnv) => {
-    const child = spawn(process.execPath, [self, "--role", role], {
-      env: { ...env, JEB_BOT_PK: botPk, JEB_SKIP_MIGRATIONS: "1" },
-      stdio: "inherit",
-    });
-    child.on("exit", (code) => {
-      if (code && code !== 0) log.info({ role, code }, "child exited");
-    });
-    children.push(child);
-  };
-  // Minimal env per role: ingest, reason, and publish each get explicit
-  // allowlists. Only publish holds the signing key and admin listener; none of
-  // the three child roles receive JEB_GITHUB_TOKEN, GITHUB_TOKEN, or GH_TOKEN.
-  spawnRole("ingest", ingestChildEnv(process.env));
-  spawnRole("reason", reasonChildEnv(process.env));
-  spawnRole("publish", publishChildEnv(process.env));
-  return async () => {
-    for (const c of children) c.kill("SIGTERM");
-    await Promise.all(
-      children.map(
-        (c) =>
-          new Promise<void>((resolve) => {
-            if (c.exitCode !== null) {
-              resolve();
-              return;
-            }
-            const t = setTimeout(resolve, SHUTDOWN_GRACE_MS);
-            c.once("exit", () => {
-              clearTimeout(t);
-              resolve();
-            });
-          }),
-      ),
-    );
-    for (const c of children) {
-      if (c.exitCode === null) c.kill("SIGKILL");
-    }
-  };
+  return superviseRoles((watch) => {
+    const spawnRole = (role: "ingest" | "reason" | "publish", env: NodeJS.ProcessEnv) => {
+      const child = spawn(process.execPath, [self, "--role", role], {
+        env: { ...env, JEB_BOT_PK: botPk, JEB_SKIP_MIGRATIONS: "1" },
+        stdio: "inherit",
+      });
+      watch(role, child);
+    };
+    // Only the publisher receives the signing key and admin listener.
+    spawnRole("ingest", ingestChildEnv(process.env));
+    spawnRole("reason", reasonChildEnv(process.env));
+    spawnRole("publish", publishChildEnv(process.env));
+    log.info({ role: "all", bot: botPk }, "started");
+  });
 }
 
 function argFlag(flag: string, argv = process.argv): boolean {
@@ -304,10 +279,11 @@ if (role === PUBCHI_MIGRATOR_ROLE) {
   process.on("SIGINT", () => void stop().then(() => process.exit(0)));
   process.on("SIGTERM", () => void stop().then(() => process.exit(0)));
   log.info({ role, bot: cfg.botPk, bind: nlqBind, port: nlqPort }, "started");
+} else if (role === "all") {
+  process.exit(await runAll(cfg));
 } else {
   let stop: () => Promise<void>;
-  if (role === "all") stop = await runAll(cfg);
-  else if (role === "ingest") stop = await runIngest(cfg);
+  if (role === "ingest") stop = await runIngest(cfg);
   else if (role === "reason") stop = await runReason(cfg);
   else stop = await runPublish(cfg);
 

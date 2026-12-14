@@ -4,8 +4,8 @@
  * Usage:
  *   PROBE_API=https://pubchi.example \
  *   PROBE_IDENTITY_FILE=/path/to/identity.txt \
- *   PROBE_C5_URI=pubky://<pk>/pub/pubky.app/posts/<id> \
- *   PROBE_IMAGE_ONLY_URI=pubky://<pk>/pub/pubky.app/posts/<id> \
+ *   PROBE_C5_URI=pubky://<pk>/pub/social/v1/posts/<id> \
+ *   PROBE_IMAGE_ONLY_URI=pubky://<pk>/pub/social/v1/posts/<id> \
  *   PROBE_OUT=./probe.json \
  *   npx tsx scripts/ops/pubchi-probe.ts
  *
@@ -31,7 +31,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, Pubky } from "@synonymdev/pubky";
 import * as bip39 from "bip39";
-import { bodySha256, botUri, signRequestObjectV2 } from "../../packages/pubchi-schemas/src/index.js";
+import { bodySha256, botUri, isPubchiPostUri, signRequestObjectV2 } from "../../packages/pubchi-schemas/src/index.js";
 
 export const DEFAULT_PROBE_CASES = [
   "normal-ask",
@@ -302,6 +302,20 @@ function buildCases(c5Uri: string, imageOnlyUri: string): Record<string, CaseSpe
   };
 }
 
+export function selectProbeCases(ids: readonly string[], env: NodeJS.ProcessEnv) {
+  const cases = buildCases(env.PROBE_C5_URI ?? "", env.PROBE_IMAGE_ONLY_URI ?? "");
+  return ids.map((id) => {
+    if (!Object.hasOwn(cases, id)) throw new Error(`unknown case ${id}`);
+    const spec = cases[id];
+    const uri = spec.requires && env[spec.requires];
+    // Missing inputs are reported per case, subject to PROBE_ALLOW_SKIP.
+    if (uri && !isPubchiPostUri(uri)) {
+      throw new Error(`${spec.requires} must be a Social v1 post URI (pubky://<pk>/pub/social/v1/posts/<id>)`);
+    }
+    return { id, spec };
+  });
+}
+
 function loadOwnerSeed(identityFile: string, mnemonicFile: string): { seed: Uint8Array; declaredPubky: string | null } {
   let phrase = "";
   let declared: string | null = null;
@@ -410,14 +424,12 @@ async function main(): Promise<void> {
     .filter(Boolean);
   const identityFile = process.env.PROBE_IDENTITY_FILE ?? "";
   const mnemonicFile = process.env.PROBE_OWNER_MNEMONIC_FILE ?? "";
-  const c5Uri = process.env.PROBE_C5_URI ?? "";
-  const imageOnlyUri = process.env.PROBE_IMAGE_ONLY_URI ?? "";
   const allowSkip = process.env.PROBE_ALLOW_SKIP === "1";
 
   if (!/^https:\/\//.test(api)) throw new Error("PROBE_API must be an https origin");
   if (cases.length === 0) throw new Error("PROBE_CASES is empty");
 
-  const allCases = buildCases(c5Uri, imageOnlyUri);
+  const selectedCases = selectProbeCases(cases, process.env);
   const { seed, declaredPubky } = loadOwnerSeed(identityFile, mnemonicFile);
   const owner = Keypair.fromSecret(seed).publicKey.z32();
   if (declaredPubky && declaredPubky !== owner) {
@@ -429,9 +441,7 @@ async function main(): Promise<void> {
   const keyGeneration = resolveKeyGeneration(botDoc);
 
   const results: ProbeCaseResult[] = [];
-  for (const id of cases) {
-    const spec = allCases[id];
-    if (!spec) throw new Error(`unknown case ${id}`);
+  for (const { id, spec } of selectedCases) {
     if (spec.requires && !process.env[spec.requires]) {
       results.push({
         id,
