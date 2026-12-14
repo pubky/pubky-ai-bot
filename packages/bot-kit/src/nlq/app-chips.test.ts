@@ -80,6 +80,20 @@ describe("Pubchi App chip routing", () => {
     expect(extractPostUri(`summarize ${uri.replace("social/v1", "pubky.app")}`, true)).toBeUndefined();
   });
 
+  it("keeps an explicit mixed-case Social v1 namespace for both bots", () => {
+    const uri = `pubky://${OWNER}/pub/social/v1/posts/0035NV17R994G`;
+    const question = `summarize ${uri.replace("social/v1", "SoCiAl/V1")}`;
+    expect(extractPostUri(question, false)).toBe(uri);
+    expect(extractPostUri(question, true)).toBe(uri);
+  });
+
+  it("never converts an uppercase legacy namespace into a Pubchi v1 target", () => {
+    const uri = `pubky://${OWNER}/pub/pubky.app/posts/0035NV17R994G`;
+    const question = `summarize ${uri.replace("pubky.app", "PUBKY.APP")}`;
+    expect(extractPostUri(question, false)).toBe(uri);
+    expect(extractPostUri(question, true)).toBeUndefined();
+  });
+
   it.each(["", "?", "/", "/?", ".", "#reply", "?utm=1"])(
     "summarizes a post address followed by %j in each caller's namespace",
     async (tail) => {
