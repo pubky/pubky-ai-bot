@@ -1,6 +1,6 @@
 import type { Server } from "node:http";
 import { isDeepStrictEqual } from "node:util";
-import { withMention } from "./log.js";
+import { log, withMention } from "./log.js";
 import { mentionKey, postIdentityKey, skipStaleFirstBoot, type Notification } from "./types.js";
 import { awaitWithGrace } from "./shutdown.js";
 import type { CursorState, IngestStore, MaintenanceWindow } from "./queue/ingest-store.js";
@@ -45,6 +45,8 @@ export type IngestDeps = {
 
 const PAGE_SIZE = 100;
 const MAX_PAGES = 20;
+// Only report known error codes. Raw transport and database errors can contain private data.
+const NOTIFICATION_ERROR = /^notifications_(?:invalid_entry_at_\d{1,3}|invalid_response_not_array|http_\d{3}|page_boundary_changed|invalid_range|page_overflow)$/;
 
 type ScanProgress = {
   lastTs: number;
@@ -52,6 +54,14 @@ type ScanProgress = {
   boundary: Notification;
   skip: number;
 };
+
+// A retry can replay the same prefix before a failing page. Nexus returns
+// newest first, so an older boundary or a deeper tie represents progress.
+function advancedPast(next: ScanProgress, previous?: ScanProgress): boolean {
+  if (!previous || previous.lastTs !== next.lastTs) return true;
+  if (next.boundary.timestamp === previous.boundary.timestamp) return next.skip > previous.skip;
+  return next.boundary.timestamp < previous.boundary.timestamp;
+}
 
 /** Limit memory and requests per tick. Only the final batch can advance the durable cursor. */
 async function readIngestBatch(
@@ -115,6 +125,7 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastPollAt: number | null = null;
   let progress: ScanProgress | undefined;
+  let furthestBatch: ScanProgress | undefined;
   let pollInFlight: Promise<void> | null = null;
   const health =
     cfg.port && Number.isFinite(cfg.port)
@@ -134,6 +145,7 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
 
   const pollOnce = (): void => {
     if (stopped) return;
+    let nextPollMs = cfg.pollMs;
     pollInFlight = (async () => {
       try {
         if (await ingestBlocked()) {
@@ -184,7 +196,15 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
         if (stopped) return;
         const complete = kept.length === processed.length && processed.every(Boolean);
         if (batch.next) {
-          if (complete) progress = batch.next;
+          if (complete) {
+            progress = batch.next;
+            if (advancedPast(progress, furthestBatch)) {
+              furthestBatch = progress;
+              lastPollAt = Date.now();
+            }
+            // Yield to shutdown and recheck all pause switches before continuing.
+            nextPollMs = 1;
+          }
           return;
         }
         const maxTs = maxProcessedTs({
@@ -196,13 +216,17 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
         });
         const nextTs = previous && complete ? previous.newestTs : maxTs;
         await store.setCursor(botPk, cfg.nexusUrl, nextTs, true);
-        lastPollAt = Date.now();
-      } catch {
-        /* keep polling; lastPollAt intentionally stays stale on failure */
+        if (complete) {
+          furthestBatch = undefined;
+          lastPollAt = Date.now();
+        }
+      } catch (error) {
+        const reason = error instanceof Error && NOTIFICATION_ERROR.test(error.message) ? error.message : "unknown";
+        log.warn({ event: "ingest_poll_failed", reason }, "ingest poll failed, will retry");
       }
     })();
     void pollInFlight.then(() => {
-      if (!stopped) schedule(cfg.pollMs);
+      if (!stopped) schedule(nextPollMs);
     });
   };
 
