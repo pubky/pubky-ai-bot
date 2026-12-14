@@ -2,6 +2,7 @@ import type { Config } from "./config.js";
 import { Store } from "./db.js";
 import { closeServer, listenAdmin, listenHealth } from "./health.js";
 import { metrics } from "./metrics.js";
+import { log } from "./log.js";
 import { envSwitchOn } from "./switches.js";
 import {
   deleteArtifactTag,
@@ -25,7 +26,7 @@ import {
   type PublishHooks,
   type PublishStore,
 } from "./bot-kit/publish/publisher.js";
-import { appendPublishedToCollections, recordPublishedStandalone, reconcileCollections } from "./collections-maintain.js";
+import { appendPublishedToCollections, recordPublishedStandalone, reconcileCollections, retryPendingCollections } from "./collections-maintain.js";
 import { JEB_PUBKY } from "./weekly/types.js";
 import { listTrackedProjectsSafe, markWeeklyPublished, markWeeklyRecoveryPublished } from "./weekly/store.js";
 import { assertKnowledgeEndpointConfig, listenKnowledge } from "./knowledge/http.js";
@@ -39,6 +40,7 @@ export {
   validatePublishShape,
   standalonePostId,
   standaloneMentionKey,
+  PublishBlockedError,
   TagsBlockedError,
   PersistedPostIdError,
   type PublishStore,
@@ -52,8 +54,15 @@ export async function markWeeklyRowsPublished(
   mentionKey: string,
   uri: string,
 ): Promise<void> {
-  await markWeeklyPublished(store.pool, mentionKey, uri);
-  await markWeeklyRecoveryPublished(store.pool, mentionKey, uri);
+  // The PUT has succeeded. Each weekly update must leave the other update and
+  // the standalone article's collection bookkeeping free to proceed.
+  for (const mark of [markWeeklyPublished, markWeeklyRecoveryPublished]) {
+    try {
+      await mark(store.pool, mentionKey, uri);
+    } catch (error) {
+      log.warn({ err: String(error), mention_key: mentionKey, operation: mark.name }, "weekly record update failed after publication");
+    }
+  }
 }
 
 function publishHooks(): PublishHooks {
@@ -215,6 +224,7 @@ export async function onRunPublishStandalonePublished(
     mentionKey: string;
   },
 ): Promise<void> {
+  await markWeeklyRowsPublished(store, info.mentionKey, info.uri);
   await recordPublishedStandalone(store, {
     uri: info.uri,
     postId: info.postId,
@@ -228,7 +238,6 @@ export async function onRunPublishStandalonePublished(
     kind: info.kind,
     self_tags: info.categories,
   });
-  await markWeeklyRowsPublished(store, info.mentionKey, info.uri);
 }
 
 export function createRunPublishHooks(
@@ -240,8 +249,8 @@ export function createRunPublishHooks(
     ...(persona
       ? {
           validatePersonaSnapshot: (snapshot: unknown) => matchesPersonaSnapshot(snapshot, persona),
-          personaSwitchOn: async (stage: "replies" | "tags") => {
-            const store = getStore();
+          personaSwitchOn: async (stage, locked) => {
+            const store = locked ?? getStore();
             if (!store) return true;
             return store.personaSwitchOn(persona.snapshot.pack.id, stage);
           },
@@ -314,7 +323,19 @@ export async function runPublish(cfg: Config, opts?: { transport?: Transport }):
       }
     },
   });
+  // A collection may remain held across restarts. Retry only outstanding additions
+  // once it is released, even if no other standalone article is published.
+  let retrying: Promise<unknown> | undefined;
+  const retryTimer = setInterval(() => {
+    if (!loopStore || retrying) return;
+    retrying = retryPendingCollections(loopStore)
+      .catch((error) => { log.warn({ err: String(error) }, "collection retry failed"); })
+      .finally(() => { retrying = undefined; });
+  }, 60_000);
+  retryTimer.unref();
   return async () => {
+    clearInterval(retryTimer);
+    await retrying;
     if (knowledgeServer) {
       await new Promise<void>((resolve) => knowledgeServer!.close(() => resolve()));
       knowledgeServer = null;

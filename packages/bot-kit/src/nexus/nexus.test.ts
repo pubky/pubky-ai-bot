@@ -61,6 +61,23 @@ describe("Pubchi Nexus v1", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  it.each(["v0", "v1"] as const)("uses the %s notification route and preserves strict pagination", async (version) => {
+    const client = new Nexus("https://nexus.example", 5_000, version);
+    const notification = { timestamp: 30, body: { type: "mention", post_uri: stored, mentioned_by: owner } };
+    const page = [notification, { timestamp: "invalid" }];
+    const fetch = vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(page))
+      .mockResolvedValueOnce(Response.json(page))
+      .mockResolvedValueOnce(Response.json([notification]));
+    const expected = [{ body: { post_uri: version === "v1" ? post : stored } }];
+    await expect(client.notifications(owner, 10)).resolves.toMatchObject(expected);
+    await expect(client.notificationsStrict(owner, 10)).rejects.toThrow("notifications_invalid_entry_at_1");
+    await expect(client.notificationsStrict(owner, 10, 50, { start: 30, skip: 2 })).resolves.toMatchObject(expected);
+    expect(String(fetch.mock.lastCall?.[0])).toBe(
+      `https://nexus.example/${version}/user/${owner}/notifications?limit=50&end=10&start=30&skip=2`,
+    );
+  });
+
   it("reads and walks current public post references across migrated and unmigrated authors", async () => {
     const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const path = new URL(String(input)).pathname;

@@ -2,13 +2,16 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { decodeObject } from "pubky-social-specs";
+import type { Transport } from "./homeserver.js";
 import {
   assertProfileCopy,
   assertProfilePublishAllowed,
   BOT_PROFILE_BIO,
   BOT_PROFILE_NAME,
   buildBotProfile,
+  writeV1BotProfile,
   detectImageContentType,
   HOW_I_WORK_LINK_TITLE,
   profileSpecLimits,
@@ -23,6 +26,31 @@ const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BOT = "9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y";
 
 describe("bot profile object", () => {
+  it("updates v1 profile bytes while retaining the old avatar, future floats and link metadata", async () => {
+    const link = "https://example.com/source";
+    const avatar = `pubky://${BOT}/pub/social/v1/files/NWKHMQ9W8BP4027GEHVZ23GD90.png`;
+    const current = `{"name":"Older name","image":"${avatar}","links":[{"title":"Source code","url":"${link}","weight":42.0}],"future_measurement":1e18}`;
+    let stored = new TextEncoder().encode(current);
+    const profile = buildBotProfile(BOT, { sourceUrl: link }, { name: "New name" }, "v1");
+    const forbidden = async () => { throw new Error("unexpected storage call"); };
+    const putBytes = vi.fn(async (path: string, body: Uint8Array) => {
+      expect(path).toBe(profile.path);
+      stored = new Uint8Array(body);
+    });
+    const transport: Transport = { botPk: BOT, getBytes: async () => stored, putBytes, getJson: forbidden,
+      putJson: forbidden, deleteJson: forbidden, listPosts: forbidden, reauth: forbidden };
+    await writeV1BotProfile(transport, profile);
+    const wire = new TextDecoder().decode(stored);
+    expect(wire).toContain('"future_measurement":1e+18');
+    expect(wire).toContain('"weight":42.0');
+    expect(decodeObject(profile.url, stored, "user")).toMatchObject({ name: "New name", image: avatar });
+
+    // An extension copied from the original profile also goes through the outbound gate.
+    stored = new TextEncoder().encode(current.replace("1e18", '"sk-testfixture123"'));
+    await expect(writeV1BotProfile(transport, profile, { bytesPath: "/avatar", fileUrl: avatar, bytes: new Uint8Array([1]) }))
+      .rejects.toThrow("outbound gate");
+    expect(putBytes).toHaveBeenCalledTimes(1);
+  });
   it("builds and validates via PubkySpecsBuilder.createUser", () => {
     const p = buildBotProfile(BOT, {
       sourceUrl: "https://github.com/BitcoinErrorLog/pubky-ai-bot",

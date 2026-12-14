@@ -1,3 +1,6 @@
+import { buildFile, parseUri } from "pubky-social-specs";
+import type { WriterEpoch } from "./writer-epoch.js";
+import type { Transport } from "./homeserver.js";
 import { PubkySpecsBuilder } from "pubky-app-specs";
 
 export type ImageContentType = "image/png" | "image/jpeg" | "image/webp" | "image/gif";
@@ -127,4 +130,57 @@ export function planFileUpload(
     bytes: blobResult.blob.data,
     contentType,
   };
+}
+
+/** v0 stores a blob plus its metadata; v1 stores the original bytes at a single content-addressed path. */
+export interface MediaUpload {
+  bytesPath: string;
+  fileUrl: string;
+  bytes: Uint8Array;
+  metadata?: { path: string; json: Record<string, unknown> };
+}
+
+export function planMediaUpload(
+  epoch: WriterEpoch,
+  botPk: string,
+  bytes: Uint8Array,
+  filename: string,
+  opts: { maxBytes: number; label: string },
+): MediaUpload {
+  if (epoch === "v0") {
+    const legacy = planFileUpload(botPk, bytes, filename, opts);
+    return {
+      bytesPath: legacy.blobPath,
+      fileUrl: legacy.fileUrl,
+      bytes: legacy.bytes,
+      metadata: { path: legacy.filePath, json: legacy.fileJson },
+    };
+  }
+  assertUploadSize(bytes, opts.maxBytes, opts.label);
+  const file = buildFile(botPk, { bytes, type: detectImageContentType(bytes) });
+  return { bytesPath: file.path, fileUrl: file.url, bytes };
+}
+
+export function ownMediaReference(raw: string, botPk: string): string {
+  const uri = raw.trim();
+  const legacyPrefix = `pubky://${botPk}/pub/pubky.app/files/`;
+  if (uri.startsWith(legacyPrefix) && /^[0-9A-HJKMNP-TV-Z]{13}$/.test(uri.slice(legacyPrefix.length))) return uri;
+  try {
+    const parsed = parseUri(uri);
+    if (parsed.owner === botPk && parsed.kind === "file" && parsed.root === "public") return uri;
+  } catch { /* Fall through to the operator-facing error. */ }
+  throw new Error("Expected a public file URI under the bot key");
+}
+
+export async function putMedia(transport: Transport, media: MediaUpload): Promise<void> {
+  await transport.putBytes(media.bytesPath, media.bytes);
+  if (media.metadata) await transport.putJson(media.metadata.path, media.metadata.json);
+}
+
+export function describeMedia(botPk: string, media: MediaUpload): string {
+  return [
+    ...(media.metadata ? [`blob path: ${media.bytesPath}`, `blob uri: pubky://${botPk}${media.bytesPath}`] : []),
+    `file path: ${media.metadata?.path ?? media.bytesPath}`,
+    `file uri: ${media.fileUrl}`,
+  ].join("\n") + "\n";
 }

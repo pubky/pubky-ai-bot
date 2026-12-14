@@ -12,7 +12,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && mkdir -p dist/infrastructure/database/migrations dist/infrastructure/database/pubchi-migrations dist/scout dist/bot-kit/scout && cp src/infrastructure/database/migrations/*.sql dist/infrastructure/database/migrations/ && cp src/infrastructure/database/pubchi-migrations/*.sql dist/infrastructure/database/pubchi-migrations/ && cp packages/bot-kit/src/scout/schema.golden.json dist/scout/schema.golden.json && cp packages/bot-kit/src/scout/schema.golden.json dist/bot-kit/scout/schema.golden.json",
     "build:contract": "tsc -p tsconfig.contract.json && mkdir -p dist-contract/infrastructure/database/migrations dist-contract/infrastructure/database/pubchi-migrations && cp src/infrastructure/database/migrations/*.sql dist-contract/infrastructure/database/migrations/ && cp src/infrastructure/database/pubchi-migrations/*.sql dist-contract/infrastructure/database/pubchi-migrations/",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.ops.json --noEmit",
     "test": "vitest run && node tests/docker/assert-pubchi-dockerfiles.mjs",
     "test:docker": "node tests/docker/assert-pubchi-dockerfiles.mjs",
     "test:jeb-restart": "node tests/docker/jeb-publisher-restart.mjs",

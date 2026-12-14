@@ -12,15 +12,27 @@ describe("appBaseUrl", () => {
 });
 
 describe("rewritePubkyCitations", () => {
+  it.each(["pubky.app", "social/v1"])("links a post with URL suffixes and leaves its child paths alone (%s)", (root) => {
+    const uri = `pubky://${PK}/pub/${root}/posts/00363DRJZP1EC`;
+    const link = `https://pubky.app/post/${PK}/00363DRJZP1EC`;
+    for (const suffix of ["/", "?source=reply", "#thread", "/?q=1", "."]) {
+      expect(rewritePubkyCitations(`(${uri}${suffix})`)).toBe(`(${link}${suffix})`);
+    }
+    const revision = `${uri}/00363DRJZP1ED.json`;
+    expect(rewritePubkyCitations(revision)).toBe(revision);
+  });
+
   it("rewrites mixed posts, profiles, bare ids, and leaves https alone", () => {
     const text = [
       `See pubky://${PK}/pub/pubky.app/posts/0000000000001`,
+      `and pubky://${PK2}/pub/social/v1/posts/00363DRJZP1EC`,
       `and pubky://${PK2}`,
       `plus ${PK}`,
       `and https://github.com/pubky/pubky-core`,
     ].join(" ");
     const out = rewritePubkyCitations(text, "https://pubky.app");
     expect(out).toContain(`https://pubky.app/post/${PK}/0000000000001`);
+    expect(out).toContain(`https://pubky.app/post/${PK2}/00363DRJZP1EC`);
     expect(out).toContain(`https://pubky.app/profile/${PK2}`);
     expect(out).toContain(`https://pubky.app/profile/${PK}`);
     expect(out).toContain("https://github.com/pubky/pubky-core");

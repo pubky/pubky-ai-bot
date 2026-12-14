@@ -20,6 +20,7 @@ const USER = "1111111111111111111111111111111111111111111111111111";
 const POST = "AAAAAAAAAAAAA";
 
 class FakeTransport implements Transport {
+  private files = new Map<string, unknown>();
   botPk = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   puts = 0;
   lastPath = "";
@@ -28,6 +29,7 @@ class FakeTransport implements Transport {
   async putBytes(): Promise<void> {}
 
   async putJson(_path: string, json: unknown): Promise<void> {
+    this.files.set(_path, json);
     this.puts += 1;
     this.lastPath = _path;
     const parent =
@@ -40,8 +42,8 @@ class FakeTransport implements Transport {
     else this.posts.push(rec);
   }
 
-  async getJson(): Promise<unknown> {
-    return { content: "ok" };
+  async getJson(path: string): Promise<unknown> {
+    return this.files.get(path) ?? null;
   }
 
   async listPosts(): Promise<Array<{ parent?: string; uri: string }>> {

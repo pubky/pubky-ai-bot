@@ -166,7 +166,7 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
           {
             createStore: (url) => new Store(url),
             createNexus: () => ({
-              notifications: async () => {
+              notificationsStrict: async () => {
                 polls += 1;
                 return [];
               },
@@ -255,7 +255,7 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
         intervalMs: PUBLISH_TICK_MS,
         maxIntervalMs: PUBLISH_IDLE_MAX_MS,
         start: () => kitRunPublish(
-          { databaseUrl: process.env.DATABASE_URL!, disabledEnv: false, maxPublishAttempts: 5, selfTags: true },
+          { databaseUrl: process.env.DATABASE_URL!, nexusUrl: DRILL_NEXUS, writerEpoch: "v0", disabledEnv: false, maxPublishAttempts: 5, selfTags: true },
           {
             createStore: () => loopStore,
             listenHealth: () => {

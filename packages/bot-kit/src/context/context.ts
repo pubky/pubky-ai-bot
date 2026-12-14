@@ -10,6 +10,8 @@ export interface ChainPost {
   author: string;
   name: string;
   content: string;
+  /** Bounded Markdown for image discovery when clipping would break the JSON envelope. */
+  articleBody?: string;
   replied?: string;
   attachments?: string[];
   kind?: string;
@@ -36,6 +38,17 @@ export function ancestorsNewestFirst(chain: ChainPost[]): ChainPost[] {
 
 export function clipContent(text: string, max = PER_POST_CHARS): string {
   return text.length <= max ? text : text.slice(0, max);
+}
+
+/** Plain posts use their content. Never scan a malformed article's metadata as Markdown. */
+export function parseArticleBody({ kind, content }: Pick<ChainPost, "kind" | "content">): string | undefined {
+  if ((kind !== "long" && kind !== "article") || !/^\s*\{\s*"/.test(content)) return undefined;
+  try {
+    const parsed = JSON.parse(content) as { body?: unknown };
+    return typeof parsed.body === "string" ? parsed.body : "";
+  } catch {
+    return "";
+  }
 }
 
 /**
@@ -88,12 +101,14 @@ export function assemblePrompt(
 }
 
 export function asChainPost(view: PostView, user?: UserDetails | null): ChainPost {
+  const body = view.details.content.length > PER_POST_CHARS ? parseArticleBody(view.details) : undefined;
   return {
     uri: view.details.uri,
     createdAt: view.details.indexed_at,
     author: view.details.author,
     name: user?.name || view.details.author.slice(0, 8),
     content: clipContent(view.details.content),
+    ...(body !== undefined && { articleBody: clipContent(body) }),
     replied: view.relationships?.replied ?? undefined,
     attachments: view.details.attachments ?? undefined,
     kind: view.details.kind,

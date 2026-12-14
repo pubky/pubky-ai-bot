@@ -280,7 +280,8 @@ export async function ingestSource(
   }
 
   if (entry.kind === "pubky-collection") {
-    const items = await loadCollectionDocuments(entry);
+    const unavailable: string[] = [];
+    const items = await loadCollectionDocuments(entry, { onUnavailable: (path) => unavailable.push(path) });
     await ingestPreparedDocs(
       store,
       entry,
@@ -293,6 +294,7 @@ export async function ingestSource(
         sourceUrl: d.sourceUrl,
         extraMeta: { title: d.title, author: d.author },
       })),
+      unavailable,
     );
     return;
   }
@@ -341,13 +343,14 @@ async function ingestPreparedDocs(
   embedder: Embedder,
   opts: { full: boolean; metrics: IngestMetrics; gate?: EvaluateGate },
   docs: PreparedDoc[],
+  unavailable: readonly string[] = [],
 ): Promise<void> {
   assertDimension(null, embedder.dim, embedder.modelId);
   const injectionDetector = new InjectionDetector();
   const evaluate = opts.gate ?? defaultEvaluateGate;
   await store.upsertSource(catalog, embedder.modelId, embedder.dim);
   opts.metrics.sources += 1;
-  const kept: string[] = [];
+  const kept = [...unavailable];
   for (const doc of docs) {
     const pathGate = evaluate(doc.rel, null, catalog.confidentiality);
     if (!pathGate.ok && pathGate.rule) {

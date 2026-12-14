@@ -37,7 +37,7 @@ PUBCHI_BIND                  0.0.0.0
 PUBCHI_BIND_DANGEROUS        1
 PUBCHI_ALLOWED_ORIGINS       comma-separated exact https origins; never *
 PUBCHI_TRUST_PROXY           1
-PUBCHI_AUDIENCE_ORIGINS      https://pubchi-production.up.railway.app
+PUBCHI_AUDIENCE_ORIGINS      https://<pubchi-api-origin>
 PUBCHI_V1_SUNSET             2026-10-09T00:00:00Z
 PUBCHI_DELEGATION_CAP_AT     2026-09-09T18:00:00Z
 JEB_SWITCH_FEED              optional 0 or 1; 1 stops feed model calls
@@ -152,15 +152,17 @@ PostgreSQL `public` schema; it does not create a separate schema. Do not reuse
 the Jeb publisher's application role. The `pubchi_migrator` role should own
 the dedicated database (or otherwise have `USAGE` and `CREATE` on schema
 `public`) and have only the DDL privileges needed to apply the checked-in
-Pubchi manifest. The `pubchi_runtime` role should have
-`CONNECT` on that database, `USAGE` on schema `public`, `SELECT` on
-`pubchi_migrations`, `switches`, and `kill_switch`, and only the minimum
-`SELECT`/`INSERT`/`UPDATE`/`DELETE` privileges on `pubchi_nonces`,
-`pubchi_budget_day`, and `token_usage`. It also needs `SELECT` and `INSERT`
-on `scout_queries` (NLQ daily budget counts plus ScoutClient audit inserts;
-the runtime never `UPDATE`s or `DELETE`s that table). It should have no
-privileges on publisher tables such as `posts`, `drafts`, `publish_requests`,
-or `work_queue`.
+Pubchi manifest. The `pubchi_runtime` role should have `CONNECT` on that database, `USAGE` on
+schema `public`, `SELECT` on `pubchi_migrations`, `switches`, and
+`kill_switch`, `SELECT`/`INSERT`/`DELETE` on `pubchi_nonces`,
+`SELECT`/`INSERT`/`UPDATE` on `pubchi_budget_day`, and least-privilege `INSERT`
+only on `token_usage` (the runtime only inserts settlement rows in
+`packages/pubchi/src/budget.ts`). It also needs `SELECT`, `INSERT`, and
+`DELETE` on `scout_queries` (NLQ daily budget counts, ScoutClient audit
+inserts, and Scout budget reservation cleanup in
+`packages/bot-kit/src/scout/budget.ts`; the runtime never `UPDATE`s that
+table). It should have no privileges on publisher tables such as `posts`,
+`drafts`, `publish_requests`, or `work_queue`.
 
 Revoke `CREATE` on schema `public` from `PUBLIC` and from `pubchi_runtime`
 after migration, and do not grant the runtime role ownership, `CREATE`,
@@ -168,6 +170,8 @@ after migration, and do not grant the runtime role ownership, `CREATE`,
 `public` and only the table privileges above. Because `token_usage.id` and
 `scout_queries.id` are `BIGSERIAL`, grant `USAGE, SELECT` on
 `public.token_usage_id_seq` and `public.scout_queries_id_seq` as well.
+Portable bootstrap SQL implementing these exact roles and grants lives in
+`ops/sql/bootstrap-pubchi-init.sql` and `ops/sql/bootstrap-pubchi-grants.sql`.
 This
 repository does not perform database work; operators must apply these grants
 using their normal Railway Postgres administration path. The two Railway
@@ -217,16 +221,13 @@ rejected by the boot gate. A wrong credential value in `DATABASE_URL` is
 protected by the Postgres role grants and fails closed with a database
 permission error; the boot gate cannot inspect or identify credential values.
 
-The prior dedicated deployment
-`6560004f-0206-4fec-aa15-271171ec6d92` failed before HTTP while attempting
-historical `020_knowledge.sql`; it made no intended Pubchi schema changes.
 Verify the dedicated database is empty or inspect only its migration ledger
-before retrying. Do not grant extension or superuser privileges. A failed run
-of the Pubchi runner is safely retryable: each migration is transactional,
-the separate ledger records only committed versions, and checksum/version
-mismatches fail closed instead of being overwritten. Rerun the same migrator
-against the same database after correcting role grants; do not manually insert
-ledger rows.
+before retrying a failed migration run. Do not grant extension or superuser
+privileges. A failed run of the Pubchi runner is safely retryable: each
+migration is transactional, the separate ledger records only committed
+versions, and checksum/version mismatches fail closed instead of being
+overwritten. Rerun the same migrator against the same database after correcting
+role grants; do not manually insert ledger rows.
 
 If the migration run fails, fix the database/grant issue and rerun the
 dedicated migration service; it is idempotent. If the public service fails
@@ -252,16 +253,16 @@ The Jeb publisher runtime may expose bounded retrieval on Railway's private
 interface. The endpoint is disabled unless
 `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`; when enabled, Jeb requires a
 `PUBCHI_KNOWLEDGE_TOKEN` of at least 32 bytes and listens on `::` by default.
-Requests are accepted only when the `Host` header is the private hostname,
-normally `jeb.railway.internal`, and carry the bearer token.
+Requests are accepted only when the `Host` header is the private hostname
+(`<jeb-private-host>`) and carry the bearer token.
 
 | Service | Variable | Value |
 |---|---|---|
 | `jeb` publisher | `JEB_KNOWLEDGE_ENDPOINT_ENABLED` | `1` |
 | `jeb` publisher | `PUBCHI_KNOWLEDGE_TOKEN` | rotated secret, 32+ bytes |
-| `jeb` publisher | `JEB_KNOWLEDGE_PRIVATE_HOST` | `jeb.railway.internal` |
+| `jeb` publisher | `JEB_KNOWLEDGE_PRIVATE_HOST` | `<jeb-private-host>` |
 | `jeb` publisher | `JEB_KNOWLEDGE_BIND` / `JEB_KNOWLEDGE_PORT` | `::` / `8091` |
-| `pubchi` runtime | `PUBCHI_KNOWLEDGE_URL` | `http://jeb.railway.internal:8091/internal/knowledge/retrieve` |
+| `pubchi` runtime | `PUBCHI_KNOWLEDGE_URL` | `http://<jeb-private-host>:8091/internal/knowledge/retrieve` |
 | `pubchi` runtime | `PUBCHI_KNOWLEDGE_TOKEN` | the same rotated secret |
 
 The Pubchi runtime must not receive `DATABASE_URL` for Jeb's knowledge

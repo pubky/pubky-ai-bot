@@ -2,8 +2,10 @@
 
 const DEFAULT_APP_URL = "https://pubky.app";
 const PK = "([a-z0-9]{52})";
-const POST_URI = new RegExp(`pubky://${PK}/pub/pubky\\.app/posts/([A-Z0-9]{13})`, "gi");
-const PROFILE_URI = new RegExp(`pubky://${PK}(?![a-z0-9])`, "gi");
+// Match logical posts in prose, including a trailing slash, query or fragment.
+// A child path (such as a v1 revision) is a different resource.
+export const CITED_POST_URI = /pubky:\/\/([a-z0-9]{52})\/pub\/(pubky\.app|social\/v1)\/posts\/([a-z0-9]{13})(?![a-z0-9_-]|\.[a-z0-9]|\/[\w%.~/-])/gi;
+const PROFILE_URI = new RegExp(`pubky://${PK}(?![a-z0-9]|/pub/|/priv/)`, "gi");
 const BARE_PK = new RegExp(`(?<![A-Za-z0-9/])${PK}(?![A-Za-z0-9])`, "g");
 
 export function appBaseUrl(raw = process.env.JEB_APP_URL): string {
@@ -28,7 +30,7 @@ export function rewritePubkyCitations(text: string, appUrl = appBaseUrl()): stri
   return parts
     .map((part, i) => {
       if (i % 2 === 1) return part;
-      let out = part.replace(POST_URI, (_m, pk: string, id: string) => postAppUrl(pk, id, appUrl));
+      let out = part.replace(CITED_POST_URI, (_m, pk: string, _root: string, id: string) => postAppUrl(pk, id.toUpperCase(), appUrl));
       out = out.replace(PROFILE_URI, (_m, pk: string) => profileAppUrl(pk, appUrl));
       out = out.replace(BARE_PK, (m, pk: string, offset: number, whole: string) => {
         const before = whole.slice(Math.max(0, offset - 8), offset);

@@ -1,10 +1,12 @@
 import type { Server } from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import { withMention } from "./log.js";
-import { mentionKey, skipStaleFirstBoot, type Notification } from "./types.js";
+import { mentionKey, postIdentityKey, skipStaleFirstBoot, type Notification } from "./types.js";
 import { awaitWithGrace } from "./shutdown.js";
-import type { IngestStore } from "./queue/ingest-store.js";
+import type { CursorState, IngestStore, MaintenanceWindow } from "./queue/ingest-store.js";
+import { isInMaintenanceWindow, type NotificationPageClient } from "./maintenance.js";
 
-export type { IngestStore, CursorState, MentionStatus, HandledMentionRow } from "./queue/ingest-store.js";
+export type { IngestStore, CursorState, MaintenanceWindow, MentionStatus, HandledMentionRow } from "./queue/ingest-store.js";
 
 export type IngestConfig = {
   botPk?: string;
@@ -26,11 +28,13 @@ export type IngestConfig = {
 
 export type IngestDeps = {
   createStore: (databaseUrl: string) => IngestStore;
-  createNexus: (
-    nexusUrl: string,
-    timeoutMs: number,
-  ) => { notifications(botPk: string, end: number | null): Promise<Notification[]> };
-  listenHealth: (port: number, lastPoll: () => number | null, host?: string) => Server;
+  createNexus: (nexusUrl: string, timeoutMs: number) => NotificationPageClient;
+  listenHealth: (
+    port: number,
+    lastPoll: () => number | null,
+    host?: string,
+    extra?: () => Record<string, unknown> | Promise<Record<string, unknown>>,
+  ) => Server;
   closeServer: (server: Server | null) => Promise<void>;
   envSwitchOn: (name: "consumption") => boolean;
   /** Consumer persona `global` OR `ingest` switch; checked with the fleet gate. */
@@ -38,6 +42,67 @@ export type IngestDeps = {
   assertNoKeyMaterial: () => void;
   incrementMentions: (status: "received") => void;
 };
+
+const PAGE_SIZE = 100;
+const MAX_PAGES = 20;
+
+type ScanProgress = {
+  lastTs: number;
+  newestTs: number;
+  boundary: Notification;
+  skip: number;
+};
+
+/** Limit memory and requests per tick. Only the final batch can advance the durable cursor. */
+async function readIngestBatch(
+  nexus: NotificationPageClient,
+  botPk: string,
+  cursor: CursorState,
+  progress: ScanProgress | undefined,
+  maxAgeMinutes: number,
+  shouldStop: () => Promise<boolean>,
+): Promise<{ items: Notification[]; kept: Notification[]; next?: ScanProgress } | null> {
+  const items: Notification[] = [];
+  const kept: Notification[] = [];
+  const nowMs = Date.now();
+  const end = cursor.lastTs > 0 ? cursor.lastTs : null;
+  let boundary = progress?.boundary;
+  let skip = progress?.skip ?? 0;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    if (page > 0 && (await shouldStop())) return null;
+    // Nexus returns newest first, both bounds inclusive. Overlap the last
+    // record and skip only its preceding ties, so newer arrivals cannot shift
+    // the offset. If the boundary moved, retry from the saved cursor.
+    const batch = await nexus.notificationsStrict(botPk, end, PAGE_SIZE, { start: boundary?.timestamp, skip });
+    if (batch.length > PAGE_SIZE) throw new Error("notifications_page_overflow");
+    if (boundary && !isDeepStrictEqual(batch[0], boundary)) {
+      throw new Error("notifications_page_boundary_changed");
+    }
+    const fresh = boundary ? batch.slice(1) : batch;
+    for (const item of fresh) {
+      const { timestamp } = item;
+      if (!Number.isSafeInteger(timestamp) || timestamp < cursor.lastTs || (boundary && timestamp > boundary.timestamp)) {
+        throw new Error("notifications_invalid_range");
+      }
+      skip = timestamp === boundary?.timestamp ? skip + 1 : 0;
+      boundary = item;
+    }
+    items.push(...fresh);
+    const eligible = cursor.firstBootDone ? fresh : skipStaleFirstBoot(fresh, nowMs, maxAgeMinutes);
+    kept.push(...eligible);
+    // Once the first-boot age cutoff is crossed, every older page is stale.
+    if (batch.length < PAGE_SIZE || eligible.length < fresh.length) return { items, kept };
+  }
+  return {
+    items, kept,
+    next: {
+      lastTs: cursor.lastTs,
+      newestTs: progress?.newestTs ?? items[0].timestamp,
+      boundary: items[items.length - 1],
+      skip,
+    },
+  };
+}
 
 export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<() => Promise<void>> {
   deps.assertNoKeyMaterial();
@@ -49,9 +114,12 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastPollAt: number | null = null;
+  let progress: ScanProgress | undefined;
   let pollInFlight: Promise<void> | null = null;
   const health =
-    cfg.port && Number.isFinite(cfg.port) ? deps.listenHealth(cfg.port, () => lastPollAt, cfg.bind) : null;
+    cfg.port && Number.isFinite(cfg.port)
+      ? deps.listenHealth(cfg.port, () => lastPollAt, cfg.bind, () => ({ role: "ingest" }))
+      : null;
 
   const schedule = (ms: number) => {
     if (stopped) return;
@@ -75,12 +143,28 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
           return;
         }
         const cur = await store.getCursor(botPk, cfg.nexusUrl);
-        const items = await nexus.notifications(botPk, cur.lastTs > 0 ? cur.lastTs : null);
-        lastPollAt = Date.now();
-        const filtered = cur.firstBootDone ? items : skipStaleFirstBoot(items, Date.now(), cfg.maxAgeMinutes);
-        filtered.sort((a, b) => b.timestamp - a.timestamp);
+        // Always verify maintenance_windows is readable BEFORE refreshing
+        // lastPollAt so a missing SELECT grant on the ingest DB role fails
+        // health freshness instead of looking healthy while skipping polls.
+        const maintenanceWindows = store.listMaintenanceWindows
+          ? await store.listMaintenanceWindows(botPk, cfg.nexusUrl)
+          : [];
+        const previous = progress?.lastTs === cur.lastTs ? progress : undefined;
+        // A failure or restart replays from the stored cursor. The durable
+        // mention claim deduplicates any work from earlier batches.
+        progress = undefined;
+        const batch = await readIngestBatch(
+          nexus,
+          botPk,
+          cur,
+          previous,
+          cfg.maxAgeMinutes,
+          async () => stopped || ingestBlocked(),
+        );
+        if (!batch) return;
+        const { items, kept } = batch;
         const processed: boolean[] = [];
-        for (const n of filtered) {
+        for (const n of kept) {
           if (stopped) break;
           // Items left unprocessed here keep the cursor below them (F-11).
           if (await ingestBlocked()) break;
@@ -92,22 +176,29 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
               cfg.workStaleMs,
               deps.incrementMentions,
               cfg.personaSnapshot,
+              maintenanceWindows,
             ),
           );
         }
-        // F-11: never advance the cursor past unprocessed items — a mid-batch
-        // failure must leave those notifications for the next poll.
+        // F-11: never advance the cursor past unprocessed items.
         if (stopped) return;
+        const complete = kept.length === processed.length && processed.every(Boolean);
+        if (batch.next) {
+          if (complete) progress = batch.next;
+          return;
+        }
         const maxTs = maxProcessedTs({
           items,
-          kept: filtered,
+          kept,
           processed,
           lastTs: cur.lastTs,
           firstBootDone: cur.firstBootDone,
         });
-        await store.setCursor(botPk, cfg.nexusUrl, maxTs, true);
+        const nextTs = previous && complete ? previous.newestTs : maxTs;
+        await store.setCursor(botPk, cfg.nexusUrl, nextTs, true);
+        lastPollAt = Date.now();
       } catch {
-        /* keep polling */
+        /* keep polling; lastPollAt intentionally stays stale on failure */
       }
     })();
     void pollInFlight.then(() => {
@@ -164,30 +255,40 @@ export async function ingestOne(
   workStaleMs = 180_000,
   incrementMentions: (status: "received") => void = () => undefined,
   personaSnapshot?: IngestConfig["personaSnapshot"],
+  maintenanceWindows: readonly MaintenanceWindow[] = [],
+  nowMs?: number,
 ): Promise<boolean> {
   const parsed = mentionKey(n);
   if (!parsed) return true;
+  const key = postIdentityKey(parsed.key);
+  if (maintenanceWindows.length > 0 && isInMaintenanceWindow(n, maintenanceWindows, nowMs)) {
+    if (!(await store.ping())) return false;
+    const lg = withMention(key);
+    await store.recordMaintenanceSkip?.(key, parsed.author, botPk, parsed.key);
+    lg.info({ event: "maintenance_window_skip" }, "skipped mention from maintenance window");
+    return true;
+  }
   incrementMentions("received");
-  const lg = withMention(parsed.key);
+  const lg = withMention(key);
   if (!(await store.ping())) return false;
-  const existing = await store.get(parsed.key);
+  const existing = await store.get(key);
   if (existing?.status === "published" || existing?.status === "skipped") return true;
   if (!existing || existing.status === "failed") {
-    const claimed = await store.claim(parsed.key, parsed.author, botPk);
+    const claimed = await store.claim(key, parsed.author, botPk, parsed.key);
     if (claimed === "historical") {
       lg.info({ event: "historical_persona_mention_ignored" }, "historical Jeb mention already handled");
       return true;
     }
     if (claimed === "exists") {
-      await enqueueIfIdle(store, parsed, workStaleMs, personaSnapshot);
+      await enqueueIfIdle(store, key, parsed, workStaleMs, personaSnapshot);
       return true;
     }
   } else if (existing.status === "processing") {
-    await enqueueIfIdle(store, parsed, workStaleMs, personaSnapshot);
+    await enqueueIfIdle(store, key, parsed, workStaleMs, personaSnapshot);
     return true;
   }
-  const inserted = await store.enqueueWork(parsed.key, parsed.author, parsed.kind, {
-    mentionKey: parsed.key,
+  const inserted = await store.enqueueWork(key, parsed.author, parsed.kind, {
+    mentionKey: key,
     ...(personaSnapshot ? { persona: personaSnapshot } : {}),
   });
   if (inserted) lg.info("enqueued");
@@ -196,13 +297,14 @@ export async function ingestOne(
 
 async function enqueueIfIdle(
   store: IngestStore,
+  key: string,
   parsed: { key: string; author: string; kind: string },
   workStaleMs: number,
   personaSnapshot?: IngestConfig["personaSnapshot"],
 ): Promise<void> {
-  if ((await store.hasActiveWork(parsed.key, workStaleMs)) || (await store.hasActivePublish(parsed.key))) return;
-  await store.enqueueWork(parsed.key, parsed.author, parsed.kind, {
-    mentionKey: parsed.key,
+  if ((await store.hasActiveWork(key, workStaleMs)) || (await store.hasActivePublish(key))) return;
+  await store.enqueueWork(key, parsed.author, parsed.kind, {
+    mentionKey: key,
     ...(personaSnapshot ? { persona: personaSnapshot } : {}),
   });
 }

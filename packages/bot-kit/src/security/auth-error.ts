@@ -3,6 +3,10 @@ export function isAuthError(err: unknown): boolean {
     const st = Number((err as { status: unknown }).status);
     if (st === 401 || st === 403) return true;
   }
+  if (err && typeof err === "object" && "data" in err) {
+    const data = err.data;
+    if (data && typeof data === "object" && "statusCode" in data && (data.statusCode === 401 || data.statusCode === 403)) return true;
+  }
   const s = String(err).toLowerCase();
   return /\b401\b|\b403\b|unauthorized|forbidden|unauthenticated|session expired|invalid session|not authenticated/.test(
     s,

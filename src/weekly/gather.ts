@@ -3,7 +3,7 @@ import type { Config } from "../config.js";
 import { log } from "../log.js";
 import type { Nexus } from "../nexus.js";
 import type { PostView } from "../types.js";
-import { mentionKey, parsePostUri } from "../types.js";
+import { mentionKey, parsePostUri, postIdentityKey } from "../types.js";
 import { isJebAuthor, isUnusableContent } from "./content.js";
 import { JEB_PUBKY, type TrackedProject } from "./types.js";
 
@@ -28,10 +28,10 @@ export function engagementScore(post: Pick<PostView, "counts" | "tags">): number
 }
 
 export function postKeyToUri(postKey: string): string | null {
-  const [author, postId] = postKey.split(":");
-  if (!author || !postId) return null;
+  const [author, postId, extra] = postKey.split(":");
+  if (!author || !postId || extra !== undefined) return null;
   try {
-    return `pubky://${author}/pub/pubky.app/posts/${postId}`;
+    return postIdentityKey(`pubky://${author}/pub/pubky.app/posts/${postId}`);
   } catch {
     return null;
   }
@@ -83,7 +83,7 @@ export async function mentionUrisFromNotifications(
   pubky: string,
   sinceMs: number,
 ): Promise<string[]> {
-  const uris: string[] = [];
+  const uris = new Map<string, string>();
   let end: number | null = null;
   for (let page = 0; page < 20; page++) {
     const batch = await nexus.notifications(pubky, end, 30);
@@ -92,14 +92,14 @@ export async function mentionUrisFromNotifications(
     for (const n of batch) {
       oldest = Math.min(oldest, n.timestamp);
       const parsed = mentionKey(n);
-      if (parsed) uris.push(parsed.key);
+      if (parsed) uris.set(postIdentityKey(parsed.key), parsed.key);
     }
     if (oldest < sinceMs) break;
     const nextEnd = Math.min(...batch.map((n) => n.timestamp));
     if (end !== null && nextEnd >= end) break;
     end = nextEnd;
   }
-  return [...new Set(uris)];
+  return [...uris.values()];
 }
 
 export async function gatherProjectCandidates(opts: {
@@ -114,15 +114,17 @@ export async function gatherProjectCandidates(opts: {
 }): Promise<CandidatePost[]> {
   const byUri = new Map<string, CandidatePost>();
   const add = (post: CandidatePost) => {
-    const existing = byUri.get(post.uri);
+    const key = postIdentityKey(post.uri);
+    const existing = byUri.get(key);
     if (existing) {
+      if (post.uri !== key) existing.uri = post.uri;
       existing.projectIds = [...new Set([...existing.projectIds, ...post.projectIds])];
       existing.engagement = Math.max(existing.engagement, post.engagement);
       if (post.content.length > existing.content.length) existing.content = post.content;
       if ((post.tags?.length ?? 0) > (existing.tags?.length ?? 0)) existing.tags = post.tags;
       return;
     }
-    byUri.set(post.uri, post);
+    byUri.set(key, post);
   };
 
   const fromFullView = (view: PostView, extraEngagement = 0): CandidatePost | null => {

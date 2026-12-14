@@ -131,8 +131,8 @@ export function artifactTagObject(
   return kitArtifactTagObject(botPk, postUri, label);
 }
 
-export async function putArtifactTag(transport: Transport, postUri: string, label: string): Promise<string> {
-  return kitPutArtifactTag(transport, postUri, label);
+export async function putArtifactTag(transport: Transport, postUri: string, label: string, beforePut?: () => Promise<void>): Promise<string> {
+  return kitPutArtifactTag(transport, postUri, label, undefined, beforePut);
 }
 
 export async function deleteArtifactTag(transport: Transport, postUri: string, label: string): Promise<string> {

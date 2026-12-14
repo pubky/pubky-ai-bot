@@ -1,7 +1,7 @@
 import type { Config } from "./config.js";
 import type { Store } from "./db.js";
 import type { Nexus } from "./nexus.js";
-import type { PostView } from "./types.js";
+import { parsePostUri, samePost, type PostView } from "./types.js";
 import { completeReply } from "./model.js";
 import {
   filterOpenTags,
@@ -11,6 +11,7 @@ import {
 import { applyTags, deriveCategories } from "./reply-tags.js";
 import { SCOUT_TOOLS } from "./intent.js";
 import { envSwitchOn } from "./switches.js";
+import { CITED_POST_URI } from "./links.js";
 import { log } from "./log.js";
 
 const REPLY_ONLY = new Set(["answer", "declined", "summary"]);
@@ -22,10 +23,8 @@ function canonicalPostUri(author: string, postId: string): string {
 
 export function explicitInteractionUrisFromAnswer(answerContent: string): string[] {
   const cited = new Set<string>();
-  for (const match of answerContent.matchAll(
-    /pubky:\/\/([a-z0-9]{52})\/pub\/pubky\.app\/posts\/([A-Z0-9]{13})/gi,
-  )) {
-    cited.add(canonicalPostUri(match[1]!, match[2]!));
+  for (const [, author, root, postId] of answerContent.matchAll(CITED_POST_URI)) {
+    cited.add(`pubky://${author}/pub/${root}/posts/${postId.toUpperCase()}`);
   }
   for (const match of answerContent.matchAll(
     /https?:\/\/[^\s)]+\/post\/([a-z0-9]{52})\/([A-Z0-9]{13})/gi,
@@ -41,8 +40,12 @@ export function interactionTargetUris(opts: {
 }): string[] {
   const out: string[] = [];
   const add = (uri: string | null | undefined) => {
-    if (!uri || out.includes(uri) || out.length >= MAX_INTERACTION_TARGETS) return;
-    if (!/^pubky:\/\/[a-z0-9]{52}\/pub\/pubky\.app\/posts\/[A-Z0-9]{13}$/.test(uri)) return;
+    if (!uri || out.some((other) => samePost(other, uri)) || out.length >= MAX_INTERACTION_TARGETS) return;
+    try {
+      parsePostUri(uri);
+    } catch {
+      return;
+    }
     out.push(uri);
   };
 

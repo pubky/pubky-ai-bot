@@ -1,4 +1,5 @@
-import { appBaseUrl, postAppUrl, profileAppUrl, rewritePubkyCitations } from "../links.js";
+import { postLink } from "./scout-util.js";
+import { appBaseUrl, profileAppUrl, rewritePubkyCitations } from "../links.js";
 import { scanForSecrets } from "../secret-scrub.js";
 import { lintVoice } from "../voice.js";
 import { dropUnknownCitations, normalizeHref } from "./citations.js";
@@ -142,8 +143,8 @@ function neutralizeDraftBody(raw: string): string {
 
 export function evidenceHref(uri: string, appUrl = appBaseUrl()): string {
   const u = uri.trim();
-  const post = /^pubky:\/\/([a-z0-9]{52})\/pub\/pubky\.app\/posts\/([A-Z0-9]{13})$/i.exec(u);
-  if (post?.[1] && post[2]) return postAppUrl(post[1], post[2].toUpperCase(), appUrl);
+  const href = postLink(u, appUrl);
+  if (href) return href;
   const profile = /^pubky:\/\/([a-z0-9]{52})$/i.exec(u);
   if (profile?.[1]) return profileAppUrl(profile[1], appUrl);
   if (isAllowedEvidenceUri(u, appUrl) && /^https:\/\//i.test(u)) return normalizeHref(u);

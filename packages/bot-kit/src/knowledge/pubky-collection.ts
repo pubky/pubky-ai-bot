@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { fetchJson } from "../http.js";
+import { parsePostView } from "../nexus/nexus.js";
 import { log } from "../log.js";
-import { postViewSchema } from "../nexus-schema.js";
-import { parsePostUri } from "../types.js";
+import { parsePostUri, samePost } from "../types.js";
 import type { SourceEntry } from "./types.js";
 
 export const HTTP_COLLECTION_TIMEOUT_MS = 30_000;
@@ -13,8 +13,11 @@ export const COLLECTION_MAX_ITEMS_DEFAULT = 200;
 
 const collectionContentSchema = z.object({
   name: z.string().optional(),
-  description: z.string().optional(),
-  items: z.array(z.string()),
+  description: z.string().nullish(),
+  items: z.union([
+    z.array(z.string()),
+    z.array(z.object({ uri: z.string() })).transform((items) => items.map((item) => item.uri)),
+  ]),
 });
 
 const longBodySchema = z.object({
@@ -55,16 +58,24 @@ export function assertPinnedHost(url: URL, configuredHost: string): void {
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("ssrf: bad protocol");
 }
 
+class CollectionReadUnavailable extends Error {}
+
 async function fetchPostView(nexusOrigin: string, uri: string, timeoutMs: number) {
   const { author, postId } = parsePostUri(uri);
   const configuredHost = new URL(nexusOrigin).host;
-  const url = new URL(`/v0/post/${author}/${postId}`, nexusOrigin.endsWith("/") ? nexusOrigin : `${nexusOrigin}/`);
+  const url = new URL(`/v0/post/${author}/${postId}`, nexusOrigin);
   assertPinnedHost(url, configuredHost);
-  const { status, body } = await fetchJson(url, timeoutMs);
+  const { status, body } = await fetchJson(url, timeoutMs).catch((error: unknown) => {
+    if (error instanceof TypeError || (error instanceof Error && error.name === "AbortError")) {
+      throw new CollectionReadUnavailable("Nexus connection unavailable", { cause: error });
+    }
+    throw error;
+  });
+  if (status >= 500 || status === 408 || status === 429) throw new CollectionReadUnavailable(`nexus post HTTP ${status}`);
   if (status !== 200) throw new Error(`nexus post HTTP ${status} ${uri}`);
-  const parsed = postViewSchema.safeParse(body);
-  if (!parsed.success) throw new Error(`nexus post shape invalid for ${uri}`);
-  return parsed.data;
+  const view = parsePostView(body);
+  if (!view || !samePost(view.details.uri, uri)) throw new Error(`Invalid Nexus post response for ${uri}`);
+  return view;
 }
 
 async function mapLimit<T, R>(
@@ -88,7 +99,7 @@ async function mapLimit<T, R>(
 
 export async function loadCollectionDocuments(
   entry: SourceEntry,
-  opts?: { timeoutMs?: number; maxItems?: number; deadlineMs?: number; concurrency?: number },
+  opts?: { timeoutMs?: number; maxItems?: number; deadlineMs?: number; concurrency?: number; onUnavailable?: (path: string) => void },
 ): Promise<CollectionItemDoc[]> {
   const timeoutMs = opts?.timeoutMs ?? HTTP_COLLECTION_TIMEOUT_MS;
   const maxItems = opts?.maxItems ?? collectionMaxItems();
@@ -104,7 +115,7 @@ export async function loadCollectionDocuments(
     const parsed = collectionContentSchema.parse(JSON.parse(collection.details.content) as unknown);
     items = parsed.items;
   } catch {
-    throw new Error("collection content is not { items: string[] }");
+    throw new Error("collection content must contain post URI strings or items with a uri field");
   }
   if (items.length > maxItems) {
     log.warn(
@@ -113,11 +124,8 @@ export async function loadCollectionDocuments(
     );
     items = items.slice(0, maxItems);
   }
+  const seen = new Set<string>();
   const slots = await mapLimit(items, concurrency, async (itemUri) => {
-    if (Date.now() > deadline) {
-      log.warn({ source: entry.id, uri: itemUri }, "skipping collection item: source deadline");
-      return undefined;
-    }
     let parsedUri;
     try {
       parsedUri = parsePostUri(itemUri);
@@ -125,15 +133,27 @@ export async function loadCollectionDocuments(
       log.warn({ source: entry.id, uri: itemUri, reason: "invalid URI" }, "skipping collection item");
       return undefined;
     }
+    const { author, postId } = parsedUri;
+    const path = `${author}/${postId}`;
+    if (seen.has(path)) return undefined;
+    seen.add(path);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) {
+      opts?.onUnavailable?.(path);
+      log.warn({ source: entry.id, uri: itemUri }, "skipping collection item: source deadline");
+      return undefined;
+    }
     let view;
     try {
-      view = await fetchPostView(nexus, itemUri, timeoutMs);
+      view = await fetchPostView(nexus, itemUri, Math.min(timeoutMs, remaining));
     } catch (e) {
+      // A later ingest retries the same Nexus endpoint, regardless of which alias the collection uses.
+      if (e instanceof CollectionReadUnavailable) opts?.onUnavailable?.(path);
       const reason = e instanceof Error ? e.message : String(e);
       log.warn({ source: entry.id, uri: itemUri, reason }, "skipping collection item");
       return undefined;
     }
-    if (view.details.kind !== "long") {
+    if (view.details.kind !== "long" && view.details.kind !== "article") {
       log.warn(
         { source: entry.id, uri: itemUri, kind: view.details.kind, reason: "not long" },
         "skipping collection item",
@@ -147,7 +167,11 @@ export async function loadCollectionDocuments(
       title = parsed.title;
       body = parsed.body;
     } catch {
-      /* raw content fallback */
+      if (view.details.kind === "article") {
+        log.warn({ source: entry.id, uri: itemUri }, "skipping article without a title and body");
+        return undefined;
+      }
+      // Legacy long posts can store plain text.
     }
     const bytes = Buffer.byteLength(body, "utf8");
     if (bytes > HTTP_COLLECTION_MAX_BYTES) {
@@ -157,9 +181,8 @@ export async function loadCollectionDocuments(
       );
       return undefined;
     }
-    const { author, postId } = parsedUri;
     return {
-      path: `${author}/${postId}`,
+      path,
       title,
       text: `# ${title}\n\n${body}`,
       sourceUrl: appCiteUrl(author, postId),

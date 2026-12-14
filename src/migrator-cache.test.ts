@@ -11,6 +11,14 @@ afterEach(async () => {
 });
 
 describe("DatabaseMigrator migration cache", () => {
+  it("rejects two SQL files with the same numeric migration id", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "jeb-migrations-"));
+    tempDirs.push(dir);
+    await writeFile(path.join(dir, "117_jeb_post_identity.sql"), "SELECT 1;");
+    await writeFile(path.join(dir, "117_maintenance_windows.sql"), "SELECT 2;");
+    await expect(new DatabaseMigrator({} as never, dir).loadMigrations()).rejects.toThrow(/duplicate.*117/i);
+  });
+
   it("loads migration files once for repeated readiness checks", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "pubchi-migrations-"));
     tempDirs.push(dir);

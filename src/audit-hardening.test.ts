@@ -11,6 +11,7 @@ import { Semaphore } from "./concurrency.js";
 import { assertContractGuard } from "./contract-guard.js";
 import { Store } from "./db.js";
 import { closeServer, listenAdmin, listenHealth } from "./health.js";
+import { runPublish as kitRunPublish } from "./bot-kit/publish/publisher.js";
 import { fetchJson } from "./http.js";
 import { InjectionDetector } from "./injection-detector.js";
 import { ingestOne, maxProcessedTs } from "./ingest.js";
@@ -23,7 +24,7 @@ import type { Notification, PostView } from "./types.js";
 
 const USER = "1111111111111111111111111111111111111111111111111111";
 const BOT = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-const DB = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+const DB = process.env.DATABASE_URL ?? "postgres://postgres@127.0.0.1:5432/jeb_vitest";
 
 function view(author: string, id: string, replied?: string | null): PostView {
   const uri = `pubky://${author}/pub/pubky.app/posts/${id}`;
@@ -228,6 +229,65 @@ describe("admin / health surface (F2 / F-12)", () => {
     }
   });
 
+  it("refuses non-loopback hosts in listenAdmin", () => {
+    expect(() => listenAdmin(0, "correct-token", store, "0.0.0.0")).toThrow(/non-loopback/);
+    expect(() => listenAdmin(0, "correct-token", store, "::")).toThrow(/non-loopback/);
+    expect(() => listenAdmin(0, "correct-token", store, "192.168.1.10")).toThrow(/non-loopback/);
+  });
+
+  it("runPublish binds admin listener to 127.0.0.1 even when cfg.bind is 0.0.0.0", async () => {
+    const adminHosts: Array<string | undefined> = [];
+    const healthHosts: Array<string | undefined> = [];
+    const fakeStore = {
+      migrate: async () => undefined,
+      close: async () => undefined,
+      failExhaustedPublishes: async () => undefined,
+      failExhaustedArtifactTags: async () => undefined,
+      claimPublish: async () => null,
+      claimArtifactTag: async () => null,
+      switchOn: async () => true,
+      killSwitchOn: async () => true,
+    } as unknown as Parameters<typeof kitRunPublish>[1]["createStore"] extends (u: string) => infer S ? S : never;
+    const stop = await kitRunPublish(
+      {
+        databaseUrl: DB,
+        disabledEnv: true,
+        maxPublishAttempts: 5,
+        publishStaleMs: 120_000,
+        bind: "0.0.0.0",
+        port: 18080,
+        adminPort: 13001,
+        adminToken: "tok",
+        selfTags: false,
+      },
+      {
+        createStore: () => fakeStore,
+        listenHealth: (_port, _lastPoll, host) => {
+          healthHosts.push(host);
+          return createServer();
+        },
+        listenAdmin: (_port, _token, _store, host) => {
+          adminHosts.push(host);
+          return createServer();
+        },
+        closeServer: async () => undefined,
+        hooks: {
+          envSwitchOn: () => true,
+          tagMaxAttempts: 3,
+          incrementAuthFailed: () => undefined,
+          incrementReplies: () => undefined,
+          incrementMentions: () => undefined,
+          incrementSecurityEvent: () => undefined,
+          incrementArtifactTag: () => undefined,
+        } as unknown as Parameters<typeof kitRunPublish>[1]["hooks"],
+        transport: { botPk: BOT } as unknown as NonNullable<Parameters<typeof kitRunPublish>[1]["transport"]>,
+      },
+    );
+    await stop();
+    expect(healthHosts).toEqual(["0.0.0.0"]);
+    expect(adminHosts).toEqual(["127.0.0.1"]);
+  });
+
   it("health extra includes publisher_auth and never returns a stack", async () => {
     const server = listenHealth(0, () => Date.now(), "127.0.0.1", () => ({ publisher_auth: "failed" }));
     const port = await ready(server);
@@ -302,7 +362,7 @@ describe("roles and poll interval", () => {
     expect(() => parseRole(["node", "main.js", "--role", "nope"])).toThrow(/unknown --role/);
     const prev = process.env.JEB_POLL_MS;
     const db = process.env.DATABASE_URL;
-    process.env.DATABASE_URL = db && db.length > 0 ? db : "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
+    process.env.DATABASE_URL = db && db.length > 0 ? db : "postgres://postgres@127.0.0.1:5432/jeb_vitest";
     try {
       delete process.env.JEB_POLL_MS;
       expect(configFromProcessEnv({ requireSecret: false, role: "ingest-knowledge" }).pollMs).toBe(3000);

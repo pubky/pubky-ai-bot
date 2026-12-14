@@ -55,4 +55,19 @@ describe("contractChildEnv (contract-adapter child env uses the allowlists)", ()
     expect(contractChildEnv(base, "reason").JEB_ADMIN_PORT).toBeUndefined();
     expect(contractChildEnv(base, "ingest").JEB_ADMIN_PORT).toBeUndefined();
   });
+
+  it("publish child receives signing key and admin config, never JEB_GITHUB_TOKEN or unrelated secrets", () => {
+    const out = contractChildEnv(
+      { ...base, JEB_GITHUB_TOKEN: "jeb-gh-readonly-token", GH_TOKEN: "test-unrelated-gh-token" },
+      "publish",
+    );
+    expect(out.PUBKY_BOT_SECRET_KEY_HEX).toBe(base.PUBKY_BOT_SECRET_KEY_HEX);
+    expect(out.DATABASE_URL).toBe(base.DATABASE_URL);
+    expect(out.JEB_GITHUB_TOKEN).toBeUndefined();
+    expect(out.GITHUB_TOKEN).toBeUndefined();
+    expect(out.GH_TOKEN).toBeUndefined();
+    expect(out.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+    expect(out.NPM_TOKEN).toBeUndefined();
+    expect(out.JEB_MODEL_API_KEY).toBeUndefined();
+  });
 });

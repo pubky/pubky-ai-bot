@@ -30,6 +30,29 @@ describe("weekly_posts idempotency", () => {
     await store.close();
   });
 
+  it("updates reserved feedback links when the account migrates before the weekly is published", async () => {
+    const client = await store.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const key = "weekly:epoch-transition";
+      const oldUri = `pubky://${AUTHOR}/pub/pubky.app/posts/003641VSSK0KG`;
+      const newUri = oldUri.replace("/pub/pubky.app/", "/pub/social/v1/");
+      await claimWeeklySlot(client, "feedback", "2026-W50", key);
+      await finishWeeklySlot(client, "feedback", "2026-W50", { status: "queued", postUri: oldUri });
+      await client.query(
+        `INSERT INTO feedback_items (post_uri, author_pk, kinds, quote, week_key, source, included_in_post_uri)
+         VALUES ($1,$2,'{}','epoch fixture','2026-W50','classifier',$3)`,
+        [newUri, AUTHOR, oldUri],
+      );
+      expect(await markWeeklyPublished(client, key, newUri)).toBe(1);
+      const { rows } = await client.query("SELECT included_in_post_uri FROM feedback_items WHERE post_uri=$1", [newUri]);
+      expect(rows[0].included_in_post_uri).toBe(newUri);
+      expect((await getWeeklyPost(client, "feedback", "2026-W50"))?.post_uri).toBe(newUri);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
   it("claims a series/week once", async () => {
     expect(await claimWeeklySlot(store.pool, "feedback", "2026-W36")).toBe(true);
     expect(await claimWeeklySlot(store.pool, "feedback", "2026-W36")).toBe(false);

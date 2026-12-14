@@ -3,7 +3,7 @@ import { getValidationLimits, PubkyAppPostKind, PubkySpecsBuilder } from "pubky-
 import { allocateUniquePostId, PUBKY_POST_ID_RE, timestampMsFromPostId } from "../crockford.js";
 import type { PubkyAppCollectionContent, PubkyAppCollectionLayout } from "pubky-app-specs";
 import { jsonRecord } from "./upload.js";
-import { POSTS_PREFIX } from "../types.js";
+import { postIdentityKey, POSTS_PREFIX } from "../types.js";
 
 export type StandalonePostKind = "short" | "long";
 
@@ -105,6 +105,37 @@ function assertCollectionItems(itemUris: string[]): string[] {
     if (!uri.startsWith("pubky://")) throw new Error(`collection item is not a pubky:// URI: ${uri}`);
   }
   return items;
+}
+
+function collectionItemKey(uri: string): string {
+  // Legacy members already use the key spelling. Leave the SDK to validate
+  // them, including older IDs the v1 parser would not accept.
+  return uri.includes("/pub/social/v1/") ? postIdentityKey(uri) : uri;
+}
+
+/** Preserve original ordering, preferring the public v1 URI for a migrated member. */
+export function distinctCollectionItems(uris: readonly string[]): string[] {
+  const items = new Map<string, string>();
+  for (const uri of uris) {
+    const key = collectionItemKey(uri);
+    if (!items.has(key) || uri !== key) items.set(key, uri);
+  }
+  return [...items.values()];
+}
+
+/**
+ * The queue stores observed public URIs, before we know the signing epoch. Give
+ * the v0 SDK a validated legacy spelling for v1 references only during validation.
+ * The v0 wire builder stays strict and the v1 writer encodes its own item objects.
+ */
+export function buildQueuedCollection(
+  botPk: string,
+  opts: { title: string; description: string; itemUris: string[]; layout?: CollectionLayout },
+): Pick<BuiltCollectionPost, "id" | "content"> {
+  const items = distinctCollectionItems(assertCollectionItems(opts.itemUris));
+  const itemUris = items.map(collectionItemKey);
+  const { id, envelope } = buildCollectionPost(botPk, { ...opts, itemUris });
+  return { id, content: JSON.stringify({ ...envelope, items }) };
 }
 
 /**

@@ -2,7 +2,7 @@ import type { Config } from "../config.js";
 import type { Store } from "../db.js";
 import { log } from "../log.js";
 import type { Nexus } from "../nexus.js";
-import { parsePostUri } from "../types.js";
+import { parsePostUri, postIdentityKey } from "../types.js";
 import { postTimestampMs } from "../bot-kit/crockford.js";
 import { classifyFeedbackPost } from "./classify.js";
 import { isJebAuthor, isUnusableContent } from "./content.js";
@@ -45,16 +45,17 @@ export async function classifyJebMentions(opts: {
   const items: FeedbackItem[] = [];
   const botPk = opts.cfg.botPk;
   const targets = [...new Set([JEB_PUBKY, botPk].filter((x): x is string => Boolean(x)))];
-  const uris = new Set<string>();
+  const posts = new Map<string, string>();
   for (const pk of targets) {
     try {
       for (const uri of await mentionUrisFromNotifications(opts.nexus, pk, opts.sinceMs)) {
-        uris.add(uri);
+        posts.set(postIdentityKey(uri), uri);
       }
     } catch (e) {
       log.warn({ err: String(e), pubky: pk }, "weekly classify mentions: notifications failed");
     }
   }
+  const uris = [...posts.values()];
   let seen = 0;
   let ephemeralId = -10_000;
   const pool = opts.store.pool;
@@ -133,7 +134,7 @@ export async function classifyJebMentions(opts: {
     const weekKey = isoWeekKey(new Date(ts), opts.cfg.weeklyTz);
     const item: FeedbackItem = {
       id: ephemeralId--,
-      post_uri: uri,
+      post_uri: view.details.uri,
       author_pk: parsed.author,
       kinds: classification.kinds,
       quote,
@@ -145,7 +146,7 @@ export async function classifyJebMentions(opts: {
     items.push(item);
     if (opts.persist) {
       await upsertFeedbackItem(opts.store.pool, {
-        postUri: uri,
+        postUri: view.details.uri,
         authorPk: parsed.author,
         kinds: classification.kinds,
         quote,
