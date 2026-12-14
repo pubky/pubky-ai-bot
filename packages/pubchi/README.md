@@ -1,9 +1,10 @@
 # `@pubky/pubchi`
 
-Phase 0 read-only Pubchi gateway. Keyless, sessionless: it verifies signed
-`RequestObjectV1` objects against public homeserver state and answers
-`who-tagged-me` / `build-feed` within frozen budgets. Wire contracts live in
-`@pubky/pubchi-schemas`.
+Pubchi verifies App-signed requests against public homeserver state. It can
+answer questions, suggest tags and return drafts and feed proposals. The App
+decides what to publish or save. The gateway holds no Pubky signing key or
+user session. See the [wire contracts](../pubchi-schemas/src) and
+[database and runtime setup](../../docs/pubchi-docker.md).
 
 For requests such as “build a feed of bitcoin posts from people I follow”,
 `/v1/query` returns the proposal directly, using the same validation as

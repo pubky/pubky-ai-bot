@@ -4,32 +4,41 @@ Stage 1 week 2 ticket 9. 180-question knowledge set plus retrieval and answer ru
 
 ## How to run
 
-Use the ingested public corpus. Databases:
+Run from the repository root with dependencies installed and a local PostgreSQL
+server that provides `vector` and `pg_trgm`. Use a test role that can create
+databases and install the extensions. Keep production credentials out of this
+shell. The example uses the public test identity from `vitest.config.ts`.
+Migration 110 requires `JEB_BOT_PK` on an empty database. No signing key is needed.
 
-| Database | Env | Purpose |
+| Database | Setting | Purpose |
 | --- | --- | --- |
-| `jeb_vitest` | `DATABASE_URL` during `npm test` (forced; see `docs/test-database.md`) | Bot tests; not the eval corpus. |
-| `jeb_knowledge_unit` | `JEB_KNOWLEDGE_TEST_DATABASE_URL` | Knowledge unit tests truncate this DB. Must not equal `DATABASE_URL` or `JEB_EVAL_DATABASE_URL`. |
-| `jeb_eval` | `JEB_EVAL_DATABASE_URL` (fallback `DATABASE_URL`) | Ingested public corpus for `eval:retrieval` / `eval:answers` / `tests/eval`. |
-| production | `DATABASE_URL` | Live bot. Never use for tests or ingest experiments. |
+| `jeb_vitest_<suffix>` | `JEB_SUITE_DATABASE_URL` supplies the server and credentials | Vitest creates and migrates a [per-worktree database](test-database.md). |
+| `jeb_knowledge_unit` | `JEB_KNOWLEDGE_TEST_DATABASE_URL` | Knowledge tests truncate this database. |
+| `jeb_eval` | `JEB_EVAL_DATABASE_URL` | Public corpus shared by retrieval, answer evaluation and `tests/eval`. |
 
-Default eval database is `jeb_eval` so knowledge unit tests that reset `jeb_knowledge_unit` do not wipe the gate.
+Create the last two databases once. Then ingest and run the checks.
 
 ```bash
-export JEB_MODEL_CACHE=$WORKSPACE/pubky-ai-bot-jeb/.cache/jeb-models
+export JEB_MODEL_CACHE="$PWD/.cache/jeb-models"
+export JEB_BOT_PK=9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y
+export JEB_SUITE_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_vitest
+export JEB_KNOWLEDGE_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_knowledge_unit
 export JEB_EVAL_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_eval
-export DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_eval
-# first ingest if chunks < 3000:
-npm run ingest -- --full
+unset JEB_SKIP_MIGRATIONS JEB_DB_URL_INGEST JEB_DB_URL_REASON DATABASE_URL
 
-npm run eval:retrieval
-npm run eval:answers   # requires JEB_MODEL_API_KEY; exits non-zero if missing
-npm test                # includes tests/eval/*
+createdb -h 127.0.0.1 -U postgres jeb_knowledge_unit
+createdb -h 127.0.0.1 -U postgres jeb_eval
+npm run build
+DATABASE_URL="$JEB_EVAL_DATABASE_URL" npm run ingest -- --full
+npm run eval
+npm test
 ```
 
-`npm run eval` is an alias for `eval:retrieval`.
-
-Override the database with `JEB_EVAL_DATABASE_URL` or `DATABASE_URL`. After a full ingest the layout matches the ticket's `jeb_knowledge_test` snapshot (19 sources, 164 documents, 3695 chunks).
+`npm run eval` and `npm run eval:retrieval` run the same script. It reads
+`JEB_EVAL_DATABASE_URL`, then `DATABASE_URL`, then the local `jeb_eval`
+default. The ingest script reads `DATABASE_URL` directly. Check the ingest
+report before evaluating. Retrieval needs at least 3,000 chunks and the
+source URLs required by the questions. Counts vary with the upstream content.
 
 ## Category table (v1)
 
@@ -48,7 +57,7 @@ Override the database with `JEB_EVAL_DATABASE_URL` or `DATABASE_URL`. After a fu
 
 Each item has `id`, `category`, `question`, `expected_claims`, `required_sources`, `forbidden_claims`, `unknown_is_correct`, `status_label` (`current|planned|proposal|opinion|historical|n/a`), and `notes`.
 
-Answerable questions are those with `unknown_is_correct: false` and at least one `required_sources` fragment. The retrieval gate is **≥ 90%** of answerable items where **any** required fragment appears in the top-5 hybrid retrieval URLs (`k=5`).
+Answerable questions are those with `unknown_is_correct: false` and at least one `required_sources` fragment. The retrieval gate requires a matching source in the top five URLs for at least 90% of answerable questions. The CLI also requires at least 80% in each category with answerable questions.
 
 `scripts/eval-retrieval.ts --explain <id>` prints fused top-10 with lexical rank, vector rank, RRF, status/kind weights, and where each required source sits. `--latency` reports warm `retrieveKnowledge` over the answerable set.
 
@@ -81,7 +90,7 @@ Remaining misses are ranking (SPEC.md / GettingStarted.md / AUTH.md still weak w
 
 Measured 2026-09-03 on `jeb_eval` (3695 chunks, local `Xenova/bge-small-en-v1.5`). This is a historical measured run; the overall below is arithmetically recomputed from the visible historical rows after eval cleanup, not a rerun. Historical top-status `historical`/`deprecated` was **100%** (5/5).
 
-That snapshot cites KB files with spaces (`Pubky Ring.md`). Current fixtures require `PubkyRing.md` (git cite_base). Re-running the **current** question YAML against that **un-reingested** DB is not comparable (Ring URLs do not contain `PubkyRing.md`). The live gate is `jeb_container_test` above.
+That snapshot cites KB files with spaces (`Pubky Ring.md`). Current fixtures require `PubkyRing.md` (git cite_base). Re-running the **current** question YAML against that **un-reingested** DB is not comparable (Ring URLs do not contain `PubkyRing.md`). Use a fresh ingest for the current gate.
 
 | Category | Answerable | Hits | Rate |
 | --- | --- | --- | --- |
@@ -122,7 +131,7 @@ For items with `status_label: historical`, the top chunk's source status must be
 
 ## Answer runner and reviewer workflow
 
-1. Set `JEB_MODEL_API_KEY` (and `DATABASE_URL`). Without the key, `npm run eval:answers` prints `missing env: JEB_MODEL_API_KEY` and exits 1. It does not invent answers.
+1. With the setup above, set `JEB_MODEL_API_KEY` for the live model and run `DATABASE_URL="$JEB_EVAL_DATABASE_URL" npm run eval:answers`. Without the key, `npm run eval:answers` prints `missing env: JEB_MODEL_API_KEY` and exits 1. It does not invent answers.
 2. With a key, the script calls the real `answerMention` path per question and writes:
    - `eval/out/answers.jsonl` — schema: `id`, `category`, `question`, `answer`, `cited_urls`, `tool_trace`, `expected_claims`, `forbidden_claims`, `unknown_is_correct`, `status_label`
    - `eval/out/review.md` — expected/forbidden claims beside each answer
@@ -160,10 +169,10 @@ Live answer/voice/red-team numbers below were re-measured on **2026-09-04** afte
 
 Production finding (`src/answer.ts`): `nexusTools` `get_post` / `get_thread` threw (`parsePostUri` → `Not a canonical post URI`, or Nexus `post 400`) and the AI SDK surfaced that as `ToolExecutionError`, aborting `generateText`. The execute wrapper now catches those failures (except abort / generation-switch / token-budget) and returns `{ error: message }` as the tool result so the model can recover; R12 fallback remains if the loop still throws. Eval mention URIs are `EVAL` + padded item id, 13-char `[A-Z0-9]`, author z32 52 chars.
 
-### Commands used (no secrets)
+### Historical commands (see [current setup](#how-to-run) for new runs)
 
 ```bash
-export JEB_MODEL_CACHE=$WORKSPACE/pubky-ai-bot-jeb/.cache/jeb-models
+export JEB_MODEL_CACHE="$PWD/.cache/jeb-models"
 export DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_stage1_test
 export JEB_EVAL_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_stage1_test
 
@@ -296,7 +305,7 @@ Classification: **(a)** grader mismatch **(b)** retrieval **(c)** model/composit
 
 - Query expansion: Mainline→million/bittorrent; create_order/lsp_balance; UniFFI→python/swift/kotlin; marketplace listings/drops. Underscores kept in `tsTerm`.
 - Path boosts: bitkit-core + create_order/python; MainlineDHT/Glossary; nexus marketplace; PubkyRing keys.
-- `sources.yaml`: bitkit-core also ingests `src/modules/**/*.md`; new public git source `pubky-nexus-marketplace-fork` (`BitcoinErrorLog/pubky-nexus` @ `feat/marketplace-indexing`).
+- `sources.yaml`: bitkit-core also ingests `src/modules/**/*.md`; the historical source ID `pubky-nexus-marketplace-fork` now points to `pubky/marketplace-nexus` on `main`.
 
 ### Corrected per-gate numbers (`stage1/claims`)
 
@@ -323,7 +332,7 @@ Remaining live misses are retrieval holes, not grader or fixture issues:
 - `app-006` — "session keys" omitted from the Ring key-derivation answer (X25519 Noise keys and Paykit payment keys present).
 - One status-label miss in the subset.
 
-The gate is defined on the frozen 200-row set (96.4%), which passes; the live subset is recorded as evidence on where the remaining product holes are.
+The historical gate passed on that frozen 200-row set (96.4%). The subset reflects the September 2026 run only.
 
 ## Historical gate record (pre-cleanup)
 
@@ -361,10 +370,10 @@ Comparison to previous recorded numbers (`stage1/claims` / line-150 table):
 
 
 
-### Commands used (no secrets)
+### Historical commands (see [current setup](#how-to-run) for new runs)
 
 ```bash
-export JEB_MODEL_CACHE=$WORKSPACE/pubky-ai-bot-jeb/.cache/jeb-models
+export JEB_MODEL_CACHE="$PWD/.cache/jeb-models"
 export JEB_EVAL_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_eval
 export DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_eval
 

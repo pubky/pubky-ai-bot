@@ -12,14 +12,20 @@ Three dedicated Dockerfiles sit at the repository root. All three pin the same
 Node base image digest and set `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` during
 `npm ci` so `linux/amd64` builds do not attempt to download the retired CUDA
 tarball. `npm run test:docker` (`tests/docker/assert-pubchi-dockerfiles.mjs`)
-enforces base digest parity, CUDA-skip presence, and Pubchi isolation (no
-`sources.yaml`, no embedding cache, no publisher role).
+checks the pinned image digest, CUDA-skip setting and dedicated Pubchi image
+defaults. The Pubchi images include the shared compiled entrypoint but omit
+`sources.yaml` and the embedding cache.
 
 | Service | Dockerfile | Default command | Role |
 |---|---|---|---|
 | Jeb | `Dockerfile` (final stage `jeb`) | `node dist/main.js --role all` | Long-running single replica spawning `ingest`, `reason`, and `publish` child processes plus the internal knowledge HTTP server and weekly job |
 | Pubchi runtime | `Dockerfile.pubchi` | `node dist/main.js --role pubchi` | Stateless, keyless HTTP gateway serving `/healthz`, `/v1/query`, and `/v1/feed` |
 | Pubchi migrator | `Dockerfile.pubchi-migrate` | `node dist/main.js --role pubchi-migrate` | One-shot migration runner (`restart: never`); applies `pubchi-migrations/*.sql` and exits 0 |
+
+By default, the `--role all` parent runs Jeb migrations before spawning the
+children with `JEB_SKIP_MIGRATIONS=1`. An unexpected child exit causes the
+parent to stop the other children and exit with an error. Configure the
+platform to restart the whole service and keep one publisher per identity.
 
 Jeb and Pubchi containers are stateless at the filesystem level. `Dockerfile`
 bakes the `Xenova/bge-small-en-v1.5` embedding cache into `/app/.cache/jeb-models`
@@ -63,6 +69,17 @@ separate servers) with distinct non-superuser roles.
 | Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (43 files in `src/infrastructure/database/migrations/`, head `123_maintenance_windows.sql`) | `jeb_app` (non-superuser owner of `jeb`; optional `JEB_DB_URL_INGEST` / `JEB_DB_URL_REASON` for split read/write roles) | `ops/sql/bootstrap-jeb.sql` |
 | Pubchi (`pubchi`) | none (`plpgsql` only) | `public.pubchi_migrations` (2 files in `src/infrastructure/database/pubchi-migrations/`, head version `2`) | `pubchi_migrator` (non-superuser owner, used only by `--role pubchi-migrate`); `pubchi_runtime` (least-privilege DML only, no DDL, no `CREATE` on `public`) | `ops/sql/bootstrap-pubchi-init.sql`, then `--role pubchi-migrate`, then `ops/sql/bootstrap-pubchi-grants.sql` |
 
+Jeb uses the `001_jeb_foundation.sql` migration history. Preserve any original
+application database with `001_initial_schema.sql` separately. Jeb checks the
+recorded filenames and rejects conflicting migration IDs. A fresh Jeb
+database requires `JEB_BOT_PK` for the persona registry in migration 110.
+
+Jeb migrations 108 and 109 created earlier Pubchi tables in the Jeb schema.
+The dedicated Pubchi service uses its own database and migration ledger.
+Run `--role pubchi-migrate` with only the Pubchi owner's `DATABASE_URL` as
+application configuration. The runtime verifies migration versions,
+filenames, checksums and required tables before listening.
+
 ### Exact Pubchi runtime least-privilege grant matrix
 
 `ops/sql/bootstrap-pubchi-grants.sql` applies (and `scripts/ops/preflight-handoff.sh`
@@ -85,12 +102,14 @@ verifies as `current_user`):
   `pg_dump -Fc` archive into a clean non-superuser-owned database, pass
   `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=jeb_app`
   so extension comments owned by the server admin do not cause restore errors
-  and any real restore error halts immediately.
-- **Pubchi:** Either run `--role pubchi-migrate` on a fresh database (followed by
-  `bootstrap-pubchi-grants.sql`), or restore a `pg_dump -Fc` archive into a
-  clean database with
+  and any real restore error halts immediately. Run the Jeb migrations and
+  `ops/sql/bootstrap-jeb-grants.sql` after restoring without ACLs.
+- **Pubchi:** Start with a clean database. To transfer an existing service,
+  restore its dedicated Pubchi archive first with
   `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=pubchi_migrator`
-  and re-apply `bootstrap-pubchi-grants.sql`.
+  then run `--role pubchi-migrate`. For a fresh install run the same migrator
+  on the empty database. After a successful exit apply
+  `ops/sql/bootstrap-pubchi-grants.sql` before starting the runtime.
 
 ## 4. Network dependencies
 
@@ -120,7 +139,9 @@ verifies as `current_user`):
 - One-shot `pubchi-migrate` (waiting for `pubchi-postgres: service_healthy`)
   followed by `pubchi` (waiting for `pubchi-postgres: service_healthy` and
   `pubchi-migrate: service_completed_successfully`), bound on `127.0.0.1:3015`
-  and calling `http://publish:8091/internal/knowledge/retrieve`.
+  and calling `http://publish:8091/internal/knowledge/retrieve`. Compose defaults
+  to the Pubchi owner for local use. Set `PUBCHI_RUNTIME_DB_URL` in Compose to
+  test the restricted runtime role after provisioning its grants.
 
 Start and wait for both databases with
 `docker compose up -d --wait postgres pubchi-postgres`.
