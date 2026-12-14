@@ -218,7 +218,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
       `INSERT INTO handled_mentions (mention_key, status, author, bot_id, source_uri, skip_reason, fallback_reason, notice_suppressed, quota_notice)
        VALUES ($1, 'processing', $2, $3, $4, NULL, NULL, FALSE, NULL)
        ON CONFLICT (mention_key) DO UPDATE
-         SET status = 'processing',
+         SET status = 'processing', root_uri = NULL,
              publisher_tracks_reply = FALSE,
              author = EXCLUDED.author,
              source_uri = COALESCE(EXCLUDED.source_uri, handled_mentions.source_uri),
@@ -255,7 +255,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
         `INSERT INTO handled_mentions (mention_key, status, author, bot_id, source_uri, skip_reason, fallback_reason, notice_suppressed, quota_notice)
          VALUES ($1, 'processing', $2, $3, $4, NULL, NULL, FALSE, NULL)
          ON CONFLICT (mention_key) DO UPDATE
-           SET status = 'processing',
+           SET status = 'processing', root_uri = NULL,
                author = EXCLUDED.author,
                source_uri = COALESCE(EXCLUDED.source_uri, handled_mentions.source_uri),
                skip_reason = NULL,
@@ -357,6 +357,19 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return listStaleProcessingMentionsSql(this.ingestDb(), staleMs);
   }
 
+  /** A crash before policy passed must not turn exhausted work into a fresh attempt. */
+  async failExhaustedUnverifiedMention(mentionKey: string): Promise<boolean> {
+    const result = await this.pool.query(
+      `UPDATE handled_mentions h SET status = 'failed', updated_at = now()
+       WHERE h.mention_key = $1 AND h.status = 'processing' AND h.root_uri IS NULL
+         AND (SELECT w.status FROM work_queue w
+              WHERE w.mention_key = h.mention_key AND w.created_at >= h.updated_at
+              ORDER BY w.id DESC LIMIT 1) = 'failed'`,
+      [mentionKey],
+    );
+    return result.rowCount === 1;
+  }
+
   /** Mentions past the reply deadline with no active publish request yet. */
   async listOverdueUnpublished(deadlineMs: number): Promise<Array<{
     mention_key: string;
@@ -377,7 +390,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
        FROM handled_mentions h
        LEFT JOIN work_queue w ON w.mention_key = h.mention_key AND w.status IN ('queued', 'claimed')
        WHERE h.status = 'processing'
-         -- The reason worker sets root_uri after reading the mention. A backlog
+         -- The reason worker sets root_uri after source and policy checks. A backlog
          -- can be older than the deadline before the first source lookup.
          AND h.root_uri IS NOT NULL
          AND COALESCE(w.created_at, h.created_at) < now() - ($1::text || ' milliseconds')::interval

@@ -26,12 +26,13 @@ async function poll(
   cursor: CursorState,
   elapsedMs = 0,
   switchOn: IngestStore["switchOn"] = async () => false,
+  get: IngestStore["get"] = async () => null,
 ) {
   vi.useFakeTimers();
   const setCursor = vi.fn(async (_bot: string, _url: string, lastTs: number, firstBootDone: boolean) => {
     cursor = { lastTs, firstBootDone };
   });
-  const enqueueWork = vi.fn(async () => true);
+  const enqueueWork = vi.fn(async (_key: string) => true);
   const store: IngestStore = {
     migrate: async () => undefined,
     close: async () => undefined,
@@ -39,7 +40,7 @@ async function poll(
     switchOn,
     getCursor: async () => cursor,
     setCursor,
-    get: async () => null,
+    get,
     claim: async () => "claimed",
     hasActiveWork: async () => false,
     hasActivePublish: async () => false,
@@ -187,6 +188,29 @@ describe("ingest notification pagination", () => {
     expect(result.setCursor).toHaveBeenCalledTimes(1);
     expect(result.setCursor).toHaveBeenLastCalledWith(bot, nexusUrl, newest, true);
     expect(result.enqueueWork).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not enqueue the newest stale mention on the next inclusive poll", async () => {
+    const stale = mention(Date.now() - 3_600_000);
+    const result = await poll(async (_bot, end) => stale.timestamp >= (end ?? 0) ? [stale] : [],
+      { lastTs: 0, firstBootDone: false }, 10_000);
+    expect(result.setCursor).toHaveBeenCalledTimes(2);
+    expect(result.enqueueWork).not.toHaveBeenCalled();
+  });
+
+  it("admits unseen peers at the cursor and retries a failed mention only on a newer delivery", async () => {
+    const ts = Date.now();
+    const exhausted = mention(ts);
+    const peer = { ...mention(ts - 1), timestamp: ts };
+    const seen = (key: string) => key.endsWith(postIdFromUnixMs(ts));
+    const failed = {
+      status: "failed" as const, reply_uri: null, root_uri: null, updated_at: new Date(), author,
+      skip_reason: null, fallback_reason: null, notice_suppressed: false, quota_notice: null,
+    };
+    let polls = 0;
+    const result = await poll(async () => ++polls === 1 ? [exhausted, peer] : [{ ...exhausted, timestamp: ts + 1 }],
+      { lastTs: ts, firstBootDone: true }, 10_000, undefined, async key => seen(key) ? failed : null);
+    expect(result.enqueueWork.mock.calls.map(([key]) => seen(key))).toEqual([false, true]);
   });
 
   it("stops at the first-boot cutoff even when stale history fills the page", async () => {

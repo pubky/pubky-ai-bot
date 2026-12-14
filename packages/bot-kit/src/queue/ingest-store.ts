@@ -158,7 +158,7 @@ export async function claim(
     `INSERT INTO handled_mentions (mention_key, status, author, bot_id, source_uri, publisher_tracks_reply)
        VALUES ($1, 'processing', $2, $3, $4, EXISTS (SELECT 1 FROM public.publisher_history_cutover WHERE started_at < $5::timestamptz))
        ON CONFLICT (mention_key) DO UPDATE
-         SET status = 'processing', author = EXCLUDED.author,
+         SET status = 'processing', root_uri = NULL, author = EXCLUDED.author,
              source_uri = COALESCE(EXCLUDED.source_uri, handled_mentions.source_uri), updated_at = now()
          WHERE handled_mentions.status = 'failed'
            AND handled_mentions.bot_id = EXCLUDED.bot_id

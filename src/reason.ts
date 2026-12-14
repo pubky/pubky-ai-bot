@@ -186,6 +186,7 @@ export async function queueReapedTimeoutFallback(
 ): Promise<boolean> {
   const mention = await store.get(mentionKey);
   if (mention?.status !== "processing") return false;
+  if (!mention.root_uri && (await store.failExhaustedUnverifiedMention(mentionKey))) return false;
   // A crash between claim and enqueue can leave a source nobody has read.
   const sourceUri = mention.source_uri ?? mentionKey;
   let source;
@@ -197,6 +198,15 @@ export async function queueReapedTimeoutFallback(
   }
   if (!source) {
     await store.mark(mentionKey, "skipped", { skipReason: "post_deleted" });
+    return false;
+  }
+  if (!mention.root_uri) {
+    // No policy decision yet. Let the normal worker handle opt-outs, blocked
+    // authors, non-addressed replies and all other conversation checks.
+    await store.enqueueWork(mentionKey, source.details.author, source.relationships?.replied ? "reply" : "mention", {
+      mentionKey,
+      ...(persona ? { persona } : {}),
+    });
     return false;
   }
   const replacePostId = replacePostIdFromWorkPayload({
@@ -285,9 +295,8 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
       : () => {};
 
   // R-01: reap before claiming — a crash between claimWork and finishWork
-  // must not wedge the mention. Requeue stale claims (attempts-capped,
-  // terminal failures also fail the mention), then fail `processing`
-  // mentions that have no active work or publish request left.
+  // must not wedge the mention. Requeue stale claims up to the retry cap,
+  // then recover orphaned mentions through the same policy gate.
   const stopLoop = await runReasonLoop({
     store,
     handle: async (job) => {
@@ -597,7 +606,6 @@ export async function reasonOne(
       lg.info({ event: "thread_root_unresolved" }, "thread_root_unresolved");
       log.info({ event: "thread_root_unresolved", mention_key: job.mention_key }, "thread_root_unresolved");
     }
-    await store.mark(job.mention_key, "processing", { rootUri: root });
     const contextMs = Date.now() - contextStarted;
     persistFeedbackFromMention({
       cfg,
@@ -673,9 +681,9 @@ export async function reasonOne(
     const quotaPrefix = quotaRule
       ? quotaNoticeSentence(quotaRule, { now: quotaNow, oldestHourly })
       : undefined;
-    if (quotaRule) {
-      await store.mark(job.mention_key, "processing", { rootUri: root, quotaNotice: quotaRule });
-    }
+    // A processing root authorizes the watchdog to send a timeout reply.
+    // Persist it only once the current attempt has passed conversation policy.
+    await store.mark(job.mention_key, "processing", { rootUri: root, quotaNotice: quotaRule ?? undefined });
     const policyMs = Date.now() - policyStarted;
 
     await delay(cfg.modelDelayMs);

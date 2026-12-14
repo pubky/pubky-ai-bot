@@ -175,6 +175,83 @@ describe("durable post identity", () => {
       expect(pubs.rows).toEqual([{ parent_uri: social, content: cfg.cannedReply }]);
     });
 
+    it("sends a recovered orphan through opt-out policy before any publish", async () => {
+      await store.setUserOptOut(author, "no replies");
+      try {
+        expect(await store.claim(legacy, author, bot, social)).toBe("claimed");
+        serve(post);
+        expect(await queueReapedTimeoutFallback(store, legacy, nexus)).toBe(false);
+        await processSource(Response.json(post));
+        expect(await store.get(legacy)).toMatchObject({ status: "skipped", skip_reason: "optout" });
+        expect(await store.hasActivePublish(legacy)).toBe(false);
+      } finally {
+        await store.setUserOptIn(author);
+      }
+    });
+
+    it("keeps the watchdog out until conversation policy finishes", async () => {
+      await ingestOne(store, bot, notification(social));
+      await store.pool.query("UPDATE work_queue SET created_at = now() - interval '1 day' WHERE mention_key = $1", [legacy]);
+      const duringPolicy = vi.spyOn(store, "publishedInThread").mockImplementationOnce(async () => {
+        await reapDeadlineFallbacks(store, 60_000, new Map());
+        return 0;
+      });
+      try {
+        await processSource(Response.json({
+          details: { ...post.details, content: "Reply to another user" },
+          relationships: { replied: legacy.replace(id, "00363DRJZP1ED") },
+        }));
+        expect(duringPolicy).toHaveBeenCalledOnce();
+        expect(await store.get(legacy)).toMatchObject({ status: "skipped", skip_reason: "unaddressed" });
+        expect(await store.hasActivePublish(legacy)).toBe(false);
+      } finally {
+        duringPolicy.mockRestore();
+      }
+    });
+
+    it("leaves unverified exhausted work failed across sweeps", async () => {
+      await ingestOne(store, bot, notification(social));
+      await store.pool.query(`UPDATE work_queue SET status = 'claimed', attempts = 1,
+        claimed_at = now() - interval '1 day' WHERE mention_key = $1`, [legacy]);
+      const { exhaustedKeys } = await store.reapStaleWork(60_000, 1);
+      expect(exhaustedKeys).toContain(legacy);
+      serve(post);
+      for (let i = 0; i < 2; i++) expect(await queueReapedTimeoutFallback(store, legacy, nexus)).toBe(false);
+      expect((await store.get(legacy))?.status).toBe("failed");
+      expect(await store.hasActiveWork(legacy, 60_000)).toBe(false);
+      expect(await store.hasActivePublish(legacy)).toBe(false);
+    });
+
+    it.each(["replace", "requeue", "redelivery"])("requires fresh source verification after %s", async mode => {
+      await store.claim(legacy, author, bot, social);
+      await store.mark(legacy, mode === "replace" ? "published" : "failed", { rootUri: legacy });
+      if (mode === "replace") await store.reopenMentionForReplace(legacy, author, bot, social);
+      else if (mode === "requeue") await store.reopenMentionForRequeue(legacy, author, bot, social);
+      else expect(await store.claim(legacy, author, bot, social)).toBe("claimed");
+      await store.enqueueWork(legacy, author, "mention", {
+        mentionKey: legacy,
+        ...(mode === "replace" ? { replace_post_id: "00363DRJZP1ED" } : {}),
+      });
+      await store.pool.query("UPDATE work_queue SET created_at = now() - interval '1 day' WHERE mention_key = $1", [legacy]);
+      await reapDeadlineFallbacks(store, 60_000, new Map());
+      expect(await store.hasActivePublish(legacy)).toBe(false);
+      await processSource(Response.json({}, { status: 404 }));
+      expect(await store.get(legacy)).toMatchObject({ status: "skipped", skip_reason: "post_deleted" });
+    });
+
+    it("recovers a v1 mention after a crash before enqueue and ignores a replay under its old address", async () => {
+      expect(await store.claim(legacy, author, bot, social)).toBe("claimed");
+      serve(post);
+      expect(await queueReapedTimeoutFallback(store, legacy, nexus)).toBe(false);
+      await processSource(Response.json({ ...post, relationships: { mentioned: [bot] } }));
+      const rows = await store.pool.query("SELECT parent_uri FROM publish_requests WHERE mention_key = $1", [legacy]);
+      expect(rows.rows).toEqual([{ parent_uri: social }]);
+      await store.mark(legacy, "published", { replyUri: `pubky://${bot}/pub/pubky.app/posts/00363DRJZP1ED` });
+      expect(await store.botRepliedTo(social)).toBe(true);
+      await ingestOne(store, bot, { timestamp: indexedAt, body: { type: "mention", post_uri: legacy, mentioned_by: author } });
+      expect((await store.pool.query("SELECT status FROM work_queue WHERE mention_key = $1", [legacy])).rows).toEqual([{ status: "done" }]);
+    });
+
     it("does not queue a timeout for a deleted source after a crash before enqueue", async () => {
       expect(await store.claim(legacy, author, bot, social)).toBe("claimed");
       serve({});
@@ -200,18 +277,6 @@ describe("durable post identity", () => {
       expect((await store.get(legacy))?.status).toBe("failed");
       expect((await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [legacy])).rows).toEqual([]);
     });
-  });
-
-  it("recovers a v1 mention after a crash before enqueue and ignores a replay under its old address", async () => {
-    expect(await store.claim(legacy, author, bot, social)).toBe("claimed");
-    serve(post);
-    expect(await queueReapedTimeoutFallback(store, legacy, nexus)).toBe(true);
-    const rows = await store.pool.query("SELECT parent_uri FROM publish_requests WHERE mention_key = $1", [legacy]);
-    expect(rows.rows).toEqual([{ parent_uri: social }]);
-    await store.mark(legacy, "published", { replyUri: `pubky://${bot}/pub/pubky.app/posts/00363DRJZP1ED` });
-    expect(await store.botRepliedTo(social)).toBe(true);
-    await ingestOne(store, bot, { timestamp: indexedAt, body: { type: "mention", post_uri: legacy, mentioned_by: author } });
-    expect((await store.pool.query("SELECT id FROM work_queue WHERE mention_key = $1", [legacy])).rows).toEqual([]);
   });
 
   it("upgrades an imported weekly history containing both aliases without losing prior inclusions", async () => {

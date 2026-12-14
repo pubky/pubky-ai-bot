@@ -306,6 +306,7 @@ describe("guaranteed fallback reply", () => {
       mentionKey: uri,
       replace_post_id: replacementPostId,
     });
+    await store.mark(uri, "processing", { rootUri: uri });
     await store.finishWork(job.id, "failed");
 
     const reader = { post: async () => view(USER, "FALLBACKREAP1", "question") };

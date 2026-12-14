@@ -189,6 +189,8 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
               deps.incrementMentions,
               cfg.personaSnapshot,
               maintenanceWindows,
+              undefined,
+              cur.firstBootDone ? cur.lastTs : undefined,
             ),
           );
         }
@@ -262,11 +264,10 @@ export function maxProcessedTs(args: {
   }
   let max = args.lastTs;
   for (const n of args.kept) max = Math.max(max, n.timestamp);
-  if (!args.firstBootDone) {
-    const kept = new Set(args.kept);
-    for (const n of args.items) {
-      if (!kept.has(n)) max = Math.max(max, n.timestamp);
-    }
+  // Nexus includes the cursor itself. Only move past a timestamp when
+  // every item there is stale, so peers of a fresh mention stay eligible.
+  if (!args.firstBootDone && args.kept.length === 0) {
+    for (const n of args.items) max = Math.max(max, n.timestamp + 1);
   }
   return max;
 }
@@ -281,6 +282,7 @@ export async function ingestOne(
   personaSnapshot?: IngestConfig["personaSnapshot"],
   maintenanceWindows: readonly MaintenanceWindow[] = [],
   nowMs?: number,
+  cursorTs?: number,
 ): Promise<boolean> {
   const parsed = mentionKey(n);
   if (!parsed) return true;
@@ -297,6 +299,9 @@ export async function ingestOne(
   if (!(await store.ping())) return false;
   const existing = await store.get(key);
   if (existing?.status === "published" || existing?.status === "skipped") return true;
+  // The inclusive boundary can replay indefinitely. Only a newer delivery
+  // (or an explicit operator requeue) should reset an exhausted attempt budget.
+  if (existing?.status === "failed" && n.timestamp === cursorTs) return true;
   if (!existing || existing.status === "failed") {
     const claimed = await store.claim(key, parsed.author, botPk, parsed.key);
     if (claimed === "historical") {
