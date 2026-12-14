@@ -208,13 +208,13 @@ check_jeb_publish_health() {
     else
       bad "jeb publish role (mismatch_or_missing)"
     fi
-    if printf '%s' "$HTTP_BODY" | jq -e '.publisher_auth == "ok"' >/dev/null 2>&1; then
-      ok "jeb publish publisher_auth:ok"
-    elif printf '%s' "$HTTP_BODY" | jq -e '.publisher_auth == "failed"' >/dev/null 2>&1; then
-      bad "jeb publish publisher_auth (failed)"
-    else
-      bad "jeb publish publisher_auth (missing_or_invalid)"
-    fi
+    local publisher_auth
+    publisher_auth="$(printf '%s' "$HTTP_BODY" | jq -r '.publisher_auth // empty' 2>/dev/null || true)"
+    case "$publisher_auth" in
+      ok) ok "jeb publish publisher_auth:ok" ;;
+      failed|paused|checking) bad "jeb publish publisher_auth ($publisher_auth)" ;;
+      *) bad "jeb publish publisher_auth (missing_or_invalid)" ;;
+    esac
     if printf '%s' "$HTTP_BODY" | jq -e '.writer_epoch == "confirmed"' >/dev/null 2>&1; then
       ok "jeb publish writer_epoch:confirmed"
     elif printf '%s' "$HTTP_BODY" | jq -e '.writer_epoch == "checking"' >/dev/null 2>&1; then

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "./db.js";
+import { claimPublish, markPublishDeferred } from "./bot-kit/publish/publish-store.js";
 
 const url = process.env.DATABASE_URL ?? "postgres://johncarvalho@127.0.0.1:5432/jeb_vitest";
 let store: Store;
@@ -27,6 +28,43 @@ describe("idempotency state machine", () => {
     expect(await store.claim(skipKey, "author", "bot")).toBe("claimed");
     await store.mark(skipKey, "skipped", { skipReason: "user_turn_cap", rootUri: skipKey });
     expect((await store.get(skipKey))?.skip_reason).toBe("user_turn_cap");
+  });
+
+  it("rotates due paused reservations behind an allowed reply even when their backoff has elapsed", async () => {
+    const client = await store.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("DELETE FROM publish_requests");
+      // Transaction time is fixed. Zero backoff reproduces a worker whose
+      // first deferred confirmation is already due again by the next tick.
+      await client.query(`
+        INSERT INTO publish_requests
+          (mention_key, parent_uri, content, standalone, post_kind, write_target, next_attempt_at)
+        SELECT 'paused-' || n, 'paused-' || n, 'reserved', TRUE, 'collection',
+               jsonb_build_object('id', n), now() - interval '2 seconds'
+        FROM generate_series(1, 18) AS n
+      `);
+      await client.query(`
+        INSERT INTO publish_requests (mention_key, parent_uri, content, next_attempt_at)
+        VALUES ('allowed', 'allowed', 'reply', now() - interval '1 second')
+      `);
+      const pause = { collections: true, allowConfirmWithTarget: true };
+      const checked = new Set<number>();
+      for (let i = 0; i < 18; i++) {
+        const row = (await claimPublish(client, 5, 120_000, pause))!;
+        expect(row.write_target).toBeTruthy();
+        checked.add(row.id);
+        await markPublishDeferred(client, row.id, row.attempts, "paused", row.claim_token, 0);
+      }
+      expect(checked.size).toBe(18);
+      expect((await claimPublish(client, 5, 120_000, pause))?.mention_key).toBe("allowed");
+      const next = await claimPublish(client, 5, 120_000, pause);
+      expect(next?.attempts).toBe(1);
+      expect(next?.write_target).toBeTruthy();
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
   });
 
   it("counts per-author last hour", async () => {

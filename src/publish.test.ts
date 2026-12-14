@@ -16,6 +16,8 @@ import {
   TagsBlockedError,
 } from "./publish.js";
 import { publicBotPk } from "./homeserver.js";
+import * as homeserver from "./bot-kit/publish/homeserver.js";
+import type { WriteTarget } from "./bot-kit/publish/post-write.js";
 import { personaSnapshotTrace, personaWorkSnapshot } from "./personas/runtime.js";
 import { applyTags, ARTIFACT_TAG_VOCAB, TAG_MAX_ATTEMPTS } from "./reply-tags.js";
 import { collectionItemLimit } from "./post.js";
@@ -24,7 +26,14 @@ import type { Transport } from "./homeserver.js";
 import { log } from "./log.js";
 import { timestampMsFromPostId } from "./bot-kit/crockford.js";
 import { interactionArtifactApprover } from "./bot-kit/tags/policy.js";
-import { publishOne as kitPublishOne, tagOne as kitTagOne, runPublish as runPublishLoop, WRITER_EPOCH_PROBE_MS } from "./bot-kit/publish/publisher.js";
+import {
+  publishOne as kitPublishOne,
+  tagOne as kitTagOne,
+  runPublish as runPublishLoop,
+  PUBLISH_TICK_MS,
+  WRITER_EPOCH_PROBE_MS,
+  type PublishStore,
+} from "./bot-kit/publish/publisher.js";
 import { createRunPublishHooks } from "./publish.js";
 import { loadRuntimePersona, type RuntimePersona } from "./personas/runtime.js";
 
@@ -84,6 +93,156 @@ const cfg = {
   disabledEnv: false,
   maxPublishAttempts: 5,
 } as Config;
+
+describe("publisher hard pause during authentication", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it.each(["disabled", "global env", "global DB", "kill switch", "before signup"])(
+    "defers authentication under %s and opens one session after resume",
+    async (mode) => {
+      vi.useFakeTimers();
+      let paused = mode !== "before signup";
+      const hooks = createRunPublishHooks(() => null);
+      hooks.envSwitchOn = (name) => paused && mode === "global env" && name === "global";
+      const loopCfg = {
+        databaseUrl: url, disabledEnv: mode === "disabled", maxPublishAttempts: 5, port: 1,
+        nexusUrl: "http://localhost", writerEpoch: "v0" as const, secretKeyHex: "55".repeat(32),
+        homeserverPk: "homeserver", signupToken: "unused",
+      };
+      const store = {
+        migrate: async () => {}, close: async () => {}, countHeldPublishes: async () => 0,
+        killSwitchOn: async () => paused && mode === "kill switch",
+        globalSwitchOn: async () => paused && (mode === "global DB" || mode === "before signup"),
+        switchOn: async () => false,
+        reclaimUnstartedStalePublishes: vi.fn(async () => 0),
+        reclaimUnstartedStaleArtifactTags: vi.fn(async () => 0),
+        failExhaustedPublishes: async () => 0,
+        failExhaustedArtifactTags: async () => 0,
+        claimPublish: vi.fn(async () => null),
+        claimPendingTags: async () => null,
+        claimPendingArtifactTag: async () => null,
+      };
+      const home: Transport = new FakeTransport();
+      home.botPk = publicBotPk(loopCfg.secretKeyHex);
+      home.writerEpoch = vi.fn(async () => "v0" as const);
+      const open = vi.spyOn(homeserver, "openTransport").mockResolvedValue(home);
+      const signup = vi.fn(async () => ({} as never));
+      if (mode === "before signup") {
+        open.mockImplementationOnce(async (opts) => {
+          const signin = async () => { paused = true; throw new Error("not registered"); };
+          await homeserver.signinOrSignup({ signin, signup }, opts, home.botPk, (pk) => pk);
+          return home;
+        });
+      }
+      let health!: () => Record<string, unknown> | Promise<Record<string, unknown>>;
+      const stop = await runPublishLoop(loopCfg, {
+        createStore: () => store as unknown as PublishStore, hooks,
+        listenHealth: (_port, _lastPoll, _host, extra) => { health = extra!; return createServer(); },
+        listenAdmin: () => { throw new Error("unexpected admin listener"); },
+        closeServer: async () => {},
+      });
+      try {
+        await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS * 2);
+        expect(open).toHaveBeenCalledTimes(mode === "before signup" ? 1 : 0);
+        expect(signup).not.toHaveBeenCalled();
+        expect(home.writerEpoch).not.toHaveBeenCalled();
+        expect(store.claimPublish).not.toHaveBeenCalled();
+        expect(store.reclaimUnstartedStalePublishes).toHaveBeenCalled();
+        expect(store.reclaimUnstartedStaleArtifactTags).toHaveBeenCalled();
+        expect(await health()).toMatchObject({ publisher_auth: "paused", writer_epoch: "paused", held_publishes: 0 });
+        paused = false;
+        loopCfg.disabledEnv = false;
+        if (mode === "global DB") {
+          // Re-engage the pause while the deferred sign-in is in flight.
+          let openingHealth: Record<string, unknown> | undefined;
+          open.mockImplementationOnce(async () => {
+            openingHealth = await health();
+            paused = true;
+            return home;
+          });
+          await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS);
+          expect(openingHealth).toMatchObject({ publisher_auth: "checking", writer_epoch: "checking" });
+          expect(home.writerEpoch).not.toHaveBeenCalled();
+          expect(store.claimPublish).not.toHaveBeenCalled();
+          expect(await health()).toMatchObject({ publisher_auth: "ok", writer_epoch: "paused" });
+          paused = false;
+        }
+        await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS * 2);
+        expect(open).toHaveBeenCalledTimes(mode === "before signup" ? 2 : 1);
+        expect(home.writerEpoch).toHaveBeenCalledTimes(1);
+        expect(store.claimPublish).toHaveBeenCalledTimes(2);
+        expect(await health()).toMatchObject({ publisher_auth: "ok", writer_epoch: "confirmed" });
+      } finally {
+        await stop();
+      }
+    },
+  );
+
+  it.each(["global", "persona", "during renewal"])("defers a 401 without further I/O on a %s pause", async (mode) => {
+    let paused = false;
+    const hooks = createRunPublishHooks(() => null);
+    hooks.envSwitchOn = (name) => paused && mode !== "persona" && name === "global";
+    hooks.personaSwitchOn = async (stage) => paused && mode === "persona" && stage === "replies";
+    const store = {
+      get: async () => ({ status: "claimed" }),
+      switchOn: async () => false,
+    } as unknown as PublishStore;
+    const home = new FakeTransport();
+    const list = vi.spyOn(home, "listPosts").mockImplementationOnce(async () => {
+      paused = mode !== "during renewal";
+      throw { data: { statusCode: 401 } };
+    });
+    const renew = vi.spyOn(home, "reauth").mockImplementation(async () => { paused = true; });
+    const parent = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/0000000000002`;
+    await expect(kitPublishOne(store, home, cfg, {
+      id: 1, mention_key: parent, parent_uri: parent, content: "hello", attempts: 1, fail_first_attempt: false,
+    }, hooks)).rejects.toBeInstanceOf(PublishBlockedError);
+    expect(renew).toHaveBeenCalledTimes(mode === "during renewal" ? 1 : 0);
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(home.puts).toBe(0);
+  });
+
+  it.each(["global", "replies"])("handles a %s pause after a reserved PUT returns 401", async (mode) => {
+    let paused = false;
+    const hooks = createRunPublishHooks(() => null);
+    hooks.envSwitchOn = (name) => paused && name === mode;
+    const store = {
+      get: async () => ({ status: "claimed" }),
+      switchOn: async () => false,
+      reserveWriteTarget: async (_id: number, _attempt: number, target: WriteTarget) => target,
+      markPublishDone: vi.fn(async () => true),
+      mergeEvidencePhaseMs: async () => {},
+    } as unknown as PublishStore;
+    const home = new FakeTransport();
+    const read = vi.spyOn(home, "getJson");
+    const renew = vi.spyOn(home, "reauth");
+    const put = vi.spyOn(home, "putJson").mockImplementationOnce(async (path, json) => {
+      await FakeTransport.prototype.putJson.call(home, path, json);
+      read.mockClear();
+      paused = true;
+      throw { data: { statusCode: 401 } };
+    });
+    const parent = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/0000000000003`;
+    const attempt = kitPublishOne(store, home, cfg, {
+      id: 1, mention_key: parent, parent_uri: parent, content: "hello", attempts: 1, fail_first_attempt: false,
+    }, hooks);
+    if (mode === "global") {
+      await expect(attempt).rejects.toBeInstanceOf(PublishBlockedError);
+      expect(renew).not.toHaveBeenCalled();
+      expect(read).not.toHaveBeenCalled();
+      expect(store.markPublishDone).not.toHaveBeenCalled();
+    } else {
+      await attempt;
+      expect(renew).toHaveBeenCalledTimes(1);
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(store.markPublishDone).toHaveBeenCalledTimes(1);
+    }
+    expect(put).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe("publisher fail_first_attempt", () => {
   let store: Store;
@@ -2573,7 +2732,7 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
     }
   });
 
-  it("fences deferral strictly to the owning claim_token across two claims and terminal states (publish_requests + artifact_tags)", async () => {
+  it("rejects late results after an interrupted claim reuses the same attempt count", async () => {
     await failQueuedPublish(store);
     const key = "pubky://ssssssssssssssssssssssssssssssssssssssssssssssssssss/pub/pubky.app/posts/DEFERGUARD001";
     await store.pool.query("DELETE FROM publish_requests WHERE mention_key = $1", [key]);
@@ -2593,7 +2752,17 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       expect(workerB.attempts).toBe(workerA.attempts);
       expect(workerB.claim_token).not.toBe(workerA.claim_token);
 
-      // Late deferral from Worker A must NOT revert Worker B's active claim.
+      // Worker A's late results must not overwrite worker B's active claim.
+      expect(await store.markPublishDone(workerA.id, {
+        attempt: workerA.attempts,
+        replyUri: "stale",
+        claimToken: workerA.claim_token,
+      })).toBe(false);
+      expect((await store.get(key))?.reply_uri).toBeNull();
+      await store.markPublishRetry(workerA.id, "late retry", workerA.attempts, workerA.claim_token);
+      await store.markPublishFailed(workerA.id, "late failure", workerA.attempts, workerA.claim_token);
+      await store.markPublishFailedAuth(workerA.id, "late auth failure", workerA.attempts, workerA.claim_token);
+      await store.holdPublish(workerA.id, workerA.attempts, "late hold", workerA.claim_token);
       expect(
         await store.markPublishDeferred(
           workerA.id,
@@ -2613,9 +2782,20 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       await store.pool.query("UPDATE artifact_tags SET updated_at = now() - interval '5 minutes' WHERE id = $1", [
         tagA.id,
       ]);
+      await store.withArtifactTag(key, "release-notes", async (tag) => {
+        expect(tag?.id).toBe(tagA.id);
+        expect(await store.reclaimUnstartedStaleArtifactTags(60_000)).toBe(0);
+        expect(await store.claimPendingArtifactTag(TAG_MAX_ATTEMPTS, 60_000)).toBeNull();
+        expect(await store.failExhaustedArtifactTags(1, 60_000)).toBe(0);
+      });
       expect(await store.reclaimUnstartedStaleArtifactTags(60_000)).toBe(1);
       const tagB = (await store.claimPendingArtifactTag(TAG_MAX_ATTEMPTS, 60_000))!;
       expect(tagB.claim_token).not.toBe(tagA.claim_token);
+      await expect(store.markArtifactTagSendStarted(tagA.id, tagA.attempts, tagA.claim_token))
+        .rejects.toThrow("claim was superseded");
+      expect(await store.markArtifactTagDone(tagA.id, "stale", tagA.claim_token)).toBe(0);
+      await store.markArtifactTagRetry(tagA.id, "late retry", tagA.attempts, tagA.claim_token);
+      await store.markArtifactTagFailed(tagA.id, "late failure", tagA.claim_token);
       expect(
         await store.markArtifactTagDeferUnanswered(tagA.id, "TagsBlockedError: replies switch on", tagA.attempts, tagA.claim_token),
       ).toBe(0);

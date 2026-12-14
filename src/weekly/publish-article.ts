@@ -1,7 +1,8 @@
 import { buildUri } from "pubky-social-specs";
 import { writerConfigFromEnv } from "../writer-config.js";
 import type { Config } from "../config.js";
-import type { Store } from "../db.js";
+import { JEB_MAINTENANCE_SWITCH_LOCK } from "../bot-kit/maintenance.js";
+import { switchOnSql, type Store } from "../db.js";
 import { scanOutboundText } from "../outbound-gate.js";
 import { enqueueStandalonePost, standaloneMentionKey } from "../publish.js";
 import { isValidTagLabel } from "../reply-tags.js";
@@ -52,6 +53,13 @@ export async function enqueueWeeklyArticle(
   const client = await store.pool.connect();
   try {
     await client.query("BEGIN");
+    // Composition can outlive the scheduling check. Serialize admission with
+    // snapshot-and-drain so it either sees this request or prevents it.
+    await client.query("SELECT pg_advisory_xact_lock($1)", [JEB_MAINTENANCE_SWITCH_LOCK]);
+    if (await switchOnSql(client, "weekly_schedule") || await switchOnSql(client, "weekly")) {
+      await client.query("ROLLBACK");
+      return { markdown, inserted: false };
+    }
     const claimed = await claimWeeklySlot(client, opts.series, opts.weekKey, mentionKey);
     if (!claimed) {
       const existing = await client.query(

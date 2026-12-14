@@ -36,7 +36,7 @@ Cloud Run).
 |---|---|---|---|---|
 | Jeb `ingest` child | `JEB_PORT` (fallback `JEB_HEALTH_PORT`); **ignores `PORT`** | unset (disabled) | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `role: "ingest"`, `lastPollAgeMs`), `GET /metrics` |
 | Jeb `reason` child | `JEB_PORT + 1` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `role: "reason"`, `lastPollAgeMs`), `GET /metrics` |
-| Jeb `publish` child (health) | `JEB_PORT + 2` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `role: "publish"`, `lastPollAgeMs`, `publisher_auth: "ok"|"failed"`, `writer_epoch: "confirmed"|"checking"|"paused"`, `held_publishes`), `GET /metrics` |
+| Jeb `publish` child (health) | `JEB_PORT + 2` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `role: "publish"`, `lastPollAgeMs`, `publisher_auth: "ok"\|"failed"\|"paused"\|"checking"`, `writer_epoch: "confirmed"\|"checking"\|"paused"`, `held_publishes`), `GET /metrics` |
 | Jeb `publish` child (knowledge) | `JEB_KNOWLEDGE_PORT` | `8091` | `JEB_KNOWLEDGE_BIND` (default `::`) | `POST /internal/knowledge/retrieve` (private network only; checks `Host` == `JEB_KNOWLEDGE_PRIVATE_HOST` + bearer token) |
 | Jeb `publish` child (admin, optional) | `JEB_ADMIN_PORT` | **none** (disabled when unset) | Always **`127.0.0.1`** (`listenAdmin` refuses non-loopback hosts regardless of `JEB_BIND`) | `POST /admin/switch/{name}` (`Authorization: Bearer $ADMIN_TOKEN`) |
 | Pubchi runtime | `PUBCHI_PORT`, falling back to `PORT` | `3015` | `PUBCHI_BIND` (default `127.0.0.1`; non-loopback requires `PUBCHI_BIND_DANGEROUS=1`) | `GET /healthz`, `POST /v1/query`, `POST /v1/feed` |

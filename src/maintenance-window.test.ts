@@ -740,13 +740,13 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     expect(w1Row?.source_uri).toBe(inWindow1.uri);
   });
 
-  it("clamps nextCursorTs when a post-maintenance mention has clock-skewed Nexus timestamp < windowEndMs and replays safely on resume", async () => {
+  it("replays a clock-skewed mention at the clamped cursor behind multiple pages of newer notifications", async () => {
     await seedSavedPause(store, W_START);
     await store.setCursor(TEST_BOT, NEXUS_URL, W_START - 60_000, true);
 
     const duringSkewRange = makeMention(W_START + 60_000, W_END - 1_500);
     const postSkewed = makeMention(W_END + 1_000, W_END - 2_000);
-    const feed: Notification[] = [postSkewed.notification, duringSkewRange.notification];
+    const feed: Notification[] = [duringSkewRange.notification, postSkewed.notification];
 
     const adv = await advanceCursorForMaintenanceWindow({
       db: store.pool as unknown as Queryable,
@@ -762,8 +762,15 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     expect(adv.verification.nextCursorTs).toBe(W_END - 2_000);
     expect(adv.cursor.lastTs).toBe(W_END - 2_000);
 
-    // Resume ingest: cursor starts at W_END - 2000 so postSkewed IS fetched and enqueued,
-    // while duringSkewRange (authored in [W_START, W_END]) is skipped with maintenance_window.
+    // More than two pages arrive between verification and resume. Equal
+    // timestamps straddle both page boundaries, including another mention.
+    const newest = makeMention(W_END + 4_000, W_END + 5_000, { v1: true });
+    const tied = makeMention(W_END + 2_000, W_END + 3_000, { v1: true });
+    const burst = Array.from({ length: 205 }, (_, i): Notification => ({
+      timestamp: tied.notification.timestamp,
+      body: { type: "follow", followed_by: String(i) },
+    }));
+    feed.unshift(newest.notification, ...burst, tied.notification);
     await store.pool.query("DELETE FROM public.switches");
     await store.pool.query("UPDATE public.kill_switch SET disabled = FALSE WHERE id = 1");
     let polls = 0;
@@ -782,9 +789,11 @@ describe("maintenance window mention skipping: before, during, after, and delaye
       {
         createStore: () => loopStore,
         createNexus: () => ({
-          notifications: async (_botPk, end) => {
+          notificationsStrict: async (_botPk, end, limit = 20, { start = Infinity, skip = 0 } = {}) => {
             polls += 1;
-            return feed.filter((n) => (end === null ? true : n.timestamp >= end));
+            return feed
+              .filter((n) => n.timestamp >= (end ?? 0) && n.timestamp <= start)
+              .slice(skip, skip + limit);
           },
         }),
         listenHealth: () => {
@@ -799,15 +808,22 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     try {
       const deadline = Date.now() + 5_000;
       while (Date.now() < deadline) {
-        if (polls > 0 && (await store.get(postSkewed.identityKey)) && (await store.get(duringSkewRange.identityKey))) {
-          break;
-        }
+        if ((await store.getCursor(TEST_BOT, NEXUS_URL)).lastTs === newest.notification.timestamp) break;
         await new Promise((r) => setTimeout(r, 10));
       }
     } finally {
       await stop();
     }
 
+    expect(polls).toBeGreaterThan(1);
+    expect((await store.getCursor(TEST_BOT, NEXUS_URL)).lastTs).toBe(newest.notification.timestamp);
+    const work = await store.pool.query(
+      "SELECT mention_key FROM public.work_queue WHERE mention_key = ANY($1) AND status = 'queued'",
+      [[newest.identityKey, tied.identityKey, postSkewed.identityKey, duringSkewRange.identityKey]],
+    );
+    expect(work.rows.map((row) => row.mention_key).sort()).toEqual(
+      [newest.identityKey, tied.identityKey, postSkewed.identityKey].sort(),
+    );
     expect((await store.get(postSkewed.identityKey))?.status).toBe("processing");
     const duringRow = await store.get(duringSkewRange.identityKey);
     expect(duringRow?.status).toBe("skipped");
@@ -871,7 +887,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
       const deps: IngestDeps = {
         createStore: () => loopStore,
         createNexus: () => ({
-          notifications: async (_botPk, end) => {
+          notificationsStrict: async (_botPk, end) => {
             pollCount += 1;
             return liveFeed.filter((n) => (end === null ? true : n.timestamp >= end));
           },
@@ -1170,7 +1186,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
         },
         {
           createStore: () => ingestStore,
-          createNexus: () => ({ notifications: async () => [] }),
+          createNexus: () => ({ notificationsStrict: async () => [] }),
           listenHealth,
           closeServer,
           envSwitchOn: () => false,

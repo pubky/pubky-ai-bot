@@ -3,6 +3,7 @@ import type { Config } from "../config.js";
 import { Store } from "../db.js";
 import type { Nexus } from "../nexus.js";
 import { createSingleFlightWeeklyTick, weeklyTick } from "./loop.js";
+import { enqueueWeeklyArticle } from "./publish-article.js";
 import { getWeeklyPost } from "./store.js";
 import { runWeeklySeries, type WeeklyRunResult } from "./run.js";
 
@@ -74,6 +75,30 @@ describe("weeklyTick compose-failure latch", () => {
     await weeklyTick({ cfg, store, nexus, now, lastTagCollectMs: now.getTime(), composeRetryMs: 5 });
     expect(runWeeklySeries).toHaveBeenCalledTimes(2);
     expect(await getWeeklyPost(store.pool, "feedback", "2026-W37")).toBeNull();
+  });
+
+  it("does not retry or queue a weekly article if maintenance began during composition", async () => {
+    const cfg = { weeklyEnabled: true, weeklyTz: "Europe/London", botPk: AUTHOR } as Config;
+    const now = new Date("2026-09-13T10:00:00+01:00");
+    vi.mocked(runWeeklySeries).mockReset().mockImplementationOnce(async () => {
+      await store.setSwitch("weekly_schedule", true);
+      throw new Error("transient compose error");
+    });
+    await store.pool.query("DELETE FROM weekly_posts WHERE week_key = '2026-W37'");
+    try {
+      await weeklyTick({ cfg, store, nexus: {} as Nexus, now, lastTagCollectMs: now.getTime(), composeRetryMs: 0 });
+      expect(runWeeklySeries).toHaveBeenCalledTimes(1);
+      const queued = await enqueueWeeklyArticle(store, cfg, {
+        series: "feedback",
+        weekKey: "2026-W37",
+        dryRun: false,
+        article: { title: "Weekly report", body: "Composed before maintenance.", tags: [] },
+      });
+      expect(queued.inserted).toBe(false);
+      expect(await getWeeklyPost(store.pool, "feedback", "2026-W37")).toBeNull();
+    } finally {
+      await store.setSwitch("weekly_schedule", false);
+    }
   });
 
   it("stops new weekly scheduling when weekly_schedule switch is on while leaving weekly send switch off", async () => {

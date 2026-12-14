@@ -202,6 +202,18 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
     expect(missingIngest.stdout).toContain("FAIL  jeb ingest /healthz (JEB_HEALTHZ_URL unset)");
   });
 
+  it.each(["paused", "checking"])("fails preflight while initial publisher sign-in is %s", async (auth) => {
+    responses = healthyDefaults();
+    Object.assign(responses["/publish/healthz"].body as object, { publisher_auth: auth });
+    const result = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+    });
+    expect(result.code).toBe(1);
+    expect(result.stdout).toContain(`FAIL  jeb publish publisher_auth (${auth})`);
+  });
+
   it("fails when publisher_auth is failed or missing on publish /healthz", async () => {
     responses = {
       ...healthyDefaults(),

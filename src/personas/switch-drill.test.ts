@@ -160,7 +160,7 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
           {
             createStore: (url) => new Store(url),
             createNexus: () => ({
-              notifications: async () => {
+              notificationsStrict: async () => {
                 polls += 1;
                 return [];
               },
