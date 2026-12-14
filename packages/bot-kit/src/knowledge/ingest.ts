@@ -254,6 +254,11 @@ export async function ingestSource(
   embedder: Embedder,
   opts: { full: boolean; metrics: IngestMetrics; gate?: EvaluateGate },
 ): Promise<void> {
+  // An explicit manifest revocation also applies to previously indexed chunks.
+  // Leave the last successful index intact when a public source is unavailable.
+  if (entry.enabled === false || entry.confidentiality === "excluded") {
+    opts.metrics.deleted += await store.deleteSource(entry.id);
+  }
   if (entry.enabled === false) {
     log.warn({ source: entry.id }, "skipping disabled knowledge source");
     return;

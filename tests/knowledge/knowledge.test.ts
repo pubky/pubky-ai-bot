@@ -222,6 +222,31 @@ describe("postgres knowledge", () => {
     cite_base: "https://example.test/kb",
   });
 
+  it.each([
+    { enabled: false, confidentiality: "public", full: false },
+    { enabled: true, confidentiality: "excluded", full: true },
+  ] as const)("retires previously indexed sources only on explicit revocation ($confidentiality, enabled=$enabled)", async ({ enabled, confidentiality, full }) => {
+    const source = fixtureSource(`retired-${confidentiality}`, "canonical", path.join(fixtures, "hashdir"));
+    const stub = {
+      modelId: "test",
+      dim: 384,
+      embed: async (texts: string[]) => texts.map(() => Array(384).fill(1)),
+    };
+    await ingestSource(store, source, stub, { full: true, metrics: emptyMetrics() });
+    const indexed = () => store.getDocumentHash(source.id, "a.md");
+    expect(await indexed()).toBeTruthy();
+
+    const unavailable = { ...source, location: path.join(fixtures, "missing") };
+    await ingestSource(store, unavailable, stub, { full, metrics: emptyMetrics() });
+    expect(await indexed()).toBeTruthy();
+
+    const metrics = emptyMetrics();
+    await ingestSource(store, { ...unavailable, enabled, confidentiality }, stub, { full, metrics });
+    expect(metrics.deleted).toBe(1);
+    expect(await indexed()).toBeNull();
+    expect((await pool.query("SELECT id FROM knowledge_sources WHERE id = $1", [source.id])).rows).toEqual([]);
+  });
+
   it("refuses internal strategy during ingest and counts it", async () => {
     const metrics = emptyMetrics();
     await ingestSource(store, fixtureSource("gate-src", "canonical", fixtures), embedder, { full: true, metrics });

@@ -204,6 +204,16 @@ export class KnowledgeStore {
     }
   }
 
+  /** Cascades to documents and chunks. Count documents in the same statement snapshot. */
+  async deleteSource(sourceId: string): Promise<number> {
+    const result = await this.pool.query<{ deleted: number }>(
+      `WITH removed AS (DELETE FROM knowledge_sources WHERE id = $1 RETURNING id)
+       SELECT COUNT(*)::int AS deleted FROM knowledge_documents WHERE source_id IN (SELECT id FROM removed)`,
+      [sourceId],
+    );
+    return result.rows[0].deleted;
+  }
+
   async deleteMissingDocuments(sourceId: string, keepPaths: string[]): Promise<number> {
     const r = await this.pool.query(
       `DELETE FROM knowledge_documents

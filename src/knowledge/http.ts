@@ -232,9 +232,7 @@ export function createKnowledgeHandler(opts: KnowledgeRetrievalOptions): (req: I
 
 export function listenKnowledge(opts: KnowledgeRetrievalOptions): Server {
   assertKnowledgeEndpointConfig(true, opts.token);
-  const server = createServer((req, res) => {
-    void createKnowledgeHandler(opts)(req, res);
-  });
+  const server = createServer(createKnowledgeHandler(opts));
   server.listen(opts.port, opts.bind ?? "::");
   return server;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createServer } from "node:http";
-import { createKnowledgeHandler, publicKnowledgePayload, publicKnowledgePayloadDetails, type KnowledgeRetrievalOptions } from "./http.js";
+import { once } from "node:events";
+import { listenKnowledge, publicKnowledgePayload, publicKnowledgePayloadDetails, type KnowledgeRetrievalOptions } from "./http.js";
 
 const TOKEN = "r".repeat(32);
 const chunk = (overrides: Record<string, unknown> = {}) => ({
@@ -17,23 +17,20 @@ const chunk = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-function listen(retrieve: KnowledgeRetrievalOptions["retrieve"], now?: () => number) {
-  const server = createServer(
-    createKnowledgeHandler({
-      pool: {} as never,
-      token: TOKEN,
-      privateHost: "127.0.0.1",
-      retrieve,
-      now,
-    }),
-  );
-  return new Promise<{ server: ReturnType<typeof createServer>; url: string }>((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") throw new Error("not listening");
-      resolve({ server, url: `http://127.0.0.1:${address.port}` });
-    });
+async function listen(retrieve: KnowledgeRetrievalOptions["retrieve"], now?: () => number) {
+  const server = listenKnowledge({
+    pool: {} as never,
+    token: TOKEN,
+    privateHost: "127.0.0.1",
+    bind: "127.0.0.1",
+    port: 0,
+    retrieve,
+    now,
   });
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("not listening");
+  return { server, url: `http://127.0.0.1:${address.port}` };
 }
 
 async function post(url: string, body: unknown, headers: Record<string, string> = {}) {
@@ -57,9 +54,9 @@ describe("internal knowledge retrieval", () => {
     const { server, url } = await listen(async () => ({ chunks: [chunk()], truncated: false }), () => 1_000);
     const statuses: number[] = [];
     for (let i = 0; i < 11; i++) statuses.push((await post(url, { query: "pubky" })).status);
+    await new Promise<void>((resolve) => server.close(() => resolve()));
     expect(statuses.slice(0, 10).every((status) => status === 200)).toBe(true);
     expect(statuses[10]).toBe(429);
-    await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
   it("rejects extra request fields and clamps k", async () => {

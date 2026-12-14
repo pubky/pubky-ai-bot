@@ -10,6 +10,8 @@ Stage 1 week 2 ticket 8. Corpus is public-only. Internal strategy documents, ann
 - `src/infrastructure/database/migrations/020_knowledge.sql` — `vector` + `pg_trgm`
 - Tool: `search_knowledge` in `src/tools.ts`, wired in `src/answer.ts` with citation rules from plan §4.3
 
+Setting `enabled: false` or `confidentiality: excluded` in `sources.yaml` removes the source and its indexed documents and chunks on the next ingest of that source, including incremental runs. A missing local directory alone leaves its index intact.
+
 ## Ecosystem status pages
 
 `content/knowledge/*.md` (source `jeb-ecosystem-status`) holds dated summaries of released versions and capabilities: the ecosystem overview, Pubky Core, Pubky apps and services, Paykit, Locks, Pubky Market, Bitkit, and how to answer roadmap questions. Each page links its public sources. Ingest clones them from `pubky/pubky-ai-bot` on `main`, so a change takes effect after it merges and the source is re-ingested. When a listed component ships a release, update the version, date and "as of" line in the same pass.
