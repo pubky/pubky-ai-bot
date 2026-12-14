@@ -97,14 +97,20 @@ describe("collection maintenance after a standalone publication", () => {
     expect(decodeContent(post)?.content).toMatchObject({ items: [{ uri }] });
   });
 
-  it("records weekly completion before any collection bookkeeping can fail", async () => {
+  it("leaves a v1 weekly recoverable if its article cannot be recorded", async () => {
     vi.spyOn(store, "upsertPublished").mockRejectedValueOnce(new Error("article storage unavailable"));
-    await publishWeekly("v1");
+    await expect(publishWeekly("v1")).rejects.toThrow("article storage unavailable");
+    const result = await store.pool.query(
+      `SELECT p.status, w.status AS weekly, p.write_target IS NOT NULL AS reserved
+         FROM weekly_posts w JOIN publish_requests p USING (mention_key)
+         WHERE w.series = 'updates' AND w.week_key = '2099-W44'`,
+    );
+    expect(result.rows).toEqual([{ status: "publishing", weekly: "queued", reserved: true }]);
     expect(await store.latestCollectionRequest("jeb-blog")).toBeNull();
   });
 
   it.each(["markWeeklyPublished", "markWeeklyRecoveryPublished"] as const)(
-    "keeps an unrelated article and pending additions when %s fails",
+    "records unrelated articles and pending additions independently of %s",
     async (operation) => {
       vi.stubEnv("JEB_SWITCH_COLLECTIONS", "1");
       const failed = vi.spyOn(weeklyStore, operation).mockRejectedValueOnce(new Error("weekly storage unavailable"));
@@ -115,7 +121,7 @@ describe("collection maintenance after a standalone publication", () => {
       expect(row.mention_key).toBe(queued.mentionKey);
       await publishOne(store, home("v1").transport, cfg, row, hooks);
       const uri = buildUri(owner, "post", queued.postId);
-      expect(failed).toHaveBeenCalledOnce();
+      expect(failed).not.toHaveBeenCalled();
       expect(await store.listPublished()).toContainEqual(expect.objectContaining({ uri }));
       expect(await store.pendingCollectionKeys()).toEqual(["jeb-blog"]);
       vi.stubEnv("JEB_SWITCH_COLLECTIONS", "0");

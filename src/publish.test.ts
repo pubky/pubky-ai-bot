@@ -1429,6 +1429,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     store = new Store(url);
     await store.migrate();
     await failQueuedPublish(store);
+    await store.pool.query("UPDATE publish_requests SET tag_uris = '[]' WHERE status = 'published' AND tag_uris IS NULL");
   });
   afterAll(async () => {
     delete process.env.JEB_SWITCH_PROACTIVE;
@@ -1467,6 +1468,92 @@ describe("standalone posts, collections, and artifact tags", () => {
       status: "published",
       reply_uri: `pubky://${t.botPk}${t.lastPath}`,
     });
+  });
+
+  async function removeTestArticle(id: number) {
+    await store.pool.query(
+      `WITH removed AS (DELETE FROM published WHERE publish_request_id = $1 RETURNING uri)
+       UPDATE collection_rules SET pending_items = array_remove(pending_items, removed.uri)
+       FROM removed WHERE removed.uri = ANY(pending_items)`, [id],
+    );
+    await store.pool.query("DELETE FROM publish_requests WHERE id=$1", [id]);
+  }
+
+  it("reconciles one PUT after a failed transaction without losing draft, weekly or collection state", async () => {
+    const queued = await enqueueStandalonePost(store, {
+      content: "Weekly issue with a collection.", kind: "long", approvedBy: "weekly", categories: ["pubky-weekly"],
+    });
+    const row = (await store.claimPublish(5))!;
+    const t = new FakeTransport();
+    const failingWrite = vi.spyOn(store, "upsertPublished").mockRejectedValueOnce(new Error("storage interrupted"));
+    try {
+      await store.pool.query(
+        "INSERT INTO weekly_posts (series, week_key, status, mention_key) VALUES ('updates', '2026-W97', 'queued', $1)",
+        [queued.mentionKey],
+      );
+      await store.pool.query(
+        "INSERT INTO drafts (format, body, status, decided_by, publish_request_id) VALUES ('explain', 'demo', 'approved', 'op', $1)",
+        [row.id],
+      );
+      const state = async () => (await store.pool.query(
+        `SELECT p.status, d.status AS draft, w.status AS weekly, w.post_uri, a.uri
+           FROM publish_requests p JOIN drafts d ON d.publish_request_id = p.id
+           JOIN weekly_posts w ON w.mention_key = p.mention_key
+           LEFT JOIN published a ON a.publish_request_id = p.id WHERE p.id = $1`, [row.id],
+      )).rows[0];
+      await expect(publishOne(store, t, cfg, row)).rejects.toThrow("storage interrupted");
+      expect(t.puts).toBe(1);
+      expect(await state()).toMatchObject({ status: "publishing", draft: "approved", weekly: "queued", uri: null });
+      await store.pool.query("UPDATE publish_requests SET updated_at=now()-interval '5 minutes' WHERE id=$1", [row.id]);
+      await publishOne(store, t, cfg, (await store.claimPublish(5))!);
+      const uri = `pubky://${t.botPk}${t.lastPath}`;
+      expect(t.puts).toBe(1);
+      expect(await state()).toEqual({ status: "published", draft: "published", weekly: "published", post_uri: uri, uri });
+      const rule = await store.pool.query("SELECT pending_items FROM collection_rules WHERE collection_key='pubky-weekly'");
+      expect(rule.rows[0].pending_items).toContain(uri);
+      expect(await store.claimPendingTags(TAG_MAX_ATTEMPTS)).toMatchObject({ id: row.id, reply_uri: uri });
+    } finally {
+      failingWrite.mockRestore();
+      await store.pool.query("DELETE FROM drafts WHERE publish_request_id=$1", [row.id]);
+      await store.pool.query("DELETE FROM weekly_posts WHERE mention_key=$1", [queued.mentionKey]);
+      await removeTestArticle(row.id);
+    }
+  });
+
+  it("tags a recovered standalone once, keeping the complete routing list and signing only five unique labels", async () => {
+    const categories = ["pubky-weekly", "alpha", "alpha", "beta", "gamma", "delta", "release-radar"];
+    const queued = await enqueueStandalonePost(store, {
+      content: "Recovered weekly.", kind: "long", approvedBy: "weekly", categories,
+    });
+    const key = `weekly-recovery:${queued.mentionKey}`;
+    await store.pool.query("UPDATE publish_requests SET mention_key=$2 WHERE mention_key=$1", [queued.mentionKey, key]);
+    const row = (await store.claimPublish(5))!;
+    const t = new FakeTransport();
+    const hooks = createRunPublishHooks(() => store);
+    hooks.putReplyTags = vi.fn(async () => ["signed"]);
+    try {
+      await store.pool.query(
+        `INSERT INTO weekly_legacy_recoveries
+         (series,week_key,old_post_uri,old_mention_key,old_publish_request_id,replacement_mention_key)
+         VALUES ('updates','2026-W36','original','old',$1,$2)`, [row.id, key],
+      );
+      await publishOne(store, t, cfg, row);
+      const uri = `pubky://${t.botPk}${t.lastPath}`;
+      const pending = await store.claimPendingTags(TAG_MAX_ATTEMPTS);
+      expect(pending).toEqual({ id: row.id, mention_key: key, reply_uri: uri, categories });
+      const recovery = await store.pool.query(
+        "SELECT status, replacement_post_uri FROM weekly_legacy_recoveries WHERE replacement_mention_key=$1", [key],
+      );
+      expect(recovery.rows[0]).toEqual({ status: "published", replacement_post_uri: uri });
+      await kitTagOne(store, t, cfg, pending!, { tagVocabulary: [] }, hooks);
+      expect(hooks.putReplyTags).toHaveBeenCalledWith(t, uri, ["pubky-weekly", "alpha", "beta", "gamma", "delta"], expect.anything());
+      expect(await store.claimPendingTags(TAG_MAX_ATTEMPTS)).toBeNull();
+      const rule = await store.pool.query("SELECT pending_items FROM collection_rules WHERE collection_key='release-radar'");
+      expect(rule.rows[0].pending_items).toContain(uri);
+    } finally {
+      await store.pool.query("DELETE FROM weekly_legacy_recoveries WHERE replacement_mention_key=$1", [key]);
+      await removeTestArticle(row.id);
+    }
   });
 
   it("does not complete drafts or collections after another worker takes the claim", async () => {

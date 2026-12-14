@@ -6,6 +6,25 @@ import { MAX_OPEN_TAGS } from "../tags/policy.js";
 
 export type { Queryable, MentionStatus };
 
+export type StandalonePublication = {
+  approvedBy: string;
+  uri: string;
+  postId: string;
+  kind: "short" | "long";
+  content: string;
+  categories: string[];
+  requestId: number;
+  mentionKey: string;
+};
+
+export type PublishCompletion = {
+  attempt: number;
+  replyUri?: string;
+  claimToken?: number;
+  /** Persist linked state in the same transaction as the winning claim. */
+  standalone?: StandalonePublication | "declined";
+};
+
 export type PublishRequestInsert = {
   mentionKey: string;
   parentUri: string;
@@ -151,7 +170,7 @@ export interface PublishStore extends ArtifactTagWriter {
   ): Promise<WriteTarget>;
   holdPublish(id: number, attempt: number, reason: string, claimToken?: number): Promise<void>;
   countHeldPublishes(): Promise<number>;
-  markPublishDone(id: number, result: { attempt: number; replyUri?: string; claimToken?: number }): Promise<boolean>;
+  markPublishDone(id: number, result: PublishCompletion): Promise<boolean>;
   markPublishRetry(id: number, err: string, attempts: number, claimToken?: number): Promise<void>;
   markPublishDeferred(
     id: number,
@@ -186,8 +205,6 @@ export interface PublishStore extends ArtifactTagWriter {
   markArtifactTagRevoked(id: number): Promise<void>;
   mergeEvidencePhaseMs(evidenceId: number | null, patch: Record<string, number>): Promise<void>;
   appendEvidenceSecurityEvents(evidenceId: number | null, rules: string[]): Promise<void>;
-  markLinkedDraftPublished(publishRequestId: number): Promise<void>;
-  markLinkedDraftDeclined(publishRequestId: number): Promise<void>;
 }
 
 export async function supersedePublishForReplace(db: Queryable, mentionKey: string): Promise<void> {
@@ -622,11 +639,12 @@ export async function clearFailFirst(db: Queryable, id: number): Promise<void> {
 
 export async function claimPendingTags(db: Queryable, maxAttempts: number): Promise<PendingTagRow | null> {
   const r = await db.query(
-    `SELECT p.id, p.mention_key, h.reply_uri, p.categories
+    `SELECT p.id, p.mention_key, COALESCE(a.uri, h.reply_uri) AS reply_uri, p.categories
        FROM publish_requests p
-       JOIN handled_mentions h ON h.mention_key = p.mention_key
+       LEFT JOIN handled_mentions h ON h.mention_key = p.mention_key
+       LEFT JOIN published a ON p.standalone AND a.publish_request_id = p.id
        WHERE p.status = 'published' AND p.tag_uris IS NULL AND p.tag_attempts < $1
-         AND p.categories <> '[]'::jsonb AND h.reply_uri IS NOT NULL
+         AND p.categories <> '[]'::jsonb AND COALESCE(a.uri, h.reply_uri) IS NOT NULL
        ORDER BY p.id LIMIT 1`,
     [maxAttempts],
   );

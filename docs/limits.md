@@ -28,7 +28,7 @@ These are the **code defaults** in `src/config.ts`. Environment variables overri
 | Blocklist | `JEB_BLOCKLIST` | empty | Plus Postgres `blacklist` table → **silent skip** `blocklist`. |
 | Weekly articles | `JEB_WEEKLY_ENABLED` | on (`0` disables) | Sunday community-feedback and Monday pubky-weekly autonomous articles. See `docs/weekly.md`. |
 | Weekly timezone | `JEB_WEEKLY_TZ` | `Europe/London` | Local calendar for the 09:00 Sunday/Monday fire and ISO `week_key`. Invalid IANA names fail config load. |
-| Weekly article token cap | `JEB_WEEKLY_TOKEN_CAP` | 400_000 | Per-run model ceiling, applied separately to the mention classifier (`phase=feedback`) and the Monday project sections (`phase=weekly`), so a week's combined weekly-series spend can reach about 2x this value. Both buckets are still charged to `JEB_DAILY_TOKEN_BUDGET`, which is the outer bound. |
+| Weekly article token cap | `JEB_WEEKLY_TOKEN_CAP` | 400_000 | Live and scheduled classifiers share one allowance (`phase=feedback`) that resets each Monday at 00:00 in `JEB_WEEKLY_TZ`. Monday project sections share a separate allowance per issue (`phase=weekly`). Both count toward `JEB_DAILY_TOKEN_BUDGET`. |
 
 ## Skip vs fallback vs notice
 
@@ -59,7 +59,7 @@ Kill switches (`JEB_DISABLED`, `JEB_SWITCH_*`, Postgres `switches` / `kill_switc
 
 ## Tags
 
-Open vocabulary. Max **5** labels per post. Style: lowercase `[a-z0-9-]`, ≤ 3 hyphenated words, ≤ 32 characters (homeserver spec `tagLabelMaxLength` is the tighter cap, currently 20). Denied: person names/handles/pubky ids, slurs, secret-scrubber hits. Prefer an existing Nexus tag when it means the same thing. Jeb automatically tags its reply and each post it directly answers, quotes/reposts, explicitly cites, or is asked to describe/translate/summarize; background evidence is excluded. Labels derive only from that target post and Jeb's answer. Operator approval is required for any other artifact tag. All tags are attributable to Jeb's key and remain revocable (`--role tags revoke`).
+Open vocabulary. Jeb writes at most **5** public labels per post, including weekly articles. Series labels come first. Weekly articles retain all project labels locally for collection membership. Style: lowercase `[a-z0-9-]`, ≤ 3 hyphenated words, ≤ 32 characters (homeserver spec `tagLabelMaxLength` is the tighter cap, currently 20). Denied: person names/handles/pubky ids, slurs, secret-scrubber hits. Prefer an existing Nexus tag when it means the same thing. Jeb automatically tags its reply and each post it directly answers, quotes/reposts, explicitly cites, or is asked to describe/translate/summarize; background evidence is excluded. Labels derive only from that target post and Jeb's answer. Operator approval is required for any other artifact tag. All tags are attributable to Jeb's key and remain revocable (`--role tags revoke`).
 
 ## User opt-out
 

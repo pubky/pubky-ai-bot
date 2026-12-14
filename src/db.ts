@@ -1,4 +1,7 @@
 import pg from "pg";
+import { recordPublishedStandalone } from "./collections-maintain.js";
+import { WEEKLY_APPROVED_BY } from "./weekly/types.js";
+import { markWeeklyPublished, markWeeklyRecoveryPublished } from "./weekly/store.js";
 import { postIdentityKey } from "./types.js";
 import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
 import type { SwitchName } from "./switches.js";
@@ -83,6 +86,7 @@ import {
   deferForWriterEpoch as deferForWriterEpochSql,
   type LockedArtifactTag,
   type PublishClaimRow,
+  type PublishCompletion,
   type PublishPausedScopes,
   type CollectionQueue,
   type PublishStore,
@@ -748,8 +752,48 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return countHeldPublishesSql(this.ingestDb());
   }
 
-  async markPublishDone(id: number, result: { attempt: number; replyUri?: string; claimToken?: number }): Promise<boolean> {
-    return markPublishDoneSql(this.ingestDb(), id, result);
+  async markPublishDone(id: number, result: PublishCompletion): Promise<boolean> {
+    const article = result.standalone;
+    if (!article) return markPublishDoneSql(this.ingestDb(), id, result);
+
+    // Keep the reserved remote target outside this transaction. On rollback a
+    // retry can confirm the same PUT and finish all local bookkeeping together.
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const won = await markPublishDoneSql(client, id, result);
+      if (!won) {
+        await client.query("ROLLBACK");
+        return false;
+      }
+      if (article === "declined") {
+        await this.markLinkedDraftDeclined(id, client);
+      } else {
+        await this.markLinkedDraftPublished(id, client);
+        if (article.approvedBy === WEEKLY_APPROVED_BY) {
+          if (article.mentionKey.startsWith("weekly-recovery:")) {
+            await markWeeklyRecoveryPublished(client, article.mentionKey, article.uri);
+          } else {
+            await markWeeklyPublished(client, article.mentionKey, article.uri);
+          }
+        }
+        await recordPublishedStandalone(this, {
+          uri: article.uri,
+          postId: article.postId,
+          kind: article.kind,
+          content: article.content,
+          selfTags: article.categories,
+          publishRequestId: id,
+        }, client);
+      }
+      await client.query("COMMIT");
+      return won;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async mergeEvidencePhaseMs(evidenceId: number | null, patch: Record<string, number>): Promise<void> {
@@ -1230,8 +1274,8 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   /** Publisher hook: mark the draft linked to this publish_requests id, if any. */
-  async markLinkedDraftPublished(publishRequestId: number): Promise<void> {
-    await this.pool.query(
+  async markLinkedDraftPublished(publishRequestId: number, db: Queryable = this.pool): Promise<void> {
+    await db.query(
       `UPDATE drafts SET status = 'published'
        WHERE publish_request_id = $1 AND status = 'approved' AND decided_by IS NOT NULL AND decided_by <> ''`,
       [publishRequestId],
@@ -1242,8 +1286,8 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
    * Publisher hook: standalone row was replaced by the outbound decline.
    * The approved content never appeared; do not count as published.
    */
-  async markLinkedDraftDeclined(publishRequestId: number): Promise<void> {
-    await this.pool.query(
+  async markLinkedDraftDeclined(publishRequestId: number, db: Queryable = this.pool): Promise<void> {
+    await db.query(
       `UPDATE drafts SET status = 'declined'
        WHERE publish_request_id = $1 AND status = 'approved' AND decided_by IS NOT NULL AND decided_by <> ''`,
       [publishRequestId],
@@ -1299,10 +1343,11 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
       description: string;
       match: { series?: string; self_tag?: string };
     }>,
+    db: Queryable = this.pool,
   ): Promise<number> {
     let n = 0;
     for (const rule of rules) {
-      await this.pool.query(
+      await db.query(
         `INSERT INTO collection_rules (collection_key, title, description, match_series, match_self_tag)
          VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT (collection_key) DO UPDATE SET
@@ -1416,10 +1461,10 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     series: string | null;
     publishRequestId: number;
     collectionKeys: string[];
-  }): Promise<void> {
+  }, db: Queryable = this.pool): Promise<void> {
     // The published article and its outstanding additions survive a crash together.
     // Like collection_items, the pending list keeps at most the newest SDK limit.
-    await this.pool.query(
+    await db.query(
       `WITH article AS (
        INSERT INTO published (uri, post_id, kind, content, self_tags, series, publish_request_id)
        VALUES ($1, $2, $3, $4, $5, $6, $7)

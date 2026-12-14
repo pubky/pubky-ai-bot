@@ -43,8 +43,6 @@ function stubStore(): PublishStore & { ids: string[] } {
     markArtifactTagRevoked: async () => undefined,
     mergeEvidencePhaseMs: async () => undefined,
     appendEvidenceSecurityEvents: async () => undefined,
-    markLinkedDraftPublished: async () => undefined,
-    markLinkedDraftDeclined: async () => undefined,
     getPublishRequestPostId: async () => null,
     insertPublishRequest: async (row: PublishRequestInsert) => {
       if (row.replacePostId) ids.push(row.replacePostId);

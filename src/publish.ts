@@ -26,9 +26,9 @@ import {
   type PublishHooks,
   type PublishStore,
 } from "./bot-kit/publish/publisher.js";
-import { appendPublishedToCollections, recordPublishedStandalone, reconcileCollections, retryPendingCollections } from "./collections-maintain.js";
+import { appendPublishedToCollections, reconcileCollections, retryPendingCollections } from "./collections-maintain.js";
 import { JEB_PUBKY } from "./weekly/types.js";
-import { listTrackedProjectsSafe, markWeeklyPublished, markWeeklyRecoveryPublished } from "./weekly/store.js";
+import { listTrackedProjectsSafe } from "./weekly/store.js";
 import { assertKnowledgeEndpointConfig, listenKnowledge } from "./knowledge/http.js";
 import {
   loadRuntimePersona,
@@ -47,23 +47,6 @@ export {
   type PublishHooks,
   type TagOneOptions,
 } from "./bot-kit/publish/publisher.js";
-
-/** Shared post-publish weekly side-effects. Both hook sets must call this. */
-export async function markWeeklyRowsPublished(
-  store: Store,
-  mentionKey: string,
-  uri: string,
-): Promise<void> {
-  // The PUT has succeeded. Each weekly update must leave the other update and
-  // the standalone article's collection bookkeeping free to proceed.
-  for (const mark of [markWeeklyPublished, markWeeklyRecoveryPublished]) {
-    try {
-      await mark(store.pool, mentionKey, uri);
-    } catch (error) {
-      log.warn({ err: String(error), mention_key: mentionKey, operation: mark.name }, "weekly record update failed after publication");
-    }
-  }
-}
 
 function publishHooks(): PublishHooks {
   return {
@@ -107,9 +90,6 @@ export function storePublishHooks(store: Store): PublishHooks {
         [mentionKey],
       );
       return (r.rowCount ?? 0) > 0;
-    },
-    onStandalonePublished: async (info) => {
-      await markWeeklyRowsPublished(store, info.mentionKey, info.uri);
     },
   };
 }
@@ -212,34 +192,6 @@ export async function publishOne(
   return kitPublishOne(store, transport, cfg, row, hooks ?? storePublishHooks(store));
 }
 
-export async function onRunPublishStandalonePublished(
-  store: Store,
-  info: {
-    uri: string;
-    postId: string;
-    kind: "short" | "long";
-    content: string;
-    categories: string[];
-    requestId: number;
-    mentionKey: string;
-  },
-): Promise<void> {
-  await markWeeklyRowsPublished(store, info.mentionKey, info.uri);
-  await recordPublishedStandalone(store, {
-    uri: info.uri,
-    postId: info.postId,
-    kind: info.kind,
-    content: info.content,
-    selfTags: info.categories,
-    publishRequestId: info.requestId,
-  });
-  await appendPublishedToCollections(store, {
-    uri: info.uri,
-    kind: info.kind,
-    self_tags: info.categories,
-  });
-}
-
 export function createRunPublishHooks(
   getStore: () => Store | null,
   persona?: RuntimePersona,
@@ -264,7 +216,9 @@ export function createRunPublishHooks(
     onStandalonePublished: async (info) => {
       const store = getStore();
       if (!store) return;
-      await onRunPublishStandalonePublished(store, info);
+      // pending_items was committed with the publication. The retry loop
+      // picks it up if this immediate append fails or the process stops.
+      await appendPublishedToCollections(store, { uri: info.uri, kind: info.kind, self_tags: info.categories });
     },
     openTagPersonTokens: async () => {
       const tokens = new Set<string>([JEB_PUBKY]);

@@ -32,11 +32,13 @@ import {
   type CollectionQueue,
   type LockedArtifactTag,
   type PublishPausedScopes,
+  type StandalonePublication,
   type PublishStore,
   type Queryable,
 } from "./publish-store.js";
 import { requireValidPersistedPostId, reuseValidPersistedPostId } from "./persisted-post-id.js";
 import {
+  MAX_OPEN_TAGS,
   autoArtifactSourceMention,
   isAutoArtifactApprover,
   recordOpenTagDenial,
@@ -99,15 +101,8 @@ export type PublishHooks = {
   tagMaxAttempts: number;
   /** Same list passed into `tagOne` (`opts.tagVocabulary`). Empty = open vocabulary. */
   tagVocabulary: readonly string[];
-  onStandalonePublished?: (info: {
-    uri: string;
-    postId: string;
-    kind: StandalonePostKind;
-    content: string;
-    categories: string[];
-    requestId: number;
-    mentionKey: string;
-  }) => Promise<void>;
+  /** Best effort after commit. Durable state belongs in markPublishDone. */
+  onStandalonePublished?: (info: StandalonePublication) => Promise<void>;
   botRepliedTo?: (postUri: string) => Promise<boolean>;
   /** Extra person/pubky tokens for open-tag denylist at the signing boundary. */
   openTagPersonTokens?: () => Promise<readonly string[]> | readonly string[];
@@ -414,7 +409,7 @@ export async function tagOne(
     return;
   }
   try {
-    const standaloneSelf = row.mention_key.startsWith("standalone:");
+    const standaloneSelf = /^(?:weekly-recovery:)?standalone:/.test(row.mention_key);
     for (const label of cleanLabels) {
       if (opts.tagVocabulary.length > 0 && (opts.tagVocabulary as readonly string[]).includes(label)) continue;
       if (opts.tagVocabulary.length === 0 && hooks.isArtifactTagLabel(label)) continue;
@@ -424,7 +419,9 @@ export async function tagOne(
       }
       throw new Error(`invalid tag label: ${JSON.stringify(label)}`);
     }
-    const uris = await hooks.putReplyTags(transport, row.reply_uri, cleanLabels, { stopping });
+    // Keep all local categories for collection routing. Only sign the first distinct safe labels.
+    const labels = [...new Set(cleanLabels)].slice(0, MAX_OPEN_TAGS);
+    const uris = await hooks.putReplyTags(transport, row.reply_uri, labels, { stopping });
     if (stopping()) return;
     await store.markTagsDone(row.id, uris);
     lg.info({ tag_uris: uris }, "reply tags published");
@@ -804,27 +801,28 @@ export async function publishOne(
   });
 
   const publishMs = Date.now() - putStarted;
-  const completed = await store.markPublishDone(row.id, { attempt: row.attempts, claimToken: row.claim_token, replyUri: published.uri });
+  let article: StandalonePublication | "declined" | undefined;
+  if (standalone && !collection) {
+    article = row.scrubbed === true || content === decline ? "declined" : {
+      approvedBy: row.approved_by?.trim() ?? "",
+      uri: published.uri,
+      postId: parsePostUri(published.uri).postId,
+      kind: row.post_kind === "long" ? "long" : "short",
+      content,
+      categories: row.categories ?? [],
+      requestId: row.id,
+      mentionKey: row.mention_key,
+    };
+  }
+  const completed = await store.markPublishDone(row.id, {
+    attempt: row.attempts, claimToken: row.claim_token, replyUri: published.uri, standalone: article,
+  });
   if (!completed) return;
-  if (standalone) {
-    const outboundDeclined = row.scrubbed === true || content === decline;
-    if (outboundDeclined) await store.markLinkedDraftDeclined(row.id);
-    else await store.markLinkedDraftPublished(row.id);
-    if (!outboundDeclined && !collection && hooks.onStandalonePublished) {
-      const kind: StandalonePostKind = row.post_kind === "long" ? "long" : "short";
-      try {
-        await hooks.onStandalonePublished({
-          uri: published.uri,
-          postId: replaceId ?? "",
-          kind,
-          content,
-          categories: row.categories ?? [],
-          requestId: row.id,
-          mentionKey: row.mention_key,
-        });
-      } catch (e) {
-        lg.warn({ err: String(e) }, "onStandalonePublished hook failed; publish already done");
-      }
+  if (article && article !== "declined" && hooks.onStandalonePublished) {
+    try {
+      await hooks.onStandalonePublished(article);
+    } catch (e) {
+      lg.warn({ err: String(e) }, "onStandalonePublished hook failed after commit");
     }
   }
   await store.mergeEvidencePhaseMs(row.evidence_id ?? null, { publish: publishMs });

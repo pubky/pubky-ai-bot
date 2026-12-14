@@ -44,8 +44,6 @@ function stubStore(
     markArtifactTagRevoked: async () => undefined,
     mergeEvidencePhaseMs: async () => undefined,
     appendEvidenceSecurityEvents: async () => undefined,
-    markLinkedDraftPublished: async () => undefined,
-    markLinkedDraftDeclined: async () => undefined,
     ...overrides,
   };
 }
