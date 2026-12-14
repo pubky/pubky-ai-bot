@@ -1,6 +1,7 @@
 import { writerConfigFromEnv } from "../writer-config.js";
 import { buildUri } from "pubky-social-specs";
 import type pg from "pg";
+import { isoWeekKey, updatesWindow } from "./week-key.js";
 import { postIdentityKey } from "../types.js";
 import { buildStandalonePost } from "../bot-kit/publish/post.js";
 import { standaloneMentionKey } from "../bot-kit/publish/publisher.js";
@@ -295,6 +296,17 @@ export async function listCorrectionsSinceSafe(
   }
 }
 
+/** Both live mentions and Sunday catch-up draw from the week in which the model ran. */
+export async function feedbackTokensUsed(db: WeeklyQueryable, now: Date, timeZone: string): Promise<number> {
+  const { sinceMs, untilMs } = updatesWindow(isoWeekKey(now, timeZone), timeZone);
+  const r = await db.query<{ total: string | null }>(
+    `SELECT SUM(total_tokens)::text AS total FROM token_usage
+     WHERE mention_key LIKE 'feedback:%' AND created_at >= $1 AND created_at < $2`,
+    [new Date(sinceMs), new Date(untilMs + 1)],
+  );
+  return Number(r.rows[0]?.total ?? 0);
+}
+
 export async function weeklyTokensUsed(db: WeeklyQueryable, mentionKeyPrefix: string): Promise<number> {
   const r = await db.query<{ total: string | null }>(
     `SELECT SUM(total_tokens)::text AS total FROM token_usage WHERE mention_key LIKE $1`,
@@ -302,6 +314,16 @@ export async function weeklyTokensUsed(db: WeeklyQueryable, mentionKeyPrefix: st
   );
   const val = r.rows[0]?.total ? parseInt(r.rows[0].total, 10) : 0;
   return Number.isNaN(val) ? 0 : val;
+}
+
+/** Candidates already passed the issue's source-time filter. Detection can be later. */
+export async function feedbackForPosts(db: WeeklyQueryable, uris: string[]) {
+  if (uris.length === 0) return [];
+  const r = await db.query<Pick<FeedbackItem, "post_uri" | "kinds" | "included_in_post_uri">>(
+    `SELECT post_uri, kinds, included_in_post_uri FROM feedback_items WHERE post_key = ANY($1::text[])`,
+    [uris.map(postIdentityKey)],
+  );
+  return r.rows;
 }
 
 export async function existingFeedbackUris(db: WeeklyQueryable, uris: string[]): Promise<Set<string>> {

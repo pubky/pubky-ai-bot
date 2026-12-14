@@ -10,7 +10,7 @@ import { buildFeedbackArticle, sundayFeedbackPostKeys } from "./feedback-article
 import { gatherProjectCandidates, type CandidatePost } from "./gather.js";
 import { learnCandidateProjects } from "./learn.js";
 import { enqueueWeeklyArticle } from "./publish-article.js";
-import { claimWeeklySlot, finishWeeklySlot, listTrackedProjectsSafe, listUnincludedFeedbackSinceSafe, weeklyTokensUsed } from "./store.js";
+import { claimWeeklySlot, feedbackForPosts, finishWeeklySlot, listTrackedProjectsSafe, weeklyTokensUsed } from "./store.js";
 import { collectTaggedFeedback } from "./tag-collect.js";
 import { renderUpdatesArticle, writeProjectSection } from "./updates-article.js";
 import type { FeedbackItem, TrackedProject, WeeklySeries } from "./types.js";
@@ -188,24 +188,10 @@ export async function runUpdatesSeries(opts: {
   const newcomers = await learnCandidateProjects(opts.store.pool, candidates, projects, {
     persist: !opts.dryRun,
   });
-  const sundayPostKeys = new Set<string>();
+  let sundayPostKeys = new Set<string>();
   try {
-    const stored = await listUnincludedFeedbackSinceSafe(
-      opts.store.pool,
-      new Date(win.sinceMs),
-      new Date(win.untilMs),
-    );
-    for (const key of sundayFeedbackPostKeys(stored)) sundayPostKeys.add(key);
-  } catch (e) {
-    log.warn({ err: String(e) }, "weekly updates: stored feedback lookup failed");
-  }
-  try {
-    const storedMore = await listUnincludedFeedbackSinceSafe(
-      opts.store.pool,
-      new Date(win.sinceMs),
-      new Date(win.untilMs),
-    );
-    for (const key of sundayFeedbackPostKeys(storedMore)) sundayPostKeys.add(key);
+    const jebUris = candidates.filter((post) => post.projectIds.includes("jeb")).map((post) => post.uri);
+    sundayPostKeys = sundayFeedbackPostKeys(await feedbackForPosts(opts.store.pool, jebUris));
   } catch (e) {
     log.warn({ err: String(e) }, "weekly updates: stored feedback lookup for Jeb section failed");
   }

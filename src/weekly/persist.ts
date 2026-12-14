@@ -3,7 +3,7 @@ import type { Store } from "../db.js";
 import { log } from "../log.js";
 import { classifyFeedbackPost } from "./classify.js";
 import { sanitizeFeedbackQuote } from "./sanitize-quote.js";
-import { authorExcluded, existingFeedbackUris, upsertFeedbackItem, weeklyTokensUsed } from "./store.js";
+import { authorExcluded, existingFeedbackUris, feedbackTokensUsed, upsertFeedbackItem } from "./store.js";
 import { CLASSIFY_TOKEN_HEADROOM } from "./types.js";
 import { isoWeekKey } from "./week-key.js";
 
@@ -40,7 +40,7 @@ export async function classifyAndStore(opts: {
     if (already.has(opts.postUri)) return "empty";
     const daily = typeof opts.store.globalDailyTokens === "function" ? await opts.store.globalDailyTokens() : 0;
     if (opts.cfg.dailyTokenBudget && daily + CLASSIFY_TOKEN_HEADROOM > opts.cfg.dailyTokenBudget) return "empty";
-    const weekly = await weeklyTokensUsed(opts.store.pool, "feedback:").catch(() => 0);
+    const weekly = await feedbackTokensUsed(opts.store.pool, now, opts.cfg.weeklyTz);
     if (opts.cfg.weeklyTokenCap && weekly >= opts.cfg.weeklyTokenCap) return "empty";
     const { classification, tokens } = await classifyFeedbackPost(opts.cfg, opts.content);
     if (tokens > 0) {

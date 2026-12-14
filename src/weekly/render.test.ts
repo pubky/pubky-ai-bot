@@ -3,7 +3,7 @@ import { renderFeedbackArticle, sundayFeedbackPostKeys } from "./feedback-articl
 import { parseRelevance, parseUpdatesBullets, renderUpdatesArticle, rewriteProjectPubkys, sourceLine } from "./updates-article.js";
 import { refreshQuotedItems } from "./feedback-article.js";
 import type { CandidatePost } from "./gather.js";
-import { JEB_PUBKY } from "./types.js";
+import { JEB_PUBKY, SEEDED_TRACKED_PROJECTS } from "./types.js";
 import { sanitizeFeedbackQuote } from "./sanitize-quote.js";
 import type { FeedbackItem } from "./types.js";
 
@@ -157,6 +157,14 @@ describe("updates article renderer", () => {
     expect(article.tags).toContain("pkarr");
   });
 
+  it("keeps the series label first and every project label available for collection membership", () => {
+    const sections = SEEDED_TRACKED_PROJECTS.slice(0, 3).map((project) => ({ project, markdown: "- update" }));
+    const article = renderUpdatesArticle({ weekKey: "2026-W36", sections, quiet: [], newcomers: [] });
+    expect(article.tags).toEqual([
+      "pubky-weekly", "pubky-app", "pubkyapp", "pubky-ring", "pubkyring", "pubky-core", "homeserver",
+    ]);
+  });
+
   it("drops model bullets that invent links", () => {
     const allowed = ["https://pubky.app/post/aa/BBBBBBBBBBBBB"];
     const parsed = parseUpdatesBullets(
@@ -188,6 +196,17 @@ describe("updates article renderer", () => {
     const fullOut = rewriteProjectPubkys(fullRaw, [jeb], "https://pubky.app");
     expect(fullOut).toContain(`[Jeb](https://pubky.app/profile/${JEB_PUBKY})`);
     expect(fullOut.replaceAll(JEB_PUBKY, "")).not.toMatch(/9o6x|pubky9o6x/i);
+  });
+
+  it("preserves validated post citations when their author is the tracked project", () => {
+    const project = {
+      id: "example", name: "Example", aliases: [], tags: ["example"], pubky_ids: [AUTHOR], status: "active" as const,
+    };
+    const link = `https://pubky.app/post/${AUTHOR}/0035N8NR4ATE0`;
+    const parsed = parseUpdatesBullets(`- [Release](${link}) by pubky${AUTHOR}\n- Follow-up ${link}`, [link]);
+    expect(rewriteProjectPubkys(parsed, [project], "https://pubky.app")).toBe(
+      `- [Release](${link}) by [Example](https://pubky.app/profile/${AUTHOR})\n- Follow-up ${link}`,
+    );
   });
 
   it("does not nest a profile link that is already correct", () => {

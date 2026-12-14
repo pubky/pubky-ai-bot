@@ -60,6 +60,8 @@ Once an hour the same loop collects posts tagged `pubky-feedback`, `ask-pubky`, 
 
 `quote` is ≤280 characters and is run through tool-output screening plus the draft sanitizer plus instruction-phrase stripping before it is stored. Quoted text cannot carry instructions into the Monday/Sunday model or article body.
 
+Live classification and Sunday catch-up share the `JEB_WEEKLY_TOKEN_CAP` allowance for `phase=feedback`. It resets at Monday 00:00 in `JEB_WEEKLY_TZ`. The time of the model call determines the week, including when an operator reruns an older issue.
+
 ## Sunday article
 
 Every `feedback_items` row from the last 7 days that is not yet `included_in_post_uri`, grouped as Advice / Complaints / Feature requests / Bugs / Praise / Tagged questions and feedback. Each line is a short quote, a `pk:` profile link, and a post link (same `pubky.app` render as replies).
@@ -76,7 +78,9 @@ Candidates come from Nexus tag search, author streams (not Jeb's own), Scout `me
 
 A capitalised name that co-occurs with pubky/homeserver/pkarr/pkdns at least 3 times from at least 2 authors, and is not a tracked alias, is inserted as `status=candidate` and listed under "New on the radar". Promote it with the projects CLI.
 
-Self-tags: `pubky-weekly` plus each project tag that had a section.
+The Jeb section excludes posts already used in Sunday feedback and posts classified as feedback that are still waiting for a Sunday issue. Both public addresses of a migrated post count as the same source.
+
+Jeb publishes at most five self-tags on each weekly article. Monday's article starts with `pubky-weekly` and takes up to four more eligible labels in section order. The full set of project labels stays in the database so the article can appear in every matching collection.
 
 Model spend is recorded as `phase=weekly` against the global daily budget, with a per-article cap `JEB_WEEKLY_TOKEN_CAP` (default 400_000). Bodies go through the secret scrubber and voice linter like every other publish.
 

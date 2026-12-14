@@ -38,8 +38,12 @@ function feedbackPostKey(uri: string): string {
   return tryParsePostUri(uri) ? postIdentityKey(uri) : uri;
 }
 
-export function sundayFeedbackPostKeys(items: readonly FeedbackItem[]): Set<string> {
-  return new Set(items.filter((i) => i.kinds.length > 0 && tryParsePostUri(i.post_uri)).map((i) => postIdentityKey(i.post_uri)));
+export function sundayFeedbackPostKeys(
+  items: readonly Pick<FeedbackItem, "post_uri" | "kinds" | "included_in_post_uri">[],
+): Set<string> {
+  return new Set(items
+    .filter((i) => (i.kinds.length > 0 || i.included_in_post_uri !== null) && tryParsePostUri(i.post_uri))
+    .map((i) => postIdentityKey(i.post_uri)));
 }
 
 export interface FeedbackArticle {

@@ -65,27 +65,20 @@ function escapeRe(s: string): string {
 /**
  * Replace a tracked project's pubky (full, truncated, or `pubky`+prefix) with
  * its name. The first hit in the text becomes a profile link; later hits are
- * the bare name. Never leaves the raw key outside that URL.
+ * the bare name. Keep validated post and profile URLs intact.
  */
 export function rewriteProjectPubkys(
   text: string,
   projects: readonly TrackedProject[],
   appUrl: string,
 ): string {
-  let out = text;
+  const parts = text.split(/(https?:\/\/[^\s)]+)/gi);
   for (const project of projects) {
     const ids = project.pubky_ids.map((id) => id.toLowerCase()).filter((id) => id.length >= 8);
     if (ids.length === 0) continue;
     const profile = profileAppUrl(ids[0]!, appUrl);
     const link = `[${project.name}](${profile})`;
-    const placeholders: string[] = [];
-    const profileRe = new RegExp(escapeRe(profile), "gi");
-    out = out.replace(profileRe, (m) => {
-      const key = `\u0000PROFILE${placeholders.length}\u0000`;
-      placeholders.push(m);
-      return key;
-    });
-    let usedLink = placeholders.length > 0;
+    let usedLink = parts.some((part, i) => i % 2 === 1 && part.toLowerCase() === profile.toLowerCase());
     const token = (): string => {
       const t = usedLink ? project.name : link;
       usedLink = true;
@@ -93,24 +86,24 @@ export function rewriteProjectPubkys(
     };
     for (const id of ids) {
       const full = new RegExp(String.raw`\`?(?:pubky)?${escapeRe(id)}\`?`, "gi");
-      out = out.replace(full, () => token());
       const prefix = escapeRe(id.slice(0, 4));
       const suffix = escapeRe(id.slice(-4));
       const truncated = new RegExp(
         String.raw`\`?(?:pubky)?${prefix}[a-z0-9]{0,48}(?:\.\.\.|…)${suffix}?\`?`,
         "gi",
       );
-      out = out.replace(truncated, () => token());
+      for (let i = 0; i < parts.length; i += 2) {
+        parts[i] = parts[i]!.replace(full, token).replace(truncated, token);
+      }
     }
-    for (const [i, url] of placeholders.entries()) {
-      out = out.replace(`\u0000PROFILE${i}\u0000`, url);
-    }
-    if (!usedLink && !out.includes(profile)) {
+    if (!usedLink) {
       const nameRe = new RegExp(String.raw`(?<!\[)\b${escapeRe(project.name)}\b`);
-      out = out.replace(nameRe, link);
+      for (let i = 0; i < parts.length && !usedLink; i += 2) {
+        parts[i] = parts[i]!.replace(nameRe, token);
+      }
     }
   }
-  return out;
+  return parts.join("");
 }
 
 export function buildRelevancePrompt(project: TrackedProject, post: CandidatePost): string {
