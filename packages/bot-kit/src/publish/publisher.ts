@@ -1015,11 +1015,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
                 authFailed = true;
                 hooks.incrementAuthFailed();
                 log.error({ reason: classifyAuthFailure(e, transport.botPk), mention_key: row.mention_key }, "publisher auth failed");
-                if (row.write_target) {
-                  await store.holdPublish(row.id, row.attempts, "cannot authenticate to verify a reserved post", row.claim_token);
-                } else {
-                  await store.markPublishFailedAuth(row.id, e.message, row.attempts, row.claim_token);
-                }
+                await store.markPublishFailedAuth(row.id, e.message, row.attempts, row.claim_token);
               } else {
                 await store.markPublishRetry(row.id, String(e), row.attempts, row.claim_token);
               }

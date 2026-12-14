@@ -453,14 +453,14 @@ describe("publisher auth re-signin (F3 / F-01)", () => {
     }
   });
 
-  it("marks failed_auth and does not re-dequeue after persistent 403", async () => {
+  it("marks failed_auth and does not re-dequeue after persistent 403 before reservation", async () => {
     const key = "pubky://3333333333333333333333333333333333333333333333333333/pub/pubky.app/posts/0000000000003";
     await store.pool.query("DELETE FROM publish_requests WHERE mention_key = $1", [key]);
     await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [key]);
     expect(await store.claim(key, "author", "bot")).toBe("claimed");
     await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
     const t = new FakeTransport();
-    t.putJson = async () => {
+    t.getJson = async () => {
       throw Object.assign(new Error("forbidden"), { status: 403 });
     };
     t.reauth = async () => {};
@@ -470,11 +470,12 @@ describe("publisher auth re-signin (F3 / F-01)", () => {
     await store.markPublishFailedAuth(row!.id, "forbidden", row!.attempts);
     const again = await store.claimPublish(5);
     expect(again).toBeNull();
-    const st = await store.pool.query<{ status: string }>(
-      "SELECT status FROM publish_requests WHERE mention_key = $1",
+    const st = await store.pool.query(
+      "SELECT status, write_target FROM publish_requests WHERE mention_key = $1",
       [key],
     );
-    expect(st.rows[0]?.status).toBe("failed_auth");
+    expect(st.rows[0]).toEqual({ status: "failed_auth", write_target: null });
+    expect(t.puts).toBe(0);
   });
 });
 
@@ -761,7 +762,7 @@ describe("publisher waits for a confirmed writer epoch", () => {
     }
   });
 
-  it("holds a reserved post when final verification cannot authenticate", async () => {
+  it.each(["first PUT readback", "final verification"])("holds a reserved post when %s cannot authenticate", async (phase) => {
     const observer = new Store(url);
     const transport = new TagAwareTransport();
     const key = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/003641VSSK0KH`;
@@ -770,11 +771,19 @@ describe("publisher waits for a confirmed writer epoch", () => {
       await failQueuedPublish(observer);
       await observer.claim(key, "author", transport.botPk);
       await observer.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
-      const first = (await observer.claimPublish(1))!;
-      const put = vi.spyOn(transport, "putJson").mockRejectedValueOnce(new Error("lost response"));
-      await expect(publishOne(observer, transport, cfg, first)).rejects.toThrow("lost response");
-      await observer.pool.query("UPDATE publish_requests SET updated_at=now()-interval '5 minutes' WHERE id=$1", [first.id]);
-      const read = vi.spyOn(transport, "getJson").mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }));
+      const put = vi.spyOn(transport, "putJson");
+      if (phase === "final verification") {
+        const first = (await observer.claimPublish(1))!;
+        put.mockRejectedValueOnce(new Error("lost response"));
+        await expect(publishOne(observer, transport, cfg, first)).rejects.toThrow("lost response");
+        await observer.pool.query("UPDATE publish_requests SET updated_at=now()-interval '5 minutes' WHERE id=$1", [first.id]);
+      }
+      const forbidden = vi.fn().mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }));
+      const get = transport.getJson.bind(transport);
+      transport.getJson = (path) => {
+        if (phase === "final verification" || transport.posts.length > 0) return forbidden(path);
+        return get(path);
+      };
       const stop = await runPublishLoop({ databaseUrl: url, maxPublishAttempts: 1, selfTags: false, disabledEnv: false }, {
         transport, createStore: () => new Store(url), hooks: createRunPublishHooks(() => observer),
         listenHealth: () => { throw new Error("unexpected health listener"); },
@@ -782,12 +791,15 @@ describe("publisher waits for a confirmed writer epoch", () => {
       });
       try {
         await vi.waitFor(async () => {
-          const { rows } = await observer.pool.query("SELECT status FROM publish_requests WHERE id=$1", [first.id]);
-          expect(rows[0].status).toBe("held");
+          const { rows } = await observer.pool.query(
+            "SELECT status, recovery_action, write_target FROM publish_requests WHERE mention_key=$1", [key],
+          );
+          expect(rows[0]).toMatchObject({ status: "held", recovery_action: "hold", write_target: { id: expect.any(String) } });
         }, { timeout: 2000 });
       } finally { await stop(); }
-      expect(read).toHaveBeenCalledTimes(2);
+      expect(forbidden).toHaveBeenCalledTimes(2);
       expect(put).toHaveBeenCalledTimes(1);
+      if (phase === "first PUT readback") expect(transport.posts).toHaveLength(1);
       expect(await observer.hasActivePublish(key)).toBe(true);
     } finally {
       await observer.pool.query("DELETE FROM publish_requests WHERE mention_key=$1", [key]);

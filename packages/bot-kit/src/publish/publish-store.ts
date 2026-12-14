@@ -161,6 +161,7 @@ export interface PublishStore extends ArtifactTagWriter {
     backoffMs?: number,
   ): Promise<number>;
   markPublishFailed(id: number, err: string, attempt: number, claimToken?: number): Promise<void>;
+  /** Hold a persisted target for verification. Only unreserved requests can become failed_auth. */
   markPublishFailedAuth(id: number, err: string, attempt: number, claimToken?: number): Promise<void>;
   markPublishScrubbed(id: number): Promise<void>;
   setPublishCategories(id: number, categories: string[]): Promise<void>;
@@ -663,8 +664,13 @@ export async function markPublishFailed(db: Queryable, id: number, err: string, 
 }
 
 export async function markPublishFailedAuth(db: Queryable, id: number, err: string, attempt: number, claimToken?: number): Promise<void> {
+  // The target may have been reserved after claim, and the PUT may already have succeeded.
   await db.query(
-    `UPDATE publish_requests SET status = 'failed_auth', last_error = $3, updated_at = now()
+    `UPDATE publish_requests
+       SET status = CASE WHEN write_target IS NULL THEN 'failed_auth' ELSE 'held' END,
+           recovery_action = CASE WHEN write_target IS NULL THEN recovery_action ELSE 'hold' END,
+           last_error = CASE WHEN write_target IS NULL THEN $3 ELSE 'cannot authenticate to verify a reserved post' END,
+           updated_at = now()
        WHERE id = $1 AND attempts = $2 AND status = 'publishing'
          AND ($4::bigint IS NULL OR claim_token = $4)`,
     [id, attempt, err.slice(0, 500), claimToken ?? null],
