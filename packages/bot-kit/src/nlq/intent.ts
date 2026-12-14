@@ -105,7 +105,9 @@ export const NEXUS_READ: AllowedTool[] = [
 /** Full read catalog. Intent never strips tools; it only shapes prompt guidance. */
 export const FULL_TOOLS: AllowedTool[] = [...NEXUS_READ, ...SCOUT_TOOLS, "search_web"];
 
-export const APP_POST_URI = /(?:https:\/\/(?:(?:www\.)?pubky\.app|bots\.pubky\.app)\/post\/(?<httpsAuthor>[a-z0-9]{52})\/(?<httpsPost>[A-Z0-9]{13})|pubky:\/\/(?<pubkyAuthor>[a-z0-9]{52})\/pub\/(?<postNamespace>pubky\.app|social\/v1)\/posts\/(?<pubkyPost>[A-Z0-9]{13})(?![A-Z0-9/?#]))/i;
+// The address may end a sentence or carry a query, a fragment or a closing slash. A longer id,
+// a file extension or a child path such as a revision is a different address and does not match.
+export const APP_POST_URI = /(?:https:\/\/(?:(?:www\.)?pubky\.app|bots\.pubky\.app)\/post\/(?<httpsAuthor>[a-z0-9]{52})\/(?<httpsPost>[A-Z0-9]{13})|pubky:\/\/(?<pubkyAuthor>[a-z0-9]{52})\/pub\/(?<postNamespace>pubky\.app|social\/v1)\/posts\/(?<pubkyPost>[A-Z0-9]{13})(?![A-Z0-9_-]|\.[A-Z0-9]|\/[\w%.~/-]))/i;
 export const WHAT_DID_I_MISS =
   /^(?:what did i miss(?:\s+since\s+\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z)?|catch me up|anything new since (?:yesterday|\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z))\s*[?!.,]*$/i;
 

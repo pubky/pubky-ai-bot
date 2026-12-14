@@ -1,9 +1,9 @@
 import { describe, expect, it, beforeEach, afterEach } from "vitest";
 import { loadGoldenScoutGraph } from "../scout/schema-model.js";
 import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "../scout/schema-cache.js";
-import { WHAT_DID_I_MISS, type IntentRegexTables } from "./intent.js";
+import { classifyIntent, WHAT_DID_I_MISS, type IntentRegexTables } from "./intent.js";
 import { INTENT_REGEX_TABLES } from "../../../../src/intent.js";
-import { planNlq } from "./planner.js";
+import { extractPostUri, planNlq } from "./planner.js";
 
 const OWNER = "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy";
 const TABLES: IntentRegexTables = {
@@ -68,6 +68,35 @@ describe("Pubchi App chip routing", () => {
       ] });
     }
   });
+
+  it.each(["", "?", "/", "/?", ".", "#reply", "?utm=1"])(
+    "summarizes a post address followed by %j in each caller's namespace",
+    async (tail) => {
+      const id = "0035NV17R994G";
+      for (const [pubchiMode, namespace] of [[true, "social/v1"], [false, "pubky.app"]] as const) {
+        const uri = `pubky://${OWNER}/pub/${namespace}/posts/${id}`;
+        const question = `can you summarize ${uri}${tail}`;
+        expect(extractPostUri(question, pubchiMode), question).toBe(uri);
+        expect(classifyIntent({ text: question, authorIsBot: false, isSelf: false }, INTENT_REGEX_TABLES), question)
+          .toBe("summarize_thread");
+        const result = await planNlq(
+          { question, pubchiMode },
+          { tables: INTENT_REGEX_TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
+        );
+        expect(result, question).toMatchObject({ ok: true, planned: [{ tool: "scout_get_thread", args: { uri } }] });
+      }
+    },
+  );
+
+  it.each(["/0035NV17R994G.json", "/0035NV17R994G-title.json", "A", ".json", "-draft", "_x"])(
+    "does not read a post address continued by %j as that post",
+    (tail) => {
+      for (const [pubchiMode, namespace] of [[true, "social/v1"], [false, "pubky.app"]] as const) {
+        const question = `summarize pubky://${OWNER}/pub/${namespace}/posts/0035NV17R994G${tail}`;
+        expect(extractPostUri(question, pubchiMode), question).toBeUndefined();
+      }
+    },
+  );
 
   it("keeps graph questions and catalog questions out of deterministic feed routing", async () => {
     const graph = await planNlq(
