@@ -58,29 +58,29 @@ export async function collectDraftStats(
 ): Promise<FormatStats[]> {
   const counts = await store.draftCountsByFormat();
   const byFormat = new Map(counts.map((c) => [c.format, c]));
-  const published = (await store.listDrafts("published")).filter((d) => d.publish_request_id);
-  const pubRows = await store.pool.query<{ id: string; mention_key: string; format: string }>(
-    `SELECT p.id::text, p.mention_key, d.format
+  // Standalone mention keys are content hashes. Nexus needs the URI confirmed by the publisher.
+  const pubRows = await store.pool.query<{ uri: string; format: DraftFormat }>(
+    `SELECT article.uri, d.format
      FROM drafts d
      JOIN publish_requests p ON p.id = d.publish_request_id
+     JOIN published article ON article.publish_request_id = p.id
      WHERE d.status = 'published'
-       AND p.scrubbed IS NOT TRUE`
+       AND p.scrubbed IS NOT TRUE`,
   );
   const reception = new Map<string, { replies: number; reposts: number; bookmarks: number; tags: number }>();
   for (const f of DRAFT_FORMATS) {
     reception.set(f, { replies: 0, reposts: 0, bookmarks: 0, tags: 0 });
   }
   for (const row of pubRows.rows) {
-    const rec = await receptionFromNexusPost(opts.nexusUrl, row.mention_key, opts.timeoutMs);
-    const cur = reception.get(row.format as DraftFormat) ?? { replies: 0, reposts: 0, bookmarks: 0, tags: 0 };
-    reception.set(row.format as DraftFormat, {
+    const rec = await receptionFromNexusPost(opts.nexusUrl, row.uri, opts.timeoutMs);
+    const cur = reception.get(row.format) ?? { replies: 0, reposts: 0, bookmarks: 0, tags: 0 };
+    reception.set(row.format, {
       replies: cur.replies + rec.replies,
       reposts: cur.reposts + rec.reposts,
       bookmarks: cur.bookmarks + rec.bookmarks,
       tags: cur.tags + rec.tags,
     });
   }
-  void published;
   return DRAFT_FORMATS.map((format) => {
     const c = byFormat.get(format) ?? { generated: 0, approved: 0, rejected: 0, published: 0, declined: 0 };
     return {

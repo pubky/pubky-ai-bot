@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Store } from "../db.js";
 import { configFromProcessEnv } from "../config.js";
 import { generateNewConnection } from "./new-connection.js";
@@ -250,6 +250,37 @@ describe("draft storage and approval", () => {
     expect(rowStats?.published).toBe(0);
     expect(rowStats?.declined).toBe(1);
     expect(rowStats?.reception).toEqual({ replies: 0, reposts: 0, bookmarks: 0, tags: 0 });
+  });
+
+  it.each(["pubky.app", "social/v1"])("measures reception using the published %s URI", async (root) => {
+    const body = `Published draft for the ${root} reception test`;
+    const draftId = await store.insertDraft(sample(body));
+    const { mentionKey, publishRequestId, postId } = await approveDraftToPublishRequest(store, {
+      draftId, decidedBy: "bob", env: { JEB_PROACTIVE_MAX_PER_DAY: "10" },
+    });
+    expect(mentionKey).toMatch(/^standalone:/);
+    const author = "a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko";
+    const uri = `pubky://${author}/pub/${root}/posts/${postId}`;
+    const fetchPost = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
+      counts: { replies: 3, reposts: 2, bookmarks: 1 }, tags: [{ taggers_count: 4 }],
+    }));
+    try {
+      await store.markDraftPublished(draftId);
+      await store.upsertPublished({
+        uri, postId, publishRequestId, kind: "short", content: body, selfTags: [], series: null, collectionKeys: [],
+      });
+      const stats = await collectDraftStats(store, { nexusUrl: "https://nexus.test", timeoutMs: 200 });
+      expect(fetchPost).toHaveBeenCalledTimes(1);
+      expect(String(fetchPost.mock.calls[0]![0])).toBe(`https://nexus.test/v0/post/${author}/${postId}`);
+      expect(stats.find((s) => s.format === "what_changed")?.reception).toEqual({
+        replies: 3, reposts: 2, bookmarks: 1, tags: 4,
+      });
+    } finally {
+      fetchPost.mockRestore();
+      await store.pool.query("DELETE FROM published WHERE publish_request_id = $1", [publishRequestId]);
+      await store.pool.query("DELETE FROM drafts WHERE id = $1", [draftId]);
+      await store.pool.query("DELETE FROM publish_requests WHERE id = $1", [publishRequestId]);
+    }
   });
 
   it("approve stamps format self-tags onto the standalone publish request", async () => {
