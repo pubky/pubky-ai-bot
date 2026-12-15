@@ -1344,7 +1344,20 @@ export async function runAsk(opts: {
   let feedTokens = 0;
   if (nlq.planKind === "feed") {
     // The planner can discover feed intent after the ask reservation.
-    if (await opts.feedSwitchOn?.()) {
+    let disabled: boolean | undefined;
+    try {
+      disabled = await opts.feedSwitchOn?.();
+    } catch {
+      // The planner already ran. Return its cost through normal settlement.
+      return {
+        ok: false,
+        code: "UPSTREAM_UNAVAILABLE",
+        stage: "upstream",
+        cause: "feed_switch_unavailable",
+        settlementTokens: nlq.brainTokens ?? 0,
+      };
+    }
+    if (disabled) {
       return {
         ok: false,
         code: "FEED_DISABLED",

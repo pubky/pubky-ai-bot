@@ -791,7 +791,7 @@ describe("ask response contracts", () => {
     ]).has(key))).toBe(true);
   });
 
-  async function askForFeed(version: "0" | "1", disabled: boolean) {
+  async function askForFeed(version: "0" | "1", disabled: boolean | Error) {
     process.env.PUBCHI_FEED_PROPOSAL_V2 = version;
     const brain = countingBrain(() => JSON.stringify(TWO_HOP_BITCOIN_FEED));
     const budget = memoryTokenBudget({ dailyCeiling: 200_000, perRequestCap: 10_000 });
@@ -816,7 +816,13 @@ describe("ask response contracts", () => {
       "POST",
       "/v1/query",
       payload(signedRequest("ask", body, "a2".repeat(32)), body),
-      baseListenOpts({ nlq, budget, brain: brain.brain, feedSwitchOn: async () => disabled }),
+      baseListenOpts({
+        nlq, budget, brain: brain.brain,
+        feedSwitchOn: async () => {
+          if (disabled instanceof Error) throw disabled;
+          return disabled;
+        },
+      }),
     );
     return { out, brain, budget };
   }
@@ -825,6 +831,14 @@ describe("ask response contracts", () => {
     const { out, brain, budget } = await askForFeed(version, true);
     expect(out.status).toBe(503);
     expect(out.body).toEqual({ error: "FEED_DISABLED" });
+    expect(brain.calls).toBe(0);
+    expect(budget.spent.get(`pubchi:${TEST_OWNER}`)).toBe(17);
+  });
+
+  it("charges planner usage and stops before feed generation when the switch lookup fails", async () => {
+    const { out, brain, budget } = await askForFeed("1", new Error("switch database unavailable"));
+    expect(out.status).toBe(503);
+    expect(out.body).toEqual({ error: "UPSTREAM_UNAVAILABLE" });
     expect(brain.calls).toBe(0);
     expect(budget.spent.get(`pubchi:${TEST_OWNER}`)).toBe(17);
   });
