@@ -1,22 +1,27 @@
 # `@pubky/pubchi-schemas`
 
-Versioned Zod contracts for Pubchi Phase 0. App and the Pubchi service share this package so a request, feed proposal, or result is accepted only when it matches a closed schema.
+Versioned Zod contracts for Pubchi requests, public state, answers and feed proposals.
 
 ## Versioning
 
-- `version: 1` is the only accepted schema version in this package.
-- **Within V1:** new optional fields may be added in a later package release. That is still `version: 1`. Older parsers in this package use Zod `.strict()`, so App and the service must upgrade the package together when a field is added.
-- **V2:** any removed, renamed, or type-changed field, or a new required field. Bump `version` and add a new `*V2` parser. Do not reuse a V1 field for a new meaning.
+Signed requests and feed proposals each support V1 and V2. Select their versions independently. Answers, query results, delegations and public state remain V1.
 
-Unknown fields are rejected (`UNKNOWN_FIELD`). Forbidden categories from the design §5 are rejected with a category-specific code.
+| Object | Parser |
+| --- | --- |
+| Signed request | `parseRequestObjectV1` or `parseRequestObjectV2` |
+| Feed proposal | `parseFeedProposal` dispatches by version |
+| Answer or query result | `parsePubchiAnswerV1` or `parseQueryResultV1` |
+
+[`parseBySchema`](src/parse.ts) handles only V1 requests and feed proposals. Strict schemas reject unknown fields (`UNKNOWN_FIELD`), so coordinate schema additions with clients. The ask body accepts extra fields, but its optional conversation and target have strict shapes. Bot, config and feed definition documents allow extensions and undergo public-state screening and a 64 KiB size check.
 
 ## Path constants
 
-Exported from `PATHS` and helpers. They match design §3 / §5 exactly.
+Exported from [`PATHS` and helpers](src/paths.ts). Relative paths are under owner U.
 
 | Object | Path / URI |
 | --- | --- |
 | Manifest | `/pub/app.pubchi/v1/manifest.json` |
+| Canonical bot | `/pub/app.pubchi/v1/bot.json` (`botUri`) |
 | Config | `/pub/app.pubchi/v1/config.json` |
 | Interests | `/pub/app.pubchi/v1/interests.json` |
 | Formats | `/pub/app.pubchi/v1/formats.json` |
@@ -36,19 +41,24 @@ Manifest entries must be allowlisted. Paths with `..`, `%`, `?`, `//`, `\\`, or 
 
 ### `TenantV1` (`pubchi-tenant`)
 
-Service-side enrolled pair. Phase 0 fields:
+The service resolves this pair from the owner's public enrollment.
 
 - `bot` / `owner` — z32 pubkys
-- `tier` — `read-only` only
-- `brain` — locked Phase 0 reference (`vercel-ai` / `synonym-hosted` / `moonshot` / `kimi-k3.1-pro` / `endpoint: null`)
-- `budgets` — frozen `PHASE0_BUDGETS` (any other number is `BUDGET_NOT_FIXED`)
+- `key_generation` — positive integer when available from `bot.json`
+- `tier` — `read-only`, `assisted` or `autonomous`. The gateway caps the effective tier at `assisted`.
+- `brain` — hosted Moonshot with a null endpoint or self-hosted OpenAI-compatible / Ollama with an HTTP(S) endpoint. The gateway serves self-hosted endpoints only on loopback.
+- `budgets` — fixed [`TIER_BUDGETS[tier]`](src/tenant.ts). `PHASE0_BUDGETS` is the read-only set.
 - `created_at` / `updated_at` / `version: 1`
 
-### `RequestObjectV1` (`pubchi-request-object`) + verifier
+### Signed requests
 
-Signed read-only request the App sends to the service:
+Both versions sign the canonical JSON of the unsigned object with Ed25519 using `signer ?? asker`. The common fields are `asker`, optional `signer`, `bot`, `purpose`, `body_sha256` (hash of the canonical JSON body), `issued_at`, `expires_at`, `nonce` (32 bytes in lowercase hex) and `signature`. The lifetime must be positive and at most 600 seconds. Both versions tolerate `issued_at` up to 60 seconds in the future.
 
-`asker`, optional `signer`, `bot`, `purpose`, `body_sha256` (SHA-256 of canonical JSON of the ask body), `issued_at`, `expires_at` (max 600s window), `nonce` (32-byte hex), `signature` (Ed25519 by `signer ?? asker`). During the beta, an absent signer is the legacy root-U path and stays accepted **by default**. The service ships the cutover switch now: when it runs with `PUBCHI_REQUIRE_DEVICE_SIGNER=1`, any request lacking a `signer` is rejected (`UNAUTHORIZED`, 403). Unset or any other value keeps the default (legacy root-signed requests accepted).
+**`RequestObjectV2`** uses `schema: "pubchi-request-object-v2"` and `version: 2`. It adds the API origin `audience`, positive integer `key_generation` and optional signed `context`. The served purposes are `ask`, `who-tagged-me` and `build-feed`. V2 rejects `now > expires_at` without an expiry grace period.
+
+`verifySignedRequestObjectV2` checks the signature, timestamps and body hash. The [gateway](../pubchi/src/http.ts) passes `consumeNonce: false`, checks audience, purpose, enrollment, available key generation and any device delegation, then consumes the nonce. `PUBCHI_REQUIRE_DEVICE_SIGNER=1` requires a signer for either version.
+
+**`RequestObjectV1`** uses `schema: "pubchi-request-object"` and `version: 1`. At or after `PUBCHI_V1_SUNSET` the gateway rejects V1 with `VERSION_UNSUPPORTED`. The HTTP paths stay under `/v1/`.
 
 `verifyRequestObjectV1` is the **root-only** verifier: it fails closed with `DELEGATION_INVALID` when a `signer` is present, because it has no delegation context and would otherwise silently skip the device policy. Signer-bearing requests must go through the delegation-aware gateway path (enrollment + `DeviceDelegationV1`).
 
@@ -67,19 +77,19 @@ Signed read-only request the App sends to the service:
 | `signer` present (fail closed; use the delegation-aware path) | `DELEGATION_INVALID` |
 | `NonceStore.consume` replay | `NONCE_REPLAY` |
 
-Signing uses Node `crypto` Ed25519 and `@synonymdev/pubky` `PublicKey` / `Keypair`. No new crypto dependency. `MemoryNonceStore` is the in-memory impl; `NonceStore` is the Postgres-ready interface (no DB code here).
+Signing uses Node `crypto` Ed25519. Verification decodes Pubky identifiers with `@synonymdev/pubky` `PublicKey`. The package exports `MemoryNonceStore` and the `NonceStore` interface.
 
 The graph object at `/pub/app.pubchi/v1/requests/<id>.json` is `RequestBindingV1` (`pubchi-request`): hash, capability, expiry — no body, nonce, or session material.
 
 ### `DeviceDelegationV1` (`pubchi-device-delegation`)
 
-Public object at `pubky://U/pub/app.pubchi/v1/devices/<D>.json` (`delegationUri`). It names one non-extractable browser Ed25519 device key D for one bot B. Fields: `owner`, `signer`, `bot`, `purposes` (Phase 0 purposes only), `created_at`, `expires_at`, and `signature`. The expiry window is at most 30 days.
+Public object at `pubky://U/pub/app.pubchi/v1/devices/<D>.json` (`delegationUri`). It binds one device key D to one bot B. Its `purposes` must be a non-empty, duplicate-free subset of the three served purposes. The schema allows up to 30 days. The gateway limits delegations created at or after `PUBCHI_DELEGATION_CAP_AT` to seven days for either request version.
 
 **Authorization is the object's location, not an owner signature.** Only a session with write capability on U's `/pub/app.pubchi/v1/` path can publish or delete that file. Possession of the file on U's homeserver is the authorization. The Pubchi process never holds a session; it only `GET`s the public URI.
 
-**The `signature` is a device self-signature, not an owner signature.** D signs the UTF-8 bytes of `canonicalJson({ schema, version, owner, signer, bot, purposes, created_at, expires_at })`: recursively sorted object keys, array order preserved, no whitespace, and no undefined values. `verifyDeviceDelegationV1` checks that proof with `verifyPubkySignature(signer, …)` — the device key. It does **not** verify any signature by U. The `owner` field is a claim compared to the URI owner (`DELEGATION_OWNER_MISMATCH` if they differ). The service reads this object only after the request signature and U→B enrollment verify, then checks that claim, the exact device path, bot, purpose, expiry, and the D proof. Delegation failures do not consume the request nonce.
+**D signs the delegation.** The signed bytes are UTF-8 `canonicalJson({ schema, version, owner, signer, bot, purposes, created_at, expires_at })`. After verifying the signed request and route, the gateway can fetch this object in parallel with enrollment. `verifyDeviceDelegationV1` checks the owner against the URI owner, signer, bot, purpose, timestamps and D's signature. Delegation failures do not consume the request nonce.
 
-Expiry uses the same 60s clock-skew allowance as the request path: a delegation is honored until `now > expires_at + 60s`, and a `created_at` more than 60s in the future is rejected (`DELEGATION_INVALID`). This is validation-only; the signed bytes are unchanged.
+Delegations expire when `now > expires_at + 60s`. A `created_at` more than 60 seconds in the future is rejected (`DELEGATION_INVALID`).
 
 The homeserver operator can forge this delegation because it already has the existing U→B enrollment trust; this contract does not create a new server trust domain. The keyless Pubchi process remains keyless.
 
@@ -87,10 +97,14 @@ The homeserver operator can forge this delegation because it already has the exi
 
 The service validates the proposed settings with `pubky-social-specs` `validateFeed`. The proposal uses `short` and `long` for the Social v1 stored kinds `note` and `article`. The two-hop bitcoin vector uses `reach: "wot"`.
 
-Additional Phase 0 gates (specs alone is not enough):
+Additional V1 checks include
 
-- `sort` / `content` / `reach` / `layout` equal to `likes` → `FEED_UNSUPPORTED_LIKES`
+- `sort` / `content` / `reach` equal to `likes` → `FEED_UNSUPPORTED_LIKES`
 - `reach: "followers"` → `FEED_UNSUPPORTED_REACH` (specs accepts it; the App mapper does not)
+
+### `FeedProposalV2` (`pubchi-feed-proposal`)
+
+V2 adds `mode`, `target_feed_id` and `mapping` to a proposal with a `FeedDraftV2` in `feed`. The draft requires a name and icon. Each of `tags` and `domain_tags` accepts up to five strings of at most 20 characters. A proposal with `reach: "followers"` or `content: "unknown"` cannot claim an `exact` mapping. See [feed selection and mapping](../../docs/pubchi-phase0-service.md#feedproposalv2-catalog-and-mapping).
 
 ### `QueryResultV1` (`pubchi-query-result`)
 
@@ -104,9 +118,9 @@ Private data, session, key material, and raw provider prompt fields are rejected
 
 ### C5 tag-suggestion answer contract
 
-An ask target identifies a public Social v1 profile or a versionless post. The snapshot hash uses the target owner, the versionless URI, and the stored post content and kind. Public evidence can also identify a specific post version. Feeds, bookmarks, and mutes are excluded from Social evidence.
+An ask target identifies a public Social v1 profile or a versionless post. The snapshot hashes the target kind, URI and owner plus the profile name and nullable bio or the stored post content and kind. Public evidence can also identify a specific post version. Feeds, bookmarks, and mutes are excluded from Social evidence.
 
-`scope.filters` accepts at most 160 characters so a canonical `thread:<uri>` filter fits within the answer envelope.
+`scope.filters` accepts up to ten strings of at most 160 characters each.
 
 ### C6 draft-post answer contract
 
@@ -122,18 +136,13 @@ Frozen v2 purpose `ask`. `section` is `"draft_post"` together with a strict `dra
 
 ## Who consumes what
 
-**Pubky App** (flagged `PUBKY_RUNTIME_PUBCHI_ENABLED`):
+The App sends the signed request and body. The service resolves the tenant from public enrollment and authorizes the request. The App validates the result and handles any owner-approved writes.
 
-1. Writes `OwnerBindingV1` at `ownerBindingUri(U, B)` and sets `automation.operator = U` on B’s profile.
-2. Signs `RequestObjectV1` with U (Ring) and writes `RequestBindingV1` under B.
-3. Calls the Pubchi gateway with the signed object + body.
-4. Validates `QueryResultV1` / `FeedProposalV1` before render. Feed Apply goes through existing `FeedController` only after `parseFeedProposalV1` succeeds.
-
-**Pubchi service:**
-
-1. Loads `TenantV1` from enrollment (not from the request body).
-2. Verifies the request with `signer ?? asker`, then checks `DeviceDelegationV1` only for a signer device; legacy root-U requests remain accepted by default during the beta, and are rejected once the operator sets `PUBCHI_REQUIRE_DEVICE_SIGNER=1`.
-3. Returns `QueryResultV1` or `FeedProposalV1`. Never stores keys, sessions, prompts, or private data.
+| HTTP path | Purpose | Successful result |
+| --- | --- | --- |
+| `/v1/query` | `who-tagged-me` | `QueryResultV1` |
+| `/v1/query` | `ask` | `PubchiAnswerV1` or a feed proposal |
+| `/v1/feed` | `build-feed` | `FeedProposalV1` or `FeedProposalV2` |
 
 ## Out of scope (service-level Phase 0 proof gate 7)
 
@@ -144,7 +153,7 @@ These are not schema/verifier concerns and have no fixtures here:
 
 ## Error codes
 
-`SCHEMA_INVALID`, `VERSION_UNSUPPORTED`, `UNKNOWN_FIELD`, `FORBIDDEN_SECRET`, `FORBIDDEN_PRIVATE`, `FORBIDDEN_FINANCIAL`, `FORBIDDEN_SENSITIVE`, `FORBIDDEN_SURVEILLANCE`, `FORBIDDEN_INTERNAL`, `FORBIDDEN_ARBITRARY`, `INVALID_PUBKY`, `TIER_UNSUPPORTED`, `BRAIN_FORBIDDEN`, `BUDGET_NOT_FIXED`, `FEED_SPECS_INVALID`, `FEED_UNSUPPORTED_LIKES`, `FEED_UNSUPPORTED_REACH`, `REQUEST_MALFORMED`, `SIGNATURE_INVALID`, `REQUEST_EXPIRED`, `CLOCK_SKEW`, `NONCE_REPLAY`, `BODY_HASH_MISMATCH`, `ASKER_MISMATCH`, `BOT_MISMATCH`, `PURPOSE_UNSUPPORTED`, `PATH_FORBIDDEN`, `URI_FORBIDDEN`, `DELEGATION_NOT_FOUND`, `DELEGATION_INVALID`, `DELEGATION_EXPIRED`, `DELEGATION_PURPOSE_FORBIDDEN`, `DELEGATION_OWNER_MISMATCH`.
+See [schema and verifier codes](src/codes.ts) and [gateway codes and HTTP statuses](../pubchi/src/codes.ts).
 
 ## Fixtures
 

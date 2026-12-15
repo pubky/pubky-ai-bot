@@ -43,15 +43,15 @@ escape them as text; neither field is trusted markup.
 ## Pubchi assistant provenance
 
 `PubchiAnswerV1` keeps its existing graph fields and accepts additive optional
-`basis` and `citations` fields. `basis` is `graph`, `knowledge`, `model`, or
-`mixed`; it describes provenance, not confidence. A model or knowledge answer
+`basis` and `citations` fields. `basis` records the source of an answer as
+`graph`, `knowledge`, `model`, `mixed` or `web`. A model, knowledge or web answer
 uses a strict scope whose graph kind is `none`. A mixed answer may also
 include graph evidence and its executed scope. A model-only answer has no
 citations.
 
-`basis` and the feed-catalog route are always-on additive changes. Existing App
-consumers tolerate these additive fields and the catalog citation without
-changing the existing v1 graph fields.
+The gateway emits `basis: "web"` only when `PUBCHI_BASIS_V2=1`. By default
+it maps web-only answers to `knowledge` for compatibility. Mixed answers
+retain `mixed`.
 
 Each citation has `kind` (`knowledge` or `web`), a title of at most 160
 characters, an HTTPS URL of at most 512 characters, and optional bounded
@@ -93,8 +93,8 @@ authoring restrictions. `reach=followers` and `content=unknown` exist in the
 specification but are not authorable by this App. Omitting `content` means all
 content. Likes are not a supported sort.
 
-`PUBCHI_FEED_PROPOSAL_V2` is the v2 kill switch for both signed `/v1/feed`
-requests and the internal ask-to-feed handoff. When it is off, both paths use
-the existing v1 feed flow. The internal handoff draft is not accepted from the
-wire.
+When `PUBCHI_FEED_PROPOSAL_V2=1`, ask requests routed to feed generation
+return V2 proposals. Direct `/v1/feed` requests also need `proposal_version: 2`
+in the hashed body. With the flag off, both paths use V1. The gateway rejects
+a client-supplied `draft` on `/v1/feed`.
 

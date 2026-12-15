@@ -1,25 +1,27 @@
-# Environment Variable Manifest (Config-Parity Reference)
+# Environment Variable Manifest
 
-Complete variable reference for Jeb (`--role all`), Pubchi runtime
-(`--role pubchi`), and Pubchi migrator (`--role pubchi-migrate`), aligned 1:1
-with `.env.example` and runtime config loaders (`src/config.ts`,
-`src/publish.ts`, `src/pubchi-production.ts`, `src/pubchi-database.ts`, and
-`packages/pubchi/src/env.ts`).
+For [Jeb-only staging](jeb-staging.md), use §1. Set
+`JEB_KNOWLEDGE_ENDPOINT_ENABLED=0` and omit `JEB_KNOWLEDGE_PRIVATE_HOST` and
+`PUBCHI_KNOWLEDGE_TOKEN`. Jeb still searches the corpus in its own database.
+The templates below assume a joint deployment with private retrieval enabled.
+Verify the example identities and endpoints and replace angle-bracket
+placeholders before use. Supply secrets through the platform secret store.
 
-Secret values are never recorded in this repository. Pre-filled non-secret
-production and staging configuration templates live under `ops/env/`:
+- Jeb [staging](../../ops/env/jeb.staging.env.example) and [production](../../ops/env/jeb.prod.env.example)
+- Pubchi [staging](../../ops/env/pubchi.staging.env.example), [production](../../ops/env/pubchi.prod.env.example) and [migrator](../../ops/env/pubchi-migrate.env.example)
 
-- `ops/env/jeb.prod.env.example`
-- `ops/env/pubchi.prod.env.example`
-- `ops/env/jeb.staging.env.example`
-- `ops/env/pubchi.staging.env.example`
-- `ops/env/pubchi-migrate.env.example`
+By default, the optional `JEB_ENV_NAMES_FILE` check in `scripts/ops/preflight-handoff.sh`
+requires `ADMIN_TOKEN`, `JEB_KNOWLEDGE_PRIVATE_HOST` and `PUBCHI_KNOWLEDGE_TOKEN`
+even when their listeners are off. For standalone Jeb use
+[`--jeb-only` when available](jeb-staging.md#check-readiness). If any of the
+three names are intentionally absent and that option is unavailable, leave
+`JEB_ENV_NAMES_FILE` unset, check the names manually and record the skip.
 
 Legend for "On migration":
 
 - **re-issue**: generate or obtain a new value in the target environment; never
   copy the old secret.
-- **copy**: public identity or production signing identity (see
+- **copy**: public and signing keys of the identity being transferred (see
   [infra-handoff.md](infra-handoff.md#6-publisher-key-custody)).
 - **re-derive**: platform-dependent value (hostname, origin, proxy, port)
   derived from target topology.
@@ -30,17 +32,24 @@ Legend for "On migration":
 
 ### Core identity, database, and endpoints
 
+For an existing identity, stop the old instance and restore its matching
+database before starting a replacement. For a fresh staging account, run
+`npm run keygen -- --out <new-private-file>` outside the runtime image. Use a
+new path outside the checkout. Set `JEB_BOT_PK` to the printed public key
+before migrating the empty database. Follow the
+[registration steps](secret-reissue-checklist.md#staging-identity).
+
 | Name | Purpose | Secret | Default / prod template | On migration |
 |---|---|---|---|---|
-| `PUBKY_BOT_SECRET_KEY_HEX` | 32-byte hex publisher signing key; read only by `publish`/`all`, stripped from `ingest` and `reason` children (`src/keys.ts`) | **yes (identity)** | Secret store | **copy** (production, never rotate); staging may be re-minted (`npm run keygen`) |
+| `PUBKY_BOT_SECRET_KEY_HEX` | 32-byte hex signing key for the `all` parent and `publish` child. Omit from `ingest-knowledge` and other keyless jobs | **yes (identity)** | Secret store | **copy** with matching database. Never rotate the production identity |
 | `PUBKY_BOT_SECRET_KEY_FILE` | Alternative mode-`0600` hex key file path (unused when `HEX` is set) | **yes (identity)** | Unset | Omit in container deployments |
 | `PUBKY_BOT_MNEMONIC` | Fallback BIP39 mnemonic (first 32 seed bytes; non-standard). Avoid in production | **yes (identity)** | Unset | Omit |
 | `JEB_BOT_PK` | Public z32 key matching the signing key | no | `9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y` (prod); see staging template | **copy** with key |
 | `DATABASE_URL` | Jeb PostgreSQL URL (`pgvector >= 0.8` + `pg_trgm` required) | **yes** | Secret store | **re-issue** as dedicated non-superuser `jeb_app` role (`ops/sql/bootstrap-jeb.sql`) |
 | `JEB_DB_URL_INGEST`, `JEB_DB_URL_REASON` | Optional per-child least-privilege Postgres URLs (fallback to `DATABASE_URL`) | **yes** | Unset | Optional; omit unless using split Jeb DB roles |
 | `JEB_SKIP_MIGRATIONS` | Set `1` only when Jeb migrations are executed externally before boot | no | Unset (`0`) | Template |
-| `JEB_HOMESERVER` | Pubky homeserver public key the publisher writes to | no | `8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty` (prod); see staging template | **template** |
-| `JEB_SIGNUP_TOKEN` | Single-use homeserver signup token (needed only when creating a new bot account) | **yes** | Unset | Do not copy |
+| `JEB_HOMESERVER` | Homeserver public key for signup. Existing accounts sign in through their published record | no | `8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty` (prod example) | Verify the staging or production homeserver |
+| `JEB_SIGNUP_TOKEN` | Single-use homeserver signup token for first registration by the publisher | **yes** | Unset | Remove after registration. Omit for existing accounts |
 | `JEB_WRITER_EPOCH` | Social format for Jeb's own writes. Match the account epoch on every writer and the weekly producer. | no | `v0` until the account is migrated, then `v1` | **verify** against the [migration checklist](../../README.md#recover-a-pending-publish-during-migration) |
 | `JEB_NEXUS_URL` | Pubky Nexus HTTPS base URL | no | `https://nexus.pubky.app` (prod), `https://nexus.staging.pubky.app` (staging) | **template** |
 | `JEB_NEXUS_TIMEOUT_MS` | Nexus HTTP request timeout (ms) | no | `10000` | **template** |
@@ -56,12 +65,12 @@ Legend for "On migration":
 | `JEB_BIND` | Bind address for `/healthz` and `/metrics` across `ingest`/`reason`/`publish` | no | `127.0.0.1` default; `0.0.0.0` in prod template | **re-derive** to platform health probe model |
 | `JEB_PORT`, `JEB_HEALTH_PORT` | Base health/metrics port (`JEB_PORT` wins; `JEB_HEALTH_PORT` is fallback alias). **Jeb ignores `PORT`.** `--role all` binds `JEB_PORT` (ingest), `+1` (reason), `+2` (publish) | no | `8080` in prod/staging templates (code default unset) | **re-derive** explicitly |
 | `JEB_ADMIN_PORT` | Optional HTTP admin listener port on `publish`. **No code default; unset disables the listener.** When set, `listenAdmin` unconditionally binds `127.0.0.1` regardless of `JEB_BIND` | no | Unset | Optional; leave unset unless loopback HTTP admin is needed |
-| `ADMIN_TOKEN` | Bearer token for `POST /admin/switch/{name}` on the loopback admin listener | **yes** | Secret store | **re-issue** |
+| `ADMIN_TOKEN` | Bearer token for `POST /admin/switch/{name}` on the loopback admin listener | **yes** | Unset | **re-issue** only when enabling `JEB_ADMIN_PORT` |
 | `JEB_LOG_LEVEL` | Pino log level | no | `info` | **template** |
-| `JEB_KNOWLEDGE_ENDPOINT_ENABLED` | Enable Jeb's private HTTP retrieval endpoint (`1` = on) | no | `1` in prod/staging templates (code default `0`) | **template** |
+| `JEB_KNOWLEDGE_ENDPOINT_ENABLED` | Enable Jeb's private HTTP retrieval endpoint for Pubchi | no | `1` in joint templates (code default `0`) | Set `0` for Jeb alone |
 | `JEB_KNOWLEDGE_BIND`, `JEB_KNOWLEDGE_PORT` | Listen address and port for `/internal/knowledge/retrieve` | no | `::` / `8091` | **template** |
 | `JEB_KNOWLEDGE_PRIVATE_HOST` | Required when `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`. Set the internal DNS hostname only, without a scheme, port or path | no | `<jeb-private-host>` | **re-derive** to target private DNS name |
-| `PUBCHI_KNOWLEDGE_TOKEN` | Shared 32+ byte bearer token between Jeb (`8091`) and Pubchi runtime | **yes** | Secret store | **re-issue** identically on Jeb and Pubchi; restart Jeb first |
+| `PUBCHI_KNOWLEDGE_TOKEN` | Shared 32+ byte bearer token for private retrieval over HTTP | **yes** | Unset | When enabled, **re-issue** identically on Jeb and Pubchi. Restart Jeb first |
 
 ### Brain, models, embeddings, and budgets
 
@@ -99,7 +108,7 @@ Legend for "On migration":
 | `JEB_SOURCES_YAML`, `JEB_SOURCES_SKIP_LOCAL`, `JEB_COLLECTION_MAX_ITEMS` | Knowledge manifest path override, skip `kind:local` entries, collection item cap (`50`) | no | Code defaults | **template** |
 | `JEB_NLQ_PORT`, `JEB_NLQ_BIND`, `JEB_NLQ_BIND_DANGEROUS`, `JEB_NLQ_DAILY_QUERIES` | Standalone `--role nlq` process settings (not used in `--role all`) | no | `3014`, `127.0.0.1`, unset, `200` | Omit unless running `--role nlq` |
 | `JEB_NLQ_TOKEN` | Shared secret for standalone `--role nlq` | **yes** | Unset | Omit unless running `--role nlq` |
-| `JEB_SOURCE_URL`, `JEB_HOW_I_WORK_POST_URI`, `JEB_POLICY_URL`, `JEB_PROFILE_NAME`, `JEB_PROFILE_BIO`, `JEB_PROFILE_STATUS` | Operator profile publishing metadata (`scripts/profile.ts` only; `JEB_SOURCE_URL` populates the bot's public profile source link, not knowledge ingest) | no | See `.env.example` | **template** |
+| `JEB_SOURCE_URL`, `JEB_HOW_I_WORK_POST_URI`, `JEB_POLICY_URL` | Profile links for `scripts/profile.ts`. Name, bio and status come from the loaded persona. Legacy `JEB_PROFILE_NAME`, `JEB_PROFILE_BIO` and `JEB_PROFILE_STATUS` have no effect here. | no | See `.env.example` | **template** |
 | `JEB_DRAFTS_ENABLED`, `JEB_PROACTIVE_MAX_PER_DAY`, `JEB_DRAFT_WINDOW_DAYS`, `JEB_DRAFT_WHAT_CHANGED_ENABLED`, `JEB_DRAFT_THREAD_WORTH_READING_ENABLED`, `JEB_DRAFT_THE_DISAGREEMENT_ENABLED`, `JEB_DRAFT_NEW_CONNECTION_ENABLED`, `JEB_DRAFT_PUBKY_EXPLAINED_ENABLED`, `JEB_DRAFT_RELEASE_RADAR_ENABLED` | Proactive draft generator toggles and lookback window (all disabled by default) | no | `0` / `1` / `7` | **template** |
 | `JEB_GITHUB_TOKEN` | Read-only public-repo GitHub token scoped exclusively to the standalone `drafts` CLI/job (strictly excluded from `ingest`, `reason`, `publish`, and Jeb runtime containers; `--role publish` refuses to start if set) | **yes** | Unset on Jeb runtime/publisher | **re-issue** on drafts job only, or omit |
 
@@ -116,7 +125,8 @@ Legend for "On migration":
 | `PORT`, `PUBCHI_PORT`, `PUBCHI_BIND`, `PUBCHI_BIND_DANGEROUS`, `PUBCHI_TRUST_PROXY` | `PUBCHI_PORT` overrides platform-injected `PORT` (default `3015`). Non-loopback `PUBCHI_BIND=0.0.0.0` requires `PUBCHI_BIND_DANGEROUS=1`. Set `PUBCHI_TRUST_PROXY=1` only behind a trusted proxy | no | `0.0.0.0`, `1`, `1` (leave `PUBCHI_PORT` unset when platform injects `PORT`) | **re-derive** to target proxy/port |
 | `PUBCHI_AUDIENCE_ORIGINS`, `PUBCHI_ALLOW_LOOPBACK_AUDIENCE` | **Required** comma-separated exact HTTPS origins of this Pubchi API (first is canonical). Keep `PUBCHI_ALLOW_LOOPBACK_AUDIENCE` unset in production/staging | no | `https://<pubchi-api-origin>` | **re-derive** (list new origin first, legacy second during transition) |
 | `PUBCHI_ALLOWED_ORIGINS` | **Required** for public bind: comma-separated exact browser origins for CORS (never `*`) | no | `https://pubky.app,https://bots.pubky.app` | **template** (add any preview/new App origins) |
-| `PUBCHI_V1_SUNSET`, `PUBCHI_DELEGATION_CAP_AT`, `PUBCHI_REQUIRE_DEVICE_SIGNER` | **Required** ISO-8601 instants with explicit zone offset (`2026-10-09T00:00:00Z`, `2026-09-09T18:00:00Z`); optional device-signer enforcement (`0`) | no | See `ops/env/pubchi.*.env.example` | **template** |
+| `PUBCHI_V1_SUNSET`, `PUBCHI_DELEGATION_CAP_AT` | Optional ISO-8601 instants with explicit zone offset. The optional `PUBCHI_ENV_NAMES_FILE` preflight check requires both names | no | Unset in code. Templates include example dates | Confirm the [protocol cutover policy](../pubchi-railway.md) before using the dates |
+| `PUBCHI_REQUIRE_DEVICE_SIGNER` | Optional device-signer enforcement | no | `0` | **template** |
 | `PUBCHI_KNOWLEDGE_ENABLED`, `PUBCHI_KNOWLEDGE_URL`, `PUBCHI_KNOWLEDGE_PER_OWNER_DAY` | Private HTTP knowledge retrieval client (`1`, `http://<jeb-private-host>:8091/internal/knowledge/retrieve`, default `20`) | no | See `ops/env/pubchi.*.env.example` | **re-derive** `PUBCHI_KNOWLEDGE_URL` to target private host |
 | `PUBCHI_KNOWLEDGE_TOKEN` | Shared 32+ byte bearer token matching Jeb's knowledge endpoint | **yes** | Secret store | **re-issue** identically with Jeb; restart Jeb first |
 | `PUBCHI_DAILY_TOKEN_CEILING`, `PUBCHI_PER_REQUEST_TOKEN_CAP`, `PUBCHI_BODY_MAX_BYTES`, `PUBCHI_REQUEST_TIMEOUT_MS`, `PUBCHI_BUCKET_RATE_PER_SEC`, `PUBCHI_BUCKET_BURST`, `PUBCHI_PREAUTH_RPS`, `PUBCHI_PREAUTH_BURST`, `PUBCHI_PREAUTH_IP_RPS`, `PUBCHI_PREAUTH_IP_BURST` | Budgets and rate limits (`PUBCHI_DAILY_TOKEN_CEILING=1000000` in prod/staging templates vs `200000` code default; remaining vars use `.env.example` defaults) | no | See `ops/env/pubchi.*.env.example` | **template** |
@@ -158,12 +168,12 @@ if **any** of these 14 names is present (even empty):
 
 | Secret | Set on | Disposition |
 |---|---|---|
-| `PUBKY_BOT_SECRET_KEY_HEX` (+ public `JEB_BOT_PK`) | `jeb`, `jeb-staging` | Copy production identity (never rotate); staging may be re-minted |
+| `PUBKY_BOT_SECRET_KEY_HEX` (+ public `JEB_BOT_PK`) | Jeb, separate identity per environment | Copy with the matching database or register a fresh staging identity |
 | `JEB_MODEL_API_KEY` | `jeb`, `pubchi`, `jeb-staging`, `pubchi-staging` | Re-issue (separate keys per service recommended) |
-| `PUBCHI_KNOWLEDGE_TOKEN` | `jeb`, `pubchi`, `jeb-staging`, `pubchi-staging` | Re-issue identically per environment; restart Jeb before Pubchi |
-| `ADMIN_TOKEN` | `jeb`, `jeb-staging` | Re-issue |
+| `PUBCHI_KNOWLEDGE_TOKEN` | Jeb and Pubchi when private retrieval is enabled | Re-issue identically per environment. Restart Jeb before Pubchi |
+| `ADMIN_TOKEN` | Jeb with loopback admin enabled | Re-issue |
 | `JEB_GITHUB_TOKEN` | standalone `drafts` job only (never on `jeb` runtime/publisher or `pubchi`) | Re-issue on drafts job only, or omit |
-| `JEB_SIGNUP_TOKEN` | none | Do not copy |
+| `JEB_SIGNUP_TOKEN` | Jeb publisher at first registration only | Remove after signup |
 | `DATABASE_URL` | all services (distinct role per service) | Re-issue per role via `ops/sql/` |
 
 Step-by-step ownership and verification live in

@@ -1,9 +1,8 @@
 # Jeb's introduction post ("how I work")
 
-Text only — not published. The short version fits one post (≤ 2000 chars);
-the long version is the `kind: long` companion it links to. Publish manually
-from the operator account when the public key is decided, then set
-`JEB_POLICY_URL` to the long version's URI and run `npm run profile:publish`.
+**Archived draft.** The text below predates the current tagging policy.
+Use [publishing instructions](publishing.md) and the generated
+[announcement](../content/announcement.json) for today's profile link.
 
 ## Short version (first post, ≤ 2000 chars)
 

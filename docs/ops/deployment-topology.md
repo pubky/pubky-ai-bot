@@ -1,10 +1,13 @@
 # Service and Deployment Topology (Jeb and Pubchi)
 
-Portable architecture specification for deploying Jeb (the publishing bot) and
-Pubchi (the keyless read-only gateway) from a clean clone of this repository.
-For the staged migration sequence see [infra-handoff.md](infra-handoff.md); for
-every runtime environment variable see [env-manifest.md](env-manifest.md) and
-the templates in `ops/env/`.
+For [Jeb-only staging](jeb-staging.md), deploy the Jeb image and its
+PostgreSQL database. Jeb searches that database directly. Leave
+`JEB_KNOWLEDGE_ENDPOINT_ENABLED=0` and omit the private DNS name and
+`PUBCHI_KNOWLEDGE_TOKEN`.
+
+For a joint deployment, see the [handoff plan](infra-handoff.md) and
+[environment reference](env-manifest.md). The proposed topology below
+does not establish which services, revisions or hosts are live.
 
 ## 1. Container images
 
@@ -18,14 +21,15 @@ defaults. The Pubchi images include the shared compiled entrypoint but omit
 
 | Service | Dockerfile | Default command | Role |
 |---|---|---|---|
-| Jeb | `Dockerfile` (final stage `jeb`) | `node dist/main.js --role all` | Long-running single replica spawning `ingest`, `reason`, and `publish` child processes plus the internal knowledge HTTP server and weekly job |
+| Jeb | `Dockerfile` (final stage `jeb`) | `node dist/main.js --role all` | Single replica spawning `ingest`, `reason` and `publish` children. The knowledge HTTP server and weekly job are optional |
 | Pubchi runtime | `Dockerfile.pubchi` | `node dist/main.js --role pubchi` | Stateless, keyless HTTP gateway serving `/healthz`, `/v1/query`, and `/v1/feed` |
 | Pubchi migrator | `Dockerfile.pubchi-migrate` | `node dist/main.js --role pubchi-migrate` | One-shot migration runner (`restart: never`); applies `pubchi-migrations/*.sql` and exits 0 |
 
 By default, the `--role all` parent runs Jeb migrations before spawning the
 children with `JEB_SKIP_MIGRATIONS=1`. An unexpected child exit causes the
 parent to stop the other children and exit with an error. Configure the
-platform to restart the whole service and keep one publisher per identity.
+platform to restart the whole service. Stop the old instance before starting
+any replacement, including during redeploys. Keep one publisher per identity.
 
 Jeb and Pubchi containers are stateless at the filesystem level. `Dockerfile`
 bakes the `Xenova/bge-small-en-v1.5` embedding cache into `/app/.cache/jeb-models`
@@ -49,8 +53,9 @@ Cloud Run).
 
 Key operational consequences:
 
-1. Under `--role all` with `JEB_PORT=8080` and `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`,
-   one Jeb container listens on **four ports**: `8080`, `8081`, `8082`, and `8091`.
+1. Under `--role all` with `JEB_PORT=8080`, Jeb uses **three private health
+   ports** (`8080`, `8081`, `8082`). Enabling `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`
+   adds a fourth port (`8091` by default) for Pubchi.
 2. Jeb never reads `PORT`. Always set `JEB_PORT` explicitly when health probes
    are required.
 3. Because `JEB_ADMIN_PORT` has no default, admin HTTP endpoints are off unless
@@ -61,8 +66,8 @@ Key operational consequences:
 
 ## 3. Databases, roles, and bootstrap SQL
 
-Run Jeb and Pubchi on separate databases (same PostgreSQL 16+ server or
-separate servers) with distinct non-superuser roles.
+When deploying both services, use separate databases on the same PostgreSQL
+16+ server or separate servers with distinct non-superuser roles.
 
 | Database | Extensions required | Schema ledger | Roles | Bootstrap SQL |
 |---|---|---|---|---|
@@ -97,13 +102,22 @@ verifies as `current_user`):
 
 ### Data migration rules
 
-- **Jeb:** Create extensions `vector` (`>= 0.8`) and `pg_trgm` as server admin
-  via `ops/sql/bootstrap-jeb.sql` before first boot or restore. When restoring a
-  `pg_dump -Fc` archive into a clean non-superuser-owned database, pass
+- **Jeb bootstrap.** Create extensions `vector` (`>= 0.8`) and `pg_trgm` as
+  server admin via `ops/sql/bootstrap-jeb.sql` before first boot or restore.
+- **New staging identity.** [Prepare the account](secret-reissue-checklist.md#staging-identity)
+  and set its public `JEB_BOT_PK`. Before starting Jeb, run
+  `node dist/main.js --role ingest-knowledge --full` with the staging owner
+  `DATABASE_URL`, migrations enabled and no signing key. When using the image
+  entrypoint, pass only `--role ingest-knowledge --full`. Check the report for
+  refusals and nonzero document and chunk counts.
+- **Existing Jeb identity.** Stop all writers and prevent automatic restarts
+  before taking the final `pg_dump -Fc` of its matching Jeb database.
+  Restore into a clean non-superuser-owned database with
   `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=jeb_app`
   so extension comments owned by the server admin do not cause restore errors
-  and any real restore error halts immediately. Run the Jeb migrations and
-  `ops/sql/bootstrap-jeb-grants.sql` after restoring without ACLs.
+  and any real restore error halts immediately. Run the Jeb migrations with
+  the original public key and reapply `ops/sql/bootstrap-jeb-grants.sql`
+  before starting a single publisher.
 - **Pubchi:** Start with a clean database. To transfer an existing service,
   restore its dedicated Pubchi archive first with
   `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=pubchi_migrator`
@@ -117,7 +131,7 @@ verifies as `current_user`):
 |---|---|---|
 | Jeb, Pubchi | `https://api.moonshot.ai/v1` | Kimi model inference and Kimi web search (`JEB_MODEL_API_KEY`) |
 | Jeb, Pubchi | `JEB_NEXUS_URL`, `JEB_SCOUT_URL` | Pubky Nexus reads and Nexus Scout graph queries |
-| Jeb (`publish` child) | `JEB_HOMESERVER` | Publishing posts, replies, and tags under the bot identity |
+| Jeb (`publish` child) | Pubky relays and bot homeserver | Sign in and publish posts, replies and tags. `JEB_HOMESERVER` selects the server at signup |
 | Jeb (`ingest-knowledge`, `drafts` CLI) | Public Git repositories and configured `sources.yaml` HTTP sites | Knowledge corpus ingest and optional draft evidence |
 | Pubchi runtime | `http://<jeb-private-host>:8091/internal/knowledge/retrieve` | Bounded public-corpus retrieval over the private network (`PUBCHI_KNOWLEDGE_TOKEN`) |
 | Pubky App browsers | `https://<pubchi-api-origin>` | Signed owner requests (`PUBCHI_AUDIENCE_ORIGINS`, `PUBCHI_ALLOWED_ORIGINS`) |
@@ -171,7 +185,7 @@ What lives in the repository:
 What the target platform supplies:
 
 - Service build/deploy wiring (Dockerfile path, command, health check, single
-  replica for Jeb, private DNS for `8091`).
+  replica for Jeb, private DNS for `8091` if enabled).
 - Secret store entries (see [secret-reissue-checklist.md](secret-reissue-checklist.md)).
 - Managed PostgreSQL instances, backups/PITR, and database restores at cutover.
 - Public TLS domains, ingress proxy config, monitoring, and alerting.

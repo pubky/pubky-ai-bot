@@ -18,7 +18,7 @@ Cached: `docs/scout-llms.txt` (fetched 2026-09-03), `src/scout/schema.golden.jso
 | `get_tag_landscape` | Who applies a tag, to whom, self vs third-party, tagger overlap |
 | `get_emerging_topics` | Labels with rising distinct-tagger counts vs prior window |
 | `get_debate_map` | Reply chains whose participants tagged each other with differing labels |
-| `query_graph` | Guarded raw Cypher; `JEB_SCOUT_RAW_ENABLED=1` only |
+| `query_graph` | Guarded raw Cypher requires `JEB_SCOUT_RAW_ENABLED=1` and permission from the persona. Jeb’s pack omits that capability. |
 | `search_users_by_name` | Resolve display names (not unique) to pubky ids |
 | `rank_users` | Rank users by tags applied/received, posts, followers, following, or `tags_applied_per_post` (lurker ratio) |
 | `recommend_follows` | Users followed by ≥2 of the subject's follows that the subject does not follow, ranked by mutual-follow count then tag overlap |
@@ -29,9 +29,14 @@ Cached: `docs/scout-llms.txt` (fetched 2026-09-03), `src/scout/schema.golden.jso
 | `mentions_of` | Posts with a `MENTIONED` edge to a pubky in a time window |
 | `profile_card` | Factual account snapshot; muted only as an aggregate count |
 
-Intents that may call Scout: `research_pubky`, `find`, `compare`, `evidence_map`, `answer`.
+The intent filter allows tools for all intents except `ignore` and `decline`.
+The [persona](personas-platform.md#capability-containment) and deployment
+further restrict which tools Jeb can call.
 
-Kill switch: Postgres `switches.scout` or `JEB_SWITCH_SCOUT=1`. Caps: `JEB_SCOUT_PER_MENTION_CAP` (12, **ok=TRUE rows only**), `JEB_SCOUT_DAILY_CEILING` (400, ok only). Failed tool calls do not consume the per-mention cap. `RATE_LIMITED` sets an 8s backoff and returns a tool error the model can explain (“graph lookup unavailable right now”). Every tool call is logged at info as `tool call name=… ms=… ok=…` with `mention_key` (argument values stay at debug).
+Pause Scout tools with the database switch `scout` or `JEB_SWITCH_SCOUT=1`.
+Jeb's persona also has a `scout` switch. The budget counts successful queries
+and outstanding `CALL_RESERVED` rows. Failed calls release their reservations.
+The lower fleet and persona limits apply to answers.
 
 ## What Jeb sends to Scout (outgoing posture)
 
@@ -43,8 +48,8 @@ Jeb is a **client** of Scout, not a Scout server. There is no inbound Scout port
 | HTTP timeout | `JEB_SCOUT_TIMEOUT_MS` | 12_000 | AbortController on `/v1/query` and `/v1/schema` |
 | Page size | `JEB_SCOUT_LIMIT_MAX` / `scoutLimitMax` | 50 (server max 100) | Clamped per call |
 | Reason in-flight answers | `JEB_REASON_CONCURRENCY` | 2 | Caps how many mentions can issue Scout calls at once |
-| Per-mention ok calls | `JEB_SCOUT_PER_MENTION_CAP` | 12 | Postgres `scout_queries` where `ok = TRUE` |
-| UTC-day ok calls | `JEB_SCOUT_DAILY_CEILING` | 400 | Same |
+| Per-mention calls | `JEB_SCOUT_PER_MENTION_CAP` | 12 | Successful queries plus active reservations |
+| UTC-day calls | `JEB_SCOUT_DAILY_CEILING` | 400 | Same |
 | Client QPS | `JEB_SCOUT_MAX_QPS` | **2** | Token bucket on outgoing `ScoutClient.query` (see below) |
 | Schema refresh | `JEB_SCOUT_SCHEMA_REFRESH_MS` | **21_600_000** (6 h) | Reason process fetches `GET /v1/schema`, validates, caches; fetch failure keeps golden/last-good and increments `scoutSchema.fallbackCount` |
 | Error-rate breaker | `JEB_SCOUT_BREAKER_*` | 5 failures / 60s, 60s cooldown | `SCOUT_BACKOFF` → same “graph lookup unavailable” path |
@@ -59,7 +64,10 @@ The public Scout still has **F4** (per-IP Caddy limits) commented out upstream; 
 
 Network errors and 5xx are **unknown**, not accepted. After `JEB_SCOUT_CANARY_UNKNOWN_THRESHOLD` (default 3) consecutive unknowns the canary logs at error; it does **not** flip the switch. Interval `JEB_SCOUT_CANARY_INTERVAL_MS` (default 1 h). Loop off: `JEB_SCOUT_CANARY_ENABLED=false`. Operator one-shot: `--role scout-canary` (exit 0 pass, 1 accepted write, 2 unknown).
 
-The loop runs inside **`runReason`** (roles `reason` and the reason child of `all`). Scout tools only execute in the reason process; starting the timer there avoids a second loop in the supervisor and keeps health state next to the Scout client. `--role all` does not probe twice. The loop is skipped when `JEB_CONTRACT_MODE=1` so contract process tests do not POST writes at production Scout.
+The reason role runs the canary at startup and on a timer, including under
+`--role all`. Contract mode skips this loop. Pausing Scout tools alone leaves
+the canary active. Set `JEB_SCOUT_CANARY_ENABLED=false` to stop the write
+probes. The schema cache initializes separately.
 
 Live production probe (read-only intent): `docs/scout-canary-2026-09-04.txt`.
 
@@ -67,7 +75,7 @@ Live production probe (read-only intent): `docs/scout-canary-2026-09-04.txt`.
 
 `GET /v1/schema` is fetched when the reason process constructs `ScoutWriteCanary` (reason startup) and every `JEB_SCOUT_SCHEMA_REFRESH_MS` (default 6 hours). The payload is validated with zod against the shape of `src/scout/schema.golden.json`. A failed fetch never crashes reason: Jeb logs at warn, increments `fallbackCount`, and keeps the last good schema or the golden copy.
 
-**Health** (reason `/healthz`, nested on `scoutCanary.scoutSchema` until the parent lifts it to a sibling of `scoutCanary`):
+The reason `/healthz` response exposes the schema under `scoutCanary.scoutSchema`.
 
 | Field | Meaning |
 | --- | --- |

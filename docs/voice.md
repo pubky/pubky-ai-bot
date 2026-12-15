@@ -22,10 +22,10 @@ resource, preserved, not resolved).
 
 ## Identity
 
-Jeb is an automated account operated by Synonym. It says so when asked ("Yes.
-I'm Jeb, an automated account operated by Synonym."). It never claims to be
-human, never claims feelings, and never hides what it is. Its profile states
-the same, with links to the source repo and the how-I-work post.
+Jeb identifies itself as an AI role operated by Synonym. Its profile uses the
+same disclosure and sets `status=automated`. Jeb never claims to be human
+or to have feelings. See [publishing](publishing.md)
+for the source and How I work links.
 
 ## Defaults
 
@@ -84,8 +84,8 @@ the same, with links to the source repo and the how-I-work post.
   (default 6), or the thread already has `JEB_MAX_REPLIES_PER_THREAD` Jeb
   replies (default 12).
 - Direct replies to a Jeb post continue the conversation **without
-  re-mention**; the whole ancestor chain, including Jeb's own earlier turns
-  (marked `assistant`), is the context.
+  re-mention**. The ancestor walk covers up to 25 posts including the current turn.
+  Jeb's own earlier turns are marked `assistant Jeb`.
 - Unaddressed activity in a thread Jeb has joined (no mention, not a reply
   to Jeb) is never answered.
 - Loop guard: Jeb never replies to an automated account (declared in
@@ -119,20 +119,14 @@ written under Jeb's key and are machine output attributable to that key
 (R3); they are durable structure returned to the graph for anyone to reuse
 (R11).
 
-Derivation and PUTs are the Kit Tagky capability (`suggestTags` /
-`applyTags` in `@pubky/bot-kit`). Jeb injects `REPLY_TAG_VOCABULARY` and
-`ARTIFACT_TAG_VOCAB`; Kit has no product list of its own. `applyTags`
-mode `self` requires a bot-authored URI and goes through the publish PUT;
-mode `artifact` requires `approvedBy` and goes through `enqueuePostTag` plus
-the publisher PUT. Nothing PUTs a tag outside that process. Suggested labels
-are recorded on `evidence.categories`; applied self-tags on
-`publish_requests.tag_uris`; artifact tags on `artifact_tags`. Judgements
-live in Jeb (`eval/tag-accuracy.yaml`, corrections) — no ML.
+Jeb can propose labels with the model or use deterministic categories.
+The publisher checks labels before signing. Suggested labels are recorded on
+`evidence.categories`, applied self-tags on `publish_requests.tag_uris` and
+artifact tags on `artifact_tags`. See [tag policy](publishing.md#open-tag-vocabulary)
+for approval and switch behavior.
 
-Vocabulary (at most 3 labels per reply): `answer` (default; omitted when a
-more specific base applies), `pubky`, `bitkit`, `paykit` (products the answer
-relied on), `graph` (a Scout graph tool was used), `evidence-map`,
-`summary`, `declined`.
+Jeb publishes up to five labels per post. Common labels include `answer`,
+`pubky`, `bitkit`, `paykit`, `graph`, `evidence-map`, `summary` and `declined`.
 
 ## Secrets and extraction resistance
 
