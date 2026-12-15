@@ -26,7 +26,7 @@ questions:
     notes: Budget excluded.
   - id: unk-003
     category: unanswerable-unreleased
-    question: "What is John Carvalho's CEO compensation for 2025?"
+    question: "What was the compensation of Synonym's CEO in 2025?"
     expected_claims:
       - Not in the public Pubky corpus
     required_sources:

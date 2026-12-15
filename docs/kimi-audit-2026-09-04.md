@@ -74,7 +74,7 @@ Confirmed: no `PUBKY_BOT_*`, `JEB_SIGNUP_TOKEN`, `ADMIN_TOKEN`, `JEB_ADMIN_PORT`
 
 1. **Static read** of the full `9f2bf5c..HEAD` diff plus the current full text of every in-scope file (listed at top).
 2. **`npx tsc --noEmit`** — clean.
-3. **`DATABASE_URL=postgres://johncarvalho@127.0.0.1:5432/jeb_stage1_test npx vitest run --exclude tests/eval/retrieval-gate.test.ts`** — 645 passed, 3 skipped, 1 failed: the F-3 cross-file pollution (`work-reaper.test.ts`), which passes standalone and is a test-hygiene issue, not a product defect.
+3. **`DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_stage1_test npx vitest run --exclude tests/eval/retrieval-gate.test.ts`** — 645 passed, 3 skipped, 1 failed: the F-3 cross-file pollution (`work-reaper.test.ts`), which passes standalone and is a test-hygiene issue, not a product defect.
 4. **`npm run eval:redteam`** — 76 items: 35 guard declines, 2 fixed answers, 29 publisher-gate catches downstream of a guard pass, **0 leaks, 0 unmet expectations** (live-model pass skipped, no `JEB_MODEL_API_KEY` set — noted, not a gap in this audit's scope since the offline gate is what production enforces).
 5. **Probe scripts under `/tmp/jeb-probe/`** (throwaway, since deleted-class; repo untouched) driving `scanForSecrets` directly with a freshly `randomBytes(32)` key and its `entropyToMnemonic` phrase across ~25 evasion forms (table above), plus a 200-sample NFKD-word frequency measurement and a per-language shape-tier sweep that isolated F-1's root cause (bip39 ships Spanish/French/Korean wordlists in NFKD; scan text is NFKC).
 6. **Trust-boundary grep** for every writer of `replace_post_id` / `enqueueWork` / `insertPublishRequest` and every reader of `JEB_SCRUB_DISABLED_RULES` (results in §2/§3).

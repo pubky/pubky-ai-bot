@@ -25,7 +25,7 @@ function response(status: number, body: unknown): Response {
 describe("remote knowledge client", () => {
   it("pins the configured host and strips extra response fields", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(response(200, payload));
-    const client = createRemoteKnowledgeClient({ baseUrl: "http://jeb.railway.internal:8091", token: TOKEN });
+    const client = createRemoteKnowledgeClient({ baseUrl: "http://jeb.internal:8091", token: TOKEN });
     const result = await client.search("pubky", 2);
     expect(result).toEqual({
       audience: "public",
@@ -41,19 +41,19 @@ describe("remote knowledge client", () => {
       truncated: false,
     });
     expect(fetchMock).toHaveBeenCalledWith(
-      new URL("http://jeb.railway.internal:8091/internal/knowledge/retrieve"),
+      new URL("http://jeb.internal:8091/internal/knowledge/retrieve"),
       expect.objectContaining({ redirect: "error" }),
     );
     fetchMock.mockRestore();
   });
 
   it("rejects a different host before making a request", () => {
-    expect(() => assertRemoteKnowledgeUrl(new URL("http://other.internal/x"), "jeb.railway.internal")).toThrow(/ssrf/);
+    expect(() => assertRemoteKnowledgeUrl(new URL("http://other.internal/x"), "jeb.internal")).toThrow(/ssrf/);
   });
 
   it("opens the breaker after repeated failures", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("offline"));
-    const client = createRemoteKnowledgeClient({ baseUrl: "http://jeb.railway.internal", token: TOKEN });
+    const client = createRemoteKnowledgeClient({ baseUrl: "http://jeb.internal", token: TOKEN });
     for (let i = 0; i < 5; i++) await expect(client.search("pubky")).rejects.toBeInstanceOf(RemoteKnowledgeError);
     await expect(client.search("pubky")).rejects.toMatchObject({ code: "UPSTREAM_UNAVAILABLE" });
     expect(fetchMock).toHaveBeenCalledTimes(5);

@@ -155,27 +155,27 @@ describe("answer path knowledge routing", () => {
     }
   });
 
-  const bitbearParent: ChainPost = {
-    uri: "pubky://bitbear/pub/pubky.app/posts/0035S1SZZZZZZ",
+  const supportParent: ChainPost = {
+    uri: "pubky://bpeuispw1jybm1ojymsoxrnr4qsf5xsngbzopfrcndpe7pzduhso/pub/pubky.app/posts/0035S1SZZZZZZ",
     createdAt: 1,
-    author: "bitbear",
-    name: "Bitbear",
+    author: "bpeuispw1jybm1ojymsoxrnr4qsf5xsngbzopfrcndpe7pzduhso",
+    name: "Reader",
     content: "My identity settings show backup greyed out because I already backed up or closed my browser. Is Pubky Ring now my only way to maintain this profile, or do I have to start again to get a recovery phrase or encrypted backup?",
   };
-  const johnMention: ChainPost = {
-    uri: "pubky://gujx6qd8ksydh1makdphd3bxu351d9b8waqka8hfg6q7hnqkxexo/pub/pubky.app/posts/0035S1T3ZQAPG",
+  const supportMention: ChainPost = {
+    uri: "pubky://1gtewn5w8yk38jg3e4kz1erjr4zhtmcn3nb3s71rgsp37qw4jc7y/pub/pubky.app/posts/0035S1T3ZQAPG",
     createdAt: 2,
-    author: "gujx6qd8ksydh1makdphd3bxu351d9b8waqka8hfg6q7hnqkxexo",
-    name: "John",
+    author: "1gtewn5w8yk38jg3e4kz1erjr4zhtmcn3nb3s71rgsp37qw4jc7y",
+    name: "Helper",
     content: "@Jeb attempt to provide some customer support, and explain how the keys work and what he can do with them, and how Pubky is different than nostr in these regards",
-    replied: bitbearParent.uri,
+    replied: supportParent.uri,
   };
 
-  it("adds Bitbear's parent subject to John's forced knowledge query and withholds graph tools", async () => {
-    const { out, fake } = await answerQuestion(johnMention.content, [bitbearParent, johnMention], johnMention);
+  it("adds the parent post subject to a support request and withholds graph tools", async () => {
+    const { out, fake } = await answerQuestion(supportMention.content, [supportParent, supportMention], supportMention);
     try {
       const query = (out.toolTrace[0] as { toolCalls: Array<{ args: { query: string } }> }).toolCalls[0]?.args.query ?? "";
-      expect(query).toContain(johnMention.content);
+      expect(query).toContain(supportMention.content);
       expect(query).toContain("backup greyed out");
       expect(query).toContain("Pubky Ring");
       expect(query).toContain("recovery phrase");
@@ -203,15 +203,15 @@ describe("answer path knowledge routing", () => {
       replied: unrelatedRoot.uri,
     };
     const request: ChainPost = {
-      ...johnMention,
-      uri: "pubky://john/pub/pubky.app/posts/0035S1HELP000",
+      ...supportMention,
+      uri: "pubky://1gtewn5w8yk38jg3e4kz1erjr4zhtmcn3nb3s71rgsp37qw4jc7y/pub/pubky.app/posts/0035S1HELP000",
       createdAt: 5,
       content: "@Jeb please help the user in the parent post",
       replied: directParent.uri,
     };
     const { out, fake } = await answerQuestion(
       request.content,
-      [unrelatedRoot, bitbearParent, directParent, request],
+      [unrelatedRoot, supportParent, directParent, request],
       request,
     );
     try {
@@ -241,8 +241,8 @@ describe("answer path knowledge routing", () => {
       replied: grandparent.uri,
     };
     const request: ChainPost = {
-      ...johnMention,
-      uri: "pubky://john/pub/pubky.app/posts/0035S1DIRECT1",
+      ...supportMention,
+      uri: "pubky://1gtewn5w8yk38jg3e4kz1erjr4zhtmcn3nb3s71rgsp37qw4jc7y/pub/pubky.app/posts/0035S1DIRECT1",
       createdAt: 3,
       content: "@Jeb explain the request in the parent post",
       replied: directParent.uri,
@@ -263,10 +263,10 @@ describe("answer path knowledge routing", () => {
 
   it("uses only the exact follow-up when its direct parent is Jeb", async () => {
     const followup: ChainPost = {
-      uri: "pubky://gujx6qd8ksydh1makdphd3bxu351d9b8waqka8hfg6q7hnqkxexo/pub/pubky.app/posts/0035S1TKX0W60",
+      uri: "pubky://1gtewn5w8yk38jg3e4kz1erjr4zhtmcn3nb3s71rgsp37qw4jc7y/pub/pubky.app/posts/0035S1TKX0W60",
       createdAt: 5,
-      author: johnMention.author,
-      name: "John",
+      author: supportMention.author,
+      name: "Helper",
       content: "@Jeb bro no one asked for graph work. please reread the request and the original user post about his keys.",
       replied: "pubky://botpk/pub/pubky.app/posts/0035S1TAAAAAA",
     };
@@ -279,7 +279,7 @@ describe("answer path knowledge routing", () => {
     };
     const { out, fake } = await answerQuestion(
       followup.content,
-      [bitbearParent, johnMention, jebReply, followup],
+      [supportParent, supportMention, jebReply, followup],
       followup,
     );
     try {
@@ -287,7 +287,7 @@ describe("answer path knowledge routing", () => {
       expect(query).toBe(followup.content);
       expect(query).not.toContain("encrypted backup");
       expect(query).not.toContain("Pubky Ring");
-      expect(query).not.toContain(johnMention.content);
+      expect(query).not.toContain(supportMention.content);
       expect(query).not.toContain("Previous Jeb response");
       const names = toolNames(fake.bodies[0] ?? {});
       for (const graphTool of GRAPH_TAG_TOOLS) expect(names).not.toContain(graphTool);

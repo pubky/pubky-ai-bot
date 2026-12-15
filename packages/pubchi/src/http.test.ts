@@ -47,7 +47,7 @@ import type { NlqRequest, NlqServiceOptions } from "../bot-kit/nlq/types.js";
 
 const savedAudienceOrigins = process.env.PUBCHI_AUDIENCE_ORIGINS;
 beforeAll(() => {
-  process.env.PUBCHI_AUDIENCE_ORIGINS ??= "https://pubchi-production.up.railway.app";
+  process.env.PUBCHI_AUDIENCE_ORIGINS ??= "https://pubchi.example";
 });
 afterAll(() => {
   if (savedAudienceOrigins === undefined) delete process.env.PUBCHI_AUDIENCE_ORIGINS;
@@ -271,7 +271,7 @@ describe("composed query budget through HTTP", () => {
       nlq,
       brain: brain.brain,
       composedQueryBudget: budget,
-      audienceOrigins: ["https://pubchi-production.up.railway.app"],
+      audienceOrigins: ["https://pubchi.example"],
       v1Sunset: TEST_NOW + 1000,
       delegationCapAt: TEST_NOW - 1000,
     });
@@ -371,7 +371,7 @@ describe("verifier integration through the gateway", () => {
       {
         schema: "pubchi-request-object-v2",
         version: 2,
-        audience: "https://pubchi-production.up.railway.app",
+        audience: "https://pubchi.example",
         asker: TEST_OWNER,
         bot: TEST_BOT,
         key_generation: 1,
@@ -401,7 +401,7 @@ describe("verifier integration through the gateway", () => {
       {
         schema: "pubchi-request-object-v2",
         version: 2,
-        audience: "https://pubchi-production.up.railway.app",
+        audience: "https://pubchi.example",
         asker: TEST_OWNER,
         bot: TEST_BOT,
         key_generation: 1,
@@ -419,7 +419,7 @@ describe("verifier integration through the gateway", () => {
       "/v1/query",
       payload(request, body),
       baseListenOpts({
-        audienceOrigins: ["https://pubchi-production.up.railway.app"],
+        audienceOrigins: ["https://pubchi.example"],
         nlq: async () => nlqResult({
           outcome: "ok",
           reason: "ok",
@@ -475,7 +475,7 @@ describe("verifier integration through the gateway", () => {
       {
         schema: "pubchi-request-object-v2",
         version: 2,
-        audience: "https://pubchi-production.up.railway.app",
+        audience: "https://pubchi.example",
         asker: TEST_OWNER,
         signer,
         bot: TEST_BOT,

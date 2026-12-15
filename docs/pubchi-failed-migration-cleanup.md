@@ -1,8 +1,9 @@
 # Failed Pubchi migration cleanup
 
-This is a draft runbook only. It was prepared for failed Railway deployment
-`6560004f-0206-4fec-aa15-271171ec6d92`. Do not execute it as part of a deploy,
-and do not claim that cleanup or an empty database has been completed.
+This draft runbook covers one failed migration. Confirm the affected
+deployment against the private incident record before proceeding. Do not run
+this procedure as part of a deploy. This document does not establish that
+cleanup has run or that the database is empty.
 
 ## Preconditions
 
@@ -31,7 +32,7 @@ The export must be retained with the deployment incident record:
 ```bash
 pg_dump "$DATABASE_URL" \
   --format=custom \
-  --file=pubchi-failed-6560004f-before-cleanup.dump \
+  --file=pubchi-pre-cleanup.dump \
   --schema=public \
   --table=public.cursor_state \
   --table=public.handled_mentions \
@@ -45,7 +46,7 @@ pg_dump "$DATABASE_URL" \
 Confirm the backup can be listed before continuing:
 
 ```bash
-pg_restore --list pubchi-failed-6560004f-before-cleanup.dump
+pg_restore --list pubchi-pre-cleanup.dump
 ```
 
 ## Fixed removal list

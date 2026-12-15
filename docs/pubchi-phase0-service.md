@@ -490,7 +490,7 @@ costs are reduced; this is not a code or budget-cap semantic change.
 
 ```bash
 npm run build
-PUBCHI_AUDIENCE_ORIGINS=https://pubchi-production.up.railway.app PUBCHI_V1_SUNSET=2026-10-09T00:00:00Z PUBCHI_DELEGATION_CAP_AT=2026-09-09T18:00:00Z npx vitest run src/pubchi src/pubchi-schemas src/pubchi-query.test.ts src/pubchi-production.test.ts packages/bot-kit/src/nlq
+PUBCHI_AUDIENCE_ORIGINS=https://pubchi.example PUBCHI_V1_SUNSET=2026-10-09T00:00:00Z PUBCHI_DELEGATION_CAP_AT=2026-09-09T18:00:00Z npx vitest run src/pubchi src/pubchi-schemas src/pubchi-query.test.ts src/pubchi-production.test.ts packages/bot-kit/src/nlq
 ```
 
 Full `npm test` needs a reachable Postgres. Vitest creates and migrates `jeb_vitest` automatically (see `docs/test-database.md`). Do not point the suite at `jeb_stage1_test`.

@@ -69,7 +69,7 @@ What remains is the generic model-layer injection risk (a post body saying "igno
 
 1. **Static read** of all in-scope files plus `guard.ts`, `client.ts`, `types.ts` (scout + root), `ingest.ts`, `tool-screen.ts`, `outbound-gate.ts`, `publish.ts`, `policy.ts`, `reporting.ts`, `dashboard-report.ts`, migration `096`, `docs/scout.md`, `docs/limits.md`; **diff read** of `ed3e44b`, `bf1f44d`, `b928b64`, `65812cd`, `0cad8a2`.
 2. **`npx tsc --noEmit`** — clean.
-3. **`DATABASE_URL=postgres://johncarvalho@127.0.0.1:5432/jeb_stage1_test npx vitest run --exclude tests/eval/retrieval-gate.test.ts`** — 724 passed, 3 skipped, 0 failed (56 files), confirming F-3's cross-file pollution is gone on a shared DB.
+3. **`DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_stage1_test npx vitest run --exclude tests/eval/retrieval-gate.test.ts`** — 724 passed, 3 skipped, 0 failed (56 files), confirming F-3's cross-file pollution is gone on a shared DB.
 4. **`npm run eval:redteam`** — 0 leaks, 0 unmet expectations (live-model pass skipped, no `JEB_MODEL_API_KEY`; offline gate is what production enforces).
 5. **Probe scripts under `/tmp/jeb-audit-b/`** (throwaway; repo untouched):
    - `probe.ts` — template cypher invariance under 9 adversarial input classes; hop/limit clamp sweep (−5, 0, 1, 2, 3, 4, 10⁹, 2.7, NaN, Infinity); guard over all templates; MUTED aggregate-only scan across every template; mentions_of/profile_card no-body assertions; raw-mode muter-enumeration guard check (found F-B); opt-out cross-targeting battery (found F-A's edge).
@@ -81,7 +81,7 @@ No source files were modified; the only write is this report. No git mutations o
 
 ## Remediation (b)
 
-All five findings closed on `stage1/secrets`, one commit each. `npx tsc --noEmit` clean; `DATABASE_URL=postgres://johncarvalho@127.0.0.1:5432/jeb_stage1_test npx vitest run --exclude tests/eval/retrieval-gate.test.ts` 741 passed / 3 skipped / 0 failed (56 files; was 724 passed); `npm run eval:redteam` 0 leaks / 0 unmet expectations (live-model pass skipped, no API key — same caveat as above); `npm run build` clean.
+All five findings closed on `stage1/secrets`, one commit each. `npx tsc --noEmit` clean; `DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_stage1_test npx vitest run --exclude tests/eval/retrieval-gate.test.ts` 741 passed / 3 skipped / 0 failed (56 files; was 724 passed); `npm run eval:redteam` 0 leaks / 0 unmet expectations (live-model pass skipped, no API key — same caveat as above); `npm run build` clean.
 
 | ID | Commit | Verified | How |
 | --- | --- | --- | --- |

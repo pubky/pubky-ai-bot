@@ -3,11 +3,11 @@ import { describe, expect, it } from "vitest";
 import { Keypair } from "@synonymdev/pubky";
 import {
   bodySha256,
+  canonicalJson,
   parseRequestObjectV1,
   parseRequestObjectV2,
   signRequestObjectV1,
   signRequestObjectV2,
-  unsignedBytesV2,
   verifySignedRequestObjectV2,
 } from "@pubky/pubchi-schemas";
 
@@ -17,7 +17,7 @@ describe("Pubchi request protocol v2", () => {
   const asker = Keypair.fromSecret(seed).publicKey.z32();
   const bot = Keypair.fromSecret(new Uint8Array(32).fill(9)).publicKey.z32();
   const common = {
-    audience: "https://pubchi-production.up.railway.app",
+    audience: "https://pubchi.example",
     asker,
     bot,
     key_generation: 1,
@@ -67,15 +67,20 @@ describe("Pubchi request protocol v2", () => {
       readFileSync(new URL("../packages/pubchi-schemas/fixtures/request-v2-vectors.json", import.meta.url), "utf8"),
     ) as { vectors: Array<{ name: string; object: unknown; canonical_hex: string; signature_hex: string; expect: string }> };
     expect(fixture.vectors).toHaveLength(7);
+    const delegateSeed = new Uint8Array(32).fill(8);
     for (const vector of fixture.vectors) {
-      if (vector.expect !== "schema") {
-        expect(vector.canonical_hex).toMatch(/^(?:[0-9a-f]{2})+$/);
-        expect(vector.signature_hex).toMatch(/^[0-9a-f]{128}$/);
-      }
       const parsed = vector.object as Record<string, unknown>;
+      expect(parsed.signature).toBe(vector.signature_hex);
+      if (vector.expect !== "schema") {
+        expect(Buffer.from(canonicalJson(parsed)).toString("hex")).toBe(vector.canonical_hex);
+      }
       if (vector.expect === "ok") {
-        expect(Buffer.from(unsignedBytesV2(parsed as never)).toString("hex")).toBe(vector.canonical_hex);
-        expect(parseRequestObjectV2(parsed).ok).toBe(true);
+        const request = parseRequestObjectV2(parsed);
+        if (!request.ok) throw new Error(`Invalid fixture: ${vector.name}`);
+        const { signature, ...unsigned } = request.value;
+        expect(unsigned.audience).toBe(common.audience);
+        const signingSeed = unsigned.signer ? delegateSeed : seed;
+        expect(signRequestObjectV2(unsigned, signingSeed).signature).toBe(signature);
         const verified = await verifySignedRequestObjectV2({
           request: parsed,
           body: { question: "hello" },

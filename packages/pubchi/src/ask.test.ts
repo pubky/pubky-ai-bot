@@ -59,7 +59,7 @@ describe("runAsk", () => {
     const fixture = influencersSchema.parse(
       JSON.parse(readFileSync(new URL("../../packages/bot-kit/src/nexus/influencers.fixture.json", import.meta.url), "utf8")),
     );
-    const brain = countingBrain(() => JSON.stringify({ summary: "John Carvalho has 294 followers." }));
+    const brain = countingBrain(() => JSON.stringify({ summary: "Example Author has 294 followers." }));
     const out = await runAsk({
       tenant: testTenant(),
       body: { question: "Who are the most followed users on Pubky, all time?" },
@@ -76,12 +76,12 @@ describe("runAsk", () => {
     if (!out.ok) return;
     expect(out.result.tool_trace_summary.tools).toEqual(["nexus_influencer"]);
     expect(brain.calls).toBe(0);
-    expect(out.result.summary).toContain("John Carvalho (294)");
+    expect(out.result.summary).toContain("Example Author (294)");
     expect(out.result.evidence).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           kind: "user",
-          label: "John Carvalho",
+          label: "Example Author",
           claimant_count: 294,
           uri: `pubky://${fixture[0].details.id}/pub/social/v1/profile.json`,
           in_your_graph: null,
@@ -1134,8 +1134,8 @@ describe("runAsk", () => {
     });
     expect(out).toMatchObject({ ok: true });
     if (out.ok) {
-      expect(out.result.summary).toContain("John Carvalho (294)");
-      expect(out.result.summary).toMatch(/Severin Alex B.*\(167\)/);
+      expect(out.result.summary).toContain("Example Author (294)");
+      expect(out.result.summary).toMatch(/Example Reader.*\(167\)/);
       expect(out.result.summary).not.toMatch(/graph shows/i);
     }
   });

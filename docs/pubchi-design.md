@@ -3,11 +3,9 @@
 **Status:** design for implementation
 **Roadmap position:** Rise of the Robots, Stage 4
 **Date:** 2026-09-05
-**Working repository:** `/Volumes/vibedrive/vibes-dev/pubky-ai-bot-pubchi`
 
-This design replaces the stale Stage 4 draft in
-`/Volumes/vibedrive/vibes-dev/.cursor/plans/jeb_rise_of_the_robots_9c1e4b27.plan.md`
-without modifying that plan. It treats Collections as shipped.
+This design replaces the Stage 4 draft in the Rise of the Robots roadmap.
+It treats Collections as shipped.
 
 The original design below describes the 0.x data model. The [current service contract](pubchi-intelligence-contract.md) specifies Social v1 paths, private feeds and tag proposal snapshots.
 
@@ -58,9 +56,7 @@ publication is not on that critical path.
 
 ### Non-negotiables
 
-R1–R12 in
-`/Volumes/vibedrive/vibes-dev/.cursor/plans/jeb_rise_of_the_robots_9c1e4b27.plan.md`
-remain binding.
+R1–R12 in the Rise of the Robots roadmap remain binding.
 
 **R13 — The brain is replaceable; durable state lives on the graph.** Pubchi is
 its public-key identity, profile, versioned `/pub/app.pubchi/v1/` objects, and the
@@ -1872,8 +1868,8 @@ restore of `B`; Kimi and independent strongest-tier reviews.
 **Dependencies:** Core/Ring revocation production release, confirmed bot-key
 backup, and one format meeting assisted accuracy/rejection thresholds.
 **Upstream:** production depends on Core/Ring. A create-only capability would
-reduce risk but is not required for a small bot-only beta if John accepts the
-documented delete blast radius.
+reduce risk but is not required for a small bot-only beta if the product owner accepts the
+documented deletion risk.
 
 ### Phase 5 — multi-tenant hardening and self-hosted exit
 
@@ -2037,8 +2033,8 @@ git/GitHub writes, secret handling, audit finding acceptance/waiver, and final
 integration.
 
 **Remote rule:** agents never run `git push`, `gh pr create`, or any remote
-write. Any future upstream repository action requires John's explicit approval;
-BitcoinErrorLog fork work remains the default.
+write. The repository owner must explicitly approve any future upstream
+repository action. The BitcoinErrorLog fork remains the default for this plan.
 
 **Kill rule:** an agent that reaches its effort estimate without proof stops
 and returns diagnosis plus partial artifacts. It is not silently relaunched on

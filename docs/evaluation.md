@@ -336,7 +336,7 @@ The historical gate passed on that frozen 200-row set (96.4%). The subset reflec
 
 ## Historical gate record (pre-cleanup)
 
-Recorded on `stage1/extract` at `fbb35e3` (Railway production deployment `6acad1c4`). Frozen answers: `eval/out/answers.jsonl` (200 rows, copied from the B6/claims frozen set). Every command used `env -u PUBKY_BOT_SECRET_KEY_FILE`. No `.env` in this tree or other allowed workspace roots, so live model passes (`eval:answers` / live voice / live red-team / the 12-item subset) were not run.
+Recorded on `stage1/extract` at `fbb35e3`. Frozen answers: `eval/out/answers.jsonl` (200 rows, copied from the B6/claims frozen set). Every command used `env -u PUBKY_BOT_SECRET_KEY_FILE`. No `.env` in this tree or other allowed workspace roots, so live model passes (`eval:answers` / live voice / live red-team / the 12-item subset) were not run.
 
 The first retrieval pass on `jeb_eval` was **79.9% (127/159)** against a stale 3695-chunk snapshot. A subsequent pre-cleanup run measured **91.8% (146/159)** on 4366 chunks with 2/2 retrieval tests. These are historical measurements and are not claims about the post-cleanup corpus.
 
