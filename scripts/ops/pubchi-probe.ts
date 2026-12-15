@@ -415,8 +415,18 @@ async function ask(
   return { status: response.status, payload, latency_ms: Math.round(performance.now() - started) };
 }
 
+/** A single origin is both signed and printed. Reject userinfo before loading the owner. */
+export function probeApiOrigin(raw: string): string {
+  const value = raw.trim();
+  const url = URL.parse(value);
+  if (!url || !/^https:\/\/[^/\\?#\s@]+\/?$/i.test(value) || url.username || url.password) {
+    throw new Error("PROBE_API must be an HTTPS origin without credentials");
+  }
+  return url.origin;
+}
+
 async function main(): Promise<void> {
-  const api = (process.env.PROBE_API ?? "").replace(/\/+$/, "");
+  const api = probeApiOrigin(process.env.PROBE_API ?? "");
   const outPath = process.env.PROBE_OUT ?? "";
   const cases = (process.env.PROBE_CASES ?? DEFAULT_PROBE_CASES.join(","))
     .split(",")
@@ -426,7 +436,6 @@ async function main(): Promise<void> {
   const mnemonicFile = process.env.PROBE_OWNER_MNEMONIC_FILE ?? "";
   const allowSkip = process.env.PROBE_ALLOW_SKIP === "1";
 
-  if (!/^https:\/\//.test(api)) throw new Error("PROBE_API must be an https origin");
   if (cases.length === 0) throw new Error("PROBE_CASES is empty");
 
   const selectedCases = selectProbeCases(cases, process.env);

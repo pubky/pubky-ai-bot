@@ -485,3 +485,16 @@ describe("realistic Jeb replies — zero hits across ALL rules (FP corpus)", () 
     expect(redactSecrets(text, { env: SECRET_ENV }).hits).toEqual([]);
   });
 });
+
+describe("private Knowledge endpoint credentials", () => {
+  it("blocks the token, its fragments and assignments, and redacts tool results", () => {
+    const token = "synthetic-knowledge-value-for-a-test";
+    const env = { PUBCHI_KNOWLEDGE_TOKEN: token };
+    for (const text of [token, token.slice(3, 19)]) {
+      expect(scanForSecrets(text, { env }).hits).toContainEqual({ rule: "env_secret" });
+      expect(redactSecrets(text, { env }).text).toBe("[redacted]");
+    }
+    expect(scanForSecrets("PUBCHI_KNOWLEDGE_TOKEN=value", { env }).hits).toContainEqual({ rule: "env_assignment" });
+    expect(scanForSecrets("PUBCHI_KNOWLEDGE_TOKEN", { env }).clean).toBe(true);
+  });
+});

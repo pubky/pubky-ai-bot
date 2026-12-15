@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { mnemonicToSeedSync, validateMnemonic } from "bip39";
+import { registerFileSigningKey } from "./secret-scrub.js";
 
 export function secretFromFile(path: string): string {
   const st = statSync(path);
@@ -16,7 +17,11 @@ export function secretFromEnv(): string {
     return hex.toLowerCase();
   }
   const file = process.env.PUBKY_BOT_SECRET_KEY_FILE?.trim();
-  if (file) return secretFromFile(file);
+  if (file) {
+    const loaded = secretFromFile(file);
+    registerFileSigningKey(loaded);
+    return loaded;
+  }
   const mnemonic = process.env.PUBKY_BOT_MNEMONIC?.trim();
   if (mnemonic) {
     if (!validateMnemonic(mnemonic)) throw new Error("PUBKY_BOT_MNEMONIC is not a valid BIP39 phrase");

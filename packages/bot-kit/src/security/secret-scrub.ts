@@ -105,6 +105,7 @@ const SECRET_ENV_NAMES = [
   "PUBKY_BOT_MNEMONIC",
   "JEB_SIGNUP_TOKEN",
   "ADMIN_TOKEN",
+  "PUBCHI_KNOWLEDGE_TOKEN",
   "JEB_MODEL_API_KEY",
   "JEB_BRAVE_API_KEY",
   "JEB_EMBED_API_KEY",
@@ -125,6 +126,18 @@ export const ENV_SECRET_MIN_LEN = 8;
  */
 export const ENV_SECRET_PARTIAL_MIN_LEN = 16;
 
+// Match the key the signer actually loaded, even if its mount changes later.
+// Never export its value through process.env or open a key file during a scan.
+let fileKeyHex: string | undefined;
+
+export function registerFileSigningKey(hex: string): void {
+  fileKeyHex = hex;
+}
+
+function signingKeyHex(env: NodeJS.ProcessEnv): string | undefined {
+  return env.PUBKY_BOT_SECRET_KEY_HEX?.trim() || (env === process.env ? fileKeyHex : undefined);
+}
+
 interface ConfiguredSecret {
   rule: "env_secret" | "signup_token";
   raw: string;
@@ -143,7 +156,7 @@ function configuredSecrets(env: NodeJS.ProcessEnv): ConfiguredSecret[] {
     if (k.startsWith("PUBKY_BOT_")) names.add(k);
   }
   for (const name of names) {
-    const raw = env[name]?.trim();
+    const raw = name === "PUBKY_BOT_SECRET_KEY_HEX" ? signingKeyHex(env) : env[name]?.trim();
     if (!raw || raw.length < ENV_SECRET_MIN_LEN || seen.has(raw)) continue;
     seen.add(raw);
     out.push({ rule: name === "JEB_SIGNUP_TOKEN" ? "signup_token" : "env_secret", raw });
@@ -157,7 +170,7 @@ function configuredSecrets(env: NodeJS.ProcessEnv): ConfiguredSecret[] {
  */
 function keyByteArrays(env: NodeJS.ProcessEnv): Buffer[] {
   const out: Buffer[] = [];
-  const hex = env.PUBKY_BOT_SECRET_KEY_HEX?.trim();
+  const hex = signingKeyHex(env);
   if (hex && /^[0-9a-fA-F]{64}$/.test(hex)) out.push(Buffer.from(hex, "hex"));
   const mnemonic = env.PUBKY_BOT_MNEMONIC?.trim();
   if (mnemonic && validateMnemonic(mnemonic)) {
@@ -350,7 +363,7 @@ function knownMnemonics(env: NodeJS.ProcessEnv): string[][] {
     out.push(m.split(" "));
   };
   push(env.PUBKY_BOT_MNEMONIC);
-  const hex = env.PUBKY_BOT_SECRET_KEY_HEX?.trim();
+  const hex = signingKeyHex(env);
   if (hex && /^[0-9a-fA-F]{64}$/.test(hex)) push(entropyToMnemonic(Buffer.from(hex, "hex")));
   return out;
 }
@@ -481,7 +494,7 @@ const derivedKeyCache = new WeakMap<NodeJS.ProcessEnv, { fingerprint: string; ma
 export const scrubDerivationStats = { computations: 0 };
 
 function derivedKeyMaterial(env: NodeJS.ProcessEnv): DerivedKeyMaterial {
-  const fingerprint = `${env.PUBKY_BOT_SECRET_KEY_HEX ?? ""}\n${env.PUBKY_BOT_MNEMONIC ?? ""}`;
+  const fingerprint = `${signingKeyHex(env) ?? ""}\n${env.PUBKY_BOT_MNEMONIC ?? ""}`;
   const hit = derivedKeyCache.get(env);
   if (hit && hit.fingerprint === fingerprint) return hit.material;
   scrubDerivationStats.computations += 1;

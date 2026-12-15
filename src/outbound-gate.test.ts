@@ -1,4 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { spawnSync } from "node:child_process";
+import { mkdtemp, rm, unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { entropyToMnemonic } from "bip39";
+import { describe, expect, it, vi } from "vitest";
+import { secretFromEnv } from "./keys.js";
 import { systemPrompt } from "./compose.js";
 import { SECURITY_PROMPT_ADDENDUM } from "./extraction-guard.js";
 import {
@@ -51,6 +57,43 @@ describe("prompt_echo rule", () => {
 
 describe("scanOutboundText combines scrub rules with prompt_echo", () => {
   const KEY_ENV = { PUBKY_BOT_SECRET_KEY_HEX: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08" };
+
+  it("guards file-backed signing keys and the post CLI without exposing key bytes in the env", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "jeb-gate-"));
+    const path = join(dir, "test-key");
+    const hex = KEY_ENV.PUBKY_BOT_SECRET_KEY_HEX;
+    try {
+      await writeFile(path, hex, { mode: 0o600 });
+      vi.stubEnv("PUBKY_BOT_SECRET_KEY_HEX", undefined);
+      vi.stubEnv("PUBKY_BOT_MNEMONIC", undefined);
+      vi.stubEnv("PUBKY_BOT_SECRET_KEY_FILE", path);
+      expect(secretFromEnv()).toBe(hex);
+      expect(process.env.PUBKY_BOT_SECRET_KEY_HEX).toBeUndefined();
+
+      // The dry-run CLI must load the signer before inspecting the post body.
+      const cli = spawnSync(process.execPath, ["--import", "tsx", "scripts/post.ts", "--dry-run", "--file", path], {
+        env: { PATH: process.env.PATH, PUBKY_BOT_SECRET_KEY_FILE: path },
+        encoding: "utf8",
+        timeout: 15_000,
+      });
+      expect(cli.status).toBe(1);
+      expect(cli.stderr).toMatch(/outbound gate refused text: .*key_material/);
+      expect((cli.stdout + cli.stderr).includes(hex)).toBe(false);
+
+      // Keep checking the actual loaded key even if the mount changes.
+      await unlink(path);
+      for (const encoded of [hex, Buffer.from(hex, "hex").toString("base64"), hex.match(/../g)!.join("-")]) {
+        expect(scanOutboundText(encoded).hits).toContainEqual({ rule: "key_material" });
+      }
+      const words = entropyToMnemonic(hex).split(" ").join(" then ");
+      expect(scanOutboundText(words).hits).toContainEqual({ rule: "bip39" });
+      expect(scanOutboundText(hex.slice(8, 24)).hits).toContainEqual({ rule: "env_secret" });
+      expect(scanOutboundText(hex, { env: {} }).clean).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 
   it("reports secret rules alongside prompt_echo", () => {
     const text = `${systemPrompt().slice(0, 80)} ${KEY_ENV.PUBKY_BOT_SECRET_KEY_HEX}`;

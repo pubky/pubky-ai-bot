@@ -156,6 +156,8 @@ async function main(): Promise<void> {
   let kind = parseKind(kindOption);
   const raw = await readFile(filePath, "utf8");
   let content = contentFromFile(raw, kind);
+  // Register a file-backed signing key before the first outbound check.
+  const secret = trySecret();
   // Outbound gate: refuse to put secret-shaped text under the bot key,
   // even by hand. Rule ids only; the matched text is never printed.
   assertOutboundClean(content);
@@ -171,7 +173,6 @@ async function main(): Promise<void> {
   }
   assertAttachmentCount(attachPaths.length + keptRaw.length);
 
-  const secret = trySecret();
   const configuredBotPk = process.env.JEB_BOT_PK?.trim();
   const botPk = secret ? assertSigningKeyMatchesBotPk(secret, configuredBotPk) : configuredBotPk;
   if (!botPk || !/^[a-z0-9]{52}$/.test(botPk)) {

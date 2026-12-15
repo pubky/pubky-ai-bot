@@ -8,9 +8,32 @@ import {
   evaluateProbeCase,
   extractErrorCode,
   fetchHealthRouting,
+  probeApiOrigin,
   resolveKeyGeneration,
   selectProbeCases,
 } from "../scripts/ops/pubchi-probe.js";
+
+describe("probe API origin", () => {
+  it("uses a canonical HTTPS origin for signing, requests and output", () => {
+    expect(probeApiOrigin("https://PUBCHI.example:443/")).toBe("https://pubchi.example");
+    expect(probeApiOrigin("https://pubchi.example:8443")).toBe("https://pubchi.example:8443");
+  });
+
+  it("rejects malformed or credential-bearing URLs with a fixed message", () => {
+    for (const raw of [
+      "https://user:test@pubchi.example",
+      "https://user@pubchi.example",
+      "https://pubchi.example?token=private",
+      "https://pubchi.example/#private",
+      "https://pubchi.example/path",
+      "https://pubchi.example/..",
+      "https://",
+      "http://localhost",
+    ]) {
+      expect(() => probeApiOrigin(raw)).toThrow(/^PROBE_API must be an HTTPS origin without credentials$/);
+    }
+  });
+});
 
 describe("probe post targets", () => {
   const uri = "pubky://fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy/pub/social/v1/posts/0035NV17R994G";
