@@ -1,5 +1,5 @@
 import type { ChildProcess } from "node:child_process";
-import { log } from "./log.js";
+import { flushLog, log } from "./log.js";
 import { awaitWithGrace, SHUTDOWN_GRACE_MS } from "./shutdown.js";
 
 type WatchRole = (role: "ingest" | "reason" | "publish", child: ChildProcess) => void;
@@ -48,7 +48,12 @@ export async function superviseRoles(
     ));
     for (const child of running) child.kill("SIGTERM");
     await awaitWithGrace(drained, graceMs);
-    for (const child of running) child.kill("SIGKILL");
+    if (running.size) {
+      for (const child of running) child.kill("SIGKILL");
+      // Give Node a bounded chance to reap the children before main exits.
+      await awaitWithGrace(drained, 1_000);
+    }
+    await awaitWithGrace(flushLog(), 1_000);
     return exitCode;
   } finally {
     process.off("SIGTERM", onSignal);
