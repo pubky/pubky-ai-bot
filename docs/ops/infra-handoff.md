@@ -39,8 +39,11 @@ Owners by handle: `SpontaneousOverthrow` (target infrastructure),
 | Staging twins (`jeb-staging`, `pubchi-staging`, `pubchi-staging-migrate`, staging databases) | Same three Dockerfiles | Moves first; staging acceptance gates production |
 | Production publisher identity (`PUBKY_BOT_SECRET_KEY_HEX`, public `JEB_BOT_PK`) | Secret store entry | Jeb publish process only; see [§6](#6-publisher-key-custody) |
 
-Not moving: the Pubky App frontend deployments only switch their configured
-Pubchi API origin at cutover.
+Jeb can run without a Pubky App release. Pubchi can also be deployed and
+tested before the App integration ships. For an App deployment that already
+uses Pubchi, switch the API origin at cutover. For a first rollout, keep
+`PUBKY_RUNTIME_PUBCHI_ENABLED=false` until the signed requests pass against
+the target service. See [the App integration](https://github.com/pubky/pubky-app/pull/3044).
 
 ## 2. Prerequisites
 
@@ -121,7 +124,7 @@ resumes). See [Maintenance pause semantics and cursor verification](#maintenance
 |---|---|---|
 | C1 | **Snapshot switches, stop intake, drain queues, then pause legacy Jeb and close legacy Pubchi intake:** (a) Run `ops/sql/maintenance-pause-drain.sql` (or `npx tsx scripts/ops/maintenance-window.ts snapshot-and-drain`) on the legacy Jeb database to snapshot exact pre-cutover `switches` + `kill_switch` into `public.maintenance_switch_snapshot`, pause only new mention intake and new weekly scheduling (`consumption`, `weekly_schedule`) while keeping `weekly`/`generation`/`replies` running so already-queued weekly posts and replies drain, record `window_start_ms` derived from the snapshot's persisted `captured_at`, and wait until `work_queue`, `publish_requests`, `held_publishes`, `artifact_tags`, and `pending_collection_updates` all reach `0`. If a queue is already blocked by a prior operator pause (for example `proactive`, `weekly`, or `collections` was enabled before cutover), inspect those rows before pausing globally: either lift that specific operator switch briefly to drain them (re-enabling it afterward), or explicitly supersede/cancel them after operator sign-off. (b) Once all active queues, holds, and pending collection updates are `0`, run `ops/sql/maintenance-global-pause.sql` (or `maintenance-window.ts global-pause`) to assert full global pause. (c) **Close legacy Pubchi public intake** (block external ingress / return 503) and wait for all in-flight Pubchi requests to finish so `pubchi_nonces` and `pubchi_budget_day` stop changing and both deployments cannot accept the same signed request against separate nonce stores. | `BitcoinErrorLog` |
 | C2 | **Stop all legacy writers completely:** Stop legacy Jeb (single-publisher invariant: never run two publishers with the same identity) AND stop legacy Pubchi so zero writes occur to either legacy database before snapshot. Confirm all Stage B rehearsal services remain stopped. | `BitcoinErrorLog` |
-| C3 | **Final snapshots, clean restore with `--exit-on-error`, post-restore grants, schema upgrade, and DB preflight:** Export final `pg_dump -Fc` archives of both stopped legacy databases. Confirm target production databases (`jeb`, `pubchi`) are clean/empty (re-bootstrap via `ops/sql/bootstrap-jeb.sql` and `ops/sql/bootstrap-pubchi-init.sql` if needed). Restore Jeb with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=jeb_app` and Pubchi with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=pubchi_migrator`. Compare row counts before migrations and confirm `public.maintenance_switch_snapshot` carried over. Apply the [C3 migration and grant steps](#step-c3-database-migrations-and-grants). Then run `JEB_DATABASE_URL="$TARGET_JEB_DATABASE_URL" PUBCHI_RUNTIME_DATABASE_URL="$TARGET_PUBCHI_RUNTIME_DATABASE_URL" PUBCHI_MIGRATOR_DATABASE_URL="$TARGET_PUBCHI_MIGRATOR_DATABASE_URL" scripts/ops/preflight-handoff.sh --db-only` and verify `migrations` head `123`, `PUBLIC SELECT` grants on `maintenance_windows` and `publisher_history_cutover`, `held_publishes=0`, and `pending_collection_updates=0`. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
+| C3 | **Final snapshots, clean restore with `--exit-on-error`, post-restore grants, schema upgrade, and DB preflight:** Export final `pg_dump -Fc` archives of both stopped legacy databases. Confirm target production databases (`jeb`, `pubchi`) are clean/empty (re-bootstrap via `ops/sql/bootstrap-jeb.sql` and `ops/sql/bootstrap-pubchi-init.sql` if needed). Restore Jeb with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=jeb_app` and Pubchi with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=pubchi_migrator`. Compare row counts before migrations and confirm `public.maintenance_switch_snapshot` carried over. Apply the [C3 migration and grant steps](#step-c3-database-migrations-and-grants). Then run `JEB_DATABASE_URL="$TARGET_JEB_DATABASE_URL" PUBCHI_RUNTIME_DATABASE_URL="$TARGET_PUBCHI_RUNTIME_DATABASE_URL" PUBCHI_MIGRATOR_DATABASE_URL="$TARGET_PUBCHI_MIGRATOR_DATABASE_URL" scripts/ops/preflight-handoff.sh --db-only` and verify `migrations` head `124`, `PUBLIC SELECT` grants on `maintenance_windows` and `publisher_history_cutover`, `held_publishes=0`, and `pending_collection_updates=0`. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
 | C4 | **Verify pre-maintenance accounting, advance cursor, restore exact switches, enter identity, and start target Jeb:** Enter the production identity (`PUBKY_BOT_SECRET_KEY_HEX`) into the target secret store (checklist row 9; boot fails fast if derived key disagrees with `JEB_BOT_PK`) and remove rehearsal `JEB_SWITCH_GLOBAL=1` / `JEB_DISABLED=1` overrides. On the restored target Jeb database, run `DATABASE_URL="$TARGET_JEB_DATABASE_URL" JEB_BOT_PK="$JEB_BOT_PK" JEB_NEXUS_URL="$JEB_NEXUS_URL" npx tsx scripts/ops/maintenance-window.ts verify-and-advance` (derives `window_start_ms` from the saved snapshot's `captured_at`, rechecks the snapshot, global pause, and drained queues/holds/pending collections under the maintenance advisory lock, verifies all pre-maintenance Nexus notifications, records `[window_start_ms, window_end_ms]` in `public.maintenance_windows`, and advances `public.cursor_state.last_ts`). Then run `ops/sql/maintenance-restore-switches.sql` (or `maintenance-window.ts restore-switches`) against `$TARGET_JEB_DATABASE_URL` to restore exact pre-cutover `switches` and `kill_switch` flags. Start target Jeb and confirm boot identity verification plus all three `/healthz` ports (`JEB_PORT` `role: "ingest"`, `+1` `role: "reason"`, `+2` `role: "publish"` with `publisher_auth: "ok"`, `writer_epoch: "confirmed"`, `held_publishes: 0`). | `BitcoinErrorLog` enters key, `SpontaneousOverthrow` starts |
 | C5 | Start target production Pubchi; run `scripts/ops/preflight-handoff.sh` (with `JEB_HEALTHZ_URL`, `JEB_REASON_HEALTHZ_URL`, `JEB_PUBLISH_HEALTHZ_URL`, `PUBCHI_HEALTHZ_URL`, `JEB_DATABASE_URL`, `PUBCHI_RUNTIME_DATABASE_URL`, `PUBCHI_MIGRATOR_DATABASE_URL`, and private knowledge probe) and `scripts/ops/pubchi-probe.ts` against the new production origin. | `BitcoinErrorLog` |
 | C6 | Switch the App configuration (`PUBKY_RUNTIME_PUBCHI_API_URL` and any frontend deployment env) to the new Pubchi origin and redeploy. | `infin1t3`, `BitcoinErrorLog` |
@@ -147,11 +150,26 @@ psql "$LEGACY_JEB_DATABASE_URL" -v ON_ERROR_STOP=1 -f ops/sql/maintenance-global
 
 Both files guard `collection_rules.pending_items` against schema-116 legacy
 databases (prior to migration `122_publish_holds.sql`) while enforcing it
-strictly on head `122` and `123`.
+strictly from migration `122` onward.
 
 ### Step C3 database migrations and grants
 
 Keep all writers stopped. Use the same image versions as the target services.
+
+On the restored Jeb database, check for repeated publication request IDs
+before the upgrade.
+
+```sql
+SELECT publish_request_id, array_agg(uri ORDER BY uri) AS addresses
+FROM public.published
+WHERE publish_request_id IS NOT NULL
+GROUP BY publish_request_id HAVING count(*) > 1;
+```
+
+Migration 124 keeps both addresses of the same author's migrated post and
+links the request to its v1 address. If an ID refers to distinct posts, stop
+and reconcile it against the publish history before continuing. The unique
+index rejects unresolved duplicates and the migration rolls back.
 
 1. In the Jeb image, use the Jeb owner URL and the actual public key for the
    restored identity. Leave `JEB_SKIP_MIGRATIONS` unset. The `optouts` role runs
@@ -250,7 +268,7 @@ COMMIT;
 ### Rollback (any time inside the 7-day window)
 
 Here "legacy" identifies the old host. Run a build compatible with the restored
-database (schema head `123`) and Jeb's current writer epoch there. A
+database (schema head `124`) and Jeb's current writer epoch there. A
 pre-Social-v1 binary requires the pre-upgrade snapshot, stopped writers, and a
 still-v0 account. Once the account migrates to v1, use only v1-capable builds.
 See the [Jeb rollback guidance](../../README.md) before starting.

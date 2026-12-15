@@ -66,7 +66,7 @@ separate servers) with distinct non-superuser roles.
 
 | Database | Extensions required | Schema ledger | Roles | Bootstrap SQL |
 |---|---|---|---|---|
-| Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (43 files in `src/infrastructure/database/migrations/`, head `123_maintenance_windows.sql`) | `jeb_app` (non-superuser owner of `jeb`; optional `JEB_DB_URL_INGEST` / `JEB_DB_URL_REASON` for split read/write roles) | `ops/sql/bootstrap-jeb.sql` |
+| Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (44 files in `src/infrastructure/database/migrations/`, head `124_published_request_id.sql`) | `jeb_app` (non-superuser owner of `jeb`; optional `JEB_DB_URL_INGEST` / `JEB_DB_URL_REASON` for split read/write roles) | `ops/sql/bootstrap-jeb.sql` |
 | Pubchi (`pubchi`) | none (`plpgsql` only) | `public.pubchi_migrations` (2 files in `src/infrastructure/database/pubchi-migrations/`, head version `2`) | `pubchi_migrator` (non-superuser owner, used only by `--role pubchi-migrate`); `pubchi_runtime` (least-privilege DML only, no DDL, no `CREATE` on `public`) | `ops/sql/bootstrap-pubchi-init.sql`, then `--role pubchi-migrate`, then `ops/sql/bootstrap-pubchi-grants.sql` |
 
 Jeb uses the `001_jeb_foundation.sql` migration history. Preserve any original

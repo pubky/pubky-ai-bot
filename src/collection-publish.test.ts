@@ -190,6 +190,11 @@ describe("collection maintenance after a standalone publication", () => {
       });
       expect(await appendUriToCollection(store, "jeb-blog", uri)).toBe(true);
     }
+    const linked = await store.pool.query(
+      "SELECT uri, publish_request_id::int AS request FROM published WHERE uri = ANY($1) ORDER BY uri",
+      [[legacy, social]],
+    );
+    expect(linked.rows).toEqual([{ uri: legacy, request: null }, { uri: social, request: 1 }]);
     expect(await appendUriToCollection(store, "jeb-blog", legacy)).toBe(false);
     expect(await store.listCollectionItemUris("jeb-blog")).toEqual([social]);
     expect(await activeItems(blog)).toEqual([social]);

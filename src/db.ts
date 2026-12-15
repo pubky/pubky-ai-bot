@@ -1500,9 +1500,16 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     // The published article and its outstanding additions survive a crash together.
     // Like collection_items, the pending list keeps at most the newest SDK limit.
     await db.query(
-      `WITH article AS (
+      // Only a v1 alias of this exact post may inherit the v0 request link.
+      // Reading the UPDATE's result orders the move before the unique index check.
+      `WITH legacy AS (
+         UPDATE published SET publish_request_id = NULL
+         WHERE publish_request_id = $7 AND post_id = $2 AND uri <> $1
+           AND uri = replace($1, '/pub/social/v1/posts/', '/pub/pubky.app/posts/')
+         RETURNING uri
+       ), article AS (
        INSERT INTO published (uri, post_id, kind, content, self_tags, series, publish_request_id)
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       SELECT $1, $2, $3, $4, $5, $6, $7 FROM (SELECT count(*) FROM legacy) AS moved
        ON CONFLICT (uri) DO UPDATE SET
          post_id = EXCLUDED.post_id,
          kind = EXCLUDED.kind,
