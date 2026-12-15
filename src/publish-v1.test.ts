@@ -12,6 +12,7 @@ import type { Config } from "./config.js";
 const owner = "8kkppkmiubfq4pxn6f73nqrhhhgkb5xyfprntc9si3np9ydbotto";
 const author = "dzswkfy7ek3bqnoc89jxuqqfbzhjrj6mi8qthgbxxcqkdugm3rio";
 const postId = buildPost(author, { content: "A parent" }).id;
+const replacement = { kind: "mention", replacePostId: postId, persona: { id: "jeb", version: "1.0.0", hash: "0".repeat(64) } };
 const legacyParent = `pubky://${author}/pub/pubky.app/posts/${postId}`;
 const socialParent = buildUri(author, "post", postId);
 
@@ -279,7 +280,7 @@ describe("Social v1 post publishing", () => {
       await store.insertPublishRequest({ mentionKey: parent, parentUri: parent, content: "Answer", evidenceId: null });
       const first = (await store.claimPublish(1))!;
       expect(first.check_history).toBe(true);
-      await expect(store.reopenMentionForReplace(parent, author, owner, parent)).rejects.toThrow("in flight");
+      await expect(store.reopenMentionForReplace(parent, author, owner, parent, replacement)).rejects.toThrow("in flight");
       const heldBefore = await store.countHeldPublishes();
       await store.holdPublish(first.id, first.attempts, "legacy reply needs migration");
       expect(await store.countHeldPublishes()).toBe(heldBefore + 1);
@@ -297,7 +298,7 @@ describe("Social v1 post publishing", () => {
         [first.id],
       );
       expect(legacy.rows).toHaveLength(0);
-      await expect(store.reopenMentionForReplace(parent, author, owner, parent)).rejects.toThrow("reconciliation");
+      await expect(store.reopenMentionForReplace(parent, author, owner, parent, replacement)).rejects.toThrow("reconciliation");
       await store.pool.query("UPDATE publish_requests SET status='retry', recovery_action='resume', attempts=0, reserving_claims=0 WHERE id=$1 AND status='held'", [first.id]);
       await store.pool.query("UPDATE handled_mentions SET publisher_tracks_reply=true WHERE mention_key=$1", [parent]);
       expect(await store.countHeldPublishes()).toBe(heldBefore);
@@ -310,10 +311,11 @@ describe("Social v1 post publishing", () => {
       await expect(store.reserveWriteTarget(resumed.id, resumed.attempts, target, { ...target, id: "wrong" }))
         .rejects.toThrow("superseded");
       await store.markPublishDone(resumed.id, { attempt: resumed.attempts, replyUri: buildUri(owner, "post", target.id) });
-      await store.reopenMentionForReplace(parent, author, owner, parent);
+      await store.reopenMentionForReplace(parent, author, owner, parent, replacement);
       await store.markPublishDone(first.id, { attempt: first.attempts, replyUri: "stale" });
       expect((await store.get(parent))?.status).toBe("processing");
     } finally {
+      await store.pool.query("DELETE FROM work_queue WHERE mention_key=$1", [parent]);
       await store.pool.query("DELETE FROM publish_requests WHERE mention_key=$1", [parent]);
       await store.pool.query("DELETE FROM handled_mentions WHERE mention_key=$1", [parent]);
       await store.close();
@@ -391,10 +393,10 @@ describe("Social v1 post publishing", () => {
         "INSERT INTO handled_mentions (mention_key, status, author, bot_id) VALUES ($1, 'published', $2, NULL)",
         [parent, author],
       );
-      await expect(store.reopenMentionForReplace(parent, author, owner, parent))
+      await expect(store.reopenMentionForReplace(parent, author, owner, parent, replacement))
         .rejects.toThrow("without a recorded Jeb identity");
       await store.pool.query("UPDATE handled_mentions SET bot_id = $2 WHERE mention_key = $1", [parent, author]);
-      await expect(store.reopenMentionForReplace(parent, author, owner, parent))
+      await expect(store.reopenMentionForReplace(parent, author, owner, parent, replacement))
         .rejects.toThrow("historical Jeb identity");
       expect((await store.get(parent))?.status).toBe("published");
     } finally {

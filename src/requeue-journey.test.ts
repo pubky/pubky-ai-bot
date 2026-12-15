@@ -11,7 +11,7 @@ import { Nexus } from "./nexus.js";
 import { loadPersonaRegistry } from "./personas/registry.js";
 import { createRuntimePersona, personaWorkSnapshot, type RuntimePersona } from "./personas/runtime.js";
 import { createRunPublishHooks, publishOne } from "./publish.js";
-import { reasonOne, rejectInvalidPersonaWorkSnapshot } from "./reason.js";
+import { queueReapedTimeoutFallback, reasonOne, rejectInvalidPersonaWorkSnapshot } from "./reason.js";
 import { requeueOne } from "./requeue.js";
 import type { PostView } from "./types.js";
 
@@ -224,6 +224,122 @@ describe("operator requeue carries the persona snapshot through reason and publi
       expect(transport.replyAt(replyId)).toMatchObject({ parent: uri, content: reasonCfg().cannedReply });
     } finally {
       await closeServer(server);
+    }
+  });
+
+  it.each(["fresh", "queued", "claimed"] as const)(
+    "--replace commits its target with the reopened mention or leaves %s work untouched",
+    async (state) => {
+      const id = "RQJOURNEY0010";
+      const uri = post(USER, id);
+      const oldReply = post(BOT, "0035N9BXXT9VA");
+      const target = "0035N9BXXT9VB";
+      await reset(uri);
+      try {
+        await store.claim(uri, USER, BOT);
+        await store.mark(uri, "published", { rootUri: uri, replyUri: oldReply });
+        await store.insertPublishRequest({ mentionKey: uri, parentUri: uri, content: "prior", evidenceId: null });
+        await store.pool.query("UPDATE publish_requests SET status = 'published' WHERE mention_key = $1", [uri]);
+        if (state !== "fresh") await store.enqueueWork(uri, USER, "mention", { mentionKey: uri });
+        if (state === "claimed") expect((await store.claimWork())?.mention_key).toBe(uri);
+        const result = await requeueOne({
+          uri, store, fetchPost: async () => mentionView(id), botPk: BOT, persona, replace: true, replyOverride: post(BOT, target),
+        });
+        const { rows } = await store.pool.query(
+          `SELECT h.status, h.root_uri, p.status AS prior, w.status AS work, w.payload,
+                  (p.xmin = h.xmin AND h.xmin = w.xmin) AS same_transaction
+             FROM handled_mentions h JOIN publish_requests p USING (mention_key)
+             JOIN work_queue w USING (mention_key) WHERE h.mention_key = $1`, [uri],
+        );
+        if (state === "claimed") {
+          expect(result.ok).toBe(false);
+          expect(rows).toMatchObject([{ status: "published", prior: "published", root_uri: uri, work: "claimed" }]);
+          expect(rows[0].payload).toEqual({ mentionKey: uri });
+        } else {
+          expect(result.ok).toBe(true);
+          expect(rows).toEqual([{
+            status: "processing", root_uri: null, prior: "superseded", work: "queued", same_transaction: true,
+            payload: { mentionKey: uri, replace_post_id: target, persona: personaWorkSnapshot(persona) },
+          }]);
+        }
+      } finally {
+        await reset(uri);
+      }
+    },
+  );
+
+  it("resets the deadline and retry budget when replacing aged queued work", async () => {
+    const id = "RQJOURNEY0012";
+    const uri = post(USER, id);
+    const target = "0035N9BXXT9VD";
+    await reset(uri);
+    try {
+      await store.claim(uri, USER, BOT);
+      await store.mark(uri, "published", { rootUri: uri, replyUri: post(BOT, target) });
+      await store.enqueueWork(uri, USER, "mention", { mentionKey: uri });
+      await store.pool.query(
+        "UPDATE work_queue SET attempts = 3, created_at = now() - interval '1 day' WHERE mention_key = $1", [uri],
+      );
+      const result = await requeueOne({ uri, store, fetchPost: async () => mentionView(id), botPk: BOT, persona, replace: true });
+      expect(result.ok).toBe(true);
+      const job = await store.claimWork();
+      expect(job?.payload).toMatchObject({ replace_post_id: target });
+      // Simulate exhausting the new attempt before the worker passes policy.
+      await store.pool.query(
+        "UPDATE work_queue SET attempts = 3, claimed_at = now() - interval '1 day' WHERE id = $1", [job!.id],
+      );
+      expect((await store.reapStaleWork(60_000, 3)).exhaustedKeys).toContain(uri);
+      await queueReapedTimeoutFallback(store, uri, { post: async () => mentionView(id) });
+      expect((await store.get(uri))?.status).toBe("failed");
+      expect(await store.hasActiveWork(uri, 60_000)).toBe(false);
+      expect(job?.attempts).toBe(0);
+    } finally {
+      await reset(uri);
+    }
+  });
+
+  it("leaves an exhausted replacement to source-verified recovery after a restart", async () => {
+    const id = "RQJOURNEY0013";
+    const uri = post(USER, id);
+    const target = "0035N9BXXT9VE";
+    await reset(uri);
+    try {
+      await store.claim(uri, USER, BOT);
+      await store.mark(uri, "published", { rootUri: uri, replyUri: post(BOT, target) });
+      const result = await requeueOne({ uri, store, fetchPost: async () => mentionView(id), botPk: BOT, persona, replace: true });
+      expect(result.ok).toBe(true);
+      const job = await store.claimWork();
+      await store.mark(uri, "processing", { rootUri: uri });
+      await store.pool.query(
+        "UPDATE work_queue SET attempts = 3, claimed_at = now() - interval '1 day' WHERE id = $1", [job!.id],
+      );
+      expect((await store.reapStaleWork(60_000, 3)).exhaustedKeys).toContain(uri);
+      // A restart between reap and afterReap runs the deadline check first.
+      expect((await store.listOverdueUnpublished(0)).some(row => row.mention_key === uri)).toBe(false);
+      expect(await store.listStaleProcessingMentions(0)).toContain(uri);
+      expect(await queueReapedTimeoutFallback(store, uri, { post: async () => mentionView(id) })).toBe(true);
+      expect((await store.claimPublish(5))?.replace_post_id).toBe(target);
+    } finally {
+      await reset(uri);
+    }
+  });
+
+  it("carries the replacement ID to a fallback when generation pauses after claim", async () => {
+    const id = "RQJOURNEY0011";
+    const uri = post(USER, id);
+    const target = "0035N9BXXT9VC";
+    await reset(uri);
+    const { server, url } = await listenNexus([mentionView(id)]);
+    try {
+      await store.claim(uri, USER, BOT);
+      await store.mark(uri, "published", { rootUri: uri, replyUri: post(BOT, target) });
+      const result = await requeueOne({ uri, store, fetchPost: async () => mentionView(id), botPk: BOT, persona, replace: true });
+      expect(result.ok).toBe(true);
+      await claimAndReason(new Nexus(url, 2_000), async () => true);
+      expect((await store.claimPublish(5))?.replace_post_id).toBe(target);
+    } finally {
+      await closeServer(server);
+      await reset(uri);
     }
   });
 

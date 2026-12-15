@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Config } from "./config.js";
 import { QUOTA_ANSWER_LEADIN } from "./compose.js";
 import { Store } from "./db.js";
@@ -9,6 +9,7 @@ import { InjectionDetector } from "./injection-detector.js";
 import { Nexus } from "./nexus.js";
 import { quotaNoticeSentence } from "./quota-notice.js";
 import { reasonOne } from "./reason.js";
+import { skipNoticeText } from "./skip-notice.js";
 import { startFakeOpenAI } from "../tests/fake-openai.js";
 import type { PostView } from "./types.js";
 
@@ -116,6 +117,61 @@ describe("quota prefix on the last allowed answer", () => {
   afterEach(async () => {
     await store?.close();
   });
+
+  it.each(["thread_cap", "user_turn_cap"] as const)(
+    "reserves the last %s slot once across concurrent v0/v1 references",
+    async (rule) => {
+      store = new Store(DB);
+      await store.migrate();
+      const author = "a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko";
+      const other = rule === "thread_cap" ? "qi".padEnd(52, "i") : author;
+      const root = view(author, "00363DRJZP1EC", null, "root");
+      const rootUri = root.details.uri;
+      const rootV1 = rootUri.replace("/pub/pubky.app/", "/pub/social/v1/");
+      const leaves = [view(author, "00363DRJZP1EB", rootUri), view(other, "00363DRJZP1EA", rootV1)];
+      const nexus = new Nexus("http://localhost", 1000);
+      vi.spyOn(nexus, "userDetails").mockResolvedValue(null);
+      vi.spyOn(nexus, "post").mockImplementation(async (uri) => {
+        if (uri === rootUri || uri === rootV1) return { ...root, details: { ...root.details, uri } };
+        return leaves.find((leaf) => leaf.details.uri === uri) ?? null;
+      });
+      const cfg = cannedCfg(rule === "thread_cap" ? { maxRepliesPerThread: 1 } : { maxTurnsPerUserPerThread: 1 });
+      const authors = new Set([author, other]);
+      try {
+        for (const pk of authors) await isolateAuthor(store, pk);
+        const jobs = await Promise.all(leaves.map((p) => freshJob(store, p.details.uri, p.details.author)));
+        // Force overlapping policy checks without timers. Before serialization
+        // both jobs had already counted zero thread turns by this point.
+        let ready!: () => void;
+        const both = new Promise<void>((resolve) => { ready = resolve; });
+        let arrivals = 0;
+        vi.spyOn(store, "publishedByAuthorLastHour").mockImplementation(async () => {
+          if (++arrivals === 2) ready();
+          await both;
+          return 0;
+        });
+        await Promise.all(jobs.map((job) => reasonOne(cfg, store, nexus, new InjectionDetector(), BOT, job)));
+        const results = await store.pool.query(
+          `SELECT h.root_uri, h.skip_reason, h.quota_notice, p.content
+             FROM handled_mentions h LEFT JOIN publish_requests p USING (mention_key)
+             WHERE h.mention_key = ANY($1::text[]) ORDER BY h.skip_reason NULLS FIRST`,
+          [jobs.map((job) => job.mention_key)],
+        );
+        expect(results.rows).toMatchObject([
+          { root_uri: rootUri, skip_reason: null, quota_notice: rule, content: expect.stringContaining(QUOTA_ANSWER_LEADIN) },
+          {
+            root_uri: rootUri, skip_reason: rule, quota_notice: null,
+            content: rule === "thread_cap" ? null : skipNoticeText(rule),
+          },
+        ]);
+        const rates = await store.pool.query("SELECT * FROM rate_limit_events WHERE public_key = ANY($1::text[])", [[...authors]]);
+        expect(rates.rowCount).toBe(1);
+      } finally {
+        vi.restoreAllMocks();
+        for (const pk of authors) await isolateAuthor(store, pk);
+      }
+    },
+  );
 
   it("prefixes when this thread reply hits the cap, not one before", async () => {
     const rootId = "QNOTICEROOT01";

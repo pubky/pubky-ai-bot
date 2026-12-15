@@ -184,7 +184,11 @@ export async function blacklistDenied(store: PolicyStore, author: string, envLis
   }
 }
 
-export async function rateLimited(store: PolicyStore, author: string, limit: number): Promise<boolean> {
+export async function rateLimited(
+  store: Pick<PolicyStore, "rateCountLastHour" | "recordRateEvent">,
+  author: string,
+  limit: number,
+): Promise<boolean> {
   try {
     const n = await store.rateCountLastHour(author);
     if (n >= limit) return true;
@@ -202,15 +206,25 @@ export async function budgetExceeded(
   ceilings: { global: number; user: number },
   author: string,
 ): Promise<boolean> {
+  return (await affordableAnswerBudget(store, ceilings, author)) === null;
+}
+
+/** Reuse the admission counters for quota notices. A failed check denies admission. */
+export async function affordableAnswerBudget(
+  store: PolicyStore,
+  ceilings: { global: number; user: number },
+  author: string,
+): Promise<{ typicalCost: number; globalTokens: number; userTokens: number } | null> {
   try {
     const typicalCost = await store.typicalAnswerTokensP50();
-    const global = await store.globalDailyTokens();
-    await maybeWarnBudget(store, global, ceilings.global);
-    if (global + typicalCost > ceilings.global) return true;
-    const user = await store.userDailyTokens(author);
-    return user + typicalCost > ceilings.user;
+    const globalTokens = await store.globalDailyTokens();
+    await maybeWarnBudget(store, globalTokens, ceilings.global);
+    if (globalTokens + typicalCost > ceilings.global) return null;
+    const userTokens = await store.userDailyTokens(author);
+    if (userTokens + typicalCost > ceilings.user) return null;
+    return { typicalCost, globalTokens, userTokens };
   } catch {
-    return true;
+    return null;
   }
 }
 

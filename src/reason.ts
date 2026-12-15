@@ -23,6 +23,7 @@ import {
   interactionTargetUris,
 } from "./tags-propose.js";
 import {
+  affordableAnswerBudget,
   authorBlocked,
   blacklistDenied,
   botLoopInChain,
@@ -358,7 +359,7 @@ export async function reapDeadlineFallbacks(
       replacePostId: replacePostIdFromWorkPayload({ replace_post_id: row.replace_post_id }),
       persona,
     });
-    if (row.work_id !== null) await store.finishWork(row.work_id, "done");
+    await store.finishWork(row.work_id, "done");
     if (inserted) n += 1;
   }
   return n;
@@ -626,64 +627,62 @@ export async function reasonOne(
     const knownBots = cfg.knownBots ?? new Set<string>();
     const isBotAuthor = (pk: string) => pk === botPk || knownBots.has(pk);
     const occupy = replacePostId ? 1 : 0;
-    const inThread = Math.max(0, (await store.publishedInThread(botPk, root, job.mention_key)) - occupy);
     const chainJeb = Math.max(0, botRepliesInChain(chainPosts, botPk) - occupy);
-    const dbTurns = Math.max(0, (await store.publishedByAuthorInThread(author, root, job.mention_key)) - occupy);
     const chainTurns = Math.max(0, jebTurnsWithAsker(chainPosts, botPk, author) - occupy);
     const hourly = await store.publishedByAuthorLastHour(author);
-    const overBudget = await budgetExceeded(
+    const budget = await affordableAnswerBudget(
       store,
       { global: cfg.dailyTokenBudget, user: cfg.userDailyTokenBudget },
       author,
     );
-    const decision = conversationDecision({
-      addressed,
-      automatedReplier: false,
-      botLoop: botLoopInChain(chainPosts, botPk, isBotAuthor),
-      jebRepliesInThread: Math.max(inThread, chainJeb),
-      maxRepliesPerThread: cfg.maxRepliesPerThread,
-      jebTurnsWithAsker: Math.max(dbTurns, chainTurns),
-      maxTurnsPerUserPerThread: userTurnCap,
-      userHourCount: hourly,
-      maxPerUserPerHour: cfg.maxPerUserPerHour,
-      budgetExceeded: overBudget,
-      blocklisted: false,
-      optedOut: false,
+    // Serialize the thread counts and the reservation, never model or network
+    // calls. A processing root also authorizes the watchdog to send a fallback.
+    const { decision, quotaRule } = await store.withThreadAdmission(root, async (client) => {
+      const inThread = await store.publishedInThread(botPk, root, job.mention_key, client);
+      const dbTurns = await store.publishedByAuthorInThread(author, root, job.mention_key, client);
+      const limits = {
+        jebRepliesInThread: Math.max(inThread - occupy, chainJeb),
+        maxRepliesPerThread: cfg.maxRepliesPerThread,
+        jebTurnsWithAsker: Math.max(dbTurns - occupy, chainTurns),
+        maxTurnsPerUserPerThread: userTurnCap,
+        userHourCount: hourly,
+        maxPerUserPerHour: cfg.maxPerUserPerHour,
+      };
+      const denied = conversationDecision({
+        ...limits,
+        addressed,
+        automatedReplier: false,
+        botLoop: botLoopInChain(chainPosts, botPk, isBotAuthor),
+        budgetExceeded: !budget,
+        blocklisted: false,
+        optedOut: false,
+      });
+      if (denied || !budget) return { decision: denied ?? "budget" as const, quotaRule: null };
+      const rateStore = {
+        rateCountLastHour: (pk: string) => store.rateCountLastHour(pk, client),
+        recordRateEvent: (pk: string) => store.recordRateEvent(pk, client),
+      };
+      if (await rateLimited(rateStore, author, cfg.maxPerUserPerHour)) {
+        return { decision: "user_hourly_cap" as const, quotaRule: null };
+      }
+      const quotaRule = decideQuotaNotice({
+        ...limits,
+        ...budget,
+        userDailyCeiling: cfg.userDailyTokenBudget,
+        globalDailyCeiling: cfg.dailyTokenBudget,
+      });
+      await store.mark(job.mention_key, "processing", { rootUri: root, quotaNotice: quotaRule ?? undefined }, client);
+      return { decision: null, quotaRule };
     });
     if (decision) {
       await skip(decision, { rootUri: root });
       if (decision === "user_hourly_cap") metrics.incrementActions("answer", "rate_limited");
       return;
     }
-    if (await rateLimited(store, author, cfg.maxPerUserPerHour)) {
-      await skip("user_hourly_cap", { rootUri: root });
-      metrics.incrementActions("answer", "rate_limited");
-      return;
-    }
-    const typicalCost = await store.typicalAnswerTokensP50();
-    const globalTokens = await store.globalDailyTokens();
-    const userTokens = await store.userDailyTokens(author);
-    const oldestHourly = await store.oldestPublishedByAuthorLastHour(author);
-    const quotaNow = new Date();
-    const quotaRule = decideQuotaNotice({
-      userTokens,
-      globalTokens,
-      typicalCost,
-      userDailyCeiling: cfg.userDailyTokenBudget,
-      globalDailyCeiling: cfg.dailyTokenBudget,
-      userHourCount: hourly,
-      maxPerUserPerHour: cfg.maxPerUserPerHour,
-      jebTurnsWithAsker: Math.max(dbTurns, chainTurns),
-      maxTurnsPerUserPerThread: userTurnCap,
-      jebRepliesInThread: Math.max(inThread, chainJeb),
-      maxRepliesPerThread: cfg.maxRepliesPerThread,
-    });
+    const oldestHourly = quotaRule === "user_hourly_cap" ? await store.oldestPublishedByAuthorLastHour(author) : null;
     const quotaPrefix = quotaRule
-      ? quotaNoticeSentence(quotaRule, { now: quotaNow, oldestHourly })
+      ? quotaNoticeSentence(quotaRule, { now: new Date(), oldestHourly })
       : undefined;
-    // A processing root authorizes the watchdog to send a timeout reply.
-    // Persist it only once the current attempt has passed conversation policy.
-    await store.mark(job.mention_key, "processing", { rootUri: root, quotaNotice: quotaRule ?? undefined });
     const policyMs = Date.now() - policyStarted;
 
     await delay(cfg.modelDelayMs);
@@ -697,6 +696,7 @@ export async function reasonOne(
         context: fallbackCtx,
         quotaPrefix,
         quotaNotice: quotaRule ?? undefined,
+        replacePostId,
         persona: personaSnapshot,
       });
       await store.mark(job.mention_key, "processing", { rootUri: root });

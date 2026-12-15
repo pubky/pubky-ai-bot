@@ -4,6 +4,7 @@ import { WEEKLY_APPROVED_BY } from "./weekly/types.js";
 import { markWeeklyPublished, markWeeklyRecoveryPublished } from "./weekly/store.js";
 import { postIdentityKey } from "./types.js";
 import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
+import type { PersonaWorkSnapshot } from "./personas/runtime.js";
 import type { SwitchName } from "./switches.js";
 import type { Draft, DraftEvidence, DraftFormat, DraftRow, DraftStatus } from "./drafts/types.js";
 import {
@@ -247,10 +248,16 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   /**
-   * Operator in-place re-answer: reopen even a published row (keep reply_uri)
-   * so reason/publish can overwrite the existing reply.
+   * Make the replacement target durable before recovery can see the reopened
+   * mention. Keep reply_uri until the in-place write succeeds.
    */
-  async reopenMentionForReplace(mentionKey: string, author: string, botId: string, sourceUri?: string): Promise<void> {
+  async reopenMentionForReplace(
+    mentionKey: string,
+    author: string,
+    botId: string,
+    sourceUri: string,
+    work: { kind: string; replacePostId: string; persona: PersonaWorkSnapshot },
+  ): Promise<boolean> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -281,7 +288,41 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
           ? "refusing to replace a mention handled by a historical Jeb identity"
           : "refusing to replace a mention without a recorded Jeb identity");
       }
+      const payload = { mentionKey, replace_post_id: work.replacePostId, persona: work.persona };
+      if (!await enqueueWorkSql(client, mentionKey, author, work.kind, payload)) {
+        // A claimed worker already has a copy of the old payload. Editing it
+        // in place would let that worker publish without the replacement ID.
+        // A queued job starts a fresh deadline and retry budget. Recovery
+        // matches its creation time against the reopened mention's updated_at.
+        const updated = await client.query(
+          `UPDATE work_queue SET payload = payload || $2::jsonb, author = $3, kind = $4,
+                   attempts = 0, claimed_at = NULL, created_at = now()
+             WHERE mention_key = $1 AND status = 'queued'`,
+          [mentionKey, JSON.stringify(payload), author, work.kind],
+        );
+        if (updated.rowCount !== 1) {
+          await client.query("ROLLBACK");
+          return false;
+        }
+      }
       await client.query("COMMIT");
+      return true;
+    } catch (error) {
+      await client.query("ROLLBACK");
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  private async withLockedTransaction<T>(key: string, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [key]);
+      const result = await run(client);
+      await client.query("COMMIT");
+      return result;
     } catch (error) {
       await client.query("ROLLBACK");
       throw error;
@@ -291,23 +332,15 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   async withCollectionUpdate<T>(mentionKey: string, run: (queue: CollectionQueue, client: Queryable) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [mentionKey]);
-      const result = await run({
-        getPublishRequestPostId: (key) => getPublishRequestPostIdSql(client, key),
-        supersedePublishForReplace: (key) => supersedePublishForReplaceSql(client, key),
-        insertPublishRequest: (row) => insertPublishRequestSql(client, row),
-      }, client);
-      await client.query("COMMIT");
-      return result;
-    } catch (error) {
-      await client.query("ROLLBACK");
-      throw error;
-    } finally {
-      client.release();
-    }
+    return this.withLockedTransaction(mentionKey, (client) => run({
+      getPublishRequestPostId: (key) => getPublishRequestPostIdSql(client, key),
+      supersedePublishForReplace: (key) => supersedePublishForReplaceSql(client, key),
+      insertPublishRequest: (row) => insertPublishRequestSql(client, row),
+    }, client));
+  }
+
+  async withThreadAdmission<T>(rootUri: string, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
+    return this.withLockedTransaction(`thread:${postIdentityKey(rootUri)}`, run);
   }
 
   /** Drop the unique-index occupancy so a new publish_requests row can insert. */
@@ -330,8 +363,8 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return getHandledMention(this.ingestDb(), mentionKey);
   }
 
-  async mark(mentionKey: string, status: MentionStatus, extra?: MarkExtra): Promise<void> {
-    await markMentionSql(this.ingestDb(), mentionKey, status, extra);
+  async mark(mentionKey: string, status: MentionStatus, extra?: MarkExtra, db: IngestQueryable = this.ingestDb()): Promise<void> {
+    await markMentionSql(db, mentionKey, status, extra);
   }
 
   /**
@@ -379,25 +412,27 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     mention_key: string;
     source_uri: string | null;
     author: string;
-    work_id: number | null;
+    work_id: number;
     replace_post_id: string | null;
   }>> {
     const r = await this.pool.query<{
       mention_key: string;
       source_uri: string | null;
       author: string;
-      work_id: string | null;
+      work_id: string;
       replace_post_id: string | null;
     }>(
       `SELECT h.mention_key, h.source_uri, h.author, w.id::text AS work_id,
               w.payload->>'replace_post_id' AS replace_post_id
        FROM handled_mentions h
-       LEFT JOIN work_queue w ON w.mention_key = h.mention_key AND w.status IN ('queued', 'claimed')
+       -- Orphans go through the stale sweep, which checks the source again
+       -- and recovers the replacement target even from a terminal work row.
+       JOIN work_queue w ON w.mention_key = h.mention_key AND w.status IN ('queued', 'claimed')
        WHERE h.status = 'processing'
          -- The reason worker sets root_uri after source and policy checks. A backlog
          -- can be older than the deadline before the first source lookup.
          AND h.root_uri IS NOT NULL
-         AND COALESCE(w.created_at, h.created_at) < now() - ($1::text || ' milliseconds')::interval
+         AND w.created_at < now() - ($1::text || ' milliseconds')::interval
          AND NOT EXISTS (
            SELECT 1 FROM publish_requests p
            WHERE p.mention_key = h.mention_key AND p.status IN ('queued', 'retry', 'publishing', 'published', 'held')
@@ -408,13 +443,13 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
       mention_key: row.mention_key,
       source_uri: row.source_uri,
       author: row.author,
-      work_id: row.work_id === null ? null : Number(row.work_id),
+      work_id: Number(row.work_id),
       replace_post_id: row.replace_post_id,
     }));
   }
 
-  async publishedInThread(botId: string, rootUri: string, exceptKey?: string): Promise<number> {
-    const r = await this.pool.query(
+  async publishedInThread(botId: string, rootUri: string, exceptKey?: string, db: Queryable = this.pool): Promise<number> {
+    const r = await db.query(
       `SELECT COUNT(*)::int AS n FROM handled_mentions
        WHERE bot_id = $1 AND root_uri = $2 AND status IN ('published', 'processing')
          AND ($3::text IS NULL OR mention_key <> $3)`,
@@ -442,8 +477,8 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return r.rows[0]?.updated_at ?? null;
   }
 
-  async publishedByAuthorInThread(author: string, rootUri: string, exceptKey?: string): Promise<number> {
-    const r = await this.pool.query(
+  async publishedByAuthorInThread(author: string, rootUri: string, exceptKey?: string, db: Queryable = this.pool): Promise<number> {
+    const r = await db.query(
       `SELECT COUNT(*)::int AS n FROM handled_mentions
        WHERE author = $1 AND root_uri = $2 AND status IN ('published', 'processing')
          AND ($3::text IS NULL OR mention_key <> $3)`,
@@ -502,12 +537,12 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return r.rows;
   }
 
-  async recordRateEvent(publicKey: string): Promise<void> {
-    await this.pool.query("INSERT INTO rate_limit_events (public_key) VALUES ($1)", [publicKey]);
+  async recordRateEvent(publicKey: string, db: Queryable = this.pool): Promise<void> {
+    await db.query("INSERT INTO rate_limit_events (public_key) VALUES ($1)", [publicKey]);
   }
 
-  async rateCountLastHour(publicKey: string): Promise<number> {
-    const r = await this.pool.query<{ n: number }>(
+  async rateCountLastHour(publicKey: string, db: Queryable = this.pool): Promise<number> {
+    const r = await db.query<{ n: number }>(
       `SELECT COUNT(*)::int AS n FROM rate_limit_events
        WHERE public_key = $1 AND occurred_at > now() - interval '1 hour'`,
       [publicKey],

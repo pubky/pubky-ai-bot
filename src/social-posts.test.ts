@@ -225,13 +225,15 @@ describe("durable post identity", () => {
     it.each(["replace", "requeue", "redelivery"])("requires fresh source verification after %s", async mode => {
       await store.claim(legacy, author, bot, social);
       await store.mark(legacy, mode === "replace" ? "published" : "failed", { rootUri: legacy });
-      if (mode === "replace") await store.reopenMentionForReplace(legacy, author, bot, social);
-      else if (mode === "requeue") await store.reopenMentionForRequeue(legacy, author, bot, social);
-      else expect(await store.claim(legacy, author, bot, social)).toBe("claimed");
-      await store.enqueueWork(legacy, author, "mention", {
-        mentionKey: legacy,
-        ...(mode === "replace" ? { replace_post_id: "00363DRJZP1ED" } : {}),
-      });
+      if (mode === "replace") {
+        await store.reopenMentionForReplace(legacy, author, bot, social, {
+          kind: "mention", replacePostId: "00363DRJZP1ED", persona: { id: "jeb", version: "1.0.0", hash: "0".repeat(64) },
+        });
+      } else {
+        if (mode === "requeue") await store.reopenMentionForRequeue(legacy, author, bot, social);
+        else expect(await store.claim(legacy, author, bot, social)).toBe("claimed");
+        await store.enqueueWork(legacy, author, "mention", { mentionKey: legacy });
+      }
       await store.pool.query("UPDATE work_queue SET created_at = now() - interval '1 day' WHERE mention_key = $1", [legacy]);
       await reapDeadlineFallbacks(store, 60_000, new Map());
       expect(await store.hasActivePublish(legacy)).toBe(false);

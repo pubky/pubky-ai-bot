@@ -115,11 +115,9 @@ export async function requeueOne(args: {
   if (!resolved.ok) return { line: `skipped ${trimmed}: ${resolved.reason}`, ok: false };
   const persona = resolved.snapshot;
 
-  let replacePostId: string | undefined;
-  let replaceReplyUri: string | undefined;
   if (args.replace) {
     const stored = await args.store.get(key);
-    let replyUri = args.replyOverride?.trim() || stored?.reply_uri || "";
+    const replyUri = args.replyOverride?.trim() || stored?.reply_uri || "";
     if (!replyUri) {
       return {
         line: `skipped ${trimmed}: --replace needs a stored reply_uri or --reply <uri>`,
@@ -134,13 +132,13 @@ export async function requeueOne(args: {
     if (!replyAuthorIsBot(replyUri, args.botPk)) {
       return { line: `skipped ${trimmed}: stored reply is not authored by the bot key`, ok: false };
     }
-    replaceReplyUri = replyUri;
-    replacePostId = parsePostUri(replyUri).postId.toUpperCase();
-    await args.store.reopenMentionForReplace(key, author, args.botPk, sourceUri);
-    const payload = { mentionKey: key, replace_post_id: replacePostId, persona };
-    const inserted = await args.store.enqueueWork(key, author, kind, payload);
-    if (!inserted) await args.store.mergeWorkPayload(key, payload);
-    return { line: `requeued ${trimmed} replacing ${replaceReplyUri}`, ok: true };
+    const queued = await args.store.reopenMentionForReplace(key, author, args.botPk, sourceUri, {
+      kind,
+      replacePostId: parsePostUri(replyUri).postId.toUpperCase(),
+      persona,
+    });
+    if (!queued) return { line: `skipped ${trimmed}: work already claimed, retry after it finishes`, ok: false };
+    return { line: `requeued ${trimmed} replacing ${replyUri}`, ok: true };
   }
 
   const reopened = await args.store.reopenMentionForRequeue(key, author, args.botPk, sourceUri);
