@@ -1,0 +1,459 @@
+# Public knowledge sources for Jeb. Git entries are shallow-cloned at ingest
+# (no /Volumes paths in the production container). Local article trees stay
+# local; if the path is missing, ingest skips them with a warning. Published
+# article URLs are a follow-up (not in this manifest).
+#
+# `ref` is the default-branch name. Ingest records the cloned commit SHA as
+# the document version. SHAs below were HEAD of that branch when this file
+# was last updated.
+#
+# Operator articles are ingested as `kind: pubky-collection` (Nexus). Local
+# synonym-articles-* trees are kept in the file but disabled.
+
+sources:
+  # pubky/pubky-core was renamed to pubky/pubky-homeserver; the id is kept so
+  # existing documents are replaced in place.
+  - id: pubky-core-docs
+    product: pubky-core
+    component: docs
+    kind: git
+    location: https://github.com/pubky/pubky-homeserver
+    ref: main
+    # HEAD 3631a05725581f154b23cdfbaf36b1ef1665005f
+    cite_base: https://github.com/pubky/pubky-homeserver/blob/main
+    include: ["README.md", "docs/**"]
+    exclude: ["**/mdbook/**", "**/.git/**"]
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  # pubky/pubky-app-specs was renamed to pubky/pubky-social-specs; main still
+  # carries the released 0.8.x format that Pubky App uses.
+  - id: pubky-app-specs
+    product: pubky-app-specs
+    component: spec
+    kind: git
+    location: https://github.com/pubky/pubky-social-specs
+    ref: main
+    # HEAD 86a561e8485b3a0525661c7fb52ba72f5c17b70e
+    cite_base: https://github.com/pubky/pubky-social-specs/blob/main
+    include: ["SPEC.md", "docs/**", "README.md"]
+    exclude: []
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: pubky-nexus-docs
+    product: pubky-nexus
+    component: docs
+    kind: git
+    location: https://github.com/pubky/pubky-nexus
+    ref: main
+    # HEAD 9e20cbff89f629c31f72b137dae6754e4485e755
+    cite_base: https://github.com/pubky/pubky-nexus/blob/main
+    include: ["README.md", "docs/**"]
+    exclude: []
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  # The marketplace indexer moved from the frozen BitcoinErrorLog/pubky-nexus
+  # fork to pubky/marketplace-nexus; the id is kept so documents are replaced.
+  - id: pubky-nexus-marketplace-fork
+    product: pubky-nexus
+    component: marketplace-fork
+    kind: git
+    location: https://github.com/pubky/marketplace-nexus
+    ref: main
+    # HEAD 6764ab755bdfc61dedea6586003eb036bc84af4b
+    cite_base: https://github.com/pubky/marketplace-nexus/blob/main
+    include: ["README.md"]
+    exclude: []
+    status: released
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: pubky-app-docs
+    product: pubky-app
+    component: docs
+    kind: git
+    location: https://github.com/pubky/pubky-app
+    ref: dev
+    # HEAD f842705129d35cdfa45a55f86b40930e4a92d5ad
+    cite_base: https://github.com/pubky/pubky-app/blob/dev
+    include: ["README.md", "docs/**"]
+    exclude: ["docs/adr/**"]
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: pubky-knowledge-base
+    product: pubky
+    component: knowledge-base
+    kind: git
+    location: https://github.com/BitcoinErrorLog/pubky-knowledge-base
+    ref: main
+    # HEAD dba64d3a2221edf8033a3e153a45a27a93ba87ab
+    # No verified GitHub Pages/Quartz site for this fork; cite GitHub blob on main.
+    cite_base: https://github.com/BitcoinErrorLog/pubky-knowledge-base/blob/main
+    include: ["**/*.md"]
+    exclude:
+      - "blog-draft-*"
+      - "quartz/**"
+      - "personas/**"
+      - "Explore/Technologies/PubkyNoise.md"
+      - "Explore/Technologies/Paykit.md"
+    status: canonical
+    audience: user
+    confidentiality: public
+    owner: synonym
+
+  # Superseded by synonym-articles-collection (Pubky collection post).
+  - id: synonym-articles-pubky
+    product: pubky
+    component: articles
+    kind: local
+    enabled: false
+    location: ./articles/pubky
+    cite_base: https://synonym.to/articles/pubky
+    include: ["*.md"]
+    exclude:
+      - "*plan*"
+      - "*master-plan*"
+      - "*claim-chart*"
+      - "*review-packet*"
+      - "*source-notes*"
+      - "*prior-art*"
+    status: opinion
+    audience: user
+    confidentiality: public
+    owner: synonym
+
+  # Superseded by synonym-articles-collection (Pubky collection post).
+  - id: synonym-articles-root
+    product: pubky
+    component: articles
+    kind: local
+    enabled: false
+    location: ./articles
+    cite_base: https://synonym.to/articles
+    include: ["*.md"]
+    exclude:
+      - "*plan*"
+      - "*master-plan*"
+      - "*claim-chart*"
+      - "*review-packet*"
+      - "*source-notes*"
+      - "*prior-art*"
+    status: opinion
+    audience: user
+    confidentiality: public
+    owner: synonym
+
+  - id: synonym-articles-collection
+    product: pubky
+    component: articles
+    kind: pubky-collection
+    location: pubky://gujx6qd8ksydh1makdphd3bxu351d9b8waqka8hfg6q7hnqkxexo/pub/pubky.app/posts/0035HNW0W7TTG
+    nexus: https://nexus.pubky.app
+    include: []
+    exclude: []
+    status: opinion
+    audience: user
+    confidentiality: public
+    owner: synonym
+
+  - id: pubky-org-site
+    product: pubky
+    component: website
+    kind: http-site
+    location: https://pubky.org
+    max_pages: 60
+    allow_paths: []
+    include: []
+    exclude: []
+    status: canonical
+    audience: user
+    confidentiality: public
+    owner: synonym
+
+  - id: synonym-to-site
+    product: synonym
+    component: website
+    kind: http-site
+    location: https://synonym.to
+    max_pages: 60
+    allow_paths: []
+    include: []
+    exclude: []
+    status: released
+    audience: user
+    confidentiality: public
+    owner: synonym
+
+  - id: bitkit-to-site
+    product: bitkit
+    component: website
+    kind: http-site
+    location: https://bitkit.to
+    max_pages: 60
+    allow_paths: []
+    include: []
+    exclude: []
+    status: released
+    audience: user
+    confidentiality: public
+    owner: synonymdev
+
+  - id: pubky-app-site
+    product: pubky-app
+    component: website
+    kind: http-site
+    location: https://pubky.app
+    max_pages: 12
+    allow_paths: ["/", "/about*", "/faq*"]
+    include: []
+    exclude: []
+    status: released
+    audience: user
+    confidentiality: public
+    owner: pubky
+
+  - id: nexus-scout-llms
+    product: nexus-scout
+    component: llms
+    kind: http
+    location: https://nexus-scout.pubky.app/llms.txt
+    include: ["*"]
+    exclude: []
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: nexus-scout-readme
+    product: nexus-scout
+    component: readme
+    kind: http
+    location: https://raw.githubusercontent.com/pubky/nexus-scout/master/README.md
+    include: ["*"]
+    exclude: []
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: nexus-scout-skill
+    product: nexus-scout
+    component: skill
+    kind: http
+    location: https://raw.githubusercontent.com/pubky/nexus-scout/master/SKILL.md
+    include: ["*"]
+    exclude: []
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: nexus-scout-examples
+    product: nexus-scout
+    component: examples
+    kind: http
+    location: https://raw.githubusercontent.com/pubky/nexus-scout/master/examples.md
+    include: ["*"]
+    exclude: []
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: pubky-noise-docs
+    product: pubky-noise
+    component: docs
+    kind: git
+    location: https://github.com/pubky/pubky-noise
+    ref: master
+    # HEAD a29c0e635bc9c94e4763343ac0fc1332e15be636
+    cite_base: https://github.com/pubky/pubky-noise/blob/master
+    include: ["README.md", "docs/**"]
+    exclude: []
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: bitkit-core-docs
+    product: bitkit
+    component: docs
+    kind: git
+    location: https://github.com/synonymdev/bitkit-core
+    ref: master
+    # HEAD a9db5a5cd0f19748c7a2a53cd154ab7620a42d0d
+    cite_base: https://github.com/synonymdev/bitkit-core/blob/master
+    include: ["README.md", "docs/**", "src/modules/**/*.md"]
+    exclude: []
+    status: released
+    audience: developer
+    confidentiality: public
+    owner: synonymdev
+
+  - id: pkarr-docs
+    product: pkarr
+    component: docs
+    kind: git
+    location: https://github.com/pubky/pkarr
+    ref: main
+    # HEAD b8342215bd0d8b4dcb67bc8e78f649b298bdc6f9
+    cite_base: https://github.com/pubky/pkarr/blob/main
+    include: ["README.md", "docs/**"]
+    exclude: ["**/.audit/**"]
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: pubky-ring-docs
+    product: pubky-ring
+    component: docs
+    kind: git
+    location: https://github.com/pubky/pubky-ring
+    ref: main
+    # HEAD 4f2798af99a4c2bd1b3578723e0a3656a5f0d95a
+    # visibility: public (pubky/pubky-ring; synonymdev/pubky-ring 404)
+    cite_base: https://github.com/pubky/pubky-ring/blob/main
+    include: ["README.md", "docs/**"]
+    exclude: []
+    status: released
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: slashtags-historical
+    product: slashtags
+    component: readme
+    kind: http
+    location: https://raw.githubusercontent.com/synonymdev/slashtags/master/README.md
+    include: ["*"]
+    exclude: []
+    status: historical
+    audience: developer
+    confidentiality: public
+    owner: synonymdev
+
+  # The official knowledge base served at pubky.org.
+  - id: pubky-knowledge-base-v2
+    product: pubky
+    component: knowledge-base
+    kind: git
+    location: https://github.com/pubky/pubky-knowledge-base-v2
+    ref: main
+    # HEAD 29d2d366768d6a886d147b176ffbc05709645ad9
+    cite_base: https://github.com/pubky/pubky-knowledge-base-v2/blob/main
+    include: ["src/content/docs/**/*.md"]
+    exclude: ["src/content/docs/contributing.md"]
+    status: canonical
+    audience: user
+    confidentiality: public
+    owner: pubky
+
+  # Dated summary of released versions and capabilities, kept in this repo.
+  # Refresh it when a listed component ships a release.
+  - id: jeb-ecosystem-status
+    product: pubky
+    component: knowledge
+    kind: git
+    location: https://github.com/pubky/pubky-ai-bot
+    ref: main
+    cite_base: https://github.com/pubky/pubky-ai-bot/blob/main
+    include: ["content/knowledge/*.md"]
+    exclude: []
+    status: released
+    audience: user
+    confidentiality: public
+    owner: pubky
+
+  - id: paykit-rs-docs
+    product: paykit
+    component: docs
+    kind: git
+    location: https://github.com/pubky/paykit-rs
+    ref: master
+    # HEAD ebb8b08d9e0656a2ccb7aa0f026a225da6d747a0 (v0.1.0 released 2026-10-16)
+    cite_base: https://github.com/pubky/paykit-rs/blob/master
+    include:
+      - "README.md"
+      - "THESAURUS.md"
+      - "paykit-lib/README.md"
+      - "paykit-sdk/README.md"
+      - "paykit-ffi/README.md"
+      - "specs/*.md"
+    exclude: []
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: paykit-server-docs
+    product: paykit
+    component: server
+    kind: git
+    location: https://github.com/pubky/paykit-server
+    ref: master
+    # HEAD 1c0a923c0df3e4a54cbcdf50b47f8675842b6631 (v0.1.0 released 2026-10-17)
+    cite_base: https://github.com/pubky/paykit-server/blob/master
+    include: ["README.md", "docs/architecture.md"]
+    exclude: []
+    status: released
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: locks-docs
+    product: locks
+    component: docs
+    kind: git
+    location: https://github.com/pubky/locks
+    ref: master
+    # HEAD f1bc3553853a3fa574e024533c8fb33cb6281f3a (v0.1.0 released 2026-10-17)
+    cite_base: https://github.com/pubky/locks/blob/master
+    include: ["README.md", "docs/SDK.md", "docs/DOMAIN_MODEL.md"]
+    exclude: []
+    status: released
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: pubky-market-specs
+    product: pubky-market
+    component: spec
+    kind: git
+    location: https://github.com/pubky/pubky-market-specs
+    ref: main
+    # HEAD 79409fc7290ce492930735b8b68bc65590635139 (v0.1.0 released 2026-10-31)
+    cite_base: https://github.com/pubky/pubky-market-specs/blob/main
+    include: ["README.md", "SPEC.md"]
+    exclude: []
+    status: canonical
+    audience: developer
+    confidentiality: public
+    owner: pubky
+
+  - id: pubky-market-seller-api
+    product: pubky-market
+    component: api
+    kind: git
+    location: https://github.com/pubky/pubky-marketplace-service
+    ref: main
+    # HEAD a7e0766cc6a499061de712ea7df16bf3b918064c
+    cite_base: https://github.com/pubky/pubky-marketplace-service/blob/main
+    include: ["docs/api.md"]
+    exclude: []
+    status: released
+    audience: developer
+    confidentiality: public
+    owner: pubky

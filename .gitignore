@@ -1,5 +1,12 @@
+# Accidental tsc/tsx emit next to package sources
+packages/pubchi-schemas/src/*.js
+packages/pubchi/src/*.js
+
 node_modules/
+node_modules
 dist/
+dist-contract/
+._*
 .env
 .env.local
 .env.*.local
@@ -89,3 +96,9 @@ temp/
 # Logs
 logs
 *.log
+
+.cache/
+eval/out/
+.ai/
+.railway/
+.prove-emit/

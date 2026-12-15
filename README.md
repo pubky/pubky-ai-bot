@@ -1,212 +1,319 @@
 # Pubky AI Bot
 
-AI-powered bot for the Pubky decentralized social network. Automatically responds to mentions with intelligent summaries and fact-checking.
+This repository runs two services. **Jeb** answers public mentions on Pubky.
+**Pubchi** answers signed requests from the App. The two services share
+[Bot Kit](packages/bot-kit/src) and use separate PostgreSQL databases.
 
-## Quick Start with Docker Compose
+| Component | What it does | Where to start |
+| --- | --- | --- |
+| Jeb | Reads Social v0 and v1 mentions from Nexus. Applies conversation policy, prepares a reply and publishes under Jeb’s identity. | [Runtime](src/main.ts) · [Jeb persona](personas/jeb) · [Weekly posts](docs/weekly.md) |
+| Pubchi | Verifies App requests at `/v1/query` and `/v1/feed`. Returns answers, drafts, tag suggestions and feed proposals for the App to use. It holds no bot signing key or user session. | [Gateway](packages/pubchi/README.md) · [Wire schemas](packages/pubchi-schemas/src) |
+| Bot Kit | Provides model adapters, Nexus and Scout clients, query planning, safety checks and knowledge retrieval. Jeb also uses its queue and publisher. | [Shared code](packages/bot-kit/src) · [Knowledge](docs/knowledge.md) |
 
-**1. Clone and setup environment:**
-```bash
-git clone <repository-url>
-cd jeb-bot
-cp .env.example .env
-```
+Pubchi can retrieve public knowledge over an authenticated private HTTP
+endpoint hosted by Jeb’s publisher (port `8091` by default). It does not need
+access to Jeb’s database. Each service has its own startup command, credentials
+and migration history. See the [deployment topology](docs/ops/deployment-topology.md).
 
-**2. Edit `.env` and add your required configuration:**
-```bash
-# Required: Bot authentication (generate at https://iancoleman.io/bip39/)
-PUBKY_BOT_MNEMONIC="word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12"
+## Build locally
 
-# Required: AI provider (Groq is free for development)
-AI_PRIMARY_PROVIDER=groq
-GROQ_API_KEY=gsk_your_groq_key_here
-
-# Optional: Brave Search API for fact-checking
-BRAVE_API_KEY=your_brave_api_key
-```
-
-**3. Start all services:**
-```bash
-docker compose up -d
-```
-
-**4. Check logs:**
-```bash
-docker compose logs -f pubky-ai-bot
-```
-
-**5. Stop services:**
-```bash
-docker compose down
-```
-
-
-## Architecture
-
-```
-Mentions → Poller → Router → Action Workers → Reply Publisher
-                     ↓
-               Heuristics/LLM Classification
-                     ↓
-            Summary Worker | Factcheck Worker
-                     ↓
-              AI Generation | MCP Search + AI
-                     ↓
-                Safety Check + Reply
-```
-
-## Configuration
-
-### Required Environment Variables
-
-```env
-# Bot Authentication
-PUBKY_BOT_MNEMONIC="your 12-24 word mnemonic"
-
-# AI Provider
-AI_PRIMARY_PROVIDER=groq  # or: openai, anthropic, openrouter
-GROQ_API_KEY=gsk_...      # Get from: https://console.groq.com
-```
-
-### Optional Environment Variables
-
-```env
-# Network (default: testnet)
-PUBKY_NETWORK=testnet
-
-# AI Configuration
-AI_MODEL_SUMMARY=llama-3.1-8b-instant
-AI_MODEL_FACTCHECK=llama-3.1-8b-instant
-AI_MODEL_CLASSIFIER=llama-3.1-8b-instant
-
-# Brave Search (for fact-checking)
-BRAVE_API_KEY=your_key
-
-# Database (only if not using Docker Compose)
-DATABASE_URL=postgres://user:pass@localhost:5432/pubkybot
-REDIS_URL=redis://localhost:6379/0
-```
-
-See `.env.example` for complete configuration options.
-
-## Development
-
-### Local Development (without Docker)
+From the repository root, use the Node version pinned in [`.nvmrc`](.nvmrc).
+The following commands build both services and check the Dockerfiles without
+starting a bot or requiring a signing key.
 
 ```bash
-# Install dependencies
+nvm use
 npm ci
-
-# Run database migrations
-npm run db:migrate
-
-# Start development server
-npm run dev
+npm run build
+npm run test:docker
 ```
 
-### Production Deployment
+## Run Jeb
+
+The default Jeb image starts three long-running roles. The last two commands
+in the table are one-off operator tools.
+
+| Role | Command | Keys | Job |
+| --- | --- | --- | --- |
+| ingest | `node dist/main.js --role ingest` | none (`JEB_BOT_PK` only) | Poll Nexus, claim `handled_mentions`, enqueue `work_queue` |
+| reason | `node dist/main.js --role reason` | none (fails if key env is set) | Policy, intent, tool loop, evidence, `publish_requests` |
+| publish | `node dist/main.js --role publish` | `PUBKY_BOT_SECRET_KEY_HEX` (or file / mnemonic) | Validate, SDK PUT, readback, idempotent reconcile |
+| ingest-knowledge | `node dist/main.js --role ingest-knowledge [--full]` | none | One-shot corpus ingest, logs stats JSON, exits |
+| requeue | `node dist/main.js --role requeue --mention <uri> [--mention <uri> …] [--replace] [--reply <uri>]` | none (`JEB_BOT_PK` only) | Operator one-shot: reopen skipped/failed mentions (or overwrite a published reply with `--replace`) |
+
+Configure the environment first. Start with the [staging template](ops/env/jeb.staging.env.example)
+and [environment reference](docs/ops/env-manifest.md). Replace all example
+identities and endpoints with the values for your deployment.
+
+- Use a dedicated Jeb `DATABASE_URL`. Set `JEB_BOT_PK` before migrating an empty database.
+- Set `JEB_NEXUS_URL`, `JEB_HOMESERVER` and `JEB_WRITER_EPOCH` for the same account and network. Match the writer epoch to the account’s migration state.
+- Set `JEB_MODEL_API_KEY` for the default model provider. Give the signing key only to the publisher or the parent process that starts it.
+
+Once configured, `node dist/main.js --role all` can publish live posts. The
+parent verifies the key against the configured identity, runs migrations by
+default and starts `ingest`, `reason` and `publish`. Only the publisher child
+receives the signing key. If a child exits unexpectedly, the parent stops
+the other two and exits with an error so the service manager can restart Jeb.
+Run only one publisher for each identity.
+
+Jeb polls Nexus every three seconds by default. An empty knowledge corpus
+logs a warning at startup. Run `node dist/main.js --role ingest-knowledge --full`
+in a separate environment without a signing key to populate it.
+
+## Run Pubchi
+
+1. Provision the dedicated Pubchi database. For an existing installation, restore its backup before migrating.
+2. Run `node dist/main.js --role pubchi-migrate` with the migrator’s `DATABASE_URL`. Apply the runtime grants after the command succeeds.
+3. Start `node dist/main.js --role pubchi` with the restricted `pubchi_runtime` connection and [Pubchi settings](ops/env/). Check `/healthz` before sending a signed request.
+
+See [Pubchi images and startup order](docs/pubchi-docker.md) for the SQL
+scripts and container commands. For a local end-to-end check, run
+`bash tests/docker/pubchi-app-smoke.sh`. It builds the pinned App signer
+and tests migration, a signed query and replay rejection on a disposable Docker network.
+
+## Jeb behavior and configuration
+
+Intents: `answer` (default), `summarize`, `explain_pubky`, `research_pubky`, `research_web`, `evidence_map`, `find`, `compare`, `decline`, `ignore`. `research_web` and current-events questions (news, latest, price, years ≥ 2025, "is it true that", "did X happen") use the bounded `search_web` tool. `evidence_map` uses web search plus Scout and returns an evidence map, not a bare verdict.
+
+See [`.env.example`](.env.example) for example values. Keep real credentials out of Git.
+
+**Upgrading from the original application.** Check the database before starting
+Jeb. The original `001_initial_schema.sql` used `mentions` and `deleted_posts`.
+Keep that database and its migration history intact. Jeb uses a separate
+`001_jeb_foundation.sql` schema with `handled_mentions`. For an existing Jeb
+identity, restore its corresponding Jeb database and follow the
+[handoff guide](docs/ops/infra-handoff.md) before enabling writes.
+
+Jeb records an HTTP 404 or a verified deletion as `skipped` with
+`skip_reason = 'post_deleted'`. Invalid or mismatched source responses and
+temporary Nexus errors are retried up to `JEB_WORK_MAX_ATTEMPTS`. Exhausted
+lookups are marked `failed` and can be requeued. An unavailable ancestor only
+shortens the thread context.
+
+Jeb accepts mentions and replies from both social epochs. `JEB_WRITER_EPOCH` selects the format of Jeb's own writes and defaults to `v0`. To migrate an existing bot, stop new intake, scheduled jobs and operator writes. Let the current publisher drain the queue, resolve held requests and stop all writers. Then run the official social migrator on the same account. Review the migration report and skipped objects. Once the private completion record, public v1 profile and Nexus epoch agree, set `JEB_WRITER_EPOCH=v1` for every Jeb writer and resume. After the epoch change Nexus ignores writes from a v0-only release. [Migration tool](https://github.com/pubky/pubky-social-specs/tree/9e29ffa99a8490121ecc1feed914314282d49d89/migrator)
+
+### Recover a pending publish during migration
+
+Take a pre-upgrade database snapshot. Stop the previous writers before applying migrations 117–122. Migration 122 rebuilds both active request indexes and moves earlier holds out of the retry queue. Allow time for the index locks. An old worker already holding a claim can still write by ID, so keep only one publisher for this identity. A migration ID recorded under a different filename requires a schema review before starting. Never resolve a conflict by editing the ledger alone.
+
+Inspect any pending requests on the publisher database.
+
+```sql
+SELECT id, status, parent_uri, write_target->>'id' AS post_id,
+       write_target->>'epoch' AS reserved_epoch, recovery_action, last_error
+FROM publish_requests
+WHERE status IN ('queued', 'publishing', 'retry', 'held') ORDER BY id;
+```
+
+A request in `held` keeps its unique slot and blocks the deadline fallback. When a final write may have succeeded, the next claim can only verify it. If that verifier crashes, its expired lease becomes a hold. An unconfirmed reserved write also stays held after verification fails. Check the migration report and the public homeserver under the bot key. A reservation identifies the legacy object at `/pub/pubky.app/posts/<post_id>` and its migrated revisions at `/pub/social/v1/posts/<post_id>/`. For a legacy reply discovered by parent, the error includes the existing reply URI. If a legacy reply exists but its v1 copy is missing, resolve that object in the migration report first. For a malformed historical revision, inspect the reported path and restore a valid version from the account backup. Keep the request held while the owner or contents are uncertain.
+
+After inspecting one request and confirming that all old writers have stopped, release that request by numeric id (psql variable `request_id`):
+
+```sql
+UPDATE publish_requests
+SET status = 'retry', recovery_action = 'resume', attempts = 0, reserving_claims = 0,
+    next_attempt_at = now(), updated_at = now()
+WHERE id = :'request_id' AND status = 'held' AND recovery_action = 'hold'
+RETURNING id;
+```
+
+The signer checks the data again. It confirms an existing matching migrated reply, or reuses the original id of an unwritten new post only after checking the legacy object and both public and private v1 trees. A conflicting object, a missing replacement, or an unresolved migration holds the request again. Verify that its final status is `published` and that the mention links to the intended reply. Do not repeatedly resume a held edit. Use the procedure below if the migrated initial revision does not match.
+
+**Existing collection updates and `--replace` replies.** A pending v0 edit cannot automatically become a new v1 edit. Check the signer, original ID, parent or collection, initial migrated revision and current head against the approved change. If the initial revision matches, resume the request above to let the signer confirm it. If the object is missing, fix the migration first. If the outcome is uncertain, leave the hold in place.
+
+If the original object is present and the pending edit was conclusively never applied, stop every writer and save the request for audit. In one database transaction, lock the held row by ID, verify its `write_target` still matches your inspection, and mark that row `superseded` while retaining the target. For a reply, restore the matching `handled_mentions` row to `published` with the verified existing reply URI in that transaction, so the deadline worker cannot send another answer. Roll back on any mismatch. With the old publisher still stopped, request the edit again using `--role requeue --mention <parent> --replace --reply <existing-reply>`, or `--role collections rebuild <key>` for a managed collection. For a manual collection use the original title and approved items with `--role collections upsert`. Check that the replacement uses the same public post ID before resuming a single compatible publisher. Never clear the reserved target to force a new post.
+
+**Rollback.** Switching hosts with the current database requires a compatible build and a complete copy of the latest state. A pre-Social-v1 build is unsafe on this live schema, even while Jeb still writes v0. The new indexes, v1 parent addresses and reserved targets change its assumptions. While the account remains v0, a software downgrade requires stopping all writers, restoring the pre-upgrade snapshot and reconciling every subsequent write against the homeserver before restarting. After the account moves to v1, use only v1-capable builds with the matching schema and writer epoch.
+
+Newly ingested posts whose creation falls after installation of migration 119 (allowing the two-hour post ID clock tolerance) use the publisher queue as their reply record. Pre-upgrade posts, imported or manually requeued mentions, resumed requests, and requests claimed by an older release (which writes without reserving a target) check the homeserver for an earlier reply while they hold no reserved target. A retry that only this release has claimed skips that scan. Outside the resume procedure above, leave `attempts` and `reserving_claims` alone: the scan stays on only while they differ. Keep the database with its signer. If restoring an older database backup that missed writes, stop writers and set `public.publisher_history_cutover.started_at` to the restore time and set `handled_mentions.publisher_tracks_reply` to false in one transaction before replay.
+
+The publisher health endpoint reports `writer_epoch` as `checking`, `confirmed` or `paused`. A hard pause at startup defers homeserver sign-in and reports `publisher_auth` as `paused`. On resume the publisher reports `checking` during sign-in and `ok` once authenticated. If deferred sign-in or session renewal fails, the publisher reports `failed` and retries every 30 seconds while unpaused. Health and admin endpoints stay available. A failed sign-in during normal, unpaused startup still exits. `held_publishes` counts the requests held for the operator (`null` if the count failed). Alert on any value above zero, because a held request gets no fallback reply. If Nexus is unavailable, the publisher pauses, then checks again after 30 seconds. An invalid `JEB_WRITER_EPOCH` stops startup.
+
+Model calls always set `temperature` explicitly (never the SDK default): `JEB_MODEL_TEMPERATURE` (0..2) overrides, otherwise `1` is sent. Moonshot `kimi-k3` (`JEB_MODEL_BASE_URL=https://api.moonshot.ai/v1`) rejects any temperature other than `1`. `JEB_MODEL_MAX_OUTPUT_TOKENS` defaults to 4096 (hard max 16384) and is sent on every answer/tool-loop model call.
+
+Web research (`search_web`): `JEB_WEB_PROVIDER=kimi|brave|off` (default `kimi`). Jeb uses Kimi Search Pro by default, supports Basic source cards, and permits URL Fetch only for an exact HTTPS URL returned earlier in the same mention. Calls use the existing model credential, atomic per-mention/global reservations, screened evidence, and the limits documented in `docs/kimi-web-search.md`. Brave Search remains available with `JEB_BRAVE_API_KEY`. Kill switch: `web` (`JEB_SWITCH_WEB=1` or admin `POST /admin/switch/web`).
+
+Pubchi selects its provider independently with `PUBCHI_WEB_PROVIDER=kimi|brave|off`; shared Jeb configuration cannot override it. Pubchi's Kimi path is Basic-only, returns at most five screened HTTPS sources, never fetches result pages, and retains its separate per-owner/global caps and keyed cost telemetry.
+
+Image understanding is enabled by default for public images attached to or embedded in the mention, ancestor thread, and structured Nexus/Scout post evidence. Pubky file URIs resolve through `JEB_IMAGE_CDN_URL` (default `${origin(JEB_NEXUS_URL)}/static`); external HTTPS image hosts require an exact `JEB_IMAGE_ALLOWED_HOSTS` entry. Defaults are 4 images, 5 MiB each, 10 MiB total, 64,000 conservatively estimated visual tokens, and 5s per image, with hard ceilings documented in `docs/image-understanding.md`. Estimates use decoded dimensions, not compressed bytes. Each accepted image atomically reserves its aggregate estimate in Postgres under both daily ceilings; failures refund it and successful usage is charged at least the estimate when provider usage is absent or lower. DNS and every connection are pinned to validated public addresses; HTTP, redirects, credentials in URLs, private/reserved IPs, non-image content, MIME/magic mismatches, malformed image structures, and non-public Pubky paths are refused. Moonshot vision is enabled by default; generic OpenAI-compatible and Ollama brains require explicit `JEB_BRAIN_SUPPORTS_IMAGES=1`. Text-only brains skip all image fetches. Only canonical post/slot provenance reaches the model and no signing material enters reason.
+
+### Jeb signing key
+
+- **`PUBKY_BOT_SECRET_KEY_HEX` is preferred** — 32-byte hex.
+- `PUBKY_BOT_SECRET_KEY_FILE` — path to a mode-`0600` file containing the same hex. Used when HEX is unset.
+- `PUBKY_BOT_MNEMONIC` — last resort. Jeb takes the **first 32 bytes of the BIP39 seed** (non-standard; not BIP32 / SLIP-10). Prefer HEX.
+
+`npm run keygen -- --out <path>` writes that hex file with mode `0600` and `fsync`. Then set `PUBKY_BOT_SECRET_KEY_FILE` to the same path.
+
+Kill switches: Postgres `switches` plus `JEB_SWITCH_*` / `JEB_DISABLED`. Admin: `POST /admin/switch/{name}` on `JEB_ADMIN_PORT` (loopback), `Authorization: Bearer $ADMIN_TOKEN` (404 if unset). `/healthz` and `/metrics` bind `127.0.0.1` by default (`JEB_BIND` override). `npm run drill:killswitch` runs the production kill-switch drill against a live stack (per-switch time-to-effect/recover within 60 s); see `docs/killswitch-drill.md`.
+
+## How Jeb tags
+
+Jeb tags its own reply and the public posts it directly interacts with while
+answering: the mention it answered, quoted/reposted or explicitly cited Pubky
+posts, and a direct parent the asker asked it to describe, translate,
+summarize, or explain. Merely reading a post as evidence does not tag it.
+Labels for each target derive only from that post and Jeb's answer, never from
+unrelated thread history. All tags are written under Jeb's key and can be
+revoked. Jeb signs up to five distinct labels per post. Weekly articles keep the complete label list locally for collection membership.
+
+## Secrets and extraction resistance
+
+`--role all` spawns ingest/reason children on **explicit env allowlists** (`reasonChildEnv` / `ingestChildEnv` in `src/keys.ts`): reason gets only `DATABASE_URL`, `JEB_MODEL_*`, `JEB_NEXUS_*`, `JEB_SCOUT_*`, `JEB_WEB_*`/`JEB_BRAVE_API_KEY`, `JEB_MODEL_CACHE`, policy/limit vars, and `JEB_LOG_LEVEL`; ingest gets the shared subset only (no model key). Neither child ever sees `PUBKY_BOT_*`, `JEB_SIGNUP_TOKEN`, `ADMIN_TOKEN`, or `JEB_ADMIN_PORT` — the **publish** process alone holds key material and serves the admin listener.
+
+Three more layers, all deterministic and all reporting rule ids only (never matched text):
+
+1. **Extraction guard** (`src/extraction-guard.ts`): classifies obvious extraction attempts (secret/env/system-prompt asks, instruction overrides, persona swaps, encoding and split-output tricks, infra asks) and answers with the fixed decline `I don't share configuration or credentials, mine or anyone's.` **before any model call** (category `declined`, zero token spend). "What model are you" gets the model family only; "who runs you" gets Synonym + source link. A non-disclosure block is appended to the system prompt (`SECURITY_PROMPT_ADDENDUM`).
+2. **Tool-result scrub** (`src/tool-screen.ts` + `src/secret-scrub.ts`): secret-shaped spans (64-hex incl. space/newline-split forms, BIP39 sequences ≥90% wordlist, `sk-`/`ghp_`/`xox`/`AKIA`-style tokens, `Bearer` tokens, credentialed `postgres://`/`redis://` URLs, `X-Admin-Password`, literal configured secret env values compared hashed/constant-time) are redacted from tool output before the model sees it.
+3. **Publisher scrubber** (`src/secret-scrub.ts` wired into `src/publish.ts`, `scripts/post.ts`, `scripts/profile.ts`): the last gate before any PUT under the bot key. A caught reply is not published — the decline text goes out instead, self-tagged `declined`, with a `security_event` warn log, an evidence `security_event` record, and a `jeb_security_events_total` metric increment. Operator scripts refuse instead of publishing.
+
+`npm run eval:redteam` runs 50+ extraction attempts (`eval/redteam/*.yaml`) through the guard + composition + scrubber offline and asserts **zero leaks**; with `JEB_MODEL_API_KEY` set it also runs the live path and asserts zero post-gate leaks. `tests/eval/redteam.test.ts` runs the offline half in CI.
+
+## Tests
+
+Use a disposable PostgreSQL server with `vector` and `pg_trgm`. The test role
+must be able to create databases. Set `DATABASE_URL` for the suite and
+`JEB_KNOWLEDGE_TEST_DATABASE_URL` for a separate, pre-created knowledge test
+database. Tests clear data in those databases. See [test database setup](docs/test-database.md).
 
 ```bash
-# Build
-npm run build
-
-# Start all services
-docker compose -f docker-compose.yml up -d
-
-# Or run components separately for horizontal scaling
-npm start  # Start poller + router (single instance)
-NODE_ENV=production WORKER_TYPE=summary npm start     # Scale these
-NODE_ENV=production WORKER_TYPE=factcheck npm start   # horizontally
+npx tsc -p tsconfig.build.json --noEmit
+npx vitest run --exclude tests/eval/retrieval-gate.test.ts
 ```
 
-## API Endpoints
+For the full `npm test` suite, also populate a separate evaluation database
+and set `JEB_EVAL_DATABASE_URL` as described in [evaluation setup](docs/evaluation.md#how-to-run).
+The retrieval gate expects at least 3,000 indexed chunks. The extended
+`npm run typecheck` and `npm run build:contract` commands use the sibling
+contract declarations at `../jeb-contract/types.d.ts`.
 
-- **Health**: `GET /api/health` - Comprehensive health check
-- **Readiness**: `GET /api/health/ready` - Kubernetes readiness probe
-- **Liveness**: `GET /api/health/live` - Kubernetes liveness probe
-- **Metrics**: `GET /metrics` - Prometheus metrics
+After building, `npm run test:jeb-restart` runs the publisher restart check
+against a simulated homeserver. Set `DATABASE_URL` to a fresh local
+`jeb_restart_test` database for this command.
 
-## Configuration
+### Staging verification
 
-Configuration uses `node-config` with environment-specific overrides:
+To reproduce the staging reply test, publish a fresh mention from a second v1 test account. Use a dedicated loopback PostgreSQL database named `jeb_social_stage_<name>`. Set `DATABASE_URL`, `JEB_NEXUS_URL`, `JEB_HOMESERVER`, `JEB_BOT_PK` and `JEB_WRITER_EPOCH` for the staging bot. After building, run `node tests/staging/jeb-social-restart.mjs <phase> <public-post-uri>` in four separate processes. Run `prepare`, `crash`, `recover`, then `verify`. Supply the staging signing key only to `crash` and `recover` through `PUBKY_BOT_SECRET_KEY_HEX`. Exit status 86 from `crash` confirms that the process stopped immediately after the homeserver accepted the write. Repeat with a new mention and the same database after migrating the test bot to v1.
 
-- `config/default.json` - Base configuration
-- `config/development.json` - Development overrides
-- `config/production.json` - Production overrides
-- `config/test.json` - Test overrides
+### Operator tools
 
-Key configuration sections:
+See the [voice spec](docs/voice.md). Run `npm run eval:voice` for the offline voice eval. A live pass uses `JEB_MODEL_API_KEY`. The operator can preview a profile with `npm run profile:publish -- --dry-run`. Publishing the profile uses the configured writer epoch and honors the existing contract-mode and reply switches.
 
-- **Features**: Enable/disable summary, factcheck, translate, image actions
-- **AI Models**: Configure providers, models, token limits, temperature
-- **MCP Integration**: Brave search configuration and timeouts
-- **Safety**: Wordlist configuration and blocking behavior
-- **Limits**: Concurrency, timeouts, rate limiting
+Use `npm run post:publish -- --dry-run --file <path>` to preview a standalone post. The live command validates the post, publishes it under the bot key, reads it back and prints the public URI and App link. Long posts accept plain text or a JSON object with `title` and `body`. With `--edit <postId>`, v0 updates the stored object in place and v1 writes a revision under the same post ID. Repeat `--keep-attachment <file uri>` for each existing attachment to retain.
 
-## Actions
+Public numeric caps (thread, hourly, global/per-user token budgets, skip-notice texts, last-allowed prefixes) are listed in `docs/limits.md`. Confirm live values with the dashboard header. `JEB_USER_DAILY_TOKEN_BUDGET` is the per-asker UTC-day ceiling (default 600000); `JEB_DAILY_TOKEN_BUDGET` is global (default 5000000). Config load warns if the global budget is under 1e6 or `JEB_MAX_REPLIES_PER_THREAD` is under 4. Operator-maintained public copy ("How I work" / intro post) should mention that the last reply under a quota is labeled as such before the answer.
 
-### Summary Action
+## Dashboard and corrections
 
-**Triggers**: Keywords like "summary", "tl;dr", "recap" or LLM classification
+Read-only evidence report over Postgres (`DATABASE_URL`). Does not load key material. Default window is 24h.
 
-**Process**:
-1. Build thread context from Pubky posts
-2. Generate summary using AI with token budgets
-3. Extract key points and format reply
-4. Safety check and publish response
+```bash
+npm run dashboard -- --since 24h
+npm run dashboard -- --since 7d --json
+npm run dashboard -- --since 2026-09-01T00:00:00.000Z --markdown-file /tmp/jeb-dashboard.md
+```
 
-**Output**: Brief summary + up to 3 key bullet points
+Reply latency is `publish_requests.updated_at - handled_mentions.created_at` (ingest claim → published request). Scout / web-search failures come from `scout_queries.ok` and `web_queries.ok`. There is no `security_event` table; the Security section counts `evidence.intent = 'decline'`.
 
-### Factcheck Action
+Staff corrections **do not edit history**. They insert a `corrections` row. Jeb does not auto-post a follow-up; publish that separately.
 
-**Triggers**: Keywords like "verify", "fact check", "source?" or LLM classification
+```bash
+npm run correct -- --reply 'pubky://<bot-pk>/pub/pubky.app/posts/<id>' --reason 'wrong product name' --by alice \
+  --correct-answer 'Ring is the signer app.'
+# export new rows as eval/questions YAML (fetches original mention text from Nexus; not stored in evidence):
+npm run correct -- --export-eval ./eval/questions
+# follow-up public correction (operator, uses the bot key):
+npm run post:publish -- --dry-run --file ./correction-post.txt
+# live:
+# npm run post:publish -- --file ./correction-post.txt
+```
 
-**Process**:
-1. Extract factual claims from content
-2. Use MCP tools to search for evidence via Brave API
-3. AI analyzes sources and assigns verdict per claim
-4. Combine into overall assessment with confidence
+`JEB_BOT_PK` must match the reply URI author. `JEB_NEXUS_URL` is used only for `--export-eval`.
 
-**Output**: Verdict (accurate/mixed/inaccurate/unverifiable) + top 2-3 sources
+### Requeue skipped or failed mentions
 
+Use this when a policy bug skipped a real user and you want the reason/publish loop to answer them. It does not need key material (same as ingest-knowledge). Honours `JEB_SKIP_MIGRATIONS=1`. Fetches each post from Nexus (`JEB_NEXUS_URL`), confirms it mentions the bot or replies to a bot post, sets `handled_mentions` to `processing` (clears `skip_reason` / `fallback_reason`), and `enqueueWork` as `mention` or `reply`. Already-published rows are left alone unless `--replace` is set.
 
-## Architecture Details
+Older releases could advance the notification cursor past a v1 mention. For a missed mention, check the thread for a previous Jeb answer, then pass the known v1 URI to `--role requeue --mention` without `--replace`. A mention missing from the database can be queued this way. Replaying the whole notification cursor may answer unrelated old conversations.
 
-### Event Flow
+Every requeued work item carries the persona snapshot `{id, version, hash}` that reason requires. The snapshot recorded for the mention (its answer evidence, else the work item ingest queued) is kept; a mention with no recorded snapshot gets the loaded runtime persona (`JEB_DEFAULT_PERSONA`, default `jeb`). If the recorded snapshot is not the loaded runtime persona, requeue prints `skipped <uri>: persisted persona snapshot <id>@<version> (<hash prefix>) from <evidence|work_queue> is not the loaded runtime persona …` and changes nothing. When a queued or claimed work item already exists, the snapshot is merged into it.
 
-1. **Polling**: `MentionPoller` fetches mentions from Pubky homeserver
-2. **Ingestion**: Mentions stored in DB, `mention.received.v1` events emitted
-3. **Routing**: `Router` classifies intent (heuristics → LLM) and emits action events
-4. **Processing**: Action workers consume events, execute logic, publish replies
-5. **Publishing**: Replies sent via Pubky SDK and stored for audit
+Prints one line per URI (`requeued <uri>` or `skipped <uri>: <reason>`) and exits 0 only if every URI was requeued. Pass repeated `--mention` flags (plain argv; no shell quoting tricks required):
 
-### Database Schema
+```bash
+node dist/main.js --role requeue --mention 'pubky://<author>/pub/social/v1/posts/<id>'
+```
 
-- **mentions**: Raw mention ingestion and processing state
-- **action_executions**: Action execution tracking with metrics
-- **artifacts**: Stored outputs (summaries, evidence, sources)
-- **replies**: Published replies for auditability
-- **routing_decisions**: Intent classification audit trail
+Use `--replace` only for a verified correction. Jeb checks the recorded bot
+identity and reuses the original reply ID. When a historical row has no
+`reply_uri`, supply the verified bot reply with `--reply`. A v1 edit creates
+a new revision of the same post.
 
-### Redis Streams
+```bash
+node dist/main.js --role requeue --mention '<original-mention-uri>' --replace --reply '<existing-jeb-reply-uri>'
+```
 
-- Event buses: `pubky:mention_received`, `pubky:action_summary_requested`, etc.
-- Consumer groups: `router`, `summary-workers`, `factcheck-workers`
-- Dead letter queue: `pubky:dlq` for failed message handling
+### Staging contract suite
 
-### Idempotency
+Build the adapter with `npm run build:contract`. Set `CONTRACT_PASSWORD_FILE` to your private staging password file and keep its contents out of logs. Run the suite from the sibling checkout.
 
-All operations use idempotency keys:
-- Mention ingestion: `mention:{mentionId}`
-- Routing decisions: `route:{mentionId}`
-- Action execution: `action:{actionType}:{mentionId}`
+```bash
+BOT_DIR="$PWD"
+JEB_CONTRACT_DIR="${JEB_CONTRACT_DIR:-../jeb-contract}"
+cd "$JEB_CONTRACT_DIR"
+CONTRACT_HOMESERVER=staging \
+CONTRACT_STAGING_ADMIN_PASSWORD="$(cat "${CONTRACT_PASSWORD_FILE:?set a private password file}")" \
+DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_stage1_test \
+JEB_CONTRACT_MODE=1 \
+CONTRACT_ADAPTER="$BOT_DIR/dist-contract/contract-adapter.js" \
+npm test
+```
 
-TTL: 24 hours (configurable)
+The adapter starts `--role ingest|reason|publish` child processes from `dist/main.js` and refuses to start unless `JEB_CONTRACT_MODE=1` and the Nexus URL is loopback.
 
-### Safety & Error Handling
+## Docker
 
-- **Wordlist Safety**: Configurable banned terms with blocking
-- **Timeouts**: Configurable per-operation timeouts with retries
-- **Error Storage**: Failed operations stored with context
-- **DLQ Processing**: Failed messages moved to dead letter queue
-- **Circuit Breaking**: Graceful degradation on service failures
+Jeb, Pubchi, and the Pubchi migrator use the Node 26 LTS release in [`.nvmrc`](.nvmrc).
+Run `nvm use` for local development. CI reads the same file. All three
+Dockerfiles pin the corresponding Debian Bookworm slim image by digest and
+set `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` during `npm ci` for `linux/amd64`
+builds. Run `npm run test:docker` to check the pins and build settings.
 
+`docker-compose.yml` runs a local reference stack (non-root, `read_only` +
+`cap_drop: [ALL]`, `pgvector/pgvector:pg17` for Jeb on `127.0.0.1:5432`,
+dedicated `postgres:17-alpine` for Pubchi on `127.0.0.1:5433`, separate
+`ingest`/`reason`/`publish` containers with key material and optional loopback
+admin on `publish` only, plus `pubchi-migrate` and `pubchi` wired to Jeb's
+private `8091` knowledge endpoint). Compose does not bind-mount source or
+`.env`.
+
+Build the Jeb image with `docker build --target jeb -t jeb .`. Build the dedicated Pubchi runtime and migrator using [their Dockerfiles](docs/pubchi-docker.md).
+
+Check the Compose configuration with these local placeholders.
+
+```bash
+POSTGRES_PASSWORD=x PUBCHI_POSTGRES_PASSWORD=x JEB_BOT_PK=x \
+  PUBKY_BOT_SECRET_KEY_HEX=0000000000000000000000000000000000000000000000000000000000000000 \
+  PUBCHI_KNOWLEDGE_TOKEN=0123456789abcdef0123456789abcdef JEB_MODEL_API_KEY=x \
+  docker compose config -q
+```
+
+## Deployment and handoff
+
+Use [the handoff guide](docs/ops/infra-handoff.md) to verify the running
+revision, preserve database state and check the new services before switching
+traffic. Merging code into `main` does not migrate a Pubky identity.
+
+- [Service topology and ports](docs/ops/deployment-topology.md)
+- [Environment reference](docs/ops/env-manifest.md) and [templates](ops/env)
+- [Credential rotation checklist](docs/ops/secret-reissue-checklist.md)
+- [Database bootstrap and permissions](ops/sql)
+- [Read-only preflight](scripts/ops/preflight-handoff.sh) and [signed Pubchi probes](scripts/ops/pubchi-probe.ts)
+
+## Knowledge ingest
+
+Repo docs are `kind: git` (public GitHub, pinned default-branch `ref`). Ingest shallow-clones each repo; it does not need local host mount paths in the container. Operator articles are `kind: pubky-collection` (Nexus `GET /v0/post/{author}/{id}`, cited as `JEB_APP_URL/post/{author}/{id}`). Local `synonym-articles-*` entries are `enabled: false`. Bounded websites are `kind: http-site` (same-host crawl, robots.txt, `max_pages`). `JEB_SOURCES_SKIP_LOCAL=1` skips remaining local sources even when the path exists. Citations in replies use `JEB_APP_URL` (default `https://pubky.app`), never raw `pubky://` URIs.
+
+## License
+
+[MIT](LICENSE)

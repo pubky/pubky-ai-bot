@@ -1,0 +1,50 @@
+# Jeb stage-1 delta security review — `d2c5751..8ed956b` (HEAD `8ed956b`)
+
+Scope: only the surfaces added/changed in the diff (web search, reply self-tags, knowledge git/http-site/pubky-collection ingest, Scout `rank_users` + budget change, latency/embed/`ingest-knowledge` role). Read-only; no edits, no remote writes, no secrets printed.
+
+## Findings
+
+| ID | Severity | File:line | Issue | Fix |
+|----|----------|-----------|-------|-----|
+| D1 | **Medium** | src/knowledge/pubky-collection.ts:76, 101-103 | `items` array from the collection post is unbounded: sequential `fetchPostView` per item (30 s timeout each), docs accumulated in memory (each ≤ 2 MB), and a single >2 MB item **throws and aborts the entire source** instead of being skipped. A bloated/hijacked collection key hangs the ingest role for hours or permanently DoSes that source. | Cap items (e.g. 200) and total bytes; skip-and-log oversized items instead of throwing. |
+| D2 | Low | src/knowledge/http-site.ts:52-53 (also :73, and pre-existing pattern in ingest.ts:202-203) | `maxBytes` enforced only *after* `await res.arrayBuffer()` buffers the whole body; the only real bound is the 30 s timeout. `robots.txt` fetch is fully unbounded. Memory spike possible from a fast origin. | Check `content-length` up front and abort the stream at `maxBytes`; cap robots.txt read. |
+| D3 | Low | src/knowledge/ingest.ts:127, 130 | `execFileAsync("git", …)` inherits the full `process.env`. In `--role ingest-knowledge`, if an operator exports `JEB_SECRET_KEY`/`DATABASE_URL`, the `git` child (and anything git invokes via config, e.g. credential helpers, `GIT_SSH_COMMAND`) inherits them. Clone itself is safe (no `--recurse-submodules`, hooks never cloned, URL pinned to `https://github.com/owner/repo`, `ref` consumed as `--branch` value so no option injection). | Pass a scrubbed env (`stripKeyMaterialEnv`-style minimal env) in the execFile options. |
+| D4 | Low | src/scout/budget.ts:29 (and daily ceiling already ok-only at :22) | ok-only counting means failed Scout calls are free *everywhere*: during a Nexus outage every mention (5/user/hour) burns up to `toolMaxSteps` (6) failing calls with no budget consequence and no circuit breaker — sustained retry load on a degraded backend until the manual `scout` switch is flipped. Bounded, but self-inflicted amplification. | Count all calls toward ceilings, or add an error-rate circuit breaker that auto-trips the switch. |
+| D5 | Low | src/web/tools.ts:56-59; src/config.ts (webProvider default `"moonshot"`) | Budget gate is skipped entirely when `opts.pool` is undefined, and the provider defaults to **on** (moonshot) wherever model creds exist. Production `reason` always passes a pool, so exposure is contract/test tooling and any future caller — but the feature is default-on rather than opt-in, and an unbudgeted path exists at all. | Default `JEB_WEB_PROVIDER=off` outside explicit opt-in; treat missing pool as "budgets unavailable → blocked" (fail closed). |
+| D6 | Info | src/web/moonshot.ts:18-27, 71-72; src/web/brave.ts:29-41; src/knowledge/pubky-collection.ts:41-50 | `assertPinnedHost(url, host)` pins each URL to a host derived from *the same URL* — it can never fire (protocol check excepted). Real SSRF protection is `redirect: "error"` in `fetchJsonWith` (F-04) plus operator-configured bases. Not exploitable, but the "pinning" is decorative and could mislead future edits. | Pin against a configured allowlist constant, or drop the function and document that `redirect:"error"` is the control. |
+| D7 | Info | src/reply-tags.ts:117-118 | Label check is charset-only (`isValidTagLabel`); membership in `REPLY_TAG_VOCABULARY` is not re-verified at PUT time. Current DB writers only emit `deriveCategories` output (fixed vocab), so unreachable today — but the hard guarantee should live at the trust boundary, next to the author check. | Add `REPLY_TAG_VOCABULARY.includes(label)` in `putReplyTags`. |
+| D8 | Info | src/web/tools.ts:66-91 | `record()` is awaited inside both try and catch; a `web_queries` insert failure (DB hiccup) converts a *successful* search into a tool error and can abort the whole answer via `generateText`. Audit logging must not be on the critical path. | `await record(...).catch(() => {})`. |
+
+## Per-surface notes
+
+**1. Web search (src/web/**, http.ts**)** — Attacker text can steer the *query* (that's the feature), but the model's context contains only public Pubky posts, so the query channel carries no confidential data; query is zod-capped at 400 chars and only its SHA-256 is stored. Provider responses: Brave rows are field-validated (`^https?://` URLs only); Moonshot summary is shape-checked then both providers' output passes through `wrap()` → `screenToolResult` (10k char cap + injection sanitize) before re-entering the prompt. No URL fetch beyond the two endpoints — Moonshot search runs server-side, Brave result URLs are never fetched, and `redirect: "error"` in `fetchJsonWith` prevents a 302 from carrying the `Authorization`/`X-Subscription-Token` headers to a third party. Kill switch: `web` added to `SwitchName`, gated env→global→store before every call, and per-mention cap is fail-inclusive (good — no retry storm; failing provider burns the 2/mention cap, daily ceiling is ok-only but bounded by mention rate limits). No secrets in logs (hash only; public error payload is a constant string).
+
+**2. Reply self-tags (reply-tags.ts, publish.ts, migration 071)** — The hard rule holds: `parsePostUri` strict-regexes the URI and `putReplyTags` refuses any author ≠ `transport.botPk` *before any PUT*; `reply_uri` comes from the publisher's own publish result, not user input. Kill switch (`replies`/`global`/env, plus `JEB_SELF_TAGS=0`) is checked both before claiming *and* re-checked immediately before the PUTs; `TagsBlockedError` never consumes an attempt. Retries bounded at 3, idempotent by spec (tag id = hash(uri+label)), failures isolated from the reply publish (warn-log only). Only gap is D7 (vocab not re-validated at the boundary) — non-blocking.
+
+**3. Knowledge ingestion** — Git: `execFile` arg-array (no shell), URL regex-pinned to `https://github.com/owner/repo`, `--` separator before url/dir, shallow+blob:none+sparse, 60 s timeout, 200 MB post-checkout cap, temp dir under `os.tmpdir()` with cleanup on throw, `walkDir` skips `.git` and symlinks (Dirent `isFile()` is false for links → no symlink escape into the corpus). Confidentiality gate covers crawled/collected docs (path + content `evaluateGate` in `ingestPreparedDocs`), `suspect_injection` flag is set for the new kinds and the pre-existing retrieval down-rank applies; tool output is additionally screened at answer time. Crawler: manual redirects with same-host + same-scheme enforcement (no https→http downgrade), 5-hop cap, robots honored, per-page 2 MB, 60-page cap, `allow_paths` globs; failures skip the page. Gaps: D1 (collection item cap), D2 (post-hoc byte cap), D3 (env inheritance). SSRF surface is operator-configured origins only; no DNS/IP pinning, acceptable for that trust level.
+
+**4. Scout** — `rank_users`: metric/order are zod enums mapped through a fixed `Record` for the ORDER BY expression, `since`/`until`/`limit` are bound parameters, LIMIT double-clamped (`lim()` ≤ `scoutLimitMax` ≤ 50, template `min(50, max(1,…))`). No injection. Single-person profiling: no user filter exists — it returns a top-50 leaderboard of public aggregate counts; a narrow `time_range` can spotlight whoever tops a metric in a window, but that's public graph data, and answers remain bound by the "claims, not facts" system rules. Tool-call logging records name/ms/ok/mention_key only — no params/cypher. Retry-storm: bounded per mention by `toolMaxSteps=6`; D4 covers the outage-amplification concern. Non-blocking.
+
+**5. Latency / roles** — Key boundary intact: `configFromProcessEnv` still substitutes a dummy key when `requireSecret` is false, so `ingest-knowledge` and `reason` never load real key material into config; `reason` keeps `assertNoKeyMaterial()`; `runAll` still strips env for children. `JEB_SKIP_MIGRATIONS` only gates the migrator (same advisory-lock migrator as before). Warm-up failure degrades to a warn + `KnowledgeUnavailableError` tool payload, never a crash. ORT threads capped (≤2 intra-op, wasm=1, sequential); production sets `local_files_only` so no runtime model download (supply chain moved to docker build, unpinned HF fetch at build time — informational). D3 is the only boundary-adjacent note.
+
+## Verdict
+
+**FIX-FIRST** — blocking: **D1** (one-line item cap + skip-instead-of-throw in `pubky-collection.ts`; the source is enabled in `sources.yaml` today and an over-large or hijacked collection hangs/kills the ingest role).
+
+Non-blocking follow-ups before or shortly after enable: D2, D3, D4, D5, D8; D6/D7 are hardening hygiene. Web search, self-tags, Scout `rank_users`, and the latency/role changes are otherwise sound to ship as designed.
+
+## Disposition
+
+Applied on `stage1/extract` (this worktree) after the review HEAD.
+
+| ID | File | Test |
+|----|------|------|
+| D1 | `src/knowledge/pubky-collection.ts` | `src/knowledge/pubky-collection.test.ts` — item cap, skip oversized/failed items |
+| D2 | `src/knowledge/bounded-body.ts`, `http-site.ts`, `ingest.ts` (byte-cap order only) | `src/knowledge/bounded-body.test.ts` — Content-Length and streaming abort |
+| D3 | `src/knowledge/ingest.ts` (`gitChildEnv` / execFile env) | `src/knowledge/git-env.test.ts` |
+| D4 | `src/scout/circuit.ts` (wired from `budget.ts` + `client.ts`) | `src/scout/breaker.test.ts` |
+| D5 | `src/web/tools.ts`, `src/answer.ts` | `src/web/search.test.ts` — missing pool fail-closed; `shouldRegisterSearchWeb` |
+| D6 | `src/web/moonshot.ts`, `src/web/brave.ts`, `src/knowledge/pubky-collection.ts` | `src/web/search.test.ts` + `pubky-collection.test.ts` + existing Brave foreign-host case |
+| D7 | `src/reply-tags.ts` | `src/reply-tags.test.ts` — charset-valid label not in vocabulary |
+| D8 | `src/web/tools.ts` | `src/web/search.test.ts` — audit insert throw does not fail search |
+

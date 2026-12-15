@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "exclude": ["src/**/*.test.ts", "src/pubchi/test-helpers.ts", "src/pubchi-schemas/**/*.test.ts", "src/scout/stub.ts", "src/scout/measure.ts", "src/contract-adapter.ts", "src/contract-guard.ts"]
+}

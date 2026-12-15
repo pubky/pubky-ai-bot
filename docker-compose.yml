@@ -1,109 +1,244 @@
+# Local end-to-end reference stack for Jeb and Pubchi.
+#
+# Readiness:
+#   Both Postgres services run as `user: postgres` under `read_only: true`,
+#   `cap_drop: [ALL]`, and `no-new-privileges:true`, and expose `pg_isready`
+#   healthchecks over TCP loopback. Every dependent service waits via
+#   `depends_on: condition: service_healthy`. To start and wait for both
+#   databases explicitly before other work:
+#     docker compose up -d --wait postgres pubchi-postgres
+#
+# Upgrading existing local PostgreSQL 16 volumes (from prior `postgres:16-alpine`):
+#   PostgreSQL major-version data directories are not binary-compatible across
+#   major releases. Before starting `pgvector/pgvector:pg17` (or PG18):
+#   - Disposable local dev data: recreate volumes with `docker compose down -v`.
+#   - Preserve local Jeb data: while still on PG16, run
+#       docker compose exec postgres pg_dump -U jeb -Fc jeb > jeb-pg16.dump
+#     then stop the stack (`docker compose down`) and remove only the old PG16
+#     `pgdata` volume (`docker volume rm <project>_pgdata`; `pubchi_pgdata` is
+#     new in this compose file), start the new stack
+#     (`docker compose up -d --wait postgres pubchi-postgres`), ensure extensions
+#     `vector` and `pg_trgm` exist, and restore with:
+#       docker compose exec -T postgres pg_restore --no-owner --no-acl --no-comments --exit-on-error -U jeb -d jeb < jeb-pg16.dump
+#   Note on PG18 images: official PG17 images mount `/var/lib/postgresql/data`
+#   (owned by `postgres:postgres`, matching `user: postgres` below). If switching
+#   to `pgvector/pgvector:pg18` / `postgres:18-alpine`, change the volume target
+#   to `/var/lib/postgresql` (PG18 stores `PGDATA` at `/var/lib/postgresql/18/docker`).
 
 services:
-  pubky-ai-bot:
-    build:
-      context: .
-      target: ${BUILD_TARGET:-development}
-    ports:
-      - "${SERVER_PORT:-3000}:3000"
-    environment:
-      - NODE_ENV=${NODE_ENV}
-      - DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@${POSTGRES_HOST}:${POSTGRES_PORT:-5432}/${POSTGRES_DB}
-      - REDIS_URL=redis://redis:6379/0
-      - PUBKY_NETWORK=${PUBKY_NETWORK}
-      - PUBKY_HOMESERVER_URL=${PUBKY_HOMESERVER_URL}
-      - PUBKY_NEXUS_API_URL=${PUBKY_NEXUS_API_URL}
-      - PUBKY_BOT_MNEMONIC=${PUBKY_BOT_MNEMONIC}
-      - PUBKY_AUTH_USERNAME=${PUBKY_AUTH_USERNAME}
-      - PUBKY_AUTH_PASSWORD=${PUBKY_AUTH_PASSWORD}
-      - GROQ_API_KEY=${GROQ_API_KEY}
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - OPENROUTER_API_KEY=${OPENROUTER_API_KEY}
-      - AI_PRIMARY_PROVIDER=${AI_PRIMARY_PROVIDER:-openai}
-      # - AI_FALLBACK_PROVIDERS=${AI_FALLBACK_PROVIDERS}  # Optional, uncomment if needed
-      - AI_MODEL_SUMMARY=${AI_MODEL_SUMMARY:-gpt-4o-mini}
-      - AI_MODEL_FACTCHECK=${AI_MODEL_FACTCHECK:-gpt-4o-mini}
-      - AI_MODEL_CLASSIFIER=${AI_MODEL_CLASSIFIER:-gpt-4o-mini}
-      - AI_MAX_TOKENS_SUMMARY=${AI_MAX_TOKENS_SUMMARY}
-      - AI_MAX_TOKENS_FACTCHECK=${AI_MAX_TOKENS_FACTCHECK}
-      - AI_MAX_TOKENS_CLASSIFIER=${AI_MAX_TOKENS_CLASSIFIER}
-      - AI_CLASSIFIER_TEMPERATURE=${AI_CLASSIFIER_TEMPERATURE}
-    depends_on:
-      - postgres
-      - redis
+  postgres:
+    image: pgvector/pgvector:pg17
+    user: postgres
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/postgresql:mode=1777
     volumes:
-      - .:/app
-      - /app/node_modules
-    command: npm run dev
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+      - pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: jeb
+      POSTGRES_DB: jeb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U jeb -d jeb"]
+      start_period: 10s
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
-  # Test service
-  test:
+  pubchi-postgres:
+    image: postgres:17-alpine
+    user: postgres
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/postgresql:mode=1777
+    volumes:
+      - pubchi_pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: pubchi_migrator
+      POSTGRES_DB: pubchi
+      POSTGRES_PASSWORD: ${PUBCHI_POSTGRES_PASSWORD:?set PUBCHI_POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pubchi_migrator -d pubchi"]
+      start_period: 10s
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ingest:
     build:
       context: .
-      target: test
-    environment:
-      - NODE_ENV=test
-      - PORT=3000
-      - DATABASE_URL=postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:${POSTGRES_PORT:-5432}/${POSTGRES_DB}_test
-      - REDIS_URL=redis://redis:6379/1
-      # Dummy API keys for unit tests (tests don't make real API calls)
-      - OPENAI_API_KEY=dummy-test-key
-      - ANTHROPIC_API_KEY=dummy-test-key
-      - GROQ_API_KEY=dummy-test-key
-      - OPENROUTER_API_KEY=dummy-test-key
-      - AI_PRIMARY_PROVIDER=openai
-      # Dummy AI model names for unit tests
-      - AI_MODEL_SUMMARY=gpt-4o-mini
-      - AI_MODEL_FACTCHECK=gpt-4o-mini
-      - AI_MODEL_CLASSIFIER=gpt-4o-mini
-      - PUBKY_BOT_MNEMONIC=${PUBKY_BOT_MNEMONIC:-your-test-mnemonic-not-configured}
-      - PUBKY_HOMESERVER_URL=${PUBKY_HOMESERVER_URL:-pk:test}
-      - PUBKY_NEXUS_API_URL=${PUBKY_NEXUS_API_URL:-https://testnet.pubky.org}
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    command: ["--role", "ingest"]
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
-    volumes:
-      - .:/app
-      - /app/node_modules
-    profiles:
-      - test
-
-  # PostgreSQL database
-  postgres:
-    image: postgres:15-alpine
     environment:
-      - POSTGRES_DB=${POSTGRES_DB:-pubkybot}
-      - POSTGRES_USER=${POSTGRES_USER:-pubkybot}
-      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-password}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-      - ./src/infrastructure/database/migrations:/docker-entrypoint-initdb.d
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pubkybot} -d ${POSTGRES_DB:-pubkybot}"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      DATABASE_URL: postgres://jeb:${POSTGRES_PASSWORD}@postgres:5432/jeb
+      JEB_NEXUS_URL: ${JEB_NEXUS_URL:-https://nexus.staging.pubky.app}
+      JEB_WRITER_EPOCH: ${JEB_WRITER_EPOCH:-v0}
+      JEB_BOT_PK: ${JEB_BOT_PK:?set JEB_BOT_PK}
+      JEB_POLL_MS: ${JEB_POLL_MS:-3000}
+      JEB_BIND: ${JEB_BIND:-127.0.0.1}
+      JEB_PORT: ${JEB_PORT:-8080}
 
-  # Redis for event streams
-  redis:
-    image: redis:7-alpine
+  reason:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    command: ["--role", "reason"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://jeb:${POSTGRES_PASSWORD}@postgres:5432/jeb
+      JEB_NEXUS_URL: ${JEB_NEXUS_URL:-https://nexus.staging.pubky.app}
+      JEB_WRITER_EPOCH: ${JEB_WRITER_EPOCH:-v0}
+      JEB_SCOUT_URL: ${JEB_SCOUT_URL:-https://nexus-scout.pubky.app}
+      JEB_BOT_PK: ${JEB_BOT_PK:?set JEB_BOT_PK}
+      JEB_BRAIN: ${JEB_BRAIN:-moonshot}
+      JEB_MODEL: ${JEB_MODEL:-kimi-k3.1-pro}
+      JEB_MODEL_API_KEY: ${JEB_MODEL_API_KEY:-}
+      JEB_MODEL_BASE_URL: ${JEB_MODEL_BASE_URL:-https://api.moonshot.ai/v1}
+      JEB_MODEL_FALLBACK: ${JEB_MODEL_FALLBACK:-kimi-k3}
+      JEB_CANNED_REPLY: ${JEB_CANNED_REPLY:-}
+      JEB_BIND: ${JEB_BIND:-127.0.0.1}
+      JEB_PORT: ${JEB_PORT:-8080}
+      JEB_REASON_CONCURRENCY: ${JEB_REASON_CONCURRENCY:-2}
+      JEB_NEXUS_TIMEOUT_MS: ${JEB_NEXUS_TIMEOUT_MS:-10000}
+
+  publish:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    command: ["--role", "publish"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # JEB_GITHUB_TOKEN is intentionally excluded: scoped to the drafts CLI only.
+      DATABASE_URL: postgres://jeb:${POSTGRES_PASSWORD}@postgres:5432/jeb
+      JEB_NEXUS_URL: ${JEB_NEXUS_URL:-https://nexus.staging.pubky.app}
+      JEB_WRITER_EPOCH: ${JEB_WRITER_EPOCH:-v0}
+      JEB_HOMESERVER: ${JEB_HOMESERVER:-}
+      JEB_SIGNUP_TOKEN: ${JEB_SIGNUP_TOKEN:-}
+      JEB_TESTNET: ${JEB_TESTNET:-0}
+      JEB_BOT_PK: ${JEB_BOT_PK:?set JEB_BOT_PK}
+      JEB_BIND: ${JEB_BIND:-127.0.0.1}
+      JEB_PORT: ${JEB_PORT:-8080}
+      JEB_ADMIN_PORT: ${JEB_ADMIN_PORT:-}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      PUBKY_BOT_SECRET_KEY_HEX: ${PUBKY_BOT_SECRET_KEY_HEX:?set PUBKY_BOT_SECRET_KEY_HEX}
+      JEB_KNOWLEDGE_ENDPOINT_ENABLED: ${JEB_KNOWLEDGE_ENDPOINT_ENABLED:-1}
+      JEB_KNOWLEDGE_BIND: "::"
+      JEB_KNOWLEDGE_PORT: "8091"
+      JEB_KNOWLEDGE_PRIVATE_HOST: publish
+      PUBCHI_KNOWLEDGE_TOKEN: ${PUBCHI_KNOWLEDGE_TOKEN:?set PUBCHI_KNOWLEDGE_TOKEN}
+
+  pubchi-migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.pubchi-migrate
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    command: ["--role", "pubchi-migrate"]
+    depends_on:
+      pubchi-postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://pubchi_migrator:${PUBCHI_POSTGRES_PASSWORD}@pubchi-postgres:5432/pubchi
+
+  pubchi:
+    build:
+      context: .
+      dockerfile: Dockerfile.pubchi
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    command: ["--role", "pubchi"]
+    depends_on:
+      pubchi-postgres:
+        condition: service_healthy
+      pubchi-migrate:
+        condition: service_completed_successfully
+      publish:
+        condition: service_started
     ports:
-      - "${REDIS_PORT:-6379}:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
+      - "127.0.0.1:3015:3015"
+    environment:
+      # Local reference only; in production use the least-privilege pubchi_runtime role
+      # provisioned via ops/sql/bootstrap-pubchi-init.sql and bootstrap-pubchi-grants.sql.
+      DATABASE_URL: ${PUBCHI_RUNTIME_DB_URL:-postgres://pubchi_migrator:${PUBCHI_POSTGRES_PASSWORD}@pubchi-postgres:5432/pubchi}
+      JEB_BRAIN: ${JEB_BRAIN:-moonshot}
+      JEB_MODEL: ${JEB_MODEL:-kimi-k3.1-pro}
+      JEB_MODEL_API_KEY: ${JEB_MODEL_API_KEY:?set JEB_MODEL_API_KEY}
+      JEB_NEXUS_URL: ${JEB_NEXUS_URL:-https://nexus.staging.pubky.app}
+      JEB_SCOUT_URL: ${JEB_SCOUT_URL:-https://nexus-scout.pubky.app}
+      JEB_SCOUT_RAW_ENABLED: ${JEB_SCOUT_RAW_ENABLED:-1}
+      PUBCHI_PORT: "3015"
+      PUBCHI_BIND: "0.0.0.0"
+      PUBCHI_BIND_DANGEROUS: "1"
+      PUBCHI_TRUST_PROXY: "0"
+      PUBCHI_ALLOW_LOOPBACK_AUDIENCE: "1"
+      PUBCHI_AUDIENCE_ORIGINS: ${PUBCHI_AUDIENCE_ORIGINS:-http://127.0.0.1:3015}
+      PUBCHI_ALLOWED_ORIGINS: ${PUBCHI_ALLOWED_ORIGINS:-http://localhost:3001}
+      PUBCHI_V1_SUNSET: ${PUBCHI_V1_SUNSET:-2026-10-09T00:00:00Z}
+      PUBCHI_DELEGATION_CAP_AT: ${PUBCHI_DELEGATION_CAP_AT:-2026-09-09T18:00:00Z}
+      PUBCHI_KNOWLEDGE_ENABLED: "1"
+      PUBCHI_KNOWLEDGE_URL: "http://publish:8091/internal/knowledge/retrieve"
+      PUBCHI_KNOWLEDGE_TOKEN: ${PUBCHI_KNOWLEDGE_TOKEN:?set PUBCHI_KNOWLEDGE_TOKEN}
+      PUBCHI_BASIS_V2: "1"
+      PUBCHI_FEED_PROPOSAL_V2: "1"
+      PUBCHI_PLANNER_ENABLED: "1"
+      PUBCHI_PLANNER_COHORT_PERCENT: "100"
+      PUBCHI_COMPOSED_CYPHER_ENABLED: "1"
+      PUBCHI_COMPOSED_CYPHER_COHORT_PERCENT: "100"
+      PUBCHI_WEB_ENABLED: ${PUBCHI_WEB_ENABLED:-0}
+      PUBCHI_WEB_PROVIDER: ${PUBCHI_WEB_PROVIDER:-off}
 
 volumes:
-  postgres_data:
-  redis_data:
+  pgdata:
+  pubchi_pgdata:

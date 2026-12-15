@@ -1,0 +1,20 @@
+[
+  {
+    "details": {
+      "name": "Example Author",
+      "id": "4bfmrcuwfq4ksqoupn6wcfxrh5enr1izdeyszmhfrntuf1mzoh5o"
+    },
+    "counts": {
+      "followers": 294
+    }
+  },
+  {
+    "details": {
+      "name": "Example Reader 🇨🇭",
+      "id": "rbyrba5rar81z5rhd91obeqpjo183nqsknob7i9ef1i4o3h8xooo"
+    },
+    "counts": {
+      "followers": 167
+    }
+  }
+]

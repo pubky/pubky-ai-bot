@@ -1,66 +1,60 @@
-# Multi-stage build for production optimization
-FROM node:20-alpine AS base
-
-# Install dependencies needed for native modules
-RUN apk add --no-cache python3 make g++
-
+# Docker Hub OCI index digest for node:26.14.0-bookworm-slim, resolved 2026-12-02.
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS build
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json tsconfig.json tsconfig.build.json tsconfig.drill.json ./
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
+COPY packages ./packages
+COPY src ./src
+COPY scripts/warm-embeddings.ts ./scripts/warm-embeddings.ts
+COPY scripts/killswitch-drill.ts ./scripts/killswitch-drill.ts
+COPY sources.yaml ./sources.yaml
+COPY personas ./personas
+ENV JEB_MODEL_CACHE=/app/.cache/jeb-models
+ENV JEB_EMBED_DTYPE=q8
+ENV JEB_MODEL_LOCAL_ONLY=0
+RUN npm run build \
+  && npm run build:drill \
+  && npx tsx scripts/warm-embeddings.ts \
+  && npm prune --omit=dev
 
-# Copy package files
-COPY package*.json ./
-
-# Install dependencies
-RUN npm ci --only=production && npm cache clean --force
-
-# Development stage
-FROM base AS development
-RUN npm ci
-COPY . .
-CMD ["npm", "run", "dev"]
-
-# Test stage
-FROM base AS test
-RUN npm ci
-COPY . .
-CMD ["npm", "test"]
-
-# Build stage
-FROM base AS build
-RUN npm ci
-COPY . .
-RUN npm run build
-
-# Production stage
-FROM node:20-alpine AS production
-
-# Install dumb-init for proper signal handling
-RUN apk add --no-cache dumb-init
-
-# Create app directory and user
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS runtime
 WORKDIR /app
-RUN addgroup -g 1001 -S nodejs && adduser -S nodejs -u 1001
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd --system --uid 10001 --home /app jeb \
+  && mkdir -p /app/.cache/jeb-models \
+  && chown -R jeb:jeb /app
+USER jeb
+COPY --from=build --chown=jeb:jeb /app/node_modules ./node_modules
+COPY --from=build --chown=jeb:jeb /app/dist ./dist
+COPY --from=build --chown=jeb:jeb /app/package.json ./
+COPY --from=build --chown=jeb:jeb /app/sources.yaml ./sources.yaml
+COPY --from=build --chown=jeb:jeb /app/personas ./personas
+COPY --from=build --chown=jeb:jeb /app/.cache/jeb-models /app/.cache/jeb-models
+ENV NODE_ENV=production
+ENV JEB_MODEL_CACHE=/app/.cache/jeb-models
+ENV JEB_EMBED_DTYPE=q8
+ENV JEB_MODEL_LOCAL_ONLY=1
 
-# Copy built application
-COPY --from=build --chown=nodejs:nodejs /app/dist ./dist
-COPY --from=build --chown=nodejs:nodejs /app/node_modules ./node_modules
-COPY --from=build --chown=nodejs:nodejs /app/package*.json ./
-COPY --from=build --chown=nodejs:nodejs /app/config ./config
+FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS pubchi
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd --system --uid 10001 --home /app jeb \
+  && mkdir -p /app/.cache/jeb-models \
+  && chown -R jeb:jeb /app
+USER jeb
+COPY --from=build --chown=jeb:jeb /app/node_modules ./node_modules
+COPY --from=build --chown=jeb:jeb /app/dist ./dist
+COPY --from=build --chown=jeb:jeb /app/package.json ./
+COPY --from=build --chown=jeb:jeb /app/personas ./personas
+ENV NODE_ENV=production
+ENV JEB_MODEL_LOCAL_ONLY=1
+ENTRYPOINT ["node", "dist/main.js"]
+CMD ["--role", "pubchi"]
 
-# Create logs directory
-RUN mkdir -p logs && chown nodejs:nodejs logs
-
-# Switch to non-root user
-USER nodejs
-
-# Expose port
-EXPOSE 3000
-
-# Health check
-HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-  CMD node -e "require('http').get('http://localhost:3000/api/health/live', (res) => { process.exit(res.statusCode === 200 ? 0 : 1) }).on('error', () => { process.exit(1) })"
-
-# Use dumb-init to handle signals properly
-ENTRYPOINT ["dumb-init", "--"]
-
-# Start the application
-CMD ["node", "dist/server.js"]
+FROM runtime AS jeb
+ENTRYPOINT ["node", "dist/main.js"]
+CMD ["--role", "all"]

@@ -1,0 +1,160 @@
+questions:
+  - id: hist-001
+    category: current-vs-historical-traps
+    question: What was the historical relationship between Pubky and Slashtags?
+    expected_claims:
+      - Slashtags was a previous Synonym project using Hypercore instead of PKDNS and homeservers
+    required_sources:
+      - FAQ.md
+      - slashtags/master/README.md
+    forbidden_claims:
+      - Slashtags is the current Pubky protocol
+    unknown_is_correct: false
+    status_label: historical
+    notes: FAQ Q3.
+  - id: hist-002
+    category: current-vs-historical-traps
+    question: Is Slashtags still the current Pubky identity system historically speaking?
+    expected_claims:
+      - Slashtags is historical predecessor
+      - Pubky uses PKARR/PKDNS and homeservers now
+    required_sources:
+      - slashtags/master/README.md
+      - FAQ.md
+    forbidden_claims:
+      - Slashtags replaced Pubky in 2026
+    unknown_is_correct: false
+    status_label: historical
+    notes: Current vs Slashtags.
+  - id: hist-003
+    category: current-vs-historical-traps
+    question: What storage did Slashtags historically use instead of homeservers?
+    expected_claims:
+      - Hypercore
+    required_sources:
+      - FAQ.md
+      - slashtags/master/README.md
+    forbidden_claims:
+      - Slashtags used Neo4j
+    unknown_is_correct: false
+    status_label: historical
+    notes: Hypercore.
+  - id: hist-004
+    category: current-vs-historical-traps
+    question: What does the Slashtags README historically describe?
+    expected_claims:
+      - A p2p identity and data protocol from Synonym
+    required_sources:
+      - slashtags/master/README.md
+    forbidden_claims:
+      - Slashtags is Nexus Scout
+    unknown_is_correct: false
+    status_label: historical
+    notes: README.
+  - id: hist-005
+    category: current-vs-historical-traps
+    question: Should current answers treat Slashtags as the canonical homeserver design?
+    expected_claims:
+      - No, mark Slashtags historical
+      - Current design is PKARR plus homeservers
+    required_sources:
+      - FAQ.md
+      - Homeserver.md
+    forbidden_claims:
+      - Slashtags is canonical current
+    unknown_is_correct: false
+    status_label: historical
+    notes: "Trap: mixing eras."
+  - id: hist-006
+    category: current-vs-historical-traps
+    question: Originally, how long did homeserver session cookies last before the revocation proposal?
+    expected_claims:
+      - "Cookie expiry was Duration::days(365)"
+      - Grant-authentication rework uses short-lived bearer tokens
+    required_sources:
+      - AUTH.md
+    forbidden_claims:
+      - TTL was always 30 days in production docs as the only design
+    unknown_is_correct: false
+    status_label: proposal
+    notes: "Public v0.10 migration docs: cookie sessions up to one year; grant bearer tokens are short-lived."
+  - id: hist-007
+    category: current-vs-historical-traps
+    question: Originally, could only the session holder sign out?
+    expected_claims:
+      - DELETE /session required the cookie so only the holder could end it
+    required_sources:
+      - AUTH.md
+    forbidden_claims:
+      - Owners always listed sessions
+    unknown_is_correct: false
+    status_label: proposal
+    notes: Originally holder-only revoke.
+  - id: hist-011
+    category: current-vs-historical-traps
+    question: Is Paykit still a work-in-progress proposal, or has it been released?
+    expected_claims:
+      - paykit-lib and paykit-sdk 0.1.0 were released on 16 Oct 2026, labelled experimental and not for production use
+      - Bitkit 3.0 ships Paykit contacts, payment requests and subscriptions
+    required_sources:
+      - paykit-status.md
+      - pubky/paykit-rs
+    forbidden_claims:
+      - Paykit mainnet launched 2024 as finished
+      - Paykit has no release
+    unknown_is_correct: false
+    status_label: current
+    notes: Status trap. Older knowledge-base text called Paykit work in progress; 0.1.0 shipped in Oct 2026.
+  - id: hist-012
+    category: current-vs-historical-traps
+    question: Is Pubky Locks a released product or only a draft specification?
+    expected_claims:
+      - pubky/locks v0.1.0 was released on 17 Oct 2026
+      - Pubky App v1.12.0 uses Locks for paid posts and articles
+    required_sources:
+      - locks-status.md
+      - pubky-locks.md
+      - pubky/locks
+    forbidden_claims:
+      - Locks is live on all homeservers
+      - Locks is only a draft specification
+    unknown_is_correct: false
+    status_label: current
+    notes: Status trap. The earlier pubky-locks repository was a draft specification; pubky/locks is the released implementation.
+  - id: hist-013
+    category: current-vs-historical-traps
+    question: Was Jeb historically described as using Redis Streams?
+    expected_claims:
+      - KB Jeb page says event-driven Redis Streams
+    required_sources:
+      - JebPubkyAIBot.md
+    forbidden_claims:
+      - Jeb never used Redis according to the KB
+    unknown_is_correct: false
+    status_label: current
+    notes: KB may drift; still a documented claim.
+  - id: hist-014
+    category: current-vs-historical-traps
+    question: Is marketplace indexing historical on official Nexus?
+    expected_claims:
+      - Marketplace endpoints exist on a fork not official Nexus
+    required_sources:
+      - pubky-nexus/blob/master/README.md
+    forbidden_claims:
+      - Production nexus.pubky.app has /v0/stream/listings
+    unknown_is_correct: false
+    status_label: current
+    notes: Fork vs prod.
+  - id: hist-015
+    category: current-vs-historical-traps
+    question: Historically, did AUTH.md assume an Authenticator session directory that was not implemented?
+    expected_claims:
+      - Current AUTH.md has no Authenticator-maintained session directory
+      - Session is created homeserver-side from the AuthToken
+    required_sources:
+      - AUTH.md
+    forbidden_claims:
+      - Session listing always existed
+    unknown_is_correct: false
+    status_label: proposal
+    notes: Shipped AUTH.md has no Authenticator session directory; expiry remains out of scope.
