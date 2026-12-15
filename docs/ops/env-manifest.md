@@ -60,7 +60,7 @@ Legend for "On migration":
 | `JEB_LOG_LEVEL` | Pino log level | no | `info` | **template** |
 | `JEB_KNOWLEDGE_ENDPOINT_ENABLED` | Enable Jeb's private HTTP retrieval endpoint (`1` = on) | no | `1` in prod/staging templates (code default `0`) | **template** |
 | `JEB_KNOWLEDGE_BIND`, `JEB_KNOWLEDGE_PORT` | Listen address and port for `/internal/knowledge/retrieve` | no | `::` / `8091` | **template** |
-| `JEB_KNOWLEDGE_PRIVATE_HOST` | Exact internal DNS hostname required in the `Host` header of knowledge requests | no | `<jeb-private-host>` | **re-derive** to target private DNS name |
+| `JEB_KNOWLEDGE_PRIVATE_HOST` | Required when `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`. Set the internal DNS hostname only, without a scheme, port or path | no | `<jeb-private-host>` | **re-derive** to target private DNS name |
 | `PUBCHI_KNOWLEDGE_TOKEN` | Shared 32+ byte bearer token between Jeb (`8091`) and Pubchi runtime | **yes** | Secret store | **re-issue** identically on Jeb and Pubchi; restart Jeb first |
 
 ### Brain, models, embeddings, and budgets

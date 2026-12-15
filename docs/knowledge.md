@@ -2,6 +2,17 @@
 
 Stage 1 week 2 ticket 8. Corpus is public-only. Internal strategy documents, annual reports, budgets, and `.cursor/plans` are refused at ingest (path logged, contents never stored).
 
+## Private retrieval for Pubchi
+
+Jeb can run with retrieval disabled. When `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`,
+set `JEB_KNOWLEDGE_PRIVATE_HOST` to the private DNS hostname without a port
+and supply a shared `PUBCHI_KNOWLEDGE_TOKEN` of at least 32 bytes. Missing
+settings prevent publisher startup. The handler checks the host and bearer
+token before tracking callers by socket address. Each caller gets a burst
+of ten requests and recovers one token every 100 ms. The handler tracks up
+to 1,024 addresses. It drops fully replenished entries after one idle second
+and returns HTTP 429 to new callers while all slots are active.
+
 ## Layout
 
 - `sources.yaml` — versioned manifest (`git`, `http`, `http-site`, `pubky-collection`, disabled `local`)

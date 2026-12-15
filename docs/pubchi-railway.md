@@ -252,7 +252,9 @@ the same Node 26 Bookworm slim image digest as the Jeb `Dockerfile`. The exact N
 The Jeb publisher runtime may expose bounded retrieval on Railway's private
 interface. The endpoint is disabled unless
 `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`; when enabled, Jeb requires a
-`PUBCHI_KNOWLEDGE_TOKEN` of at least 32 bytes and listens on `::` by default.
+`PUBCHI_KNOWLEDGE_TOKEN` of at least 32 bytes and an explicit
+`JEB_KNOWLEDGE_PRIVATE_HOST` without a scheme, port or path.
+It listens on `::` by default.
 Requests are accepted only when the `Host` header is the private hostname
 (`<jeb-private-host>`) and carry the bearer token.
 

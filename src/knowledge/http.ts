@@ -60,6 +60,23 @@ export type KnowledgeRetrievalOptions = {
 };
 
 type Bucket = { tokens: number; at: number };
+const MAX_CALLERS = 1_024;
+const BURST = 10;
+const REFILL_MS = 100;
+
+function takeToken(buckets: Map<string, Bucket>, caller: string, now: number): boolean {
+  // Entries are ordered by last access. A fully refilled bucket is safe to forget.
+  for (const [key, bucket] of buckets) {
+    if (now - bucket.at < BURST * REFILL_MS) break;
+    buckets.delete(key);
+  }
+  const bucket = buckets.get(caller);
+  if (!bucket && buckets.size >= MAX_CALLERS) return false;
+  const tokens = bucket ? Math.min(BURST, bucket.tokens + Math.max(0, now - bucket.at) / REFILL_MS) : BURST;
+  buckets.delete(caller);
+  buckets.set(caller, { at: now, tokens: tokens >= 1 ? tokens - 1 : tokens });
+  return tokens >= 1;
+}
 
 function writeJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
@@ -144,10 +161,15 @@ export function publicKnowledgePayloadDetails(result: RetrievalResult): { payloa
 export function publicKnowledgePayload(result: RetrievalResult): RemoteKnowledgePayload {
   return publicKnowledgePayloadDetails(result).payload;
 }
-export function assertKnowledgeEndpointConfig(enabled: boolean, token: string | undefined): void {
+export function assertKnowledgeEndpointConfig(
+  enabled: boolean, token: string | undefined, privateHost: string | undefined,
+): void {
   if (!enabled) return;
   if (!token || Buffer.byteLength(token, "utf8") < 32) {
     throw new Error("PUBCHI_KNOWLEDGE_TOKEN must be at least 32 bytes when knowledge endpoint is enabled");
+  }
+  if (!privateHost || !/^[a-z0-9][a-z0-9._-]*$/i.test(privateHost)) {
+    throw new Error("JEB_KNOWLEDGE_PRIVATE_HOST must be a hostname without scheme, port or path when knowledge is enabled");
   }
 }
 
@@ -178,17 +200,10 @@ export function createKnowledgeHandler(opts: KnowledgeRetrievalOptions): (req: I
       return;
     }
     const caller = req.socket.remoteAddress ?? "unknown";
-    const t = now();
-    const bucket = buckets.get(caller) ?? { tokens: 10, at: t };
-    bucket.tokens = Math.min(10, bucket.tokens + Math.max(0, t - bucket.at) / 100);
-    bucket.at = t;
-    if (bucket.tokens < 1) {
-      buckets.set(caller, bucket);
+    if (!takeToken(buckets, caller, now())) {
       writeJson(res, 429, { error: "RATE_LIMITED" });
       return;
     }
-    bucket.tokens -= 1;
-    buckets.set(caller, bucket);
 
     let input: unknown;
     try {
@@ -231,7 +246,7 @@ export function createKnowledgeHandler(opts: KnowledgeRetrievalOptions): (req: I
 }
 
 export function listenKnowledge(opts: KnowledgeRetrievalOptions): Server {
-  assertKnowledgeEndpointConfig(true, opts.token);
+  assertKnowledgeEndpointConfig(true, opts.token, opts.privateHost);
   const server = createServer(createKnowledgeHandler(opts));
   server.listen(opts.port, opts.bind ?? "::");
   return server;

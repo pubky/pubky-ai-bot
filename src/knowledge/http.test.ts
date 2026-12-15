@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { once } from "node:events";
-import { listenKnowledge, publicKnowledgePayload, publicKnowledgePayloadDetails, type KnowledgeRetrievalOptions } from "./http.js";
+import { Readable } from "node:stream";
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { assertKnowledgeEndpointConfig, createKnowledgeHandler, listenKnowledge, publicKnowledgePayload, publicKnowledgePayloadDetails, type KnowledgeRetrievalOptions } from "./http.js";
 
 const TOKEN = "r".repeat(32);
 const chunk = (overrides: Record<string, unknown> = {}) => ({
@@ -42,6 +44,39 @@ async function post(url: string, body: unknown, headers: Record<string, string> 
 }
 
 describe("internal knowledge retrieval", () => {
+  it("requires an explicit bare private host only for an enabled endpoint", () => {
+    expect(() => assertKnowledgeEndpointConfig(false, undefined, undefined)).not.toThrow();
+    for (const host of [undefined, "", " ", "https://jeb.internal", "jeb.internal:8091", "jeb.internal/a"]) {
+      expect(() => assertKnowledgeEndpointConfig(true, TOKEN, host)).toThrow(/JEB_KNOWLEDGE_PRIVATE_HOST/);
+    }
+    expect(() => assertKnowledgeEndpointConfig(true, TOKEN, "jeb.internal")).not.toThrow();
+  });
+
+  it("bounds callers without evicting active limits and releases idle buckets", async () => {
+    let now = 0;
+    const handle = createKnowledgeHandler({
+      pool: {} as never, token: TOKEN, privateHost: "jeb.internal", now: () => now,
+    });
+    const check = async (remoteAddress: string) => {
+      // Invalid JSON reaches the limiter but never calls retrieval.
+      const req = Object.assign(Readable.from([]), {
+        method: "POST", url: "/internal/knowledge/retrieve",
+        headers: { host: "jeb.internal", authorization: `Bearer ${TOKEN}` },
+        socket: { remoteAddress },
+      });
+      let status = 0;
+      const res = { writeHead(code: number) { status = code; }, end() {} };
+      await handle(req as unknown as IncomingMessage, res as ServerResponse);
+      return status;
+    };
+    for (let i = 0; i < 10; i++) expect(await check("active")).toBe(400);
+    for (let i = 1; i < 1024; i++) expect(await check(String(i))).toBe(400);
+    expect(await check("new")).toBe(429);
+    expect(await check("active")).toBe(429);
+    now = 1_000;
+    expect(await check("new")).toBe(400);
+  });
+
   it("requires the private host and constant-time bearer token", async () => {
     const { server, url } = await listen(async () => ({ chunks: [chunk()], truncated: false }));
     await expect((await post(url, { query: "pubky" }, { authorization: "" })).status).toBe(401);

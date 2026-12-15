@@ -249,6 +249,10 @@ export function createRunPublishHooks(
 }
 
 export async function runPublish(cfg: Config, opts?: { transport?: Transport }): Promise<() => Promise<void>> {
+  const knowledgeEnabled = process.env.JEB_KNOWLEDGE_ENDPOINT_ENABLED === "1";
+  const token = process.env.PUBCHI_KNOWLEDGE_TOKEN?.trim() ?? "";
+  const privateHost = process.env.JEB_KNOWLEDGE_PRIVATE_HOST?.trim() ?? "";
+  assertKnowledgeEndpointConfig(knowledgeEnabled, token, privateHost);
   let loopStore: Store | null = null;
   let knowledgeServer: import("node:http").Server | null = null;
   const persona = loadRuntimePersona(cfg);
@@ -263,14 +267,11 @@ export async function runPublish(cfg: Config, opts?: { transport?: Transport }):
     onStart: async (store) => {
       loopStore = store as Store;
       await reconcileCollections(loopStore);
-      const enabled = process.env.JEB_KNOWLEDGE_ENDPOINT_ENABLED === "1";
-      const token = process.env.PUBCHI_KNOWLEDGE_TOKEN?.trim();
-      assertKnowledgeEndpointConfig(enabled, token);
-      if (enabled) {
+      if (knowledgeEnabled) {
         knowledgeServer = listenKnowledge({
           pool: loopStore.pool,
-          token: token!,
-          privateHost: process.env.JEB_KNOWLEDGE_PRIVATE_HOST?.trim() || "jeb.railway.internal",
+          token,
+          privateHost,
           bind: process.env.JEB_KNOWLEDGE_BIND?.trim() || "::",
           port: Number(process.env.JEB_KNOWLEDGE_PORT ?? "8091"),
         });
