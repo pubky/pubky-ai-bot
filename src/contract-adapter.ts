@@ -37,14 +37,29 @@ export default class JebAdapter {
     assertContractGuard(env.nexusUrl);
     const databaseUrl = env.pgUrl?.trim() || process.env.DATABASE_URL?.trim();
     if (!databaseUrl) throw new Error("DATABASE_URL missing (and env.pgUrl unset)");
-    this.store = new Store(databaseUrl);
-    await this.store.migrate();
     const botPk = publicBotPk(env.secretKeyHex);
+    const store = new Store(databaseUrl);
+    try {
+      await store.migrate(botPk);
+      // Migration 110 seeds the identity once. Reusing a previous suite's
+      // database would route new work to its original target_bot_pk.
+      const identity = await store.pool.query<{ bot_pk: string }>("SELECT bot_pk FROM personas WHERE id = 'jeb'");
+      if (identity.rows[0]?.bot_pk !== botPk) {
+        throw new Error("Contract database belongs to a different bot or has no identity. Use a fresh database.");
+      }
+    } catch (error) {
+      await store.close();
+      throw error;
+    }
+    this.store = store;
     const here = path.dirname(fileURLToPath(import.meta.url));
     const mainJs = path.resolve(here, "../dist/main.js");
     const base: NodeJS.ProcessEnv = {
       ...process.env,
       DATABASE_URL: databaseUrl,
+      // The harness owns a single database, regardless of supervisor settings.
+      JEB_DB_URL_INGEST: undefined,
+      JEB_DB_URL_REASON: undefined,
       JEB_NEXUS_URL: env.nexusUrl,
       JEB_HOMESERVER: env.homeserverPk,
       JEB_SIGNUP_TOKEN: env.signupToken,

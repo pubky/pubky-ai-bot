@@ -1,5 +1,106 @@
-import { describe, expect, it } from "vitest";
-import { contractChildEnv } from "./contract-adapter.js";
+import { spawn } from "node:child_process";
+import pg from "pg";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { adminDatabaseUrl, rewriteDatabaseName } from "../tests/helpers/suite-database.js";
+import JebAdapter, { contractChildEnv, type ContractEnv } from "./contract-adapter.js";
+import { Store } from "./db.js";
+import { publicBotPk } from "./homeserver.js";
+import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
+
+vi.mock("node:child_process", () => ({
+  spawn: vi.fn(() => ({ kill: vi.fn(), exitCode: 0 })),
+}));
+
+describe("JebAdapter.start", () => {
+  const env: ContractEnv = {
+    nexusUrl: "http://127.0.0.1:9999",
+    homeserverPk: publicBotPk("cd".repeat(32)),
+    signupToken: "test-signup-token",
+    secretKeyHex: "ab".repeat(32),
+    cannedReply: "test reply",
+    modelDelayMs: 0,
+    maxRepliesPerThread: 2,
+    testnet: true,
+  };
+
+  beforeEach(() => {
+    vi.stubEnv("JEB_CONTRACT_MODE", "1");
+    vi.stubEnv("JEB_SKIP_MIGRATIONS", undefined);
+    vi.stubEnv("PUBKY_BOT_SECRET_KEY_HEX", undefined);
+    vi.mocked(spawn).mockClear();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+
+  it.each([undefined, publicBotPk("ef".repeat(32))])(
+    "seeds a fresh database with the signing identity when parent JEB_BOT_PK is %s",
+    async (parentPk) => {
+      vi.stubEnv("JEB_BOT_PK", parentPk);
+      vi.stubEnv("JEB_DB_URL_REASON", "postgres://example.invalid/real_reason");
+      vi.stubEnv("JEB_DB_URL_INGEST", "postgres://example.invalid/real_ingest");
+      const name = `jeb_vitest_contract_${process.pid}_${Date.now()}`;
+      const pgUrl = rewriteDatabaseName(process.env.DATABASE_URL!, name);
+      const admin = new pg.Client({ connectionString: adminDatabaseUrl(pgUrl) });
+      const client = new pg.Client({ connectionString: pgUrl });
+      const adapter = new JebAdapter();
+      const expectedPk = publicBotPk(env.secretKeyHex);
+      await admin.connect();
+      try {
+        await admin.query(`CREATE DATABASE ${name}`);
+        try {
+          await client.connect();
+          const starting = adapter.start({ ...env, pgUrl });
+          const parentDuringMigration = process.env.JEB_BOT_PK;
+          await starting;
+          expect(parentDuringMigration).toBe(parentPk);
+          expect(process.env.JEB_BOT_PK).toBe(parentPk);
+          expect(process.env.PUBKY_BOT_SECRET_KEY_HEX).toBeUndefined();
+          const persona = await client.query("SELECT bot_pk FROM personas WHERE id = 'jeb'");
+          expect(persona.rows).toEqual([{ bot_pk: expectedPk }]);
+          const calls = vi.mocked(spawn).mock.calls;
+          expect(calls.map(([, args]) => args[2])).toEqual(["ingest", "reason", "publish"]);
+          for (const [, args, options] of calls) {
+            expect(options.env?.DATABASE_URL).toBe(pgUrl);
+            expect(options.env?.JEB_BOT_PK).toBe(expectedPk);
+            expect(options.env?.JEB_SKIP_MIGRATIONS).toBe("1");
+            if (args[2] === "publish") {
+              expect(options.env?.PUBKY_BOT_SECRET_KEY_HEX).toBe(env.secretKeyHex);
+            } else {
+              expect(Object.values(options.env!)).not.toContain(env.secretKeyHex);
+            }
+          }
+          await adapter.stop();
+          vi.mocked(spawn).mockClear();
+          vi.stubEnv("JEB_SKIP_MIGRATIONS", "1");
+          const migrate = vi.spyOn(DatabaseMigrator.prototype, "runMigrations");
+          await expect(adapter.start({ ...env, pgUrl, secretKeyHex: "ef".repeat(32) }))
+            .rejects.toThrow(/different bot/);
+          expect(spawn).not.toHaveBeenCalled();
+          await adapter.start({ ...env, pgUrl });
+          expect(migrate).not.toHaveBeenCalled();
+          expect(spawn).toHaveBeenCalledTimes(3);
+        } finally {
+          await adapter.stop();
+          await client.end();
+          await admin.query(`DROP DATABASE ${name}`);
+        }
+      } finally {
+        await admin.end();
+      }
+    },
+  );
+
+  it("closes the store and starts no children if migration fails", async () => {
+    vi.spyOn(DatabaseMigrator.prototype, "runMigrations").mockRejectedValueOnce(new Error("migration failed"));
+    const close = vi.spyOn(Store.prototype, "close");
+    await expect(new JebAdapter().start(env)).rejects.toThrow("migration failed");
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(spawn).not.toHaveBeenCalled();
+  });
+});
 
 /** Mirrors the base env JebAdapter.start builds (process.env + JEB_* config). */
 const base: NodeJS.ProcessEnv = {

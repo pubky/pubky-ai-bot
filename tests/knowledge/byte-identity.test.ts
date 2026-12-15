@@ -15,9 +15,9 @@ import { extraTsquery as preMoveExtraTsquery } from "./pre-move/query.js";
 import type { SourceEntry } from "../../src/knowledge/types.js";
 import { retrieveKnowledge as preMoveRetrieve } from "./pre-move/retrieve.js";
 import { KnowledgeStore as PreMoveStore } from "./pre-move/store.js";
+import { knowledgeTestDatabaseUrl } from "../helpers/suite-database.js";
 
-const url =
-  process.env.JEB_KNOWLEDGE_TEST_DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_kit11_knowledge_unit";
+const url = knowledgeTestDatabaseUrl();
 
 const QUERIES = [
   "how does a homeserver store the database",

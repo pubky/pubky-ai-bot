@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -339,5 +339,71 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
     expect(unknown.code).toBe(2);
     const noInputs = await runPreflight({}, ["--db-only"]);
     expect(noInputs.code).toBe(2);
+  });
+
+  it("fails if a requested database check cannot run without psql", async () => {
+    const bin = mkdtempSync(join(tmpDir, "bin-"));
+    for (const tool of ["bash", "mktemp", "chmod", "rm", "dirname", "find", "sed", "grep", "sort", "tail"]) {
+      const { stdout } = await execFileAsync("bash", ["-c", `type -P ${tool}`]);
+      symlinkSync(stdout.trim(), join(bin, tool));
+    }
+    for (const tool of ["curl", "jq"]) writeFileSync(join(bin, tool), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
+    const result = await runPreflight({
+      PATH: bin, JEB_DATABASE_URL: "postgres://example.invalid/staging",
+    }, ["--db-only", "--jeb-only"]);
+    expect(result.code).not.toBe(0);
+    expect(result.stdout + result.stderr).toContain("psql");
+  });
+
+  it("checks standalone Jeb without requiring disabled admin or knowledge credentials", async () => {
+    responses = healthyDefaults();
+    const bin = mkdtempSync(join(tmpDir, "bin-"));
+    const head = Math.max(...readdirSync(new URL("./infrastructure/database/migrations/", import.meta.url))
+      .filter((name) => /^\d+_.*\.sql$/.test(name)).map((name) => Number.parseInt(name, 10)));
+    // Exercise all readiness gates without requiring a superuser test connection to pass as a service user.
+    writeFileSync(join(bin, "psql"), `#!/bin/sh
+case "$*" in
+  *server_version_num*) echo 16 ;;
+  *extversion*) echo 1.0 ;;
+  *public.migrations*) echo ${head} ;;
+  *rolsuper*) echo f ;;
+  *has_table_privilege*) echo t ;;
+  *count*) echo 0 ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+    const inventory = join(tmpDir, "standalone-names");
+    const names = [
+      "DATABASE_URL", "PUBKY_BOT_SECRET_KEY_HEX", "JEB_BOT_PK", "JEB_MODEL_API_KEY",
+      "JEB_MODEL", "JEB_MODEL_BASE_URL", "JEB_HOMESERVER", "JEB_NEXUS_URL", "JEB_SCOUT_URL",
+      "JEB_PORT", "JEB_WRITER_EPOCH", "JEB_KNOWLEDGE_ENDPOINT_ENABLED",
+    ];
+    writeFileSync(inventory, names.join("\n") + "\n");
+    const env = {
+      PATH: `${bin}:${process.env.PATH}`,
+      JEB_ENV_NAMES_FILE: inventory,
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+      JEB_DATABASE_URL: "postgres://example.invalid/staging",
+    };
+    const standalone = await runPreflight(env, ["--jeb-only"]);
+    expect(standalone.code, standalone.stdout + standalone.stderr).toBe(0);
+    expect(standalone.stdout).toContain("PASS  jeb migrations head");
+    const joint = await runPreflight(env);
+    expect(joint.code).toBe(1);
+    expect(joint.stdout).toContain("FAIL  jeb missing PUBCHI_KNOWLEDGE_TOKEN");
+    const missing = await runPreflight({ ...env, JEB_DATABASE_URL: undefined }, ["--jeb-only"]);
+    expect(missing.code).not.toBe(0);
+    expect(missing.stderr).toContain("JEB_DATABASE_URL");
+    const mixed = await runPreflight({ ...env, PUBCHI_HEALTHZ_URL: baseUrl }, ["--jeb-only"]);
+    expect(mixed.code).toBe(2);
+    expect(mixed.stderr).toContain("cannot be combined");
+    writeFileSync(inventory, names.filter((name) => name !== "JEB_WRITER_EPOCH").join("\n"));
+    expect((await runPreflight(env, ["--jeb-only"])).stdout).toContain("FAIL  jeb missing JEB_WRITER_EPOCH");
+    writeFileSync(inventory, names.concat("GITHUB_TOKEN").join("\n") + "\n");
+    const unsafe = await runPreflight(env, ["--jeb-only"]);
+    expect(unsafe.code).toBe(1);
+    expect(unsafe.stdout).toContain("FAIL  jeb must not set GITHUB_TOKEN");
   });
 });

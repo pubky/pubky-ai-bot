@@ -227,6 +227,19 @@ describe("persona capability catalogue", () => {
     expect(resolved.tools.has("search_web")).toBe(false);
   });
 
+  it("uses the canonical policy link without changing queued Jeb snapshots or custom policies", () => {
+    const snapshot = loadPersonaRegistry({ repositoryRoot, manifestDir, enabledPersonaIds: ["jeb"] }).get("jeb");
+    const opts = { appUrl: "https://pubky.app" };
+    const runtime = createRuntimePersona(snapshot, opts);
+    expect(runtime.policyUrl).toBe("https://github.com/pubky/pubky-ai-bot/blob/main/content/announcement.json");
+    expect(runtime.snapshot).toBe(snapshot);
+    expect(snapshot.snapshotHash).toBe("a2be94e2b6f2fe1f65bc5b67f2598cebafa33e407103f7a5cbb17a0ffbeee7b0");
+    const custom = "https://example.org/policy";
+    const identity = { ...snapshot.binding.identity, policy_url: custom };
+    const binding = { ...snapshot.binding, identity };
+    expect(createRuntimePersona({ ...snapshot, binding }, opts).policyUrl).toBe(custom);
+  });
+
   it("keeps Jeb's system prompt byte-identical while removing denied tool schemas", () => {
     const snapshot = loadPersonaRegistry({
       repositoryRoot,

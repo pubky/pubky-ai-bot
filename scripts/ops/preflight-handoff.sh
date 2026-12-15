@@ -17,6 +17,8 @@
 #   JEB_MAX_POLL_AGE_MS              default 30000
 #
 # Flags:
+#   --jeb-only                       require JEB_DATABASE_URL and check a standalone Jeb
+#                                    without the optional admin and private Pubchi listeners
 #   --db-only                        run database checks only (for Stage C3 before Jeb starts);
 #                                    default mode ALWAYS requires all three Jeb /healthz URLs + publisher_auth:"ok"
 #   JEB_DATABASE_URL                 Jeb database URL (checked as current_user)
@@ -35,9 +37,11 @@
 
 set -u
 DB_ONLY=0
+JEB_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --db-only) DB_ONLY=1 ;;
+    --jeb-only) JEB_ONLY=1 ;;
     *)
       printf 'unknown argument: %s\n' "$1" >&2
       exit 2
@@ -45,6 +49,18 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ "$JEB_ONLY" -eq 1 ]; then
+  if [ -z "${JEB_DATABASE_URL:-}" ]; then
+    printf '%s\n' '--jeb-only requires JEB_DATABASE_URL' >&2
+    exit 2
+  fi
+  # Never silently drop a requested check for the joint deployment.
+  if [ -n "${PUBCHI_HEALTHZ_URL:-}${PUBCHI_RUNTIME_DATABASE_URL:-}${PUBCHI_MIGRATOR_DATABASE_URL:-}${PUBCHI_ENV_NAMES_FILE:-}${PUBCHI_MIGRATOR_ENV_NAMES_FILE:-}${KNOWLEDGE_PROBE_URL:-}" ]; then
+    printf '%s\n' '--jeb-only cannot be combined with Pubchi checks' >&2
+    exit 2
+  fi
+fi
 
 PASS=0
 FAIL=0
@@ -443,7 +459,7 @@ if [ -n "${JEB_DATABASE_URL:-}" ]; then
       bad "jeb pending_collection_updates ($(db_err_code unknown_pending_collections))"
     fi
   else
-    skip "jeb database (psql not installed)"
+    bad "jeb database (psql not installed)"
   fi
 else
   skip "jeb database (JEB_DATABASE_URL unset)"
@@ -555,7 +571,7 @@ if [ -n "${PUBCHI_RUNTIME_DATABASE_URL:-}" ]; then
       bad "runtime database TEMP absent ($(db_err_code privilege_excessive))"
     fi
   else
-    skip "pubchi database (psql not installed)"
+    bad "pubchi database (psql not installed)"
   fi
 else
   skip "pubchi runtime database (PUBCHI_RUNTIME_DATABASE_URL unset)"
@@ -582,7 +598,7 @@ if [ -n "${PUBCHI_MIGRATOR_DATABASE_URL:-}" ]; then
       bad "pubchi migrator ledger head ($(db_err_code head_mismatch))"
     fi
   else
-    skip "pubchi migrator database (psql not installed)"
+    bad "pubchi migrator database (psql not installed)"
   fi
 else
   skip "pubchi migrator database (PUBCHI_MIGRATOR_DATABASE_URL unset)"
@@ -617,8 +633,13 @@ check_names() {
 }
 
 if [ -n "${JEB_ENV_NAMES_FILE:-}" ]; then
-  check_names jeb "$JEB_ENV_NAMES_FILE" \
-    "DATABASE_URL PUBKY_BOT_SECRET_KEY_HEX JEB_BOT_PK JEB_MODEL_API_KEY JEB_MODEL JEB_MODEL_BASE_URL JEB_HOMESERVER JEB_NEXUS_URL JEB_SCOUT_URL JEB_PORT ADMIN_TOKEN JEB_KNOWLEDGE_ENDPOINT_ENABLED JEB_KNOWLEDGE_PRIVATE_HOST PUBCHI_KNOWLEDGE_TOKEN" \
+  jeb_required="DATABASE_URL PUBKY_BOT_SECRET_KEY_HEX JEB_BOT_PK JEB_MODEL_API_KEY JEB_MODEL JEB_MODEL_BASE_URL JEB_HOMESERVER JEB_NEXUS_URL JEB_SCOUT_URL JEB_PORT JEB_KNOWLEDGE_ENDPOINT_ENABLED"
+  if [ "$JEB_ONLY" -eq 1 ]; then
+    jeb_required="$jeb_required JEB_WRITER_EPOCH"
+  else
+    jeb_required="$jeb_required ADMIN_TOKEN JEB_KNOWLEDGE_PRIVATE_HOST PUBCHI_KNOWLEDGE_TOKEN"
+  fi
+  check_names jeb "$JEB_ENV_NAMES_FILE" "$jeb_required" \
     "PUBKY_BOT_MNEMONIC PUBKY_BOT_SECRET_KEY_FILE JEB_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN"
 else
   skip "jeb variable names (JEB_ENV_NAMES_FILE unset)"

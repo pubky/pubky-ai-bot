@@ -130,6 +130,7 @@ describe("profile script --dry-run", () => {
     expect(json.name).toBe(BOT_PROFILE_NAME);
     expect(json.status).toBe("automated");
     expect(json.links.map((l) => l.url)).toContain("https://example.com/repo");
+    expect(json.links.map((l) => l.url)).toContain("https://github.com/pubky/pubky-ai-bot/blob/main/content/announcement.json");
     expect(stdout).not.toMatch(/[0-9a-f]{64}/);
   });
 

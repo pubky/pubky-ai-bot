@@ -9,6 +9,7 @@ import type { CapabilityId, PersonaBinding, PersonaPack } from "./schema.js";
 
 export interface RuntimePersona {
   snapshot: RegisteredPersona;
+  policyUrl: string;
   capabilities: ResolvedCapabilities;
   systemPrompt: string;
   threadIdentity: ThreadPromptIdentity;
@@ -103,8 +104,14 @@ export function createRuntimePersona(
 ): RuntimePersona {
   const pack = runtimePackContract(persona.pack);
   const binding = runtimeBindingContract(persona.binding);
+  // The binding is part of the immutable snapshot on queued work. Resolve the
+  // moved article for display without changing that snapshot or custom URLs.
+  const policyUrl = binding.identity.policy_url;
   return Object.freeze({
     snapshot: persona,
+    policyUrl: pack.id === "jeb" && policyUrl === "https://github.com/BitcoinErrorLog/pubky-ai-bot/blob/deploy/pubchi-v1/content/announcement.json"
+      ? "https://github.com/pubky/pubky-ai-bot/blob/main/content/announcement.json"
+      : policyUrl,
     capabilities: resolveCapabilities(pack, opts.deploymentAvailable),
     systemPrompt: personaSystemPrompt(pack, binding, opts.appUrl),
     threadIdentity: personaThreadIdentity(pack),

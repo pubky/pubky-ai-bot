@@ -2,6 +2,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { suiteDatabaseName } from "../../../tests/helpers/suite-database.js";
 import { DatabaseMigrator } from "./migrator.js";
 import { PubchiMigrator } from "./pubchi-migrator.js";
 
@@ -203,7 +204,8 @@ describe("Pubchi migration manifest", () => {
   it("applies the packaged manifest so scout_queries has the 030 columns and indexes", async () => {
     const pg = await import("pg");
     const url = process.env.DATABASE_URL;
-    expect(url).toMatch(/\/jeb_vitest(?:_[a-z0-9]{6})?(?:\?|$)/);
+    if (!url) throw new Error("Expected a pinned suite database");
+    expect(new pg.default.Client({ connectionString: url }).database).toBe(suiteDatabaseName());
     const pool = new pg.default.Pool({ connectionString: url });
     try {
       await new PubchiMigrator(pool).createMigrationsTable();

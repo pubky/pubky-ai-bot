@@ -119,10 +119,10 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     this.pool = new pg.Pool({ connectionString: url, max: 8 });
   }
 
-  async migrate(): Promise<void> {
+  async migrate(botPk?: string): Promise<void> {
     if (process.env.JEB_SKIP_MIGRATIONS === "1") return;
     const migrator = new DatabaseMigrator(this.pool);
-    await migrator.runMigrations();
+    await migrator.runMigrations(botPk);
     await this.pool.query(`ALTER TABLE handled_mentions ADD COLUMN IF NOT EXISTS bot_id TEXT`);
   }
 

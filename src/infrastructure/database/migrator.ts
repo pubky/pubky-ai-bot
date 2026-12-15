@@ -82,7 +82,7 @@ export class DatabaseMigrator {
     return this.migrationsCache;
   }
 
-  async runMigrations(): Promise<void> {
+  async runMigrations(botPk = process.env.JEB_BOT_PK): Promise<void> {
     const lock = await this.pool.connect();
     try {
       // A blocking pg_advisory_lock() query retains a transaction snapshot
@@ -100,7 +100,7 @@ export class DatabaseMigrator {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       try {
-        await this.runMigrationsLocked();
+        await this.runMigrationsLocked(botPk?.trim());
       } finally {
         await lock.query("SELECT pg_advisory_unlock($1)", [JEB_MIGRATION_LOCK]);
       }
@@ -109,7 +109,7 @@ export class DatabaseMigrator {
     }
   }
 
-  private async runMigrationsLocked(): Promise<void> {
+  private async runMigrationsLocked(configuredBotPk?: string): Promise<void> {
     // The pre-Jeb application used its own 001 schema. A restore without its
     // ledger must not enter the empty-database cleanup below.
     const legacy = await this.pool.query(`
@@ -173,7 +173,6 @@ export class DatabaseMigrator {
       const client = await this.pool.connect();
       try {
         await client.query("BEGIN");
-        const configuredBotPk = process.env.JEB_BOT_PK?.trim();
         if (configuredBotPk) {
           await client.query("SELECT set_config('jeb.bot_pk', $1, TRUE)", [configuredBotPk]);
         }
