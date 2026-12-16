@@ -353,7 +353,7 @@ export function withModelFallback(primary: Brain, fallback: Brain | null, opts: 
       const result = await fallback.generate({ ...args, abortSignal });
       // A successful fallback reports only its own usage. After a lost
       // primary response, the combined total is still unknown.
-      return primaryMayHaveSpent ? { ...result, usage: {} } : result;
+      return primaryMayHaveSpent ? { ...result, usage: {}, fallbackUsage: result.usage ?? {} } : result;
     });
   };
   return { ...primary, generate };

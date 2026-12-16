@@ -46,17 +46,21 @@ export type ToolLoopSpec = {
   execute: (args: never) => Promise<unknown>;
 };
 
+type ModelUsage = {
+  totalTokens?: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  reasoningTokens?: number;
+};
+
 export type ToolLoopGenerateResult = {
   text: string;
   toolCalls?: Array<{ toolName: string; args: unknown }>;
   toolResults?: unknown[];
   finishReason?: string;
-  usage?: {
-    totalTokens?: number;
-    promptTokens?: number;
-    completionTokens?: number;
-    reasoningTokens?: number;
-  };
+  usage?: ModelUsage;
+  /** Only the fallback attempt, when a lost primary makes the combined usage unknown. */
+  fallbackUsage?: ModelUsage;
   response: { messages: ModelMessage[] };
 };
 

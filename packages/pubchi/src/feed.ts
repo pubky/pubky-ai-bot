@@ -11,7 +11,7 @@ import {
 import type { Brain } from "../bot-kit/brain/types.js";
 import type { ServiceErrorCode } from "./codes.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";
-import { estimateBrainTokens, reportedUsageTokens } from "./brain-usage.js";
+import { estimateBrainTokens, reportedUsageTokens } from "../bot-kit/brain/usage.js";
 import { pubchiFeedProposalV2Enabled } from "./env.js";
 
 type FeedProposal = Extract<ReturnType<typeof parseFeedProposal>, { ok: true }>["value"];

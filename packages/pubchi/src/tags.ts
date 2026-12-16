@@ -8,10 +8,11 @@ import {
   type PubchiAnswerV1,
   type TenantV1,
 } from "../pubchi-schemas/index.js";
-import { InjectionDetector, normalizeForMatching } from "../bot-kit/security/injection-detector.js";
+import { normalizeForMatching } from "../bot-kit/security/injection-detector.js";
 import { MAX_OPEN_TAGS, preferExistingTags } from "../bot-kit/tags/policy.js";
 import { type PostView, type UserDetails } from "../bot-kit/types.js";
 import type { Brain } from "../bot-kit/brain/types.js";
+import { generationTokens } from "../bot-kit/brain/usage.js";
 import { canonicalNexusPostUri, type Nexus } from "../bot-kit/nexus/nexus.js";
 import { canonicalJson } from "../pubchi-schemas/canonical.js";
 import { evaluateC5Candidate, taintField, type TaintedField } from "./tags-policy.js";
@@ -402,11 +403,7 @@ export async function runTagSuggestions(input: {
           setTimeout(() => reject(new DOMException("C5 brain timeout", "TimeoutError")), 5_000),
         ),
       ]);
-      const usage = generated.usage;
-      brainTokens =
-        usage?.promptTokens && usage?.completionTokens
-          ? usage.promptTokens + usage.completionTokens
-          : (usage?.totalTokens ?? 1);
+      brainTokens = generationTokens(messages, generated);
       const parsed = JSON.parse(generated.text) as {
         items?: Array<{ label?: unknown; rationale?: unknown; evidence_indexes?: unknown }>;
       };
@@ -443,7 +440,7 @@ export async function runTagSuggestions(input: {
         });
       }
     } catch {
-      brainTokens = 0;
+      // Keep vocabulary suggestions and any usage already incurred by invalid output.
     } finally {
       clearTimeout(timeout);
     }

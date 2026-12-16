@@ -29,7 +29,7 @@ import { screenAskUntrusted, screenUntrusted } from "./screen.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";
 import { log } from "../bot-kit/log.js";
 import type { ServiceErrorCode } from "./codes.js";
-import { estimateBrainTokens, reportedUsageTokens } from "./brain-usage.js";
+import { estimateBrainTokens, reportedUsageTokens } from "../bot-kit/brain/usage.js";
 import { WHAT_DID_I_MISS } from "../bot-kit/nlq/intent.js";
 import { clampSince } from "../bot-kit/nlq/planner.js";
 import { formatDayWindow } from "../bot-kit/nlq/window.js";

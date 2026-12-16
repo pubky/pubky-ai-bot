@@ -2,6 +2,7 @@ import { expect, it } from "vitest";
 import { completionJson } from "../../../../tests/fake-openai.js";
 import { withModelFallback } from "./fallback.js";
 import { createOpenAICompatibleBrain, type BrainFetch } from "./openai-compatible.js";
+import { generationTokens } from "./usage.js";
 
 it.each([
   { primary: "lost", measured: false },
@@ -28,4 +29,14 @@ it.each([
   expect(result.text).toBe("from fallback");
   expect(attempts).toBe(measured ? 1 : 2);
   expect(result.usage?.totalTokens).toBe(measured ? 5 : undefined);
+  expect(generationTokens([{ role: "user", content: "hello" }], result)).toBe(measured ? 5 : 7);
+});
+
+it("estimates both prompts and the visible output when the fallback lacks a complete count", () => {
+  const messages = [{ role: "user", content: "hello" }];
+  const response = { messages: [] };
+  const result = { text: "reply", response, usage: {} };
+  expect(generationTokens(messages, result)).toBe(4);
+  expect(generationTokens(messages, { ...result, fallbackUsage: { promptTokens: 1 } })).toBe(6);
+  expect(generationTokens(messages, { ...result, usage: { totalTokens: 0 } })).toBe(0);
 });
