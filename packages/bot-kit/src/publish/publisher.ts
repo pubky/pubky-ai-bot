@@ -929,14 +929,15 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     if (hardPaused) nextEpochProbeAt = 0;
     return hardPaused;
   };
-  // signinOrSignup clears this token when registration succeeds. Retain that
-  // state across resume attempts even if opening the first session fails.
+  // Share the one-shot invitation across resumes. An unconfirmed signup may
+  // already have created the account.
   const transportOptions = {
     secretKeyHex: cfg.secretKeyHex ?? "",
     homeserverPk: cfg.homeserverPk ?? "",
     signupToken: cfg.signupToken,
     beforeSignup: async () => {
-      if (stopped || (await refreshHardPause())) throw new PublishBlockedError("signup paused");
+      if (stopped) throw new PublishBlockedError("publisher stopping");
+      if ((await refreshHardPause()) || stopped) throw new PublishBlockedError("signup paused");
     },
     testnet: cfg.testnet === true,
     nexusUrl: cfg.nexusUrl,
