@@ -37,7 +37,6 @@ import {
   getPublishRequestPostId,
   type CollectionQueue,
   type LockedArtifactTag,
-  type PublishPausedScopes,
   type StandalonePublication,
   type PublishStore,
   type Queryable,
@@ -568,7 +567,7 @@ export async function publishOne(
     collection_id?: string | null;
     approved_by?: string | null;
     categories?: string[];
-    persona_snapshot?: unknown | null;
+    persona_snapshot?: unknown;
   },
   hooks: PublishHooks,
 ): Promise<void> {
@@ -922,20 +921,23 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     if (hardPaused) nextEpochProbeAt = 0;
     return hardPaused;
   };
+  // signinOrSignup clears this token when registration succeeds. Retain that
+  // state across resume attempts even if opening the first session fails.
+  const transportOptions = {
+    secretKeyHex: cfg.secretKeyHex ?? "",
+    homeserverPk: cfg.homeserverPk ?? "",
+    signupToken: cfg.signupToken,
+    beforeSignup: async () => {
+      if (stopped || (await refreshHardPause())) throw new PublishBlockedError("signup paused");
+    },
+    testnet: cfg.testnet === true,
+    nexusUrl: cfg.nexusUrl,
+    writerEpoch: cfg.writerEpoch,
+    expectedBotPk: cfg.botPk,
+  };
   const signIn = async (phase: "startup" | "resume"): Promise<Transport | undefined> => {
     try {
-      const session = await openTransport({
-        secretKeyHex: cfg.secretKeyHex ?? "",
-        homeserverPk: cfg.homeserverPk ?? "",
-        signupToken: cfg.signupToken,
-        beforeSignup: async () => {
-          if (stopped || (await refreshHardPause())) throw new PublishBlockedError("signup paused");
-        },
-        testnet: cfg.testnet === true,
-        nexusUrl: cfg.nexusUrl,
-        writerEpoch: cfg.writerEpoch,
-        expectedBotPk: cfg.botPk,
-      });
+      const session = await openTransport(transportOptions);
       authFailed = false;
       return session;
     } catch (e) {

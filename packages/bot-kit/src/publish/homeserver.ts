@@ -1,4 +1,4 @@
-import { Keypair, Pubky, PublicKey } from "@synonymdev/pubky";
+import { Keypair, Pubky, PublicKey, type Session } from "@synonymdev/pubky";
 import { isNotRegistered } from "../security/auth-error.js";
 import { log } from "../log.js";
 import { parseUri, buildUri, decodeObject } from "pubky-social-specs";
@@ -35,11 +35,12 @@ export function isDirNotFound(e: unknown): boolean {
   return /404/.test(msg) && /directory not found/i.test(msg);
 }
 
-type Session = Awaited<ReturnType<ReturnType<Pubky["signer"]>["signin"]>>;
+// Shown in the account's grant list for both initial sign-in and session renewal.
+const CLIENT_ID = "pubky-ai-bot";
 
 export type SigninSigner = {
-  signin(): Promise<Session>;
-  signup(homeserver: unknown, token: string): Promise<Session>;
+  signin(clientId: string): Promise<Session>;
+  signup(homeserver: unknown, token: string): Promise<void>;
 };
 
 /** Sign in, or signup once when the identity has no homeserver yet. */
@@ -50,17 +51,18 @@ export async function signinOrSignup(
   resolveHomeserver: (pk: string) => unknown = (pk) => PublicKey.from(pk),
 ): Promise<Session> {
   try {
-    return await signer.signin();
+    return await signer.signin(CLIENT_ID);
   } catch (e) {
     if (!isNotRegistered(e, botPk) || !opts.signupToken || !opts.homeserverPk) throw e;
     await opts.beforeSignup?.();
-    const session = await signer.signup(resolveHomeserver(opts.homeserverPk), opts.signupToken);
+    await signer.signup(resolveHomeserver(opts.homeserverPk), opts.signupToken);
     delete process.env.JEB_SIGNUP_TOKEN;
     opts.signupToken = undefined;
     // R-05: signup consumes the single-use token — record that it happened.
     // Never log the token itself.
     log.info({ homeserver: opts.homeserverPk }, `signup performed for _pubky.${botPk}`);
-    return session;
+    // Signup creates the account. The token stays consumed even if this sign-in fails.
+    return signer.signin(CLIENT_ID);
   }
 }
 
@@ -69,7 +71,7 @@ export class SessionTransport implements Transport {
     readonly botPk: string,
     private session: Session,
     private readonly pubky: Pubky,
-    private readonly signer: ReturnType<Pubky["signer"]>,
+    private readonly signer: Pick<SigninSigner, "signin">,
     private readonly writerConfig: { writerEpoch: WriterEpoch; nexusUrl: string },
   ) {}
 
@@ -96,7 +98,7 @@ export class SessionTransport implements Transport {
   }
 
   async reauth(): Promise<void> {
-    this.session = await this.signer.signin();
+    this.session = await this.signer.signin(CLIENT_ID);
   }
 
   writerEpoch(): Promise<WriterEpoch> {

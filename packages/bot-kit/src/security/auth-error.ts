@@ -26,7 +26,7 @@ function errText(err: unknown): string {
 
 function isTransientNetwork(err: unknown): boolean {
   const s = errText(err).toLowerCase();
-  return /timeout|econn|enotfound|network|502|503|504|\b500\b/.test(s);
+  return /timeout|econn|enotfound|network|\b50[0234]\b/.test(s);
 }
 
 function isPkarrError(err: unknown): boolean {
@@ -36,7 +36,19 @@ function isPkarrError(err: unknown): boolean {
 }
 
 function isMissingOwnPkarrRecord(err: unknown, botPk: string): boolean {
-  if (!botPk || !isPkarrError(err)) return false;
+  if (!botPk) return false;
+  // SDK 0.20 reports an absent homeserver record as a request validation error.
+  if (err instanceof Error && err.name === "RequestError" && "data" in err) {
+    const data = err.data;
+    return (
+      typeof data === "object" &&
+      data !== null &&
+      "reason" in data &&
+      data.reason === "InvalidRequest" &&
+      err.message === `Request failed: Invalid request/URI: could not resolve homeserver for ${botPk}`
+    );
+  }
+  if (!isPkarrError(err)) return false;
   const text = errText(err);
   if (!/no https endpoints found|record is malformed or missing/i.test(text)) return false;
   return text.includes(`_pubky.${botPk}`);
