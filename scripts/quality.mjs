@@ -25,7 +25,10 @@ if (!ci && (!Object.hasOwn(commands, mode) || base !== undefined)) {
   process.exit(2);
 }
 
-const range = ci ? [git("rev-parse", "--verify", "--end-of-options", `${base}^{commit}`).trim(), "HEAD"] : ["HEAD"];
+// Ignore changes made only on the target branch since this branch forked.
+const range = ci
+  ? ["--merge-base", git("rev-parse", "--verify", "--end-of-options", `${base}^{commit}`).trim(), "HEAD"]
+  : ["HEAD"];
 const changed = git("diff", "--name-only", "-z", "--diff-filter=ACMRT", ...range, "--");
 const untracked = ci ? "" : git("ls-files", "--others", "--exclude-standard", "-z");
 const files = (changed + untracked)

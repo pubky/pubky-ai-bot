@@ -34,10 +34,11 @@ jobs:
       - name: Lint and check formatting for changed files
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          FORCED: ${{ github.event.forced }}
         run: |
-          # A newly created deployment branch has no previous commit.
-          if [[ "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
-            BASE_SHA=$(git rev-parse origin/main)
+          # A new or force-pushed deployment branch may have no reachable previous commit.
+          if [[ "$GITHUB_REF" == refs/heads/deploy/pubchi-v1 && ( "$FORCED" == true || "$BASE_SHA" =~ ^0+$ ) ]]; then
+            BASE_SHA=origin/main
           fi
           npm run quality:changed -- "$BASE_SHA"
       - run: npm run typecheck:standalone
