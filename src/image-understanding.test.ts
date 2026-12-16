@@ -437,6 +437,17 @@ describe("bounded image download and decoding", () => {
     }
   });
 
+  it.each([
+    { type: "image", image: null },
+    { type: "file", data: null, mediaType: "image/png" },
+    { type: "file", data: { type: "data", data: null }, mediaType: "image/png" },
+  ])("rejects malformed image data as unbounded (%j)", (part) => {
+    const context = new ImageContext(cfg);
+    // Runtime payloads can violate the SDK's non-null guarantees.
+    const messages = [{ role: "user", content: [part] }] as unknown as ModelMessage[];
+    expect(() => context.visualTokensIn(messages)).toThrow("unbounded image in model request");
+  });
+
   it("deduplicates candidates and emits bounded multimodal context once", async () => {
     const bytes = await readFile(fixture);
     const context = new ImageContext(cfg, {

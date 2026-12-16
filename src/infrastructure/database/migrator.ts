@@ -82,7 +82,10 @@ export class DatabaseMigrator {
     return this.migrationsCache;
   }
 
-  async runMigrations(botPk = process.env.JEB_BOT_PK, checkPublisher?: () => Promise<void>): Promise<void> {
+  async runMigrations(
+    botPk = process.env.JEB_BOT_PK,
+    checkPublisher?: (lock: pg.PoolClient) => Promise<void>,
+  ): Promise<void> {
     const lock = await this.pool.connect();
     try {
       // A blocking pg_advisory_lock() query retains a transaction snapshot
@@ -106,7 +109,7 @@ export class DatabaseMigrator {
             "SELECT to_regclass('public.personas') IS NOT NULL AS registry, to_regclass('public.migrations') IS NOT NULL AS ledger",
           );
           if (rows[0]?.registry) {
-            await checkPublisher();
+            await checkPublisher(lock);
           } else if (rows[0]?.ledger && (await lock.query("SELECT 1 FROM public.migrations WHERE id = 110")).rowCount) {
             throw new Error("Jeb database is missing its registered publisher identity");
           }

@@ -749,8 +749,9 @@ export class ImageContext {
       for (const part of message.content) {
         if (!isImagePart(part)) continue;
         const data = part.type === "image" ? part.image : part.data;
-        const bytes = typeof data === "object" && "type" in data && data.type === "data" ? data.data : data;
-        const estimate = typeof bytes === "object" ? this.estimates.get(bytes) : undefined;
+        const bytes =
+          data !== null && typeof data === "object" && "type" in data && data.type === "data" ? data.data : data;
+        const estimate = bytes !== null && typeof bytes === "object" ? this.estimates.get(bytes) : undefined;
         if (!estimate) throw new Error("unbounded image in model request");
         total += estimate;
       }

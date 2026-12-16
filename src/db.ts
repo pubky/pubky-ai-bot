@@ -122,12 +122,16 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   async migrate(botPk = this.operatorBotPk): Promise<void> {
     if (process.env.JEB_SKIP_MIGRATIONS === "1") return;
     const migrator = new DatabaseMigrator(this.pool);
-    await migrator.runMigrations(botPk, botPk ? () => this.assertPublisherIdentity(botPk) : undefined);
+    await migrator.runMigrations(botPk, botPk ? (lock) => this.checkPublisherIdentity(lock, botPk) : undefined);
     await this.pool.query(`ALTER TABLE handled_mentions ADD COLUMN IF NOT EXISTS bot_id TEXT`);
   }
 
-  async assertPublisherIdentity(botPk: string): Promise<void> {
-    const identity = await this.pool.query<{ bot_pk: string }>("SELECT bot_pk FROM public.personas WHERE id = 'jeb'");
+  assertPublisherIdentity(botPk: string): Promise<void> {
+    return this.checkPublisherIdentity(this.pool, botPk);
+  }
+
+  private async checkPublisherIdentity(db: Queryable, botPk: string): Promise<void> {
+    const identity = await db.query<{ bot_pk: string }>("SELECT bot_pk FROM public.personas WHERE id = 'jeb'");
     const registered = identity.rows[0]?.bot_pk;
     if (!registered) throw new Error("Jeb database is missing its registered publisher identity");
     if (registered === botPk) {

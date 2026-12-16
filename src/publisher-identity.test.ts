@@ -60,6 +60,21 @@ it("rejects a mismatched standalone publisher before any transport call", async 
   expect(close).toHaveBeenCalledTimes(1);
 });
 
+it("rejects a mismatched publisher on the migration lock connection before DDL", async () => {
+  vi.stubEnv("JEB_SKIP_MIGRATIONS", "0");
+  const { Store } = await import("./db.js");
+  const store = new Store(process.env.DATABASE_URL!, "y".repeat(52));
+  // A second checkout while holding the lock would otherwise wait forever.
+  store.pool.options.max = 1;
+  store.pool.options.connectionTimeoutMillis = 2_000;
+  try {
+    await expect(store.migrate()).rejects.toThrow(/different bot/);
+    expect(store.pool.idleCount).toBe(1);
+  } finally {
+    await store.close();
+  }
+});
+
 it("refuses a missing identity even on a fully paused rehearsal", async () => {
   vi.stubEnv("JEB_DISABLED", "1");
   vi.stubEnv("JEB_SWITCH_GLOBAL", "1");
