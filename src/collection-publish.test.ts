@@ -1,3 +1,4 @@
+import { JEB_PUBKY } from "./weekly/types.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildUri, decodeContent, decodeObject } from "pubky-social-specs";
 import { Store } from "./db.js";
@@ -69,7 +70,7 @@ describe("collection maintenance after a standalone publication", () => {
       "INSERT INTO weekly_posts (series, week_key, status, mention_key) VALUES ('updates', '2099-W44', 'queued', $1)",
       [queued.mentionKey],
     );
-    const row = (await store.claimPublish(5))!;
+    const row = (await store.claimPublish(JEB_PUBKY, 5))!;
     expect(row.mention_key).toBe(queued.mentionKey);
     await publishOne(store, transport, cfg, row, hooks);
     const uri = epoch === "v1" ? buildUri(owner, "post", queued.postId) : legacyUri(queued.postId);
@@ -90,7 +91,7 @@ describe("collection maintenance after a standalone publication", () => {
   it("keeps the v1 weekly URI through the production hook, queue and published collection", async () => {
     const { files, transport, uri } = await publishWeekly("v1");
     for (const title of [blog, weekly]) expect(await activeItems(title)).toEqual([uri]);
-    const row = (await store.claimPublish(5))!;
+    const row = (await store.claimPublish(JEB_PUBKY, 5))!;
     await publishOne(store, transport, cfg, row, hooks);
     const [path, json] = [...files].at(-1)!;
     const post = decodeObject(`pubky://${owner}${path}`, new TextEncoder().encode(JSON.stringify(json)), "post");
@@ -117,7 +118,7 @@ describe("collection maintenance after a standalone publication", () => {
       const queued = await enqueueStandalonePost(store, {
         botPk: owner, kind: "long", content: "Weekly collection test", approvedBy: "operator",
       });
-      const row = (await store.claimPublish(5))!;
+      const row = (await store.claimPublish(JEB_PUBKY, 5))!;
       expect(row.mention_key).toBe(queued.mentionKey);
       await publishOne(store, home("v1").transport, cfg, row, hooks);
       const uri = buildUri(owner, "post", queued.postId);
@@ -132,7 +133,7 @@ describe("collection maintenance after a standalone publication", () => {
 
   it("finishes weekly and the other collection while the first collection is busy", async () => {
     await enqueueCollectionUpsert(store, { title: blog, description: "", itemUris: [], approvedBy: "jeb" });
-    const busy = (await store.claimPublish(5))!;
+    const busy = (await store.claimPublish(JEB_PUBKY, 5))!;
     expect(busy.collection_id).toBe(blog);
     const { uri } = await publishWeekly("v0");
     expect(await store.listCollectionItemUris("jeb-blog")).toEqual([]);
@@ -243,7 +244,7 @@ describe("collection maintenance after a standalone publication", () => {
   it("does not commit a rebuilt membership while its queue is reserved", async () => {
     const prior = legacyUri("0035N8NR4ATE0");
     await appendUriToCollection(store, "jeb-blog", prior);
-    const busy = (await store.claimPublish(5))!;
+    const busy = (await store.claimPublish(JEB_PUBKY, 5))!;
     await store.pool.query("UPDATE publish_requests SET status = 'retry', write_target = '{}' WHERE id = $1", [busy.id]);
     await expect(rebuildCollection(store, "jeb-blog")).rejects.toThrow(/reconciliation/);
     expect(await store.listCollectionItemUris("jeb-blog")).toEqual([prior]);

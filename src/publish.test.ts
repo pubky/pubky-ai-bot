@@ -1,3 +1,4 @@
+import { JEB_PUBKY } from "./weekly/types.js";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -378,17 +379,17 @@ describe("publisher fail_first_attempt", () => {
       failFirstAttempt: true,
     });
     const t = new FakeTransport();
-    const first = await store.claimPublish(5);
+    const first = await store.claimPublish(JEB_PUBKY, 5);
     expect(first).not.toBeNull();
     await expect(publishOne(store, t, cfg, first!)).rejects.toThrow(/fail_first_attempt/);
     await store.markPublishRetry(first!.id, "fail_first_attempt", first!.attempts);
     expect(t.puts).toBe(0);
     await new Promise((r) => setTimeout(r, 700));
-    const second = await store.claimPublish(5);
+    const second = await store.claimPublish(JEB_PUBKY, 5);
     expect(second).not.toBeNull();
     await publishOne(store, t, cfg, second!);
     expect(t.puts).toBe(1);
-    const third = await store.claimPublish(5);
+    const third = await store.claimPublish(JEB_PUBKY, 5);
     expect(third).toBeNull();
     const listed = await t.listPosts();
     expect(listed.filter((p) => p.parent === parent)).toHaveLength(1);
@@ -426,7 +427,7 @@ describe("publisher auth re-signin (F3 / F-01)", () => {
     t.reauth = async () => {
       reauths += 1;
     };
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(reauths).toBe(1);
@@ -444,7 +445,7 @@ describe("publisher auth re-signin (F3 / F-01)", () => {
     try {
       await store.claim(key, "author", "bot");
       await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
-      const row = (await store.claimPublish(5))!;
+      const row = (await store.claimPublish(JEB_PUBKY, 5))!;
       await expect(publishOne(store, t, cfg, row, hooks)).rejects.toThrow("replies switch on");
       expect(put).toHaveBeenCalledTimes(1);
     } finally {
@@ -464,11 +465,11 @@ describe("publisher auth re-signin (F3 / F-01)", () => {
       throw Object.assign(new Error("forbidden"), { status: 403 });
     };
     t.reauth = async () => {};
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await expect(publishOne(store, t, cfg, row!)).rejects.toMatchObject({ code: "failed_auth" });
     await store.markPublishFailedAuth(row!.id, "forbidden", row!.attempts);
-    const again = await store.claimPublish(5);
+    const again = await store.claimPublish(JEB_PUBKY, 5);
     expect(again).toBeNull();
     const st = await store.pool.query(
       "SELECT status, write_target FROM publish_requests WHERE mention_key = $1",
@@ -511,7 +512,7 @@ describe("publisher stale publishing reclaim (F-01)", () => {
     // The PUT succeeded before the crash: the reply already exists homeserver-side.
     const t = new FakeTransport();
     t.seedPost(key, `pubky://${t.botPk}/pub/pubky.app/posts/0000000000009`);
-    const row = await store.claimPublish(5, STALE_MS);
+    const row = await store.claimPublish(JEB_PUBKY, 5, STALE_MS);
     expect(row, "stale publishing row must be reclaimed").not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(t.puts, "no second PUT — reconcile by parent").toBe(0);
@@ -531,19 +532,19 @@ describe("publisher stale publishing reclaim (F-01)", () => {
     const key = "pubky://5555555555555555555555555555555555555555555555555555/pub/pubky.app/posts/0000000000005";
     await seedStuckRow(key, true);
     const t = new FakeTransport();
-    const row = await store.claimPublish(5, STALE_MS);
+    const row = await store.claimPublish(JEB_PUBKY, 5, STALE_MS);
     expect(row).not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(t.puts).toBe(1);
     const mention = await store.get(key);
     expect(mention?.status).toBe("published");
-    expect(await store.claimPublish(5, STALE_MS)).toBeNull();
+    expect(await store.claimPublish(JEB_PUBKY, 5, STALE_MS)).toBeNull();
   });
 
   it("does not reclaim a fresh publishing row (no double-claim in flight)", async () => {
     const key = "pubky://6666666666666666666666666666666666666666666666666666/pub/pubky.app/posts/0000000000006";
     await seedStuckRow(key, false);
-    expect(await store.claimPublish(5, STALE_MS)).toBeNull();
+    expect(await store.claimPublish(JEB_PUBKY, 5, STALE_MS)).toBeNull();
   });
 
   it("marks exhausted rows failed (terminal, no infinite retry)", async () => {
@@ -556,13 +557,13 @@ describe("publisher stale publishing reclaim (F-01)", () => {
       "UPDATE publish_requests SET status = 'retry', attempts = 5, next_attempt_at = now() - interval '1 minute' WHERE mention_key = $1",
       [key],
     );
-    expect(await store.failExhaustedPublishes(5, STALE_MS)).toBe(1);
+    expect(await store.failExhaustedPublishes(JEB_PUBKY, 5, STALE_MS)).toBe(1);
     const st = await store.pool.query<{ status: string }>(
       "SELECT status FROM publish_requests WHERE mention_key = $1",
       [key],
     );
     expect(st.rows[0]?.status).toBe("failed");
-    expect(await store.claimPublish(5, STALE_MS)).toBeNull();
+    expect(await store.claimPublish(JEB_PUBKY, 5, STALE_MS)).toBeNull();
   });
 });
 
@@ -585,7 +586,7 @@ describe("reconcile list failure is not 'no posts' (F-05)", () => {
     await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
     const t = new FakeTransport();
     t.listErrors = 1;
-    const first = await store.claimPublish(5);
+    const first = await store.claimPublish(JEB_PUBKY, 5);
     expect(first).not.toBeNull();
     await expect(publishOne(store, t, cfg, first!)).rejects.toThrow(/list failed/);
     expect(t.puts, "no PUT while the listing is unknown").toBe(0);
@@ -596,7 +597,7 @@ describe("reconcile list failure is not 'no posts' (F-05)", () => {
     );
     expect(st.rows[0]?.status).toBe("retry");
     await new Promise((r) => setTimeout(r, 700));
-    const second = await store.claimPublish(5);
+    const second = await store.claimPublish(JEB_PUBKY, 5);
     expect(second, "row stays retryable after a list failure").not.toBeNull();
     await publishOne(store, t, cfg, second!);
     expect(t.puts).toBe(1);
@@ -624,7 +625,7 @@ describe("publisher skips mentions no longer processing (F-12)", () => {
     await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
     await store.mark(key, "skipped");
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(t.puts, "never PUT for a skipped mention").toBe(0);
@@ -645,7 +646,7 @@ describe("publisher skips mentions no longer processing (F-12)", () => {
     await store.insertPublishRequest({ mentionKey: failedKey, parentUri: failedKey, content: "hello", evidenceId: null });
     await store.mark(failedKey, "failed");
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(t.puts).toBe(0);
@@ -662,7 +663,7 @@ describe("publisher skips mentions no longer processing (F-12)", () => {
     const mention = await store.get(procKey);
     expect(mention?.status).toBe("processing");
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(t.puts).toBe(1);
@@ -765,6 +766,7 @@ describe("publisher waits for a confirmed writer epoch", () => {
   it.each(["first PUT readback", "final verification"])("holds a reserved post when %s cannot authenticate", async (phase) => {
     const observer = new Store(url);
     const transport = new TagAwareTransport();
+    transport.botPk = JEB_PUBKY;
     const key = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/003641VSSK0KH`;
     try {
       await observer.migrate();
@@ -773,7 +775,7 @@ describe("publisher waits for a confirmed writer epoch", () => {
       await observer.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
       const put = vi.spyOn(transport, "putJson");
       if (phase === "final verification") {
-        const first = (await observer.claimPublish(1))!;
+        const first = (await observer.claimPublish(JEB_PUBKY, 1))!;
         put.mockRejectedValueOnce(new Error("lost response"));
         await expect(publishOne(observer, transport, cfg, first)).rejects.toThrow("lost response");
         await observer.pool.query("UPDATE publish_requests SET updated_at=now()-interval '5 minutes' WHERE id=$1", [first.id]);
@@ -812,6 +814,7 @@ describe("publisher waits for a confirmed writer epoch", () => {
     const observer = new Store(url);
     const key = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/003641VSSK0KG`;
     const home = new TagAwareTransport();
+    home.botPk = JEB_PUBKY;
     const transport: Transport = home;
     const cfg = { databaseUrl: url, disabledEnv: false, selfTags: true, maxPublishAttempts: 1, nexusUrl: "http://localhost", writerEpoch: "v0" as const };
     const hooks = { ...createRunPublishHooks(() => observer), validatePersonaSnapshot: undefined, tagMaxAttempts: 1 };
@@ -920,7 +923,7 @@ describe("publisher category self-tags (ticket 12c)", () => {
     expect(await store.claim(key, "author", "bot")).toBe("claimed");
     await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null, categories });
     const transport = new TagAwareTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, transport, tagCfg, row!);
     expect((await store.get(key))?.status).toBe("published");
@@ -946,7 +949,8 @@ describe("publisher category self-tags (ticket 12c)", () => {
   it("tags the reply after publish and records tag_uris (idempotent: skipped once recorded)", async () => {
     const key = "pubky://cccccccccccccccccccccccccccccccccccccccccccccccccccc/pub/pubky.app/posts/0000000000001";
     const { transport } = await seedPublished(key, ["answer", "pubky"]);
-    const pending = await store.claimPendingTags(TAG_MAX_ATTEMPTS);
+    expect(await store.claimPendingTags("y".repeat(52), TAG_MAX_ATTEMPTS)).toBeNull();
+    const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
     expect(pending).not.toBeNull();
     expect(pending!.mention_key).toBe(key);
     expect(pending!.categories).toEqual(["answer", "pubky"]);
@@ -966,14 +970,14 @@ describe("publisher category self-tags (ticket 12c)", () => {
     for (const uri of recorded as string[]) {
       expect(uri).toMatch(new RegExp(`^pubky://${transport.botPk}/pub/pubky\\.app/tags/.+`));
     }
-    expect(await store.claimPendingTags(TAG_MAX_ATTEMPTS), "already recorded → never re-tagged").toBeNull();
+    expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS), "already recorded → never re-tagged").toBeNull();
   });
 
   it("self-mode applyTags leaves the same DB trace as publisher tagOne", async () => {
     const tagOneKey = "pubky://eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/pub/pubky.app/posts/SELFTAGONE001";
     const applyKey = "pubky://ffffffffffffffffffffffffffffffffffffffffffffffffffff/pub/pubky.app/posts/SELFTAGAPPLY1";
     const { transport: t1 } = await seedPublished(tagOneKey, ["answer", "pubky"]);
-    const pending = await store.claimPendingTags(TAG_MAX_ATTEMPTS);
+    const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
     expect(pending?.mention_key).toBe(tagOneKey);
     await tagOne(store, t1, tagCfg, pending!);
     const viaTagOne = (await tagRow(tagOneKey)).tag_uris;
@@ -1001,7 +1005,7 @@ describe("publisher category self-tags (ticket 12c)", () => {
   it("kill switch blocks the tag PUTs without consuming an attempt", async () => {
     const key = "pubky://dddddddddddddddddddddddddddddddddddddddddddddddddddd/pub/pubky.app/posts/0000000000002";
     const { transport } = await seedPublished(key, ["answer"]);
-    const pending = await store.claimPendingTags(TAG_MAX_ATTEMPTS);
+    const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
     expect(pending).not.toBeNull();
     process.env.JEB_SWITCH_REPLIES = "1";
     try {
@@ -1021,7 +1025,7 @@ describe("publisher category self-tags (ticket 12c)", () => {
   it("JEB_SELF_TAGS=0 disables tagging (no PUTs, row stays untagged)", async () => {
     const key = "pubky://eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/pub/pubky.app/posts/0000000000003";
     const { transport } = await seedPublished(key, ["answer"]);
-    const pending = await store.claimPendingTags(TAG_MAX_ATTEMPTS);
+    const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
     expect(pending).not.toBeNull();
     const disabledCfg = { ...tagCfg, selfTags: false } as Config;
     await tagOne(store, transport, disabledCfg, pending!);
@@ -1036,7 +1040,7 @@ describe("publisher category self-tags (ticket 12c)", () => {
     const { transport } = await seedPublished(key, ["answer", "graph"]);
     transport.tagFailures = 100; // every tag PUT fails
     for (let attempt = 1; attempt <= TAG_MAX_ATTEMPTS; attempt++) {
-      const pending = await store.claimPendingTags(TAG_MAX_ATTEMPTS);
+      const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
       expect(pending, `attempt ${attempt} is claimable`).not.toBeNull();
       await tagOne(store, transport, tagCfg, pending!);
       const row = await tagRow(key);
@@ -1045,7 +1049,7 @@ describe("publisher category self-tags (ticket 12c)", () => {
       expect(row.tag_attempts).toBe(attempt);
       expect((await store.get(key))?.status).toBe("published");
     }
-    expect(await store.claimPendingTags(TAG_MAX_ATTEMPTS), "gives up after the attempt cap").toBeNull();
+    expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS), "gives up after the attempt cap").toBeNull();
     // And the reply itself was published exactly once.
     expect(transport.posts.filter((p) => p.parent === key)).toHaveLength(1);
   });
@@ -1054,15 +1058,15 @@ describe("publisher category self-tags (ticket 12c)", () => {
     const key = "pubky://9999999999999999999999999999999999999999999999999999/pub/pubky.app/posts/00000000000T9";
     const { transport } = await seedPublished(key, ["answer"]);
     transport.tagFailures = 1;
-    const first = await store.claimPendingTags(TAG_MAX_ATTEMPTS);
+    const first = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
     await tagOne(store, transport, tagCfg, first!);
     expect((await tagRow(key)).tag_attempts).toBe(1);
-    const second = await store.claimPendingTags(TAG_MAX_ATTEMPTS);
+    const second = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
     expect(second).not.toBeNull();
     await tagOne(store, transport, tagCfg, second!);
     expect(transport.tagPuts).toHaveLength(1);
     expect(Array.isArray((await tagRow(key)).tag_uris)).toBe(true);
-    expect(await store.claimPendingTags(TAG_MAX_ATTEMPTS)).toBeNull();
+    expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS)).toBeNull();
   });
 });
 
@@ -1119,6 +1123,7 @@ describe("publisher stop awaits in-flight tick before ending the pool", () => {
       databaseUrl: url,
       secretKeyHex: "00".repeat(32),
     } as Config;
+    t.botPk = JEB_PUBKY;
     const stop = await runPublish(loopCfg, { transport: t });
     await stop();
     const logged = [...warnSpy.mock.calls, ...errorSpy.mock.calls]
@@ -1248,7 +1253,7 @@ describe("publisher secret scrubber (last gate before the PUT)", () => {
       categories: ["answer"],
     });
     const t = new ContentCaptureTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(t.contents).toHaveLength(1);
@@ -1301,7 +1306,7 @@ describe("publisher secret scrubber (last gate before the PUT)", () => {
       [evidenceId],
     );
     const t = new ContentCaptureTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     expect(row!.mention_key).toBe(retryKey);
     expect(row!.scrubbed).toBe(true);
@@ -1328,7 +1333,7 @@ describe("publisher secret scrubber (last gate before the PUT)", () => {
       evidenceId: null,
     });
     const t = new ContentCaptureTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(t.contents[0]).toBe("Pubky homeservers keep your data portable.");
@@ -1367,7 +1372,7 @@ describe("publisher in-place replace", () => {
     ).toBe(true);
     const t = new FakeTransport();
     t.seedPost(parent, existingUri);
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     expect(row!.replace_post_id).toBe(replaceId);
     await publishOne(store, t, cfg, row!);
@@ -1382,7 +1387,7 @@ describe("publisher in-place replace", () => {
       `UPDATE publish_requests SET status = 'retry', next_attempt_at = now() WHERE mention_key = $1`,
       [parent],
     );
-    const again = await store.claimPublish(5);
+    const again = await store.claimPublish(JEB_PUBKY, 5);
     expect(again).not.toBeNull();
     await publishOne(store, t, cfg, again!);
     expect(t.puts).toBe(1);
@@ -1404,7 +1409,7 @@ describe("publisher in-place replace", () => {
       }),
     ).toBe(true);
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     expect(row!.mention_key).toBe(badParent);
     await publishOne(store, t, cfg, row!);
@@ -1455,7 +1460,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     expect(queued.postId).not.toMatch(/[ILOU]/);
     expect(timestampMsFromPostId(queued.postId)).not.toBeNull();
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     expect(row!.standalone).toBe(true);
     expect(row!.replace_post_id).toBe(queued.postId);
@@ -1483,7 +1488,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     const queued = await enqueueStandalonePost(store, {
       content: "Weekly issue with a collection.", kind: "long", approvedBy: "weekly", categories: ["pubky-weekly"],
     });
-    const row = (await store.claimPublish(5))!;
+    const row = (await store.claimPublish(JEB_PUBKY, 5))!;
     const t = new FakeTransport();
     const failingWrite = vi.spyOn(store, "upsertPublished").mockRejectedValueOnce(new Error("storage interrupted"));
     try {
@@ -1505,13 +1510,13 @@ describe("standalone posts, collections, and artifact tags", () => {
       expect(t.puts).toBe(1);
       expect(await state()).toMatchObject({ status: "publishing", draft: "approved", weekly: "queued", uri: null });
       await store.pool.query("UPDATE publish_requests SET updated_at=now()-interval '5 minutes' WHERE id=$1", [row.id]);
-      await publishOne(store, t, cfg, (await store.claimPublish(5))!);
+      await publishOne(store, t, cfg, (await store.claimPublish(JEB_PUBKY, 5))!);
       const uri = `pubky://${t.botPk}${t.lastPath}`;
       expect(t.puts).toBe(1);
       expect(await state()).toEqual({ status: "published", draft: "published", weekly: "published", post_uri: uri, uri });
       const rule = await store.pool.query("SELECT pending_items FROM collection_rules WHERE collection_key='pubky-weekly'");
       expect(rule.rows[0].pending_items).toContain(uri);
-      expect(await store.claimPendingTags(TAG_MAX_ATTEMPTS)).toMatchObject({ id: row.id, reply_uri: uri });
+      expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS)).toMatchObject({ id: row.id, reply_uri: uri });
     } finally {
       failingWrite.mockRestore();
       await store.pool.query("DELETE FROM drafts WHERE publish_request_id=$1", [row.id]);
@@ -1527,7 +1532,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     });
     const key = `weekly-recovery:${queued.mentionKey}`;
     await store.pool.query("UPDATE publish_requests SET mention_key=$2 WHERE mention_key=$1", [queued.mentionKey, key]);
-    const row = (await store.claimPublish(5))!;
+    const row = (await store.claimPublish(JEB_PUBKY, 5))!;
     const t = new FakeTransport();
     const hooks = createRunPublishHooks(() => store);
     hooks.putReplyTags = vi.fn(async () => ["signed"]);
@@ -1539,7 +1544,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       );
       await publishOne(store, t, cfg, row);
       const uri = `pubky://${t.botPk}${t.lastPath}`;
-      const pending = await store.claimPendingTags(TAG_MAX_ATTEMPTS);
+      const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
       expect(pending).toEqual({ id: row.id, mention_key: key, reply_uri: uri, categories });
       const recovery = await store.pool.query(
         "SELECT status, replacement_post_uri FROM weekly_legacy_recoveries WHERE replacement_mention_key=$1", [key],
@@ -1547,7 +1552,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       expect(recovery.rows[0]).toEqual({ status: "published", replacement_post_uri: uri });
       await kitTagOne(store, t, cfg, pending!, { tagVocabulary: [] }, hooks);
       expect(hooks.putReplyTags).toHaveBeenCalledWith(t, uri, ["pubky-weekly", "alpha", "beta", "gamma", "delta"], expect.anything());
-      expect(await store.claimPendingTags(TAG_MAX_ATTEMPTS)).toBeNull();
+      expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS)).toBeNull();
       const rule = await store.pool.query("SELECT pending_items FROM collection_rules WHERE collection_key='release-radar'");
       expect(rule.rows[0].pending_items).toContain(uri);
     } finally {
@@ -1558,7 +1563,7 @@ describe("standalone posts, collections, and artifact tags", () => {
 
   it("does not complete drafts or collections after another worker takes the claim", async () => {
     const queued = await enqueueStandalonePost(store, { content: "A slow write.", kind: "short", approvedBy: "op" });
-    const row = (await store.claimPublish(5))!;
+    const row = (await store.claimPublish(JEB_PUBKY, 5))!;
     const t = new FakeTransport();
     const hooks = createRunPublishHooks(() => store);
     const draft = vi.spyOn(store, "markLinkedDraftPublished");
@@ -1567,7 +1572,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     t.putJson = async (path, json) => {
       await FakeTransport.prototype.putJson.call(t, path, json);
       await store.pool.query("UPDATE publish_requests SET updated_at=now()-interval '5 minutes' WHERE id=$1", [row.id]);
-      expect((await store.claimPublish(5))?.id).toBe(row.id);
+      expect((await store.claimPublish(JEB_PUBKY, 5))?.id).toBe(row.id);
     };
     try {
       expect(row.mention_key).toBe(queued.mentionKey);
@@ -1588,7 +1593,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       queued.mentionKey,
       "528D628C576EC",
     ]);
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     const t = new FakeTransport();
     await publishOne(store, t, cfg, row!);
@@ -1612,12 +1617,12 @@ describe("standalone posts, collections, and artifact tags", () => {
     process.env.JEB_SWITCH_PROACTIVE = "1";
     try {
       const t = new FakeTransport();
-      const first = await store.claimPublish(5);
+      const first = await store.claimPublish(JEB_PUBKY, 5);
       expect(first).not.toBeNull();
       if (first!.standalone) {
         await expect(publishOne(store, t, cfg, first!)).rejects.toThrow(/proactive switch on/);
         await store.markPublishRetry(first!.id, "proactive switch on", first!.attempts);
-        const replyRow = await store.claimPublish(5);
+        const replyRow = await store.claimPublish(JEB_PUBKY, 5);
         expect(replyRow).not.toBeNull();
         expect(replyRow!.standalone).toBe(false);
         await publishOne(store, t, cfg, replyRow!);
@@ -1625,11 +1630,12 @@ describe("standalone posts, collections, and artifact tags", () => {
       } else {
         await publishOne(store, t, cfg, first!);
         expect(t.puts).toBe(1);
-        const stand = await store.claimPublish(5);
+        const stand = await store.claimPublish(JEB_PUBKY, 5);
         expect(stand?.standalone).toBe(true);
         await expect(publishOne(store, t, cfg, stand!)).rejects.toThrow(/proactive switch on/);
       }
-      const tagRow = await store.claimPendingArtifactTag(3);
+      expect(await store.claimPendingArtifactTag("y".repeat(52), 3)).toBeNull();
+      const tagRow = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
       expect(tagRow).not.toBeNull();
       await expect(applyArtifactTagOne(store, t, cfg, tagRow!)).rejects.toBeInstanceOf(TagsBlockedError);
     } finally {
@@ -1657,7 +1663,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     expect(env.items).toEqual([foreign]);
     expect(env.layout).toBe("list");
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row?.post_kind).toBe("collection");
     await publishOne(store, t, cfg, row!);
     expect(t.lastPath).toBe(`/pub/pubky.app/posts/${first.postId}`);
@@ -1699,7 +1705,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     process.env.JEB_SWITCH_PROACTIVE = "1";
     try {
       const t = new FakeTransport();
-      const row = await store.claimPublish(5);
+      const row = await store.claimPublish(JEB_PUBKY, 5);
       expect(row?.mention_key).toBe(queued.mentionKey);
       await expect(publishOne(store, t, cfg, row!)).rejects.toThrow(/proactive switch on/);
       expect(t.puts).toBe(0);
@@ -1721,7 +1727,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       approvedBy: "op",
     });
     const t = new FakeTransport();
-    const row1 = await store.claimPublish(5);
+    const row1 = await store.claimPublish(JEB_PUBKY, 5);
     await publishOne(store, t, cfg, row1!);
     expect(t.puts).toBe(1);
     expect(t.lastPath).toBe(`/pub/pubky.app/posts/${first.postId}`);
@@ -1733,7 +1739,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     });
     expect(second.postId).toBe(first.postId);
     expect(second.inserted).toBe(true);
-    const row2 = await store.claimPublish(5);
+    const row2 = await store.claimPublish(JEB_PUBKY, 5);
     expect(row2?.replace_post_id).toBe(first.postId);
     await publishOne(store, t, cfg, row2!);
     expect(t.puts).toBe(2);
@@ -1755,7 +1761,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     };
     await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
     await enqueuePostTag(store, { postUri: foreign, label: "release-notes", approvedBy: "op" });
-    const pending = await store.claimPendingArtifactTag(3);
+    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(pending).not.toBeNull();
     await applyArtifactTagOne(store, t, cfg, pending!);
     await revokePostTag(store, t, { postUri: foreign, label: "release-notes", approvedBy: "op" });
@@ -1777,7 +1783,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       approvedBy: "op",
     });
     const t = new ContentCaptureTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row?.mention_key).toBe(queued.mentionKey);
     await publishOne(store, t, cfg, row!);
     expect(t.contents).toHaveLength(1);
@@ -1801,7 +1807,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       [mentionKey, content],
     );
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     expect(row!.approved_by).toBeNull();
     expect(row!.standalone).toBe(true);
@@ -1828,7 +1834,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       [mentionKey, JSON.stringify({ name: "unapproved", items: [foreign] })],
     );
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     expect(row!.approved_by).toBeNull();
     expect(row!.post_kind).toBe("collection");
@@ -1853,7 +1859,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     });
     expect(queued.inserted).toBe(true);
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     expect(row!.approved_by).toBe("operator");
     await publishOne(store, t, cfg, row!);
@@ -1876,7 +1882,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       [mentionKey, content],
     );
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     expect(row!.approved_by).toBe("operator");
     await publishOne(store, t, cfg, row!);
@@ -1892,7 +1898,7 @@ describe("standalone posts, collections, and artifact tags", () => {
   it("fails an artifact tag row with empty approved_by and never PUTs", async () => {
     await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
     await enqueuePostTag(store, { postUri: foreign, label: "debate", approvedBy: "op" });
-    const pending = await store.claimPendingArtifactTag(3);
+    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(pending).not.toBeNull();
     expect(pending!.approved_by).toBe("op");
     const t = new FakeTransport();
@@ -1910,7 +1916,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
     await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [foreign]);
     await enqueuePostTag(store, { postUri: foreign, label: "homeserver", approvedBy: "jeb-answered" });
-    const pending = await store.claimPendingArtifactTag(3);
+    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(pending).not.toBeNull();
     const t = new FakeTransport();
     await applyArtifactTagOne(store, t, cfg, pending!);
@@ -1931,7 +1937,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     const t = new FakeTransport();
     for (let i = 0; i < 3; i++) {
       await store.pool.query(`UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1`, [foreign]);
-      const pending = await store.claimPendingArtifactTag(3);
+      const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
       expect(pending).not.toBeNull();
       await applyArtifactTagOne(store, t, cfg, pending!);
     }
@@ -1953,7 +1959,7 @@ describe("standalone posts, collections, and artifact tags", () => {
        ON CONFLICT (mention_key) DO UPDATE SET status = 'published', reply_uri = EXCLUDED.reply_uri`,
       [foreign, "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000061", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
     );
-    const later = await store.claimPendingArtifactTag(3);
+    const later = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(later).not.toBeNull();
     await applyArtifactTagOne(store, t, cfg, later!);
     expect(t.puts).toBe(1);
@@ -1968,7 +1974,7 @@ describe("standalone posts, collections, and artifact tags", () => {
        WHERE post_uri = $1 AND label = 'homeserver'`,
       [foreign],
     );
-    const pending = await store.claimPendingArtifactTag(3);
+    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(pending).not.toBeNull();
     const t = new FakeTransport();
     await applyArtifactTagOne(store, t, cfg, pending!);
@@ -1990,7 +1996,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       [foreign, "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000001", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
     );
     await enqueuePostTag(store, { postUri: foreign, label: "homeserver", approvedBy: "jeb-answered" });
-    const pending = await store.claimPendingArtifactTag(3);
+    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(pending).not.toBeNull();
     const t = new FakeTransport();
     await applyArtifactTagOne(store, t, cfg, pending!);
@@ -2008,7 +2014,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       label: "frying-pan",
       approvedBy: interactionArtifactApprover(sourceMention),
     });
-    const first = await store.claimPendingArtifactTag(3);
+    const first = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(first).not.toBeNull();
     const t = new FakeTransport();
     await applyArtifactTagOne(store, t, cfg, first!);
@@ -2028,7 +2034,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       "UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1 AND label = 'frying-pan'",
       [foreign],
     );
-    const second = await store.claimPendingArtifactTag(3);
+    const second = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(second).not.toBeNull();
     await applyArtifactTagOne(store, t, cfg, second!);
     expect(t.puts).toBe(1);
@@ -2065,7 +2071,7 @@ describe("standalone posts, collections, and artifact tags", () => {
   it("skips a claimed tag when the operator revoked it before PUT", async () => {
     await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
     await enqueuePostTag(store, { postUri: foreign, label: "debate", approvedBy: "op" });
-    const pending = await store.claimPendingArtifactTag(3);
+    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(pending).not.toBeNull();
     expect(pending!.approved_by).toBe("op");
     const t = new FakeTransport();
@@ -2099,7 +2105,7 @@ describe("standalone posts, collections, and artifact tags", () => {
   it("does not resurrect a revoked row via retry or failed (F-N1)", async () => {
     await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
     await enqueuePostTag(store, { postUri: foreign, label: "debate", approvedBy: "op" });
-    const pending = await store.claimPendingArtifactTag(3);
+    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(pending).not.toBeNull();
     const t = new FakeTransport();
     await revokePostTag(store, t, { postUri: foreign, label: "debate", approvedBy: "op" });
@@ -2114,7 +2120,7 @@ describe("standalone posts, collections, and artifact tags", () => {
   it("finishes an in-flight PUT before revocation deletes the same file", async () => {
     await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
     await enqueuePostTag(store, { postUri: foreign, label: "debate", approvedBy: "op" });
-    const pending = await store.claimPendingArtifactTag(3);
+    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     const t = new FakeTransport();
     let putStarted!: () => void, releasePut!: () => void;
     const started = new Promise<void>((resolve) => { putStarted = resolve; });
@@ -2143,7 +2149,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     try {
       if (writer === "worker") {
         await enqueuePostTag(store, { postUri: foreign, label: "debate", approvedBy: "op" });
-        const row = await store.claimPendingArtifactTag(3);
+        const row = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
         await expect(applyArtifactTagOne(store, t, cfg, row!)).rejects.toThrow(TagsBlockedError);
       } else {
         const result = await applyTags({ mode: "artifact", targetUri: foreign, labels: ["debate"], approvedBy: "op" }, { store, transport: t });
@@ -2166,7 +2172,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     await expect(revokePostTag(store, t, opts)).rejects.toThrow("homeserver delete failed");
     expect((await store.getArtifactTag(foreign, "debate"))?.status).toBe("revoking");
     await store.pool.query("UPDATE artifact_tags SET attempts = 9, updated_at = now() - interval '1 hour' WHERE post_uri = $1", [foreign]);
-    await store.failExhaustedArtifactTags(3, 120_000);
+    await store.failExhaustedArtifactTags(JEB_PUBKY, 3, 120_000);
     expect((await store.getArtifactTag(foreign, "debate"))?.status).toBe("revoking");
     expect((await enqueuePostTag(store, opts)).inserted).toBe(false);
     await revokePostTag(store, t, opts);
@@ -2263,7 +2269,7 @@ describe("standalone posts, collections, and artifact tags", () => {
          WHERE post_uri = $1 AND label = 'release-notes'`,
       [foreign],
     );
-    expect(await store.failExhaustedArtifactTags(3, 120_000)).toBe(2);
+    expect(await store.failExhaustedArtifactTags(JEB_PUBKY, 3, 120_000)).toBe(2);
     const listed = await store.listArtifactTags();
     expect(listed.find((r) => r.label === "debate")?.status).toBe("failed");
     expect(listed.find((r) => r.label === "sources-cited")?.status).toBe("failed");
@@ -2278,7 +2284,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       approvedBy: "operator",
     });
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(t.puts).toBe(1);
@@ -2296,7 +2302,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       `INSERT INTO artifact_tags (post_uri, label, approved_by, status) VALUES ($1, 'nigger', 'op', 'queued')`,
       [foreign],
     );
-    const pending = await store.claimPendingArtifactTag(3);
+    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(pending?.label).toBe("nigger");
     const t = new FakeTransport();
     await applyArtifactTagOne(store, t, cfg, pending!);
@@ -2317,7 +2323,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       approvedBy: "weekly",
     });
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(t.puts).toBe(0);
@@ -2338,7 +2344,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       approvedBy: "weekly",
     });
     const t = new FakeTransport();
-    const first = await store.claimPublish(5);
+    const first = await store.claimPublish(JEB_PUBKY, 5);
     expect(first).not.toBeNull();
     await publishOne(store, t, cfg, first!);
     expect(t.puts).toBe(0);
@@ -2355,7 +2361,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     await store.pool.query(`UPDATE publish_requests SET next_attempt_at = now() WHERE mention_key = $1`, [
       queued.mentionKey,
     ]);
-    const second = await store.claimPublish(5);
+    const second = await store.claimPublish(JEB_PUBKY, 5);
     expect(second).not.toBeNull();
     await publishOne(store, t, cfg, second!);
     expect(t.puts).toBe(1);
@@ -2381,7 +2387,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       [queued.mentionKey],
     );
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, t, cfg, row!);
     expect(t.puts).toBe(1);
@@ -2439,7 +2445,7 @@ describe("persona replies and tags switches at the publish boundaries", () => {
     await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [key]);
     expect(await store.claim(key, "author", "bot")).toBe("claimed");
     await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row?.mention_key).toBe(key);
     const hooks = createRunPublishHooks(() => store, persona);
     const t = new FakeTransport();
@@ -2465,9 +2471,9 @@ describe("persona replies and tags switches at the publish boundaries", () => {
     await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null, categories: ["answer"] });
     const hooks = createRunPublishHooks(() => store, persona);
     const transport = new TagAwareTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     await kitPublishOne(store, transport, tagCfg, { ...row!, persona_snapshot: snapshot() }, hooks);
-    const pending = await store.claimPendingTags(TAG_MAX_ATTEMPTS);
+    const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
     expect(pending?.mention_key).toBe(key);
     await store.setPersonaSwitch("jeb", "tags", true, "publish-test");
     await expect(kitTagOne(store, transport, tagCfg, pending!, { tagVocabulary: [] }, hooks))
@@ -2555,6 +2561,7 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       appUrl: "https://pubky.app",
     } as Config;
 
+    t.botPk = JEB_PUBKY;
     const stop = await runPublish(loopCfg, { transport: t });
     try {
       await new Promise((res) => setTimeout(res, 250));
@@ -2658,6 +2665,7 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       appUrl: "https://pubky.app",
     } as Config;
 
+    t.botPk = JEB_PUBKY;
     const stop = await runPublish(loopCfg, { transport: t });
     try {
       const deadline = Date.now() + 5_000;
@@ -2706,7 +2714,7 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
     await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [key]);
     expect(await store.claim(key, "author", "bot")).toBe("claimed");
     await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hi", evidenceId: null });
-    const row = (await store.claimPublish(5))!;
+    const row = (await store.claimPublish(JEB_PUBKY, 5))!;
     const reservedTarget = {
       owner: "a".repeat(52),
       epoch: "v0" as const,
@@ -2773,7 +2781,7 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
 
     expect(await store.claim(confirmedKey, "author", "bot")).toBe("claimed");
     await store.insertPublishRequest({ mentionKey: confirmedKey, parentUri: confirmedKey, content: "already sent", evidenceId: null });
-    const row1 = (await store.claimPublish(5))!;
+    const row1 = (await store.claimPublish(JEB_PUBKY, 5))!;
     const tConfirmed = new FakeTransport();
     const target1 = await prepareWrite(tConfirmed, { type: "reply", parent: confirmedKey, content: "already sent" }, "v0");
     await store.reserveWriteTarget(row1.id, row1.attempts, target1, undefined, row1.claim_token);
@@ -2795,7 +2803,7 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
 
       expect(await store.claim(absentKey, "author", "bot")).toBe("claimed");
       await store.insertPublishRequest({ mentionKey: absentKey, parentUri: absentKey, content: "never sent", evidenceId: null });
-      const row2 = (await store.claimPublish(5))!;
+      const row2 = (await store.claimPublish(JEB_PUBKY, 5))!;
       const tAbsent = new FakeTransport();
       tAbsent.getJson = async () => {
         throw Object.assign(new Error("Not Found"), { status: 404 });
@@ -2913,9 +2921,9 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       [key, TAG_MAX_ATTEMPTS - 1],
     );
 
-    const claimedPub = (await store.claimPublish(5, 60_000))!;
+    const claimedPub = (await store.claimPublish(JEB_PUBKY, 5, 60_000))!;
     expect(claimedPub.attempts).toBe(5);
-    const claimedTag = (await store.claimPendingArtifactTag(TAG_MAX_ATTEMPTS, 60_000))!;
+    const claimedTag = (await store.claimPendingArtifactTag(JEB_PUBKY, TAG_MAX_ATTEMPTS, 60_000))!;
     expect(claimedTag.attempts).toBe(TAG_MAX_ATTEMPTS);
 
     // Operator clears pause switches BEFORE stale lease expires; then lease expires.
@@ -2941,6 +2949,7 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       appUrl: "https://pubky.app",
     } as Config;
 
+    t.botPk = JEB_PUBKY;
     const stop = await runPublish(loopCfg, { transport: t });
     try {
       const deadline = Date.now() + 5_000;
@@ -2987,12 +2996,12 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
     await store.insertArtifactTag({ postUri: key, label: "release-notes", approvedBy: "op" });
 
     try {
-      const workerA = (await store.claimPublish(5, 60_000))!;
+      const workerA = (await store.claimPublish(JEB_PUBKY, 5, 60_000))!;
       await store.pool.query("UPDATE publish_requests SET updated_at = now() - interval '5 minutes' WHERE id = $1", [
         workerA.id,
       ]);
-      expect(await store.reclaimUnstartedStalePublishes(60_000)).toBe(1);
-      const workerB = (await store.claimPublish(5, 60_000))!;
+      expect(await store.reclaimUnstartedStalePublishes(JEB_PUBKY, 60_000)).toBe(1);
+      const workerB = (await store.claimPublish(JEB_PUBKY, 5, 60_000))!;
       expect(workerB.attempts).toBe(workerA.attempts);
       expect(workerB.claim_token).not.toBe(workerA.claim_token);
 
@@ -3022,18 +3031,18 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       expect(curPub.rows[0]).toEqual({ status: "publishing", attempts: 1 });
 
       // Same two-claim fencing proof for artifact_tags.
-      const tagA = (await store.claimPendingArtifactTag(TAG_MAX_ATTEMPTS, 60_000))!;
+      const tagA = (await store.claimPendingArtifactTag(JEB_PUBKY, TAG_MAX_ATTEMPTS, 60_000))!;
       await store.pool.query("UPDATE artifact_tags SET updated_at = now() - interval '5 minutes' WHERE id = $1", [
         tagA.id,
       ]);
       await store.withArtifactTag(key, "release-notes", async (tag) => {
         expect(tag?.id).toBe(tagA.id);
-        expect(await store.reclaimUnstartedStaleArtifactTags(60_000)).toBe(0);
-        expect(await store.claimPendingArtifactTag(TAG_MAX_ATTEMPTS, 60_000)).toBeNull();
-        expect(await store.failExhaustedArtifactTags(1, 60_000)).toBe(0);
+        expect(await store.reclaimUnstartedStaleArtifactTags(JEB_PUBKY, 60_000)).toBe(0);
+        expect(await store.claimPendingArtifactTag(JEB_PUBKY, TAG_MAX_ATTEMPTS, 60_000)).toBeNull();
+        expect(await store.failExhaustedArtifactTags(JEB_PUBKY, 1, 60_000)).toBe(0);
       });
-      expect(await store.reclaimUnstartedStaleArtifactTags(60_000)).toBe(1);
-      const tagB = (await store.claimPendingArtifactTag(TAG_MAX_ATTEMPTS, 60_000))!;
+      expect(await store.reclaimUnstartedStaleArtifactTags(JEB_PUBKY, 60_000)).toBe(1);
+      const tagB = (await store.claimPendingArtifactTag(JEB_PUBKY, TAG_MAX_ATTEMPTS, 60_000))!;
       expect(tagB.claim_token).not.toBe(tagA.claim_token);
       await expect(store.markArtifactTagSendStarted(tagA.id, tagA.attempts, tagA.claim_token))
         .rejects.toThrow("claim was superseded");
@@ -3095,6 +3104,7 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       appUrl: "https://pubky.app",
     } as Config;
 
+    t.botPk = JEB_PUBKY;
     const stop = await runPublish(loopCfg, { transport: t });
     try {
       const deadline = Date.now() + 5_000;
@@ -3182,6 +3192,7 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
           return [];
         };
 
+        t.botPk = JEB_PUBKY;
         const stop = await runPublish(
           {
             disabledEnv: mode.disabledEnv,
