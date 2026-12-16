@@ -109,7 +109,7 @@ export const PersonaBindingSchema = z
         display_name: z.string().min(1).max(80),
         operator: z.literal("Synonym"),
         profile_template: BundlePathSchema,
-        policy_url: z.string().url(),
+        policy_url: z.url(),
       })
       .strict(),
     budgets: z
