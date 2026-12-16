@@ -11,9 +11,14 @@ import { startFakeOpenAI } from "../tests/fake-openai.js";
 /**
  * Recorded from `answerMention` + fake OpenAI on this worktree before the
  * step-10 move (`npx tsx scripts/capture-answer-payloads.ts`). Inputs must stay fixed.
+ * Keep the exact prompt and tool order. Zod 4 emits the same parameter objects
+ * with $schema first, so compare tool objects independently of key order.
  */
 const FIXTURES = JSON.parse(
-  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../tests/fixtures/answer-tool-loop-payloads.json"), "utf8"),
+  readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "../tests/fixtures/answer-tool-loop-payloads.json"),
+    "utf8",
+  ),
 ) as {
   hello: Payload;
   factCheck: Payload;
@@ -45,12 +50,11 @@ const factCheck: ChainPost = {
 
 function summarize(body: Record<string, unknown>): Payload {
   const messages = (body.messages as Array<{ role: string; content: unknown }>) ?? [];
-  const tools =
-    (body.tools as Array<{ type?: string; function?: { name?: string } }>) ?? [];
+  const tools = (body.tools as Array<{ type?: string; function?: { name?: string } }>) ?? [];
   return {
     model: body.model as string,
     temperature: body.temperature as number,
-    system: String(messages.find((m) => m.role === "system")?.content ?? ""),
+    system: messages.find((m) => m.role === "system")?.content as string,
     messages,
     toolNames: tools.map((t) => t.function?.name ?? ""),
     tools,
@@ -76,13 +80,13 @@ async function capture(mention: ChainPost): Promise<Payload> {
   }
 }
 
-describe("answer tool-loop payload byte-identity vs pre-move fixture", () => {
+describe("answer prompts and tool schemas vs pre-move fixture", () => {
   it("hello jeb system + messages + tools match the captured Step-10 pre-move body", async () => {
     const got = await capture(hello);
     expect(got.system).toBe(FIXTURES.hello.system);
     expect(JSON.stringify(got.messages)).toBe(JSON.stringify(FIXTURES.hello.messages));
     expect(JSON.stringify(got.toolNames)).toBe(JSON.stringify(FIXTURES.hello.toolNames));
-    expect(JSON.stringify(got.tools)).toBe(JSON.stringify(FIXTURES.hello.tools));
+    expect(got.tools).toStrictEqual(FIXTURES.hello.tools);
     expect(got.temperature).toBe(FIXTURES.hello.temperature);
     expect(got.model).toBe(FIXTURES.hello.model);
   });
@@ -92,7 +96,7 @@ describe("answer tool-loop payload byte-identity vs pre-move fixture", () => {
     expect(got.system).toBe(FIXTURES.factCheck.system);
     expect(JSON.stringify(got.messages)).toBe(JSON.stringify(FIXTURES.factCheck.messages));
     expect(JSON.stringify(got.toolNames)).toBe(JSON.stringify(FIXTURES.factCheck.toolNames));
-    expect(JSON.stringify(got.tools)).toBe(JSON.stringify(FIXTURES.factCheck.tools));
+    expect(got.tools).toStrictEqual(FIXTURES.factCheck.tools);
     expect(got.temperature).toBe(FIXTURES.factCheck.temperature);
     expect(got.model).toBe(FIXTURES.factCheck.model);
   });

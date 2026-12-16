@@ -1,8 +1,5 @@
-import { createOpenAI } from "@ai-sdk/openai";
-import { generateText } from "ai";
-import type { Config } from "../config.js";
 import { systemPrompt } from "../compose.js";
-import { callJebModel, modelTemperature } from "../model.js";
+import { generateJebText, type JebDirectModelConfig } from "../model.js";
 import {
   assertDraftQuality,
   DraftRejectedError,
@@ -28,7 +25,10 @@ export function isNoneOutput(text: string): boolean {
 
 export function noneReason(text: string, fallback: string): string {
   const t = text.trim();
-  const lines = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = t
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
   if (lines.length >= 2) return lines.slice(1).join(" ").slice(0, 240);
   const rest = t.replace(/^none\b[:.\s-]*/i, "").trim();
   return rest || fallback;
@@ -39,10 +39,7 @@ export function asCompletion(out: string | DraftCompletion): DraftCompletion {
 }
 
 export async function completeDraft(opts: {
-  cfg?: Pick<
-    Config,
-    "modelApiKey" | "modelBaseUrl" | "model" | "modelFallback" | "modelFallbackAfterMs" | "modelTimeoutMs" | "modelTemperature" | "cannedReply"
-  >;
+  cfg?: JebDirectModelConfig;
   prompt: string;
   complete?: DraftCompleteFn;
   maxTokens?: number;
@@ -51,21 +48,7 @@ export async function completeDraft(opts: {
   const cfg = opts.cfg;
   if (!cfg) throw new Error("completeDraft requires cfg or complete");
   if (cfg.cannedReply !== undefined && cfg.cannedReply !== "") return { text: cfg.cannedReply };
-  if (!cfg.modelApiKey) throw new Error("no model key");
-  const openai = createOpenAI({
-    apiKey: cfg.modelApiKey,
-    baseURL: cfg.modelBaseUrl,
-  });
-  const out = await callJebModel(cfg, ({ model, abortSignal, maxRetries }) =>
-    generateText({
-      model: openai(model),
-      prompt: opts.prompt,
-      temperature: modelTemperature(cfg),
-      maxTokens: opts.maxTokens ?? DRAFT_MODEL_MAX_TOKENS,
-      abortSignal,
-      ...(maxRetries !== undefined ? { maxRetries } : {}),
-    }),
-  );
+  const out = await generateJebText(cfg, opts.prompt, opts.maxTokens ?? DRAFT_MODEL_MAX_TOKENS);
   return { text: out.text.trim(), finishReason: out.finishReason };
 }
 
@@ -94,10 +77,7 @@ export async function composeDraftProse(opts: {
   format: DraftFormat;
   instruction: string;
   evidenceNotes: string;
-  cfg?: Pick<
-    Config,
-    "modelApiKey" | "modelBaseUrl" | "model" | "modelFallback" | "modelFallbackAfterMs" | "modelTimeoutMs" | "modelTemperature" | "cannedReply"
-  >;
+  cfg?: JebDirectModelConfig;
   complete?: DraftCompleteFn;
   noneFallback: string;
 }): Promise<string> {

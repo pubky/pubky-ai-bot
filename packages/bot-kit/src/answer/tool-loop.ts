@@ -1,4 +1,5 @@
-import { tool, zodSchema, type CoreMessage } from "ai";
+import { tool, zodSchema, type ModelMessage, type ToolSet, type JSONValue } from "ai";
+import { z } from "zod";
 import type { ScreenFlag } from "../security/tool-screen.js";
 
 export type ToolLoopIdentity = {
@@ -36,10 +37,7 @@ export type ToolLoopCompose = {
   deterministicText: string;
 };
 
-export type ToolLoopScreen = (
-  value: unknown,
-  opts: { tool: string },
-) => { value: unknown; flags: ScreenFlag[] };
+export type ToolLoopScreen = (value: unknown, opts: { tool: string }) => { value: unknown; flags: ScreenFlag[] };
 
 export type ToolLoopSpec = {
   description: string;
@@ -58,16 +56,16 @@ export type ToolLoopGenerateResult = {
     completionTokens?: number;
     reasoningTokens?: number;
   };
-  response: { messages: CoreMessage[] };
+  response: { messages: ModelMessage[] };
 };
 
 export type ToolLoopGenerate = (args: {
-  messages: CoreMessage[];
-  tools?: Record<string, unknown>;
+  messages: ModelMessage[];
+  tools?: ToolSet;
   temperature: number;
   abortSignal: AbortSignal;
   maxOutputTokens?: number;
-  providerOptions?: Record<string, unknown>;
+  providerOptions?: Record<string, Record<string, JSONValue>>;
   /**
    * Model routes only: answer from the primary model alone for the whole
    * caller deadline, with no mid-call switch to the fallback model. Brains
@@ -107,13 +105,13 @@ export type CreateToolLoopOptions = {
   maxOutputTokens?: number;
   knowledgeFirst?: KnowledgeFirstRoute;
   beforeModel?: (call: {
-    messages: CoreMessage[];
+    messages: ModelMessage[];
     toolSchemas: unknown[];
     maxOutputTokens: number | undefined;
-  }) => Promise<CoreMessage[] | void>;
+  }) => Promise<ModelMessage[] | void>;
   beforeTool?: (name: string) => Promise<void>;
   afterTool?: (name: string, value: unknown) => Promise<void>;
-  takeAdditionalMessages?: () => CoreMessage[];
+  takeAdditionalMessages?: () => ModelMessage[];
   knowledgeTool?: (name: string) => boolean;
   isAbortError?: (err: unknown) => boolean;
   fatalToolMessages?: readonly string[];
@@ -140,7 +138,7 @@ export type ToolLoopResult = {
 
 export type ToolLoop = {
   system: string;
-  tools: Record<string, unknown>;
+  tools: ToolSet;
   run: (input: ToolLoopRunInput) => Promise<ToolLoopResult>;
 };
 
@@ -165,7 +163,7 @@ export function assembleAnswerSystemPrompt(
 export function defaultIsAbortError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const name = "name" in err ? String((err as { name: unknown }).name) : "";
-  const msg = err instanceof Error ? err.message : String(err);
+  const msg = "message" in err && typeof err.message === "string" ? err.message : "";
   return name === "AbortError" || name === "TimeoutError" || /abort/i.test(msg);
 }
 
@@ -211,10 +209,12 @@ function withFlags(trace: unknown[], screenFlags: ScreenFlag[], budgetExhausted:
   return out;
 }
 
-function containsImage(messages: CoreMessage[]): boolean {
-  return messages.some((message) =>
-    Array.isArray(message.content) &&
-    message.content.some((part) => part && typeof part === "object" && "type" in part && part.type === "image"));
+export function messagesContainImages(messages: ModelMessage[]): boolean {
+  return messages.some(
+    (message) =>
+      Array.isArray(message.content) &&
+      message.content.some((part) => part.type === "file" && part.mediaType.startsWith("image/")),
+  );
 }
 
 function boundedJson(value: unknown, max: number): string {
@@ -226,10 +226,10 @@ function boundedJson(value: unknown, max: number): string {
 }
 
 function trimmedComposeMessages(
-  messages: CoreMessage[],
+  messages: ModelMessage[],
   prompt: string,
   forcedKnowledgeEvidence: unknown,
-): CoreMessage[] {
+): ModelMessage[] {
   const systemMessage = messages.find((message) => message.role === "system");
   const userMessage = messages.find((message) => message.role === "user");
   const evidence = messages.filter((message) => message.role === "tool" || message.role === "assistant");
@@ -275,50 +275,55 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
   const fatal = new Set(opts.fatalToolMessages ?? DEFAULT_FATAL);
   const state = { screenFlags: [] as ScreenFlag[], knowledgeMs: 0, toolsMs: 0 };
 
-  const wrap = <A, R>(name: string, fn: (args: A) => Promise<R>, signal?: AbortSignal) => async (args: A): Promise<R> => {
-    const bounded = <T>(work: Promise<T>): Promise<T> => (signal ? raceAbort(signal, work) : work);
-    if (opts.beforeTool) await bounded(opts.beforeTool(name));
-    const toolStarted = Date.now();
-    const recordMs = () => {
-      const toolMs = Date.now() - toolStarted;
-      if (opts.knowledgeTool?.(name)) state.knowledgeMs += toolMs;
-      else state.toolsMs += toolMs;
+  const wrap =
+    <A, R>(name: string, fn: (args: A) => Promise<R>, signal?: AbortSignal) =>
+    async (args: A): Promise<R> => {
+      const bounded = <T>(work: Promise<T>): Promise<T> => (signal ? raceAbort(signal, work) : work);
+      if (opts.beforeTool) await bounded(opts.beforeTool(name));
+      const toolStarted = Date.now();
+      const recordMs = () => {
+        const toolMs = Date.now() - toolStarted;
+        if (opts.knowledgeTool?.(name)) state.knowledgeMs += toolMs;
+        else state.toolsMs += toolMs;
+      };
+      try {
+        const out = await bounded(fn(args));
+        recordMs();
+        const screened = opts.screen(out, { tool: name });
+        if (screened.flags.length) state.screenFlags.push(...screened.flags);
+        if (opts.afterTool) await opts.afterTool(name, screened.value);
+        return screened.value as R;
+      } catch (e) {
+        recordMs();
+        if (isAbort(e)) throw e;
+        const msg = e instanceof Error ? e.message : String(e);
+        if (fatal.has(msg)) throw e;
+        const screened = opts.screen({ error: msg }, { tool: name });
+        if (screened.flags.length) state.screenFlags.push(...screened.flags);
+        if (opts.afterTool) await opts.afterTool(name, screened.value);
+        return screened.value as R;
+      }
     };
-    try {
-      const out = await bounded(fn(args));
-      recordMs();
-      const screened = opts.screen(out, { tool: name });
-      if (screened.flags.length) state.screenFlags.push(...screened.flags);
-      if (opts.afterTool) await opts.afterTool(name, screened.value);
-      return screened.value as R;
-    } catch (e) {
-      recordMs();
-      if (isAbort(e)) throw e;
-      const msg = e instanceof Error ? e.message : String(e);
-      if (fatal.has(msg)) throw e;
-      const screened = opts.screen({ error: msg }, { tool: name });
-      if (screened.flags.length) state.screenFlags.push(...screened.flags);
-      if (opts.afterTool) await opts.afterTool(name, screened.value);
-      return screened.value as R;
-    }
-  };
 
-  const registered: Record<string, unknown> = {};
+  const registered: ToolSet = {};
   const toolSchemas: Array<{ name: string; description: string; parameters: unknown }> = [];
   for (const [name, spec] of Object.entries(opts.tools)) {
-    const parameters = zodSchema(spec.parameters as never).jsonSchema;
+    if (!(spec.parameters instanceof z.ZodType)) throw new TypeError(`Expected a Zod schema for ${name}`);
+    const inputSchema = zodSchema(spec.parameters);
+    const parameters = inputSchema.jsonSchema;
     toolSchemas.push({ name, description: spec.description, parameters });
     registered[name] = tool({
       description: spec.description,
-      parameters: spec.parameters as never,
-      execute: wrap(name, spec.execute),
+      inputSchema,
+      execute: (args) => wrap(name, spec.execute)(args as never),
     });
   }
   const graphNames = new Set(opts.knowledgeFirst?.graphTools ?? []);
-  const modelTools = !opts.knowledgeFirst || opts.knowledgeFirst.allowGraphTools
-    ? registered
-    : Object.fromEntries(Object.entries(registered).filter(([name]) => !graphNames.has(name)));
-  const schemasFor = (stepTools: Record<string, unknown> | undefined): unknown[] => {
+  const modelTools =
+    !opts.knowledgeFirst || opts.knowledgeFirst.allowGraphTools
+      ? registered
+      : Object.fromEntries(Object.entries(registered).filter(([name]) => !graphNames.has(name)));
+  const schemasFor = (stepTools: ToolSet | undefined): unknown[] => {
     if (!stepTools) return [];
     const names = new Set(Object.keys(stepTools));
     return toolSchemas.filter((schema) => names.has(schema.name));
@@ -331,12 +336,12 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     const trace: unknown[] = [];
     const deadline = Date.now() + opts.budgets.answerBudgetMs;
     const reserve = composeReserveMs(opts.timeouts, opts.budgets);
-    let messages: CoreMessage[] = [
+    let messages: ModelMessage[] = [
       { role: "system", content: system },
       { role: "user", content: input.prompt },
     ];
     let text = "";
-    let tokens = 0;
+    let tokens: number | null = 0;
     let imageCallTokens = 0;
     let imageUsageObserved = false;
     let imageUsageUnknown = false;
@@ -387,22 +392,30 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         ...messages,
         {
           role: "assistant",
-          content: [{ type: "tool-call", toolCallId, toolName: route.tool, args: route.args }],
+          content: [{ type: "tool-call", toolCallId, toolName: route.tool, input: route.args }],
         },
         {
           role: "tool",
-          content: [{ type: "tool-result", toolCallId, toolName: route.tool, result: value }],
+          content: [
+            {
+              type: "tool-result",
+              toolCallId,
+              toolName: route.tool,
+              output: { type: "json", value: JSON.parse(JSON.stringify(value ?? null)) },
+            },
+          ],
         },
       ];
     }
 
-    const generate = async (stepMessages: CoreMessage[], stepTools: Record<string, unknown> | undefined, signal: AbortSignal) => {
-      const boundedMessages = (await opts.beforeModel?.({
-        messages: stepMessages,
-        toolSchemas: schemasFor(stepTools),
-        maxOutputTokens: opts.maxOutputTokens,
-      })) ?? stepMessages;
-      const imageBearing = containsImage(boundedMessages);
+    const generate = async (stepMessages: ModelMessage[], stepTools: ToolSet | undefined, signal: AbortSignal) => {
+      const boundedMessages =
+        (await opts.beforeModel?.({
+          messages: stepMessages,
+          toolSchemas: schemasFor(stepTools),
+          maxOutputTokens: opts.maxOutputTokens,
+        })) ?? stepMessages;
+      const imageBearing = messagesContainImages(boundedMessages);
       try {
         const out = await opts.model.generate({
           messages: boundedMessages,
@@ -411,7 +424,18 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
           abortSignal: signal,
           maxOutputTokens: opts.maxOutputTokens,
         });
-        return { out, imageBearing };
+        const used = out.usage?.totalTokens;
+        if (used === undefined || !Number.isSafeInteger(used) || used < 0) {
+          tokens = null;
+          if (imageBearing) imageUsageUnknown = true;
+        } else {
+          if (tokens !== null) tokens += used;
+          if (imageBearing) {
+            imageCallTokens += used;
+            imageUsageObserved = true;
+          }
+        }
+        return out;
       } catch (error) {
         if (imageBearing) imageUsageUnknown = true;
         throw error;
@@ -429,21 +453,15 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       try {
         const additional = opts.takeAdditionalMessages?.() ?? [];
         if (additional.length) messages = [...messages, ...additional];
-        const generated = await runWithStepTimeout(stepMs, input.abortSignal, (signal) =>
+        const out = await runWithStepTimeout(stepMs, input.abortSignal, (signal) =>
           generate(messages, modelTools, signal),
         );
-        const out = generated.out;
         trace.push({
           toolCalls: out.toolCalls?.map((c) => ({ name: c.toolName, args: c.args })),
         });
         if (stepHasEvidence(out)) hasEvidence = true;
         if (out.text.trim()) text = out.text;
-        tokens += out.usage?.totalTokens ?? 0;
-        if (generated.imageBearing && out.usage?.totalTokens !== undefined) {
-          imageCallTokens += out.usage.totalTokens;
-          imageUsageObserved = true;
-        }
-        messages = [...messages, ...(out.response.messages as CoreMessage[])];
+        messages = [...messages, ...out.response.messages];
         if (!out.toolCalls?.length) {
           return {
             text,
@@ -500,7 +518,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         system,
       };
     }
-    const composeMessages: CoreMessage[] = [
+    const composeMessages: ModelMessage[] = [
       ...messages,
       ...(opts.takeAdditionalMessages?.() ?? []),
       { role: "user", content: opts.compose.fromEvidencePrompt },
@@ -509,23 +527,15 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (remaining() <= 0) break;
       const attemptsLeft = 2 - attempt;
-      const composeMs = Math.min(
-        opts.timeouts.modelTimeoutMs,
-        Math.max(1, Math.floor(remaining() / attemptsLeft)),
-      );
-      const attemptMessages = attempt === 0
-        ? composeMessages
-        : trimmedComposeMessages(messages, opts.compose.fromEvidencePrompt, forcedKnowledgeEvidence);
+      const composeMs = Math.min(opts.timeouts.modelTimeoutMs, Math.max(1, Math.floor(remaining() / attemptsLeft)));
+      const attemptMessages =
+        attempt === 0
+          ? composeMessages
+          : trimmedComposeMessages(messages, opts.compose.fromEvidencePrompt, forcedKnowledgeEvidence);
       try {
-        const generated = await runWithStepTimeout(composeMs, input.abortSignal, (signal) =>
+        const out = await runWithStepTimeout(composeMs, input.abortSignal, (signal) =>
           generate(attemptMessages, undefined, signal),
         );
-        const out = generated.out;
-        tokens += out.usage?.totalTokens ?? 0;
-        if (generated.imageBearing && out.usage?.totalTokens !== undefined) {
-          imageCallTokens += out.usage.totalTokens;
-          imageUsageObserved = true;
-        }
         if (!out.text.trim()) continue;
         text = out.text;
         composeSucceeded = true;

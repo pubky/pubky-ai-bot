@@ -6,7 +6,10 @@ import { ScoutCircuitBreaker } from "../scout/circuit.js";
 
 const chunkSchema = z.object({
   title: z.string().min(1),
-  url: z.string().url().refine((value) => value.startsWith("https://")),
+  url: z
+    .string()
+    .refine((value) => URL.canParse(value))
+    .refine((value) => value.startsWith("https://")),
   source_id: z.string().min(1),
   corpus_version: z.string().min(1),
   snippet: z.string().min(1).max(240),
@@ -62,7 +65,12 @@ export function createRemoteKnowledgeClient(opts: {
       assertRemoteKnowledgeUrl(url, allowedHost);
       const queryHash = createHash("sha256").update(trimmed).digest("hex");
       try {
-        const response = await postJson(url, timeoutMs, { query: trimmed, k }, { authorization: `Bearer ${opts.token}` });
+        const response = await postJson(
+          url,
+          timeoutMs,
+          { query: trimmed, k },
+          { authorization: `Bearer ${opts.token}` },
+        );
         if (response.status === 429) throw new RemoteKnowledgeError("RATE_LIMITED");
         if (response.status !== 200) throw new RemoteKnowledgeError("UPSTREAM_UNAVAILABLE");
         const parsed = payloadSchema.safeParse(response.body);

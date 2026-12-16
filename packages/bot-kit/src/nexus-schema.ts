@@ -5,7 +5,7 @@ export const z32Schema = z.string().regex(Z32);
 
 export const notificationSchema = z.object({
   timestamp: z.number(),
-  body: z.record(z.unknown()),
+  body: z.record(z.string(), z.unknown()),
 });
 
 export const postViewSchema = z.object({
@@ -74,7 +74,9 @@ export const userTagSchema = z.object({
 export const userTagsSchema = z.array(userTagSchema);
 
 export const socialUserTagsSchema = z.array(
-  userTagSchema.omit({ relationship: true }).extend({ tag_uri: z.string().nullable() })
+  userTagSchema
+    .omit({ relationship: true })
+    .extend({ tag_uri: z.string().nullable() })
     .transform(({ tag_uri, ...tag }) => ({ ...tag, relationship: tag_uri !== null })),
 );
 

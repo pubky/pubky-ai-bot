@@ -1,4 +1,4 @@
-import type { CoreMessage } from "ai";
+import type { ModelMessage } from "ai";
 
 /** Provider/message framing allowance beyond the serialized request fields. */
 export const MODEL_CALL_FIXED_OVERHEAD_TOKENS = 8_192;
@@ -33,13 +33,17 @@ function jsonBytes(value: unknown): number {
  * framing and special tokens; output is bounded independently at the provider.
  */
 export function estimateModelCallHardUpperBound(args: {
-  messages: CoreMessage[];
+  messages: ModelMessage[];
   toolSchemas?: unknown[];
   visualTokens: number;
   maxOutputTokens: number;
 }): number {
-  if (!Number.isSafeInteger(args.visualTokens) || args.visualTokens < 0 ||
-      !Number.isSafeInteger(args.maxOutputTokens) || args.maxOutputTokens <= 0) {
+  if (
+    !Number.isSafeInteger(args.visualTokens) ||
+    args.visualTokens < 0 ||
+    !Number.isSafeInteger(args.maxOutputTokens) ||
+    args.maxOutputTokens <= 0
+  ) {
     throw new Error("invalid model call bound inputs");
   }
   const schemas = args.toolSchemas ?? [];
@@ -55,21 +59,15 @@ export function estimateModelCallHardUpperBound(args: {
   return bound;
 }
 
-export function messagesContainImages(messages: CoreMessage[]): boolean {
-  return messages.some((message) =>
-    Array.isArray(message.content) &&
-    message.content.some((part) => part && typeof part === "object" && "type" in part && part.type === "image"));
-}
+export { messagesContainImages } from "./bot-kit/answer/tool-loop.js";
 
 /** Preserve all text/tool context while removing binary image parts. */
-export function withoutImages(messages: CoreMessage[]): CoreMessage[] {
+export function withoutImages(messages: ModelMessage[]): ModelMessage[] {
   return messages.map((message) => {
     if (!Array.isArray(message.content)) return message;
     return {
       ...message,
-      content: message.content.filter(
-        (part) => !(part && typeof part === "object" && "type" in part && part.type === "image"),
-      ),
-    } as CoreMessage;
+      content: message.content.filter((part) => !(part.type === "file" && part.mediaType.startsWith("image/"))),
+    } as ModelMessage;
   });
 }

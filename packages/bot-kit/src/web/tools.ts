@@ -4,13 +4,7 @@ import type pg from "pg";
 import { log } from "../log.js";
 import { InjectionDetector } from "../security/injection-detector.js";
 import { screenToolResult } from "../security/tool-screen.js";
-import {
-  finalizeWebCall,
-  reserveWebCall,
-  webBudgetError,
-  webSwitchBlocked,
-  type WebPersonaBudget,
-} from "./budget.js";
+import { finalizeWebCall, reserveWebCall, webBudgetError, webSwitchBlocked, type WebPersonaBudget } from "./budget.js";
 import { braveWebSearch } from "./brave.js";
 import { kimiUrlFetch, kimiWebSearch } from "./kimi.js";
 import { WebToolError, webUnavailable } from "./error.js";
@@ -26,7 +20,13 @@ export const SEARCH_WEB_TOOL_DESCRIPTION =
 export const searchWebParameters = z.object({
   mode: z.enum(["pro", "basic", "fetch"]).optional(),
   query: z.string().min(1).max(400).optional(),
-  url: z.string().url().max(512).optional(),
+  // Zod 4's URL validator trims its input. Keep the exact URL for the fetch allowlist.
+  url: z
+    .string()
+    .max(512)
+    .refine((value) => URL.canParse(value))
+    .meta({ format: "uri" })
+    .optional(),
   recency: z.enum(["day", "week", "month", "year"]).optional(),
   limit: z.number().int().positive().max(20).optional(),
 });
@@ -257,8 +257,7 @@ export function createSearchWebTool(opts: {
         }
         await record(row);
       };
-      const limit =
-        args.limit !== undefined ? Math.min(20, Math.max(1, Math.floor(args.limit))) : undefined;
+      const limit = args.limit !== undefined ? Math.min(20, Math.max(1, Math.floor(args.limit))) : undefined;
       try {
         if (provider === "brave") {
           if (mode === "fetch") return webUnavailable("UNAVAILABLE");

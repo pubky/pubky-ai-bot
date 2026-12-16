@@ -1,10 +1,12 @@
 import { createOpenAI } from "@ai-sdk/openai";
-import { generateObject } from "ai";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { generateText, Output } from "ai";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { completionJson, startFakeOpenAI } from "../tests/fake-openai.js";
 import { configFromProcessEnv, type Config } from "./config.js";
-import { modelRouteStats } from "./bot-kit/brain/index.js";
+import { modelRouteStats, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "./bot-kit/brain/index.js";
+import { completeDraft } from "./drafts/compose.js";
+import { classifyFeedbackPost } from "./weekly/classify.js";
 import {
   activeModelFallback,
   completeReply,
@@ -14,7 +16,7 @@ import {
   modelTemperature,
 } from "./model.js";
 
-describe("model temperature", () => {
+describe("model requests", () => {
   let fake: Awaited<ReturnType<typeof startFakeOpenAI>>;
   beforeAll(async () => {
     fake = await startFakeOpenAI();
@@ -44,18 +46,40 @@ describe("model temperature", () => {
     expect(fake.bodies.at(-1)?.temperature).toBe(1);
   });
 
-  it("generateObject passes the configured temperature through", async () => {
-    const cfg = cfgWith(1);
+  it("completeDraft sends the configured temperature and output token cap", async () => {
+    const out = await completeDraft({ cfg: cfgWith(0.6), prompt: "hi", maxTokens: 128 });
+    expect(out).toEqual({ text: "fake-answer", finishReason: "stop" });
+    expect(fake.bodies.at(-1)).toMatchObject({ temperature: 0.6, max_tokens: 128 });
+  });
+
+  it("drafts and weekly posts ignore ambient OPENAI_BASE_URL and refuse redirects", async () => {
+    const cfg = { model: "kimi-k3", modelApiKey: "sk-test", modelTimeoutMs: 5000 };
+    vi.stubEnv("OPENAI_BASE_URL", fake.url);
+    const request = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(completionJson("ok")));
+    try {
+      await completeDraft({ cfg, prompt: "hi" });
+      await classifyFeedbackPost({ ...cfg, brain: "ollama" }, "hi");
+      expect(request.mock.calls.map(([url, init]) => [url, init?.redirect])).toEqual([
+        [`${MOONSHOT_BASE_URL}/chat/completions`, "error"],
+        [`${OLLAMA_BASE_URL}/chat/completions`, "error"],
+      ]);
+    } finally {
+      request.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("generateText with Output.object passes the configured temperature through", async () => {
+    const cfg = cfgWith(0.4);
     const openai = createOpenAI({ apiKey: cfg.modelApiKey, baseURL: cfg.modelBaseUrl });
-    const out = await generateObject({
-      model: openai(cfg.model),
-      schema: z.object({ ok: z.boolean() }),
+    const out = await generateText({
+      model: openai.chat(cfg.model),
+      output: Output.object({ schema: z.object({ ok: z.boolean() }) }),
       prompt: "hi",
       temperature: modelTemperature(cfg),
-      mode: "json",
     });
-    expect(out.object.ok).toBe(true);
-    expect(fake.bodies.at(-1)?.temperature).toBe(1);
+    expect(out.output.ok).toBe(true);
+    expect(fake.bodies.at(-1)).toMatchObject({ temperature: 0.4, response_format: { type: "json_schema" } });
   });
 
   it("createJebBrain defaults to moonshot and uses the fake loopback URL", () => {
@@ -152,14 +176,14 @@ describe("Jeb model fallback", () => {
   it("completeReply surfaces a 401 without calling the fallback", async () => {
     primaryStatus = 401;
     const before = fake.bodies.length;
-    await expect(completeReply(cfg(), "hi")).rejects.toThrow();
+    await expect(completeReply(cfg(), "hi")).rejects.toMatchObject({ statusCode: 401 });
     expect(fake.bodies.slice(before).map((b) => b.model)).toEqual(["kimi-k3.1-pro"]);
   });
 
   it("without JEB_MODEL_FALLBACK a 429 is not retried", async () => {
     primaryStatus = 429;
     const before = fake.bodies.length;
-    await expect(completeReply(cfg({ modelFallback: undefined }), "hi")).rejects.toThrow();
+    await expect(completeReply(cfg({ modelFallback: undefined }), "hi")).rejects.toMatchObject({ statusCode: 429 });
     expect(fake.bodies.length - before).toBe(1);
   });
 
@@ -169,9 +193,20 @@ describe("Jeb model fallback", () => {
   });
 
   it("gives the step budget the first-response window only when a fallback is active", () => {
-    expect(modelStepTimeoutMs({ model: "a", modelFallback: "b", modelFallbackAfterMs: 60_000, modelTimeoutMs: 30_000 })).toBe(90_000);
-    expect(modelStepTimeoutMs({ model: "a", modelFallback: undefined, modelFallbackAfterMs: 60_000, modelTimeoutMs: 30_000 })).toBe(30_000);
-    expect(modelStepTimeoutMs({ model: "a", modelFallback: "a", modelFallbackAfterMs: 60_000, modelTimeoutMs: 30_000 })).toBe(30_000);
+    expect(
+      modelStepTimeoutMs({ model: "a", modelFallback: "b", modelFallbackAfterMs: 60_000, modelTimeoutMs: 30_000 }),
+    ).toBe(90_000);
+    expect(
+      modelStepTimeoutMs({
+        model: "a",
+        modelFallback: undefined,
+        modelFallbackAfterMs: 60_000,
+        modelTimeoutMs: 30_000,
+      }),
+    ).toBe(30_000);
+    expect(
+      modelStepTimeoutMs({ model: "a", modelFallback: "a", modelFallbackAfterMs: 60_000, modelTimeoutMs: 30_000 }),
+    ).toBe(30_000);
   });
 
   it("reports configured routing for /healthz without any secret", () => {

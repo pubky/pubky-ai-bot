@@ -23,12 +23,22 @@ export const Scope = z
 export const Ref = z
   .object({
     from_step: z.string().regex(/^s[1-3]$/),
-    path: z.enum(["users[0].pubky", "topics[0].label", "posts[0].uri", "sources[0].url", "sources[0].title", "results[0].url", "results[0].title"]),
+    path: z.enum([
+      "users[0].pubky",
+      "topics[0].label",
+      "posts[0].uri",
+      "sources[0].url",
+      "sources[0].title",
+      "results[0].url",
+      "results[0].title",
+    ]),
   })
   .strict();
 
 const Scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
-export const Value: z.ZodType<unknown> = z.lazy(() => z.union([Scalar, Ref, z.array(Value).max(50), z.record(Value)]));
+export const Value: z.ZodType<unknown> = z.lazy(() =>
+  z.union([Scalar, Ref, z.array(Value).max(50), z.record(z.string(), Value)]),
+);
 const FeedSpec = z.record(z.string(), z.unknown());
 
 export const TOOL_NAMES = [...FULL_TOOLS] as [AllowedTool, ...AllowedTool[]];
@@ -38,7 +48,7 @@ export const Template = z
   .object({
     kind: z.literal("template"),
     tool: ToolName,
-    params: z.record(Value),
+    params: z.record(z.string(), Value),
     scope: Scope,
   })
   .strict();
@@ -47,7 +57,7 @@ export const Cypher = z
   .object({
     kind: z.literal("cypher"),
     query: z.string().max(2000),
-    params: z.record(Value),
+    params: z.record(z.string(), Value),
     rationale: z.string().min(1).max(240),
     scope: Scope,
   })
@@ -99,7 +109,7 @@ type LegacyConversationalPlan =
   | z.infer<typeof Answer>
   | { kind: "feed"; spec: FeedPlan };
 
-export const ConversationalPlan = (z
+export const ConversationalPlan = z
   .discriminatedUnion("kind", [
     Template,
     Cypher,
@@ -140,11 +150,20 @@ export const ConversationalPlan = (z
       }
     }
     for (const [index, step] of plan.steps.entries()) {
-      const refs = step.action.kind === "answer" ? step.action.refs ?? [] : "params" in step.action ? findRefs(step.action.params) : [];
+      const refs =
+        step.action.kind === "answer"
+          ? (step.action.refs ?? [])
+          : "params" in step.action
+            ? findRefs(step.action.params)
+            : [];
       for (const ref of refs) {
         const sourceIndex = plan.steps.findIndex((candidate) => candidate.id === ref.from_step);
         if (sourceIndex < 0 || sourceIndex >= index) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["steps", index], message: "references must point backward" });
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["steps", index],
+            message: "references must point backward",
+          });
           continue;
         }
         const source = plan.steps[sourceIndex].action;
@@ -155,11 +174,15 @@ export const ConversationalPlan = (z
               ? ACTION_OUTPUT_MANIFESTS[source.kind]
               : CYPHER_OUTPUT_MANIFEST;
         if (!manifest.includes(ref.path)) {
-          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["steps", index], message: "reference path is not in source manifest" });
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["steps", index],
+            message: "reference path is not in source manifest",
+          });
         }
       }
     }
-  }) as unknown) as z.ZodType<LegacyConversationalPlan>;
+  }) as unknown as z.ZodType<LegacyConversationalPlan>;
 
 export type ExecutionPlanScope = z.infer<typeof Scope>;
 export type PlanRef = z.infer<typeof Ref>;
@@ -235,7 +258,12 @@ export function assertNoTenantParams(value: unknown, ctx?: z.RefinementCtx, path
     for (const [key, nested] of Object.entries(value)) {
       if (["owner", "asker", "tenant"].includes(key)) {
         tenantParamRejections += 1;
-        if (ctx) ctx.addIssue({ code: z.ZodIssueCode.custom, path: [...path, key], message: "tenant-bound params are service supplied" });
+        if (ctx)
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [...path, key],
+            message: "tenant-bound params are service supplied",
+          });
         else throw new Error(`tenant-bound param is not allowed: ${key}`);
       }
       assertNoTenantParams(nested, ctx, [...path, key]);
@@ -270,4 +298,3 @@ function assertPlanParamsWithinBounds(value: unknown, ctx: z.RefinementCtx, path
   };
   visit(value, 1, path);
 }
-

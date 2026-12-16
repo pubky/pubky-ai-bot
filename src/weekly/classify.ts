@@ -1,7 +1,4 @@
-import { createOpenAI } from "@ai-sdk/openai";
-import { generateText } from "ai";
-import type { Config } from "../config.js";
-import { callJebModel, modelTemperature } from "../model.js";
+import { generateJebText, type JebDirectModelConfig } from "../model.js";
 import { FEEDBACK_KINDS, isFeedbackKind, type FeedbackKind } from "./types.js";
 import { sanitizeFeedbackQuote } from "./sanitize-quote.js";
 
@@ -56,23 +53,14 @@ export function parseFeedbackClassification(text: string): FeedbackClassificatio
 }
 
 export async function classifyFeedbackPost(
-  cfg: Pick<Config, "cannedReply" | "modelApiKey" | "modelBaseUrl" | "model" | "modelFallback" | "modelFallbackAfterMs" | "modelTimeoutMs" | "modelTemperature">,
+  cfg: JebDirectModelConfig,
   content: string,
 ): Promise<{ classification: FeedbackClassification | null; tokens: number }> {
   if (cfg.cannedReply !== undefined && cfg.cannedReply !== "") {
     return { classification: null, tokens: 0 };
   }
   if (!cfg.modelApiKey) return { classification: null, tokens: 0 };
-  const openai = createOpenAI({ apiKey: cfg.modelApiKey, baseURL: cfg.modelBaseUrl });
-  const out = await callJebModel(cfg, ({ model, abortSignal, maxRetries }) =>
-    generateText({
-      model: openai(model),
-      prompt: buildFeedbackClassifyPrompt(content),
-      temperature: modelTemperature(cfg),
-      abortSignal,
-      ...(maxRetries !== undefined ? { maxRetries } : {}),
-    }),
-  );
+  const out = await generateJebText(cfg, buildFeedbackClassifyPrompt(content));
   const tokens = out.usage?.totalTokens ?? 0;
   return { classification: parseFeedbackClassification(out.text), tokens };
 }

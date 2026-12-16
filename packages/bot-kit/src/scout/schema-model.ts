@@ -18,7 +18,7 @@ export const scoutNodeSchema = z
     label: z.string().min(1),
     private: z.boolean().optional(),
     denied: z.boolean().optional(),
-    properties: z.record(propValueSchema),
+    properties: z.record(z.string(), propValueSchema),
   })
   .passthrough();
 
@@ -30,7 +30,7 @@ export const scoutRelationshipSchema = z
     description: z.string().optional(),
     private: z.boolean().optional(),
     denied: z.boolean().optional(),
-    properties: z.record(propValueSchema),
+    properties: z.record(z.string(), propValueSchema),
   })
   .passthrough();
 

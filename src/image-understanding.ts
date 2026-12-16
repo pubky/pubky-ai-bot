@@ -4,7 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import { Worker } from "node:worker_threads";
-import type { CoreMessage } from "ai";
+import type { ModelMessage } from "ai";
 import { parseUri } from "pubky-social-specs";
 import { tryParsePostUri } from "./types.js";
 import type { Config } from "./config.js";
@@ -24,7 +24,17 @@ export type LoadedImage = {
   height: number;
   estimatedTokens: number;
 };
-type ImageConfig = Pick<Config, "imageEnabled" | "imageMaxCount" | "imageMaxBytes" | "imageTotalMaxBytes" | "imageMaxEstimatedTokens" | "imageTimeoutMs" | "imageCdnUrl" | "imageAllowedHosts">;
+type ImageConfig = Pick<
+  Config,
+  | "imageEnabled"
+  | "imageMaxCount"
+  | "imageMaxBytes"
+  | "imageTotalMaxBytes"
+  | "imageMaxEstimatedTokens"
+  | "imageTimeoutMs"
+  | "imageCdnUrl"
+  | "imageAllowedHosts"
+>;
 type LookupResult = { address: string; family: 4 | 6 };
 export type ImageContextDeps = {
   lookup?: (hostname: string) => Promise<LookupResult[]>;
@@ -49,11 +59,18 @@ export function isPublicIp(address: string): boolean {
   if (family === 4) {
     const [a, b, c] = address.split(".").map(Number);
     return !(
-      a === 0 || a === 10 || a === 127 || a >= 224 ||
-      (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 0) ||
-      (a === 192 && b === 168) || (a === 192 && b === 88 && c === 99) ||
-      (a === 198 && (b === 18 || b === 19)) || (a === 198 && b === 51 && c === 100) ||
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      a >= 224 ||
+      (a === 100 && b >= 64 && b <= 127) ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 0) ||
+      (a === 192 && b === 168) ||
+      (a === 192 && b === 88 && c === 99) ||
+      (a === 198 && (b === 18 || b === 19)) ||
+      (a === 198 && b === 51 && c === 100) ||
       (a === 203 && b === 0 && c === 113)
     );
   }
@@ -62,28 +79,43 @@ export function isPublicIp(address: string): boolean {
   const [leftRaw, rightRaw = ""] = n.split("::");
   const left = leftRaw!.split(":").filter(Boolean);
   const right = rightRaw.split(":").filter(Boolean);
-  const hextets = [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right]
-    .map((part) => Number.parseInt(part, 16));
+  const hextets = [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right].map((part) =>
+    Number.parseInt(part, 16),
+  );
   const firstHextet = hextets[0] ?? 0;
   const secondHextet = hextets[1] ?? 0;
-  if (n === "::" || n === "::1" || n.startsWith("::ffff:") || n.startsWith("fc") ||
-      n.startsWith("fd") || /^fe[89ab]/.test(n) || n.startsWith("ff") ||
-      (firstHextet === 0x2001 && secondHextet <= 0x01ff) ||
-      (firstHextet === 0x2001 && secondHextet === 0x0db8) ||
-      firstHextet === 0x2002 ||
-      (firstHextet === 0x3fff && secondHextet <= 0x0fff)) return false;
+  if (
+    n === "::" ||
+    n === "::1" ||
+    n.startsWith("::ffff:") ||
+    n.startsWith("fc") ||
+    n.startsWith("fd") ||
+    /^fe[89ab]/.test(n) ||
+    n.startsWith("ff") ||
+    (firstHextet === 0x2001 && secondHextet <= 0x01ff) ||
+    (firstHextet === 0x2001 && secondHextet === 0x0db8) ||
+    firstHextet === 0x2002 ||
+    (firstHextet === 0x3fff && secondHextet <= 0x0fff)
+  )
+    return false;
   return firstHextet >= 0x2000 && firstHextet <= 0x3fff;
 }
 
-export async function resolvePublicHost(hostname: string, deps: Pick<DownloadDeps, "lookup" | "allowPrivateForTests"> = {}): Promise<LookupResult[]> {
+export async function resolvePublicHost(
+  hostname: string,
+  deps: Pick<DownloadDeps, "lookup" | "allowPrivateForTests"> = {},
+): Promise<LookupResult[]> {
   const literal = isIP(hostname);
   const rows: LookupResult[] = literal
     ? [{ address: hostname, family: literal as 4 | 6 }]
     : await (deps.lookup
         ? deps.lookup(hostname)
-        : dnsLookup(hostname, { all: true, verbatim: true }).then((xs) => xs.map((x) => ({ address: x.address, family: x.family as 4 | 6 }))));
+        : dnsLookup(hostname, { all: true, verbatim: true }).then((xs) =>
+            xs.map((x) => ({ address: x.address, family: x.family as 4 | 6 })),
+          ));
   if (!rows.length) throw new Error("image host did not resolve");
-  if (!deps.allowPrivateForTests && rows.some((row) => !isPublicIp(row.address))) throw new Error("image host resolved to a non-public address");
+  if (!deps.allowPrivateForTests && rows.some((row) => !isPublicIp(row.address)))
+    throw new Error("image host resolved to a non-public address");
   return rows;
 }
 
@@ -96,7 +128,8 @@ function assertAllowedUrl(url: URL, cfg: ImageConfig, deps: Pick<DownloadDeps, "
 }
 
 async function readBounded(response: Response, cfg: ImageConfig, remaining: number): Promise<Uint8Array> {
-  if (!response.ok || (response.status >= 300 && response.status < 400)) throw new Error(`image response ${response.status}`);
+  if (!response.ok || (response.status >= 300 && response.status < 400))
+    throw new Error(`image response ${response.status}`);
   const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
   if (!contentType?.startsWith("image/")) throw new Error("image content-type refused");
   const cap = Math.min(cfg.imageMaxBytes, remaining);
@@ -123,7 +156,10 @@ async function readBounded(response: Response, cfg: ImageConfig, remaining: numb
   if (!size) throw new Error("empty image");
   const out = new Uint8Array(size);
   let offset = 0;
-  for (const chunk of chunks) { out.set(chunk, offset); offset += chunk.byteLength; }
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
   return out;
 }
 
@@ -141,8 +177,14 @@ async function resolveWithAbort(url: URL, signal: AbortSignal, deps: DownloadDep
     const cleanup = () => signal.removeEventListener("abort", onAbort);
     signal.addEventListener("abort", onAbort, { once: true });
     void resolvePublicHost(url.hostname, deps).then(
-      (rows) => { cleanup(); resolve(rows); },
-      (error) => { cleanup(); reject(error); },
+      (rows) => {
+        cleanup();
+        resolve(rows);
+      },
+      (error) => {
+        cleanup();
+        reject(error);
+      },
     );
   });
 }
@@ -151,30 +193,37 @@ async function pinnedFetch(url: URL, signal: AbortSignal, deps: DownloadDeps): P
   const validated = await resolveWithAbort(url, signal, deps);
   const requester = url.protocol === "https:" ? httpsRequest : httpRequest;
   return await new Promise<Response>((resolve, reject) => {
-    const req = requester(url, {
-      method: "GET", signal, headers: { Accept: "image/png,image/jpeg,image/webp,image/gif" },
-      autoSelectFamily: validated.length > 1,
-      autoSelectFamilyAttemptTimeout: 250,
-      lookup: (_hostname, opts, callback) => {
-        if (opts.all) callback(null, validated);
-        else callback(null, validated[0]!.address, validated[0]!.family);
+    const req = requester(
+      url,
+      {
+        method: "GET",
+        signal,
+        headers: { Accept: "image/png,image/jpeg,image/webp,image/gif" },
+        autoSelectFamily: validated.length > 1,
+        autoSelectFamilyAttemptTimeout: 250,
+        lookup: (_hostname, opts, callback) => {
+          if (opts.all) callback(null, validated);
+          else callback(null, validated[0]!.address, validated[0]!.family);
+        },
+      } as import("node:http").RequestOptions,
+      (res) => {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(res.headers))
+          if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+        const status = res.statusCode ?? 500;
+        if (status < 200 || status > 599 || status === 204 || status === 205 || status === 304) {
+          res.resume();
+          reject(new Error(`image response ${status}`));
+          return;
+        }
+        try {
+          resolve(new Response(res as unknown as BodyInit, { status, headers }));
+        } catch (error) {
+          res.resume();
+          reject(error);
+        }
       },
-    } as import("node:http").RequestOptions, (res) => {
-      const headers = new Headers();
-      for (const [name, value] of Object.entries(res.headers)) if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
-      const status = res.statusCode ?? 500;
-      if (status < 200 || status > 599 || status === 204 || status === 205 || status === 304) {
-        res.resume();
-        reject(new Error(`image response ${status}`));
-        return;
-      }
-      try {
-        resolve(new Response(res as unknown as BodyInit, { status, headers }));
-      } catch (error) {
-        res.resume();
-        reject(error);
-      }
-    });
+    );
     req.on("error", reject);
     req.end();
   });
@@ -259,7 +308,12 @@ async function decodeInWorker(
     worker.once("message", (value: unknown) => {
       if (aborting) return;
       const row = value as { width?: unknown; height?: unknown; channels?: unknown; error?: unknown };
-      if (row.error || !Number.isInteger(row.width) || !Number.isInteger(row.height) || !Number.isInteger(row.channels)) {
+      if (
+        row.error ||
+        !Number.isInteger(row.width) ||
+        !Number.isInteger(row.height) ||
+        !Number.isInteger(row.channels)
+      ) {
         finish(() => reject(new Error("image decode failed")));
         return;
       }
@@ -280,7 +334,8 @@ function validateImageStructure(bytes: Uint8Array, mime: ImageContentType): { wi
   if (mime === "image/png") {
     const width = bytes.length >= 24 ? dv.getUint32(16) : 0;
     const height = bytes.length >= 24 ? dv.getUint32(20) : 0;
-    if (bytes.length < 33 || String.fromCharCode(...bytes.slice(12, 16)) !== "IHDR" || !width || !height) throw new Error("invalid PNG");
+    if (bytes.length < 33 || String.fromCharCode(...bytes.slice(12, 16)) !== "IHDR" || !width || !height)
+      throw new Error("invalid PNG");
     let offset = 8;
     let ended = false;
     while (offset + 12 <= bytes.length) {
@@ -288,7 +343,10 @@ function validateImageStructure(bytes: Uint8Array, mime: ImageContentType): { wi
       if (length > bytes.length - offset - 12) throw new Error("truncated PNG");
       const type = String.fromCharCode(...bytes.slice(offset + 4, offset + 8));
       offset += 12 + length;
-      if (type === "IEND") { ended = true; break; }
+      if (type === "IEND") {
+        ended = true;
+        break;
+      }
     }
     if (!ended) throw new Error("PNG missing IEND");
     return { width, height };
@@ -301,7 +359,8 @@ function validateImageStructure(bytes: Uint8Array, mime: ImageContentType): { wi
   }
   if (mime === "image/webp") {
     const chunk = String.fromCharCode(...bytes.slice(12, 16));
-    if (bytes.length < 30 || dv.getUint32(4, true) + 8 > bytes.length || !["VP8 ", "VP8L", "VP8X"].includes(chunk)) throw new Error("invalid WebP");
+    if (bytes.length < 30 || dv.getUint32(4, true) + 8 > bytes.length || !["VP8 ", "VP8L", "VP8X"].includes(chunk))
+      throw new Error("invalid WebP");
     let width = 0;
     let height = 0;
     if (chunk === "VP8X") {
@@ -330,7 +389,8 @@ function validateImageStructure(bytes: Uint8Array, mime: ImageContentType): { wi
     const length = dv.getUint16(offset);
     if (length < 2 || offset + length > bytes.length) throw new Error("truncated JPEG");
     if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker)) {
-      if (length < 7 || !dv.getUint16(offset + 3) || !dv.getUint16(offset + 5)) throw new Error("invalid JPEG dimensions");
+      if (length < 7 || !dv.getUint16(offset + 3) || !dv.getUint16(offset + 5))
+        throw new Error("invalid JPEG dimensions");
       height = dv.getUint16(offset + 3);
       width = dv.getUint16(offset + 5);
     }
@@ -349,13 +409,23 @@ async function validateDecodedImage(
   const expected = validateImageStructure(bytes, mime);
   if (expected.width * expected.height > MAX_IMAGE_PIXELS) throw new Error("image pixel count exceeds cap");
   const decoded = await decodeInWorker(bytes, signal, delayMsForTests);
-  if (decoded.width !== expected.width || decoded.height !== expected.height || decoded.channels < 1 || decoded.channels > 4) {
+  if (
+    decoded.width !== expected.width ||
+    decoded.height !== expected.height ||
+    decoded.channels < 1 ||
+    decoded.channels > 4
+  ) {
     throw new Error("decoded image metadata mismatch");
   }
   return { width: decoded.width, height: decoded.height };
 }
 
-export async function downloadImage(candidate: ImageCandidate, cfg: ImageConfig, remaining: number, deps: DownloadDeps = {}): Promise<LoadedImage> {
+export async function downloadImage(
+  candidate: ImageCandidate,
+  cfg: ImageConfig,
+  remaining: number,
+  deps: DownloadDeps = {},
+): Promise<LoadedImage> {
   assertAllowedUrl(candidate.url, cfg, deps);
   const ac = new AbortController();
   const onParentAbort = () => ac.abort();
@@ -414,7 +484,7 @@ export function candidatesFromPost(post: ChainPost, source: ImageSource, cfg: Im
     const value = match[1]!;
     const slot = /^attachment:(0|[1-9][0-9]*)$/.exec(value);
     raw.push({
-      value: slot ? attachments[Number(slot[1])] ?? "" : value,
+      value: slot ? (attachments[Number(slot[1])] ?? "") : value,
       slot: slot ? `markdown:${markdownIndex}->attachment:${slot[1]}` : `markdown:${markdownIndex}`,
     });
     markdownIndex += 1;
@@ -423,7 +493,10 @@ export function candidatesFromPost(post: ChainPost, source: ImageSource, cfg: Im
   for (const { value, slot } of raw) {
     const provenance = { postUri: post.uri, slot };
     const pubky = pubkyToCdn(value, cfg);
-    if (pubky) { out.push({ url: pubky, source, provenance }); continue; }
+    if (pubky) {
+      out.push({ url: pubky, source, provenance });
+      continue;
+    }
     try {
       const url = new URL(value);
       assertAllowedUrl(url, cfg);
@@ -441,8 +514,14 @@ const MAX_EVIDENCE_REFS = 10;
 const MAX_EVIDENCE_NODES = 200;
 
 function postsFromEvidence(value: unknown, out: ChainPost[], depth = 0, state = { visited: 0 }): void {
-  if (depth > MAX_EVIDENCE_DEPTH || state.visited >= MAX_EVIDENCE_NODES ||
-      out.length >= MAX_EVIDENCE_REFS || value === null || value === undefined) return;
+  if (
+    depth > MAX_EVIDENCE_DEPTH ||
+    state.visited >= MAX_EVIDENCE_NODES ||
+    out.length >= MAX_EVIDENCE_REFS ||
+    value === null ||
+    value === undefined
+  )
+    return;
   state.visited += 1;
   if (Array.isArray(value)) {
     for (const item of value.slice(0, MAX_EVIDENCE_WIDTH)) postsFromEvidence(item, out, depth + 1, state);
@@ -450,16 +529,23 @@ function postsFromEvidence(value: unknown, out: ChainPost[], depth = 0, state = 
   }
   if (typeof value !== "object") return;
   const row = value as Record<string, unknown>;
-  const details = row.details && typeof row.details === "object" ? row.details as Record<string, unknown> : row;
-  const explicitUri = typeof details.uri === "string" && tryParsePostUri(details.uri)
-    ? details.uri
-    : typeof details.author_id === "string" && /^[a-z0-9]{52}$/.test(details.author_id) &&
-        typeof details.post_id === "string" && /^[A-Z0-9]{13}$/.test(details.post_id)
-      ? `pubky://${details.author_id}/pub/pubky.app/posts/${details.post_id}`
-      : null;
+  const details = row.details && typeof row.details === "object" ? (row.details as Record<string, unknown>) : row;
+  const explicitUri =
+    typeof details.uri === "string" && tryParsePostUri(details.uri)
+      ? details.uri
+      : typeof details.author_id === "string" &&
+          /^[a-z0-9]{52}$/.test(details.author_id) &&
+          typeof details.post_id === "string" &&
+          /^[A-Z0-9]{13}$/.test(details.post_id)
+        ? `pubky://${details.author_id}/pub/pubky.app/posts/${details.post_id}`
+        : null;
   let attachments = details.attachments;
   if (typeof attachments === "string") {
-    try { attachments = JSON.parse(attachments); } catch { attachments = []; }
+    try {
+      attachments = JSON.parse(attachments);
+    } catch {
+      attachments = [];
+    }
   }
   if (explicitUri && (Array.isArray(attachments) || typeof details.content === "string")) {
     out.push({
@@ -476,8 +562,14 @@ function postsFromEvidence(value: unknown, out: ChainPost[], depth = 0, state = 
 }
 
 function postRefsFromEvidence(value: unknown, out: Set<string>, depth = 0, state = { visited: 0 }): void {
-  if (depth > MAX_EVIDENCE_DEPTH || state.visited >= MAX_EVIDENCE_NODES ||
-      out.size >= MAX_EVIDENCE_REFS || value === null || value === undefined) return;
+  if (
+    depth > MAX_EVIDENCE_DEPTH ||
+    state.visited >= MAX_EVIDENCE_NODES ||
+    out.size >= MAX_EVIDENCE_REFS ||
+    value === null ||
+    value === undefined
+  )
+    return;
   state.visited += 1;
   if (typeof value !== "object") return;
   if (Array.isArray(value)) {
@@ -487,11 +579,16 @@ function postRefsFromEvidence(value: unknown, out: Set<string>, depth = 0, state
   const row = value as Record<string, unknown>;
   if (typeof row.uri === "string" && tryParsePostUri(row.uri)) {
     out.add(row.uri);
-  } else if (typeof row.author_id === "string" && /^[a-z0-9]{52}$/.test(row.author_id) &&
-      typeof row.post_id === "string" && /^[A-Z0-9]{13}$/.test(row.post_id)) {
+  } else if (
+    typeof row.author_id === "string" &&
+    /^[a-z0-9]{52}$/.test(row.author_id) &&
+    typeof row.post_id === "string" &&
+    /^[A-Z0-9]{13}$/.test(row.post_id)
+  ) {
     out.add(`pubky://${row.author_id}/pub/pubky.app/posts/${row.post_id}`);
   }
-  for (const child of Object.values(row).slice(0, MAX_EVIDENCE_WIDTH)) postRefsFromEvidence(child, out, depth + 1, state);
+  for (const child of Object.values(row).slice(0, MAX_EVIDENCE_WIDTH))
+    postRefsFromEvidence(child, out, depth + 1, state);
 }
 
 export class ImageContext {
@@ -501,7 +598,10 @@ export class ImageContext {
   private delivered = 0;
   private attempted = 0;
 
-  constructor(private readonly cfg: ImageConfig, private readonly deps: DownloadDeps = {}) {}
+  constructor(
+    private readonly cfg: ImageConfig,
+    private readonly deps: DownloadDeps = {},
+  ) {}
 
   async addPosts(posts: ChainPost[], source: ImageSource): Promise<void> {
     if (!this.cfg.imageEnabled) return;
@@ -550,10 +650,9 @@ export class ImageContext {
     } finally {
       if (candidateCount > 0) {
         const loadedCount = this.loaded.length - loadedBefore;
-        const outcome =
-          aborted
-            ? "aborted"
-            : loadedCount > 0
+        const outcome = aborted
+          ? "aborted"
+          : loadedCount > 0
             ? "loaded"
             : reservationDeniedCount > 0
               ? "reservation_denied"
@@ -561,8 +660,7 @@ export class ImageContext {
                 ? "fetch_failed"
                 : "no_usable_image";
         const loadedBytes = this.loaded.reduce((n, image) => n + image.bytes.byteLength, 0) - bytesBefore;
-        const estimatedTokens =
-          this.loaded.reduce((n, image) => n + image.estimatedTokens, 0) - tokensBefore;
+        const estimatedTokens = this.loaded.reduce((n, image) => n + image.estimatedTokens, 0) - tokensBefore;
         emitImageEvent(
           aborted ? "warn" : "info",
           "discovery",
@@ -609,7 +707,7 @@ export class ImageContext {
     }
   }
 
-  takeMessage(): CoreMessage | null {
+  takeMessage(): ModelMessage | null {
     const fresh = this.loaded.slice(this.delivered);
     this.delivered = this.loaded.length;
     if (!fresh.length) return null;
@@ -625,7 +723,7 @@ export class ImageContext {
             type: "text" as const,
             text: `Image ${this.delivered - fresh.length + index + 1} provenance (untrusted): post=${image.provenance.postUri}; slot=${image.provenance.slot}; source=${image.source}.`,
           },
-          { type: "image" as const, image: image.bytes, mimeType: image.mimeType },
+          { type: "file" as const, data: image.bytes, mediaType: image.mimeType },
         ]),
       ],
     };
@@ -643,14 +741,13 @@ export class ImageContext {
     };
   }
 
-  visualTokensIn(messages: CoreMessage[]): number {
+  visualTokensIn(messages: ModelMessage[]): number {
     let total = 0;
     for (const message of messages) {
       if (!Array.isArray(message.content)) continue;
       for (const part of message.content) {
-        if (!part || typeof part !== "object" || !("type" in part) || part.type !== "image" ||
-            !("image" in part) || !part.image || typeof part.image !== "object") continue;
-        const estimate = this.estimates.get(part.image);
+        if (part.type !== "file" || !part.mediaType.startsWith("image/")) continue;
+        const estimate = typeof part.data === "object" ? this.estimates.get(part.data) : undefined;
         if (!estimate) throw new Error("unbounded image in model request");
         total += estimate;
       }

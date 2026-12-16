@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { startFakeOpenAI } from "../../../../tests/fake-openai.js";
+import { completionJson, startFakeOpenAI } from "../../../../tests/fake-openai.js";
 import { createToolLoop, type ToolLoopGenerate } from "../answer/tool-loop.js";
 import { createBrain } from "./create.js";
 import { BrainEgressError } from "./egress.js";
@@ -69,7 +69,7 @@ describe("Brain interface", () => {
           temperature: 1,
           abortSignal: new AbortController().signal,
         }),
-      ).rejects.toThrow();
+      ).rejects.toMatchObject({ statusCode: 500 });
       expect(secondCalls.n).toBe(0);
       expect(second.capabilities.providerId).toBe("other");
     } finally {
@@ -113,7 +113,9 @@ describe("openai-compatible adapter", () => {
   });
 
   it("constructs the provider's real OpenAI-compatible multimodal image request", async () => {
-    const bytes = new Uint8Array(readFileSync(new URL("../../../../tests/fixtures/images/one-pixel.png", import.meta.url)));
+    const bytes = new Uint8Array(
+      readFileSync(new URL("../../../../tests/fixtures/images/one-pixel.png", import.meta.url)),
+    );
     const brain = createHostedMoonshotBrain({
       model: "kimi-k3",
       apiKey: "sk-test",
@@ -121,13 +123,15 @@ describe("openai-compatible adapter", () => {
       temperature: 1,
     });
     await brain.generate({
-      messages: [{
-        role: "user",
-        content: [
-          { type: "text", text: "Describe only relevant visual evidence." },
-          { type: "image", image: bytes, mimeType: "image/png" },
-        ],
-      }],
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Describe only relevant visual evidence." },
+            { type: "file", data: bytes, mediaType: "image/png" },
+          ],
+        },
+      ],
       temperature: 1,
       abortSignal: new AbortController().signal,
     });
@@ -162,9 +166,9 @@ describe("openai-compatible adapter", () => {
 
   it("requires base URL and API key", () => {
     expect(() => createOpenAICompatibleBrain({ model: "m", apiKey: "k" })).toThrow(/base URL/);
-    expect(() =>
-      createOpenAICompatibleBrain({ model: "m", apiKey: "", baseUrl: "http://127.0.0.1:9/v1" }),
-    ).toThrow(/API key/);
+    expect(() => createOpenAICompatibleBrain({ model: "m", apiKey: "", baseUrl: "http://127.0.0.1:9/v1" })).toThrow(
+      /API key/,
+    );
   });
 });
 
@@ -233,8 +237,10 @@ describe("ollama adapter", () => {
     expect(brain.temperature).toBe(0.7);
   });
 
-  it("talks to a mocked OpenAI-compatible server and fills missing usage", async () => {
-    const fake = await startFakeOpenAI();
+  it("leaves missing usage unknown and ignores Moonshot overrides", async () => {
+    const reply = completionJson("fake-answer");
+    delete reply.usage;
+    const fake = await startFakeOpenAI({ handler: () => ({ json: reply }) });
     try {
       const brain = createOllamaBrain({
         model: "qwen2.5:7b",
@@ -244,10 +250,12 @@ describe("ollama adapter", () => {
       const out = await brain.generate({
         messages: [{ role: "user", content: "hi" }],
         temperature: 0.3,
+        providerOptions: { moonshot: { thinking: { type: "disabled" } } },
         abortSignal: new AbortController().signal,
       });
       expect(out.text).toBe("fake-answer");
-      expect(out.usage).toBeDefined();
+      expect(out.usage?.totalTokens).toBeUndefined();
+      expect(fake.bodies.at(-1)).not.toHaveProperty("thinking");
       expect(fake.bodies.at(-1)?.temperature).toBe(0.3);
     } finally {
       await new Promise<void>((r) => fake.server.close(() => r()));
@@ -257,9 +265,7 @@ describe("ollama adapter", () => {
 
 describe("brain egress allowlist", () => {
   it("allows api.moonshot.ai and loopback", () => {
-    expect(() =>
-      createHostedMoonshotBrain({ model: "kimi-k3", apiKey: "sk-test" }),
-    ).not.toThrow();
+    expect(() => createHostedMoonshotBrain({ model: "kimi-k3", apiKey: "sk-test" })).not.toThrow();
     expect(() =>
       createOpenAICompatibleBrain({
         model: "m",
@@ -331,9 +337,9 @@ describe("brain egress allowlist", () => {
         return new Response(null, { status: 302, headers: { Location: "https://evil.example/" } });
       },
     });
-    await expect(guarded("http://127.0.0.1:9/v1/chat/completions", { headers: { Authorization: "Bearer k" } })).rejects.toThrow(
-      /redirect/,
-    );
+    await expect(
+      guarded("http://127.0.0.1:9/v1/chat/completions", { headers: { Authorization: "Bearer k" } }),
+    ).rejects.toThrow(/redirect/);
     expect(followed).toBe(false);
   });
 

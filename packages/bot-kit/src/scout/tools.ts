@@ -101,7 +101,9 @@ function asRows(results: unknown[]): Record<string, unknown>[] {
 }
 
 function str(v: unknown): string {
-  return typeof v === "string" ? v : v == null ? "" : String(v);
+  return typeof v === "string" || typeof v === "number" || typeof v === "boolean" || typeof v === "bigint"
+    ? String(v)
+    : "";
 }
 
 function num(v: unknown): number {
@@ -164,7 +166,11 @@ function taggerNames(profiles: unknown, taggers: string[]): Record<string, strin
   return out;
 }
 
-export function mapScoutThreadPost(r: Record<string, unknown>, cap: number, postRef = postUri): Record<string, unknown> {
+export function mapScoutThreadPost(
+  r: Record<string, unknown>,
+  cap: number,
+  postRef = postUri,
+): Record<string, unknown> {
   const author_id = str(r.author_id);
   const post_id = str(r.post_id);
   const taggers = capIds(strArr(r.taggers), cap);
@@ -319,9 +325,7 @@ export async function fillScoutThreadResult(
   fetchPost: (uri: string) => Promise<PostView | null>,
   budget?: ThreadNexusFillBudget,
 ): Promise<unknown> {
-  const row = result && typeof result === "object" && !Array.isArray(result)
-    ? (result as Record<string, unknown>)
-    : {};
+  const row = result && typeof result === "object" && !Array.isArray(result) ? (result as Record<string, unknown>) : {};
   const posts = Array.isArray(row.posts)
     ? row.posts.filter((p): p is Record<string, unknown> => Boolean(p && typeof p === "object" && !Array.isArray(p)))
     : [];
@@ -430,7 +434,8 @@ export const debateParams = z.object({
 
 export const queryGraphParams = z.object({
   cypher: z.string().min(1).max(2000),
-  params: z.record(z.unknown()).optional(),
+  // An open object avoids propertyNames, unsupported by Chat Completions.
+  params: z.looseObject({}).optional(),
 });
 
 export const rankUsersParams = z.object({
@@ -523,7 +528,10 @@ export function createScoutTools(opts: {
   const run = async (tool: string, raw: boolean, fn: () => Promise<unknown>) => {
     const started = Date.now();
     const done = (ok: boolean) => {
-      log.info({ name: tool, ms: Date.now() - started, ok, mention_key: hashMentionKeyForLog(opts.mentionKey) }, "tool call");
+      log.info(
+        { name: tool, ms: Date.now() - started, ok, mention_key: hashMentionKeyForLog(opts.mentionKey) },
+        "tool call",
+      );
     };
     if (!opts.cfg.scoutEnabled) {
       done(false);
@@ -558,7 +566,12 @@ export function createScoutTools(opts: {
     }
   };
 
-  const meta = (tool: string, truncated: boolean, notes: string[] | undefined, scope: EvidenceMeta["scope"]): EvidenceMeta => ({
+  const meta = (
+    tool: string,
+    truncated: boolean,
+    notes: string[] | undefined,
+    scope: EvidenceMeta["scope"],
+  ): EvidenceMeta => ({
     provenance: "scout",
     tool,
     truncated,
@@ -759,7 +772,8 @@ export function createScoutTools(opts: {
         }),
     },
     get_topic_brief: {
-      description: "Posts matching a tag label or content substring, top authors, distinct participants. Evidence fields only.",
+      description:
+        "Posts matching a tag label or content substring, top authors, distinct participants. Evidence fields only.",
       parameters: topicParams,
       execute: (args: z.infer<typeof topicParams>) =>
         run("get_topic_brief", false, async () => {
@@ -884,52 +898,72 @@ export function createScoutTools(opts: {
               }),
             })),
           );
-          const failures = settled
-            .flatMap((outcome, index) =>
-              outcome.status === "rejected"
-                ? [{ branch: queries[index]!.name }]
-                : [],
-            );
+          const failures = settled.flatMap((outcome, index) =>
+            outcome.status === "rejected" ? [{ branch: queries[index]!.name }] : [],
+          );
           const successful = settled.filter(
-            (outcome): outcome is PromiseFulfilledResult<{ name: string; limit: number; result: Awaited<ReturnType<typeof client.query>> }> =>
-              outcome.status === "fulfilled",
+            (
+              outcome,
+            ): outcome is PromiseFulfilledResult<{
+              name: string;
+              limit: number;
+              result: Awaited<ReturnType<typeof client.query>>;
+            }> => outcome.status === "fulfilled",
           );
           if (successful.length === 0) {
-            const first = settled.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected")?.reason;
-            throw first instanceof Error ? first : new ScoutToolError("INTERNAL_ERROR", "graph lookup unavailable right now");
+            const first = settled.find(
+              (outcome): outcome is PromiseRejectedResult => outcome.status === "rejected",
+            )?.reason;
+            throw first instanceof Error
+              ? first
+              : new ScoutToolError("INTERNAL_ERROR", "graph lookup unavailable right now");
           }
           const allRows = successful
             .flatMap(({ value }) => parseMissedEventRows(value.result.envelope.results, postRef))
-            .sort((a, b) =>
-              a.indexed_at - b.indexed_at ||
-              a.author_id.localeCompare(b.author_id) ||
-              a.post_id.localeCompare(b.post_id) ||
-              a.event_kind.localeCompare(b.event_kind) ||
-              a.content.localeCompare(b.content),
+            .sort(
+              (a, b) =>
+                a.indexed_at - b.indexed_at ||
+                a.author_id.localeCompare(b.author_id) ||
+                a.post_id.localeCompare(b.post_id) ||
+                a.event_kind.localeCompare(b.event_kind) ||
+                a.content.localeCompare(b.content),
             )
-            .filter((row, index, all) => index === all.findIndex((candidate) =>
-              `${candidate.event_kind}|${candidate.author_id}|${candidate.post_id}|${candidate.indexed_at}|${candidate.content}` ===
-              `${row.event_kind}|${row.author_id}|${row.post_id}|${row.indexed_at}|${row.content}`,
-            ));
+            .filter(
+              (row, index, all) =>
+                index ===
+                all.findIndex(
+                  (candidate) =>
+                    `${candidate.event_kind}|${candidate.author_id}|${candidate.post_id}|${candidate.indexed_at}|${candidate.content}` ===
+                    `${row.event_kind}|${row.author_id}|${row.post_id}|${row.indexed_at}|${row.content}`,
+                ),
+            );
           const saturatedBranches = successful
-            .filter(({ value }) =>
-              value.result.envelope.truncated ||
-              value.result.envelope.count >= value.limit ||
-              value.result.envelope.results.length >= value.limit,
+            .filter(
+              ({ value }) =>
+                value.result.envelope.truncated ||
+                value.result.envelope.count >= value.limit ||
+                value.result.envelope.results.length >= value.limit,
             )
             .map(({ value }) => value.name);
           const truncated = saturatedBranches.length > 0 || allRows.length > limit;
           const rows = allRows.slice(0, limit + 1);
-          const skipped = rows.filter((row) => row.deleted || !row.author_id || !row.author_name || !row.content).length;
+          const skipped = rows.filter(
+            (row) => row.deleted || !row.author_id || !row.author_name || !row.content,
+          ).length;
           const usable = rows.filter((row) => !row.deleted && row.author_id && row.author_name && row.content);
           const posts = usable.filter((row) => row.event_kind === "post");
           const replies = usable.filter((row) => row.event_kind === "reply");
           const tags = usable.filter((row) => row.event_kind === "tag");
           return {
-            ...meta("get_what_did_i_miss", truncated, successful.flatMap(({ value }) => value.result.envelope.notes ?? []), {
-              time_range: { since: args.since, until: args.until },
-              filters: { owner: args.owner },
-            }),
+            ...meta(
+              "get_what_did_i_miss",
+              truncated,
+              successful.flatMap(({ value }) => value.result.envelope.notes ?? []),
+              {
+                time_range: { since: args.since, until: args.until },
+                filters: { owner: args.owner },
+              },
+            ),
             posts,
             replies,
             tags,
@@ -977,7 +1011,8 @@ export function createScoutTools(opts: {
         }),
     },
     get_relationship: {
-      description: "Follows both ways, mutual user-tags with labels, shared tagger count. Evidence, not a relationship verdict.",
+      description:
+        "Follows both ways, mutual user-tags with labels, shared tagger count. Evidence, not a relationship verdict.",
       parameters: relationshipParams,
       execute: (args: z.infer<typeof relationshipParams>) =>
         run("get_relationship", false, async () => {
@@ -1094,7 +1129,8 @@ export function createScoutTools(opts: {
         }),
     },
     get_emerging_topics: {
-      description: "Tag labels whose distinct-tagger counts rose in the window versus the prior window of equal length.",
+      description:
+        "Tag labels whose distinct-tagger counts rose in the window versus the prior window of equal length.",
       parameters: emergingParams,
       execute: (args: z.infer<typeof emergingParams>) =>
         run("get_emerging_topics", false, async () => {

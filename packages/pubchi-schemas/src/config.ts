@@ -55,7 +55,10 @@ export const PubchiConfigBrainV1Schema = z
     execution: z.enum(["synonym-hosted", "self-hosted"]),
     provider_id: z.enum(["moonshot", "openai-compatible", "ollama"]),
     model_id: z.string().trim().min(1).max(64),
-    endpoint: z.string().url().nullable(),
+    endpoint: z
+      .string()
+      .refine((value) => URL.canParse(value))
+      .nullable(),
     send_public_graph_context: z.boolean(),
     send_public_web_context: z.boolean(),
   })
@@ -89,7 +92,9 @@ export const PubchiConfigV1Schema = z
       .object({
         enabled: z.boolean(),
         max_suggestions_per_day: z.number().int().min(0).max(10),
-        quiet_hours_utc: z.object({ start: z.number().int().min(0).max(23), end: z.number().int().min(0).max(23) }).strict(),
+        quiet_hours_utc: z
+          .object({ start: z.number().int().min(0).max(23), end: z.number().int().min(0).max(23) })
+          .strict(),
       })
       .strict(),
     follower_history_opt_in: z.boolean(),
