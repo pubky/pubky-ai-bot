@@ -19,7 +19,7 @@ Pubchi accepts signed requests from the App and returns evidence and proposals f
 | `FEED_CATALOG` | Frozen feed parameter and authoring manifest | App-vendored |
 | `GoldenCase` | Versioned planner-evaluation fixture format | New test contract |
 
-The service uses `pubky-social-specs@1.0.0-rc.2`, matching the App. A signed
+The service uses `pubky-social-specs@1.0.0`. A signed
 post target identifies the post across edits at `/pub/social/v1/posts/{id}`.
 The public profile is `/pub/social/v1/profile.json`. Public evidence can refer
 to a profile, post, tag, follow, or file. Feeds, bookmarks and mutes belong

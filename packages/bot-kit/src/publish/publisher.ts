@@ -10,7 +10,13 @@ import {
   type Transport,
 } from "./homeserver.js";
 import { WriterEpochUnavailable, type WriterEpoch } from "./writer-epoch.js";
-import { PublishReconciliationRequired, prepareWrite, writePrepared, type PostWrite, type WriteTarget } from "./post-write.js";
+import {
+  PublishReconciliationRequired,
+  prepareWrite,
+  writePrepared,
+  type PostWrite,
+  type WriteTarget,
+} from "./post-write.js";
 import { log, withMention } from "../log.js";
 import { classifyAuthFailure, isAuthError, PublisherAuthError } from "../security/auth-error.js";
 import { assertNoPublisherForbiddenEnv } from "../security/keys.js";
@@ -30,7 +36,6 @@ import {
   getPublishRequestPostId,
   type CollectionQueue,
   type LockedArtifactTag,
-  type PublishPausedScopes,
   type StandalonePublication,
   type PublishStore,
   type Queryable,
@@ -94,7 +99,12 @@ export type PublishHooks = {
     labels: string[],
     opts?: { stopping?: () => boolean },
   ) => Promise<string[]>;
-  putArtifactTag: (transport: Transport, postUri: string, label: string, beforePut?: () => Promise<void>) => Promise<string>;
+  putArtifactTag: (
+    transport: Transport,
+    postUri: string,
+    label: string,
+    beforePut?: () => Promise<void>,
+  ) => Promise<string>;
   deleteArtifactTag: (transport: Transport, postUri: string, label: string) => Promise<string>;
   isArtifactTagLabel: (label: string) => boolean;
   tagMaxAttempts: number;
@@ -109,7 +119,10 @@ export type PublishHooks = {
   weeklyOriginExists?: (mentionKey: string) => Promise<boolean>;
   validatePersonaSnapshot?: (snapshot: unknown) => boolean;
   /** Publishing persona `global` OR stage switch; ORed with the fleet gates. */
-  personaSwitchOn?: (stage: "replies" | "tags", locked?: Pick<LockedArtifactTag, "personaSwitchOn">) => Promise<boolean>;
+  personaSwitchOn?: (
+    stage: "replies" | "tags",
+    locked?: Pick<LockedArtifactTag, "personaSwitchOn">,
+  ) => Promise<boolean>;
 };
 
 export type TagOneOptions = {
@@ -194,7 +207,9 @@ export async function collectionsBlocked(
   cfg: PublishGateConfig,
   envSwitchOn: PublishHooks["envSwitchOn"],
 ): Promise<boolean> {
-  return cfg.disabledEnv || envSwitchOn("collections") || envSwitchOn("global") || (await store.switchOn("collections"));
+  return (
+    cfg.disabledEnv || envSwitchOn("collections") || envSwitchOn("global") || (await store.switchOn("collections"))
+  );
 }
 
 function standaloneSeed(opts: {
@@ -269,7 +284,9 @@ export async function enqueueStandalonePost(
     client: opts.client,
   });
   if (inserted) return { mentionKey, postId, inserted };
-  const persisted = opts.client ? await getPublishRequestPostId(opts.client, mentionKey) : await store.getPublishRequestPostId(mentionKey);
+  const persisted = opts.client
+    ? await getPublishRequestPostId(opts.client, mentionKey)
+    : await store.getPublishRequestPostId(mentionKey);
   return { mentionKey, postId: requireValidPersistedPostId(mentionKey, persisted), inserted };
 }
 
@@ -284,7 +301,9 @@ type CollectionUpsert = {
 
 /** Queue an operator-approved collection under its stable title lock. */
 export async function enqueueCollectionUpsert(store: PublishStore, opts: CollectionUpsert) {
-  return store.withCollectionUpdate(collectionMentionKey(opts.title), (queue) => enqueueLockedCollectionUpsert(queue, opts));
+  return store.withCollectionUpdate(collectionMentionKey(opts.title), (queue) =>
+    enqueueLockedCollectionUpsert(queue, opts),
+  );
 }
 
 /** Caller holds the title lock. A refused insert must roll back supersession and membership together. */
@@ -387,10 +406,7 @@ export async function tagOne(
     });
     if (denied) {
       recordOpenTagDenial(denied, hooks.incrementSecurityEvent);
-      lg.warn(
-        { event: "security_event", reason: denied },
-        "open-tag denylist dropped outbound tag label",
-      );
+      lg.warn({ event: "security_event", reason: denied }, "open-tag denylist dropped outbound tag label");
       continue;
     }
     const scan = scanForSecrets(label);
@@ -457,9 +473,8 @@ export async function applyArtifactTagOne(
     return;
   }
   const autoSourceMention = autoArtifactSourceMention(approvedBy, row.post_uri);
-  const answered = hooks.botRepliedTo && autoSourceMention
-    ? await hooks.botRepliedTo(postIdentityKey(autoSourceMention))
-    : false;
+  const answered =
+    hooks.botRepliedTo && autoSourceMention ? await hooks.botRepliedTo(postIdentityKey(autoSourceMention)) : false;
   if (!answered && isAutoArtifactApprover(approvedBy)) {
     const createdAt = row.created_at instanceof Date ? row.created_at : new Date();
     if (Date.now() - createdAt.getTime() >= ARTIFACT_TAG_UNANSWERED_DEADLINE_MS) {
@@ -521,7 +536,8 @@ export async function applyArtifactTagOne(
       await store.markArtifactTagSendStarted?.(row.id, row.attempts, row.claim_token);
     }
     const uri = await hooks.putArtifactTag(transport, tag.post_uri, row.label, checkGates);
-    if (await tag.markPublished(uri, row.claim_token)) log.info({ uri: tag.post_uri, label: row.label }, "artifact tag published");
+    if (await tag.markPublished(uri, row.claim_token))
+      log.info({ uri: tag.post_uri, label: row.label }, "artifact tag published");
   });
 }
 
@@ -550,7 +566,7 @@ export async function publishOne(
     collection_id?: string | null;
     approved_by?: string | null;
     categories?: string[];
-    persona_snapshot?: unknown | null;
+    persona_snapshot?: unknown;
   },
   hooks: PublishHooks,
 ): Promise<void> {
@@ -608,7 +624,12 @@ export async function publishOne(
         collectionId: row.collection_id,
       });
       if (row.mention_key !== expectedKey && row.mention_key !== `weekly-recovery:${expectedKey}`) {
-        await store.markPublishFailed(row.id, "standalone mention_key does not match content-seed hash", row.attempts, row.claim_token);
+        await store.markPublishFailed(
+          row.id,
+          "standalone mention_key does not match content-seed hash",
+          row.attempts,
+          row.claim_token,
+        );
         lg.error(
           { event: "security_event", reason: "mention_key_mismatch" },
           "publish refused: standalone mention_key does not match content-seed hash",
@@ -653,7 +674,8 @@ export async function publishOne(
       return "replies switch on";
     }
     if (weeklyRow && (await weeklyBlocked(store, cfg, hooks.envSwitchOn))) return "weekly switch on";
-    if (standalone && !weeklyRow && (await proactiveBlocked(store, cfg, hooks.envSwitchOn))) return "proactive switch on";
+    if (standalone && !weeklyRow && (await proactiveBlocked(store, cfg, hooks.envSwitchOn)))
+      return "proactive switch on";
     if (standalone && row.post_kind === "collection" && (await collectionsBlocked(store, cfg, hooks.envSwitchOn))) {
       return "collections switch on";
     }
@@ -732,7 +754,10 @@ export async function publishOne(
   if (row.scrubbed) {
     if (collection) {
       await store.markPublishFailed(row.id, "secret-scrubber blocked collection upsert", row.attempts, row.claim_token);
-      lg.warn({ event: "security_event" }, "secret-scrubber blocked collection; decline is not a valid collection envelope");
+      lg.warn(
+        { event: "security_event" },
+        "secret-scrubber blocked collection; decline is not a valid collection envelope",
+      );
       return;
     }
     content = decline;
@@ -746,7 +771,12 @@ export async function publishOne(
       await store.appendEvidenceSecurityEvents(row.evidence_id ?? null, rules);
       await store.setPublishCategories(row.id, ["declined"]);
       if (collection) {
-        await store.markPublishFailed(row.id, "secret-scrubber blocked collection upsert", row.attempts, row.claim_token);
+        await store.markPublishFailed(
+          row.id,
+          "secret-scrubber blocked collection upsert",
+          row.attempts,
+          row.claim_token,
+        );
         return;
       }
       content = decline;
@@ -760,27 +790,47 @@ export async function publishOne(
   } else {
     if (!replaceId) throw new Error("standalone publish requires replace_post_id");
     if (collection) {
-      const envelope = JSON.parse(content) as { name?: string; description?: string; items?: string[]; layout?: CollectionLayout };
-      if (typeof envelope.name !== "string" || !Array.isArray(envelope.items)) throw new Error("collection content is not a valid envelope");
-      op = { type: "collection", id: replaceId, collection: {
-        title: envelope.name, description: envelope.description ?? "", itemUris: envelope.items, layout: envelope.layout,
-      } };
+      const envelope = JSON.parse(content) as {
+        name?: string;
+        description?: string;
+        items?: string[];
+        layout?: CollectionLayout;
+      };
+      if (typeof envelope.name !== "string" || !Array.isArray(envelope.items))
+        throw new Error("collection content is not a valid envelope");
+      op = {
+        type: "collection",
+        id: replaceId,
+        collection: {
+          title: envelope.name,
+          description: envelope.description ?? "",
+          itemUris: envelope.items,
+          layout: envelope.layout,
+        },
+      };
     } else {
-      op = { type: "standalone", id: replaceId, content, kind: row.post_kind === "long" ? "long" : "short", attachments: row.attachments ?? null };
+      op = {
+        type: "standalone",
+        id: replaceId,
+        content,
+        kind: row.post_kind === "long" ? "long" : "short",
+        attachments: row.attachments ?? null,
+      };
     }
   }
 
   const verifyOnly = Boolean(row.reconcile_only || pauseConfirmOnly);
-  const candidate = row.write_target ?? await withSession(() => prepareWrite(transport, op, epoch));
+  const candidate = row.write_target ?? (await withSession(() => prepareWrite(transport, op, epoch)));
   if (!verifyOnly) {
     await checkWriteSwitches();
   }
   const target = verifyOnly
     ? candidate
     : await store.reserveWriteTarget(row.id, row.attempts, candidate, undefined, row.claim_token);
-  const moveUnusedTarget = row.resume_migration && !verifyOnly
-    ? (next: WriteTarget) => store.reserveWriteTarget(row.id, row.attempts, next, target, row.claim_token)
-    : undefined;
+  const moveUnusedTarget =
+    row.resume_migration && !verifyOnly
+      ? (next: WriteTarget) => store.reserveWriteTarget(row.id, row.attempts, next, target, row.claim_token)
+      : undefined;
 
   const published = await withSession(async () => {
     await checkHardPause();
@@ -790,7 +840,10 @@ export async function publishOne(
       try {
         return await writePrepared(transport, op, target, true);
       } catch (confirmErr) {
-        if (confirmErr instanceof Error && confirmErr.message === "publish attempts exhausted without a matching stored post") {
+        if (
+          confirmErr instanceof Error &&
+          confirmErr.message === "publish attempts exhausted without a matching stored post"
+        ) {
           throw new PublishBlockedError(currentPause);
         }
         throw confirmErr;
@@ -802,19 +855,25 @@ export async function publishOne(
   const publishMs = Date.now() - putStarted;
   let article: StandalonePublication | "declined" | undefined;
   if (standalone && !collection) {
-    article = row.scrubbed === true || content === decline ? "declined" : {
-      approvedBy: row.approved_by?.trim() ?? "",
-      uri: published.uri,
-      postId: parsePostUri(published.uri).postId,
-      kind: row.post_kind === "long" ? "long" : "short",
-      content,
-      categories: row.categories ?? [],
-      requestId: row.id,
-      mentionKey: row.mention_key,
-    };
+    article =
+      row.scrubbed === true || content === decline
+        ? "declined"
+        : {
+            approvedBy: row.approved_by?.trim() ?? "",
+            uri: published.uri,
+            postId: parsePostUri(published.uri).postId,
+            kind: row.post_kind === "long" ? "long" : "short",
+            content,
+            categories: row.categories ?? [],
+            requestId: row.id,
+            mentionKey: row.mention_key,
+          };
   }
   const completed = await store.markPublishDone(row.id, {
-    attempt: row.attempts, claimToken: row.claim_token, replyUri: published.uri, standalone: article,
+    attempt: row.attempts,
+    claimToken: row.claim_token,
+    replyUri: published.uri,
+    standalone: article,
   });
   if (!completed) return;
   if (article && article !== "declined" && hooks.onStandalonePublished) {
@@ -870,20 +929,23 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     if (hardPaused) nextEpochProbeAt = 0;
     return hardPaused;
   };
+  // signinOrSignup clears this token when registration succeeds. Retain that
+  // state across resume attempts even if opening the first session fails.
+  const transportOptions = {
+    secretKeyHex: cfg.secretKeyHex ?? "",
+    homeserverPk: cfg.homeserverPk ?? "",
+    signupToken: cfg.signupToken,
+    beforeSignup: async () => {
+      if (stopped || (await refreshHardPause())) throw new PublishBlockedError("signup paused");
+    },
+    testnet: cfg.testnet === true,
+    nexusUrl: cfg.nexusUrl,
+    writerEpoch: cfg.writerEpoch,
+    expectedBotPk: botPk,
+  };
   const signIn = async (phase: "startup" | "resume"): Promise<Transport | undefined> => {
     try {
-      const session = await openTransport({
-        secretKeyHex: cfg.secretKeyHex ?? "",
-        homeserverPk: cfg.homeserverPk ?? "",
-        signupToken: cfg.signupToken,
-        beforeSignup: async () => {
-          if (stopped || await refreshHardPause()) throw new PublishBlockedError("signup paused");
-        },
-        testnet: cfg.testnet === true,
-        nexusUrl: cfg.nexusUrl,
-        writerEpoch: cfg.writerEpoch,
-        expectedBotPk: botPk,
-      });
+      const session = await openTransport(transportOptions);
       authFailed = false;
       return session;
     } catch (e) {
@@ -905,13 +967,18 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
   let tickInFlight: Promise<void> | null = null;
   const health =
     cfg.port && Number.isFinite(cfg.port)
-      ? deps.listenHealth(cfg.port + 2, () => Date.now(), cfg.bind, async () => ({
-          role: "publish",
-          publisher_auth: authFailed ? "failed" : transport ? "ok" : hardPaused ? "paused" : "checking",
-          writer_epoch: hardPaused || epochPaused ? "paused" : nextEpochProbeAt ? "confirmed" : "checking",
-          // Held requests wait for an operator and get no fallback reply. Null means the count failed.
-          held_publishes: await store.countHeldPublishes().catch(() => null),
-        }))
+      ? deps.listenHealth(
+          cfg.port + 2,
+          () => Date.now(),
+          cfg.bind,
+          async () => ({
+            role: "publish",
+            publisher_auth: authFailed ? "failed" : transport ? "ok" : hardPaused ? "paused" : "checking",
+            writer_epoch: hardPaused || epochPaused ? "paused" : nextEpochProbeAt ? "confirmed" : "checking",
+            // Held requests wait for an operator and get no fallback reply. Null means the count failed.
+            held_publishes: await store.countHeldPublishes().catch(() => null),
+          }),
+        )
       : null;
   const admin =
     cfg.adminPort && Number.isFinite(cfg.adminPort)
@@ -960,10 +1027,10 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
         if (!transport) {
           if (stopped) return;
           transport = await signIn("resume");
-          if (!transport || stopped || await refreshHardPause()) return;
+          if (!transport || stopped || (await refreshHardPause())) return;
         }
 
-        if (!authFailed || (!stopped && await renewSession(transport) && !(await refreshHardPause()))) {
+        if (!authFailed || (!stopped && (await renewSession(transport)) && !(await refreshHardPause()))) {
           if (Date.now() >= nextEpochProbeAt) {
             await getWriterEpoch(transport);
             nextEpochProbeAt = Date.now() + WRITER_EPOCH_PROBE_MS;
@@ -991,24 +1058,29 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
             lastReapAt = nowMs;
           }
 
-          const row =
-            personaRepliesPaused
-              ? null
-              : await store.claimPublish(botPk, cfg.maxPublishAttempts, cfg.publishStaleMs, {
-                  hardPaused: false,
-                  replies: fleetRepliesPaused,
-                  proactive: proactivePaused,
-                  weekly: weeklyPaused,
-                  collections: collectionsPaused,
-                  allowConfirmWithTarget: !personaRepliesPaused,
-                });
+          const row = personaRepliesPaused
+            ? null
+            : await store.claimPublish(botPk, cfg.maxPublishAttempts, cfg.publishStaleMs, {
+                hardPaused: false,
+                replies: fleetRepliesPaused,
+                proactive: proactivePaused,
+                weekly: weeklyPaused,
+                collections: collectionsPaused,
+                allowConfirmWithTarget: !personaRepliesPaused,
+              });
           if (row) {
             didWork = true;
             try {
               await publishOne(store, transport, cfg, row, hooks);
             } catch (e) {
               if (e instanceof WriterEpochUnavailable) {
-                await store.deferForWriterEpoch("publish", row.id, row.attempts, WRITER_EPOCH_PROBE_MS, row.claim_token);
+                await store.deferForWriterEpoch(
+                  "publish",
+                  row.id,
+                  row.attempts,
+                  WRITER_EPOCH_PROBE_MS,
+                  row.claim_token,
+                );
                 throw e;
               }
               if (e instanceof PublishBlockedError) {
@@ -1019,7 +1091,10 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
               } else if (e instanceof PublisherAuthError) {
                 authFailed = true;
                 hooks.incrementAuthFailed();
-                log.error({ reason: classifyAuthFailure(e, transport.botPk), mention_key: row.mention_key }, "publisher auth failed");
+                log.error(
+                  { reason: classifyAuthFailure(e, transport.botPk), mention_key: row.mention_key },
+                  "publisher auth failed",
+                );
                 await store.markPublishFailedAuth(row.id, e.message, row.attempts, row.claim_token);
               } else {
                 await store.markPublishRetry(row.id, String(e), row.attempts, row.claim_token);
@@ -1071,7 +1146,12 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
                     );
                     return;
                   }
-                  await store.markArtifactTagRetry(artifactRow.id, String(e), artifactRow.attempts, artifactRow.claim_token);
+                  await store.markArtifactTagRetry(
+                    artifactRow.id,
+                    String(e),
+                    artifactRow.attempts,
+                    artifactRow.claim_token,
+                  );
                 }
               }
             } catch (e) {
@@ -1084,7 +1164,8 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
         }
       } catch (error) {
         if (error instanceof WriterEpochUnavailable) {
-          if (!epochPaused) log.warn({ err: error.message }, "writer epoch unavailable; pausing publish and tag queues");
+          if (!epochPaused)
+            log.warn({ err: error.message }, "writer epoch unavailable; pausing publish and tag queues");
           epochPaused = true;
           nextEpochProbeAt = 0;
           if (error.sessionAuthRequired && transport && !stopped && !(await refreshHardPause())) {

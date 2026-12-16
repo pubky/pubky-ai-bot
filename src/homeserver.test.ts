@@ -8,6 +8,7 @@ import {
   publicBotPk,
   SessionTransport,
   signinOrSignup,
+  type SigninSigner,
 } from "./homeserver.js";
 import { log } from "./log.js";
 import { POSTS_PREFIX } from "./types.js";
@@ -36,7 +37,10 @@ function transportWith(storage: FakeStorage): SessionTransport {
       },
     },
   };
-  return new SessionTransport(BOT, {} as never, pubky as never, {} as never, { writerEpoch: "v0", nexusUrl: "http://localhost" });
+  return new SessionTransport(BOT, {} as never, pubky as never, {} as never, {
+    writerEpoch: "v0",
+    nexusUrl: "http://localhost",
+  });
 }
 
 describe("SessionTransport.listPosts (F-05)", () => {
@@ -101,16 +105,30 @@ describe("Social v1 homeserver recovery", () => {
   it("follows a capped listing, reads only the newest slugged version and verifies the parent alias", async () => {
     const parent = buildPost(author, { content: "Parent" });
     const original = buildPost(owner, { content: "No longer the head" });
-    const revised = editPost(owner, original.url, { ...original.object, parent: buildUri(author, "post", parent.id) }, { slug: "latest" });
+    const revised = editPost(
+      owner,
+      original.url,
+      { ...original.object, parent: buildUri(author, "post", parent.id) },
+      { slug: "latest" },
+    );
     const unrelated = buildPost(owner, { content: "Latest unrelated post" });
     const files = new Map([unrelated, revised, original].map((p) => [p.path, p.body]));
-    const getBytes = vi.fn((path: string) => files.get(path));
-    const ordered = [...files.keys()].sort().reverse().map((p) => `pubky://${owner}${p}`);
-    const list = vi.fn((_address: string, cursor: string | null) => {
+    const getBytes = vi.fn<typeof files.get>((path) => files.get(path));
+    const ordered = [...files.keys()]
+      .sort()
+      .reverse()
+      .map((p) => `pubky://${owner}${p}`);
+    const list = vi.fn<(address: string, cursor: string | null) => string[]>((_address, cursor) => {
       const index = cursor ? ordered.indexOf(cursor) + 1 : 0;
       return ordered.slice(index, index + 1);
     });
-    const home = new SessionTransport(owner, { storage: { getBytes } } as never, { publicStorage: { list } } as never, {} as never, { writerEpoch: "v1", nexusUrl: "http://localhost" });
+    const home = new SessionTransport(
+      owner,
+      { storage: { getBytes } } as never,
+      { publicStorage: { list } } as never,
+      {} as never,
+      { writerEpoch: "v1", nexusUrl: "http://localhost" },
+    );
     const found = await existingReply(home, `pubky://${author}/pub/pubky.app/posts/${parent.id}`, "v1");
     expect(found).toBe(buildUri(owner, "post", original.id));
     expect(list.mock.calls.length).toBeGreaterThan(1);
@@ -144,14 +162,18 @@ describe("signinOrSignup", () => {
     try {
       const got = await signinOrSignup(
         {
-          signin: async () => {
+          signin: async (clientId) => {
+            expect(clientId).toBe("pubky-ai-bot");
             signins += 1;
-            throw pkarrMissing();
+            if (signins === 1) throw pkarrMissing();
+            expect(signups).toBe(1);
+            expect(opts.signupToken).toBeUndefined();
+            expect(process.env.JEB_SIGNUP_TOKEN).toBeUndefined();
+            return session;
           },
           signup: async (_hs, token) => {
             signups += 1;
             expect(token).toBe("once");
-            return session;
           },
         },
         opts,
@@ -159,7 +181,7 @@ describe("signinOrSignup", () => {
         (pk) => pk,
       );
       expect(got).toBe(session);
-      expect(signins).toBe(1);
+      expect(signins).toBe(2);
       expect(signups).toBe(1);
       expect(opts.signupToken).toBeUndefined();
       expect(process.env.JEB_SIGNUP_TOKEN).toBeUndefined();
@@ -167,6 +189,58 @@ describe("signinOrSignup", () => {
       if (prev === undefined) delete process.env.JEB_SIGNUP_TOKEN;
       else process.env.JEB_SIGNUP_TOKEN = prev;
     }
+  });
+
+  function missingHomeserver(key: string, reason = "InvalidRequest") {
+    return Object.assign(new Error(`Request failed: Invalid request/URI: could not resolve homeserver for ${key}`), {
+      name: "RequestError",
+      data: { reason },
+    });
+  }
+
+  it("consumes the token once when SDK signup succeeds but the new session fails", async () => {
+    const signin = vi
+      .fn<SigninSigner["signin"]>()
+      .mockRejectedValueOnce(missingHomeserver(botPk))
+      .mockRejectedValue(new Error("timeout"));
+    const signup = vi.fn<SigninSigner["signup"]>().mockResolvedValue(undefined);
+    const opts = { homeserverPk: "homeserverpk", signupToken: "once" };
+    vi.stubEnv("JEB_SIGNUP_TOKEN", "once");
+    try {
+      await expect(signinOrSignup({ signin, signup }, opts, botPk, (pk) => pk)).rejects.toThrow("timeout");
+      expect(signup).toHaveBeenCalledExactlyOnceWith("homeserverpk", "once");
+      expect(signin.mock.calls).toEqual([["pubky-ai-bot"], ["pubky-ai-bot"]]);
+      expect(opts.signupToken).toBeUndefined();
+      expect(process.env.JEB_SIGNUP_TOKEN).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("does not register on an unrelated SDK lookup failure", async () => {
+    const signup = vi.fn<SigninSigner["signup"]>().mockResolvedValue(undefined);
+    for (const error of [missingHomeserver(BOT), missingHomeserver(botPk, "Network")]) {
+      const opts = { homeserverPk: "homeserverpk", signupToken: "once" };
+      const signin = vi.fn<SigninSigner["signin"]>().mockRejectedValue(error);
+      await expect(signinOrSignup({ signin, signup }, opts, botPk, (pk) => pk)).rejects.toBe(error);
+      expect(opts.signupToken).toBe("once");
+    }
+    expect(signup).not.toHaveBeenCalled();
+  });
+
+  it("uses the same grant client ID for returning users and session renewal", async () => {
+    const signer = {
+      signin: vi.fn<SigninSigner["signin"]>().mockResolvedValue(session),
+      signup: vi.fn<SigninSigner["signup"]>(),
+    };
+    const existing = await signinOrSignup(signer, { homeserverPk: "" }, botPk);
+    const home = new SessionTransport(botPk, existing, {} as never, signer, {
+      writerEpoch: "v0",
+      nexusUrl: "http://localhost",
+    });
+    await home.reauth();
+    expect(signer.signin.mock.calls).toEqual([["pubky-ai-bot"], ["pubky-ai-bot"]]);
+    expect(signer.signup).not.toHaveBeenCalled();
   });
 
   it("logs one info line on signup naming the account, never the token (R-05)", async () => {
@@ -177,10 +251,8 @@ describe("signinOrSignup", () => {
     try {
       await signinOrSignup(
         {
-          signin: async () => {
-            throw pkarrMissing();
-          },
-          signup: async () => session,
+          signin: vi.fn<SigninSigner["signin"]>().mockRejectedValueOnce(pkarrMissing()).mockResolvedValue(session),
+          signup: async () => {},
         },
         opts,
         botPk,
@@ -209,7 +281,6 @@ describe("signinOrSignup", () => {
           },
           signup: async () => {
             signups += 1;
-            return session;
           },
         },
         opts,
@@ -225,7 +296,6 @@ describe("signinOrSignup", () => {
           },
           signup: async () => {
             signups += 1;
-            return session;
           },
         },
         opts,
