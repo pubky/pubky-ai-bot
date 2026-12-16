@@ -119,7 +119,10 @@ export interface ArtifactTagWriter {
 import type { MarkExtra as HandledMentionMark } from "../queue/work-store.js";
 export type { HandledMentionMark };
 
-export type CollectionQueue = Pick<PublishStore, "getPublishRequestPostId" | "supersedePublishForReplace" | "insertPublishRequest">;
+export type CollectionQueue = Pick<
+  PublishStore,
+  "getPublishRequestPostId" | "supersedePublishForReplace" | "insertPublishRequest"
+>;
 
 export interface PublishStore extends ArtifactTagWriter {
   withCollectionUpdate<T>(mentionKey: string, run: (queue: CollectionQueue) => Promise<T>): Promise<T>;
@@ -195,12 +198,7 @@ export interface PublishStore extends ArtifactTagWriter {
   markArtifactTagSendStarted?(id: number, attempt: number, claimToken?: number): Promise<void>;
   markArtifactTagDone(id: number, tagUri: string, claimToken?: number): Promise<number>;
   markArtifactTagRetry(id: number, err: string, attempts: number, claimToken?: number): Promise<void>;
-  markArtifactTagDeferUnanswered(
-    id: number,
-    err: string,
-    attempt?: number,
-    claimToken?: number,
-  ): Promise<number>;
+  markArtifactTagDeferUnanswered(id: number, err: string, attempt?: number, claimToken?: number): Promise<number>;
   markArtifactTagFailed(id: number, err: string, claimToken?: number): Promise<void>;
   getArtifactTag(postUri: string, label: string): Promise<ArtifactTagRow | null>;
   markArtifactTagRevoked(id: number): Promise<void>;
@@ -221,7 +219,8 @@ export async function supersedePublishForReplace(db: Queryable, mentionKey: stri
      ) SELECT EXISTS (SELECT 1 FROM current WHERE busy) AS busy`,
     [mentionKey],
   );
-  if (result.rows[0]?.busy) throw new Error("publish is in flight or awaiting reconciliation; finish recovery before replacing");
+  if (result.rows[0]?.busy)
+    throw new Error("publish is in flight or awaiting reconciliation; finish recovery before replacing");
 }
 
 export { markMention as markHandledMention } from "../queue/work-store.js";
@@ -418,11 +417,7 @@ export async function markPublishSendStarted(
  * Runs regardless of current pause state so an interrupted claim never fails
  * without a PUT even if the operator resumed before the stale threshold.
  */
-export async function reclaimUnstartedStalePublishes(
-  db: Queryable,
-  botPk: string,
-  staleMs = 120_000,
-): Promise<number> {
+export async function reclaimUnstartedStalePublishes(db: Queryable, botPk: string, staleMs = 120_000): Promise<number> {
   const r = await db.query(
     `UPDATE publish_requests
        SET status = 'retry',
@@ -513,7 +508,13 @@ export async function failExhaustedArtifactTags(
   return r.rowCount ?? 0;
 }
 
-export async function holdPublish(db: Queryable, id: number, attempt: number, reason: string, claimToken?: number): Promise<void> {
+export async function holdPublish(
+  db: Queryable,
+  id: number,
+  attempt: number,
+  reason: string,
+  claimToken?: number,
+): Promise<void> {
   await db.query(
     `UPDATE publish_requests SET status = 'held', recovery_action = 'hold', last_error = $3, updated_at = now()
        WHERE id = $1 AND attempts = $2 AND status = 'publishing'
@@ -524,9 +525,7 @@ export async function holdPublish(db: Queryable, id: number, attempt: number, re
 
 /** Requests waiting for an operator. They keep their queue slot, so the deadline fallback stays off. */
 export async function countHeldPublishes(db: Queryable): Promise<number> {
-  const r = await db.query(
-    "SELECT count(*)::int AS held FROM publish_requests WHERE status = 'held'",
-  );
+  const r = await db.query("SELECT count(*)::int AS held FROM publish_requests WHERE status = 'held'");
   return Number(r.rows[0]?.held ?? 0);
 }
 
@@ -591,7 +590,13 @@ export async function deferForWriterEpoch(
   );
 }
 
-export async function markPublishRetry(db: Queryable, id: number, err: string, attempts: number, claimToken?: number): Promise<void> {
+export async function markPublishRetry(
+  db: Queryable,
+  id: number,
+  err: string,
+  attempts: number,
+  claimToken?: number,
+): Promise<void> {
   const backoffMs = Math.min(30_000, 500 * 2 ** Math.max(0, attempts - 1));
   await db.query(
     `UPDATE publish_requests SET status = 'retry', last_error = $2,
@@ -643,7 +648,11 @@ export async function clearFailFirst(db: Queryable, id: number): Promise<void> {
   await db.query("UPDATE publish_requests SET fail_first_attempt = FALSE WHERE id = $1", [id]);
 }
 
-export async function claimPendingTags(db: Queryable, botPk: string, maxAttempts: number): Promise<PendingTagRow | null> {
+export async function claimPendingTags(
+  db: Queryable,
+  botPk: string,
+  maxAttempts: number,
+): Promise<PendingTagRow | null> {
   const r = await db.query(
     `SELECT p.id, p.mention_key, COALESCE(a.uri, h.reply_uri) AS reply_uri, p.categories
        FROM publish_requests p
@@ -678,7 +687,13 @@ export async function markTagRetry(db: Queryable, id: number, err: string): Prom
   );
 }
 
-export async function markPublishFailed(db: Queryable, id: number, err: string, attempt: number, claimToken?: number): Promise<void> {
+export async function markPublishFailed(
+  db: Queryable,
+  id: number,
+  err: string,
+  attempt: number,
+  claimToken?: number,
+): Promise<void> {
   await db.query(
     `UPDATE publish_requests SET status = 'failed', last_error = $3, updated_at = now()
        WHERE id = $1 AND attempts = $2 AND status = 'publishing'
@@ -687,7 +702,13 @@ export async function markPublishFailed(db: Queryable, id: number, err: string, 
   );
 }
 
-export async function markPublishFailedAuth(db: Queryable, id: number, err: string, attempt: number, claimToken?: number): Promise<void> {
+export async function markPublishFailedAuth(
+  db: Queryable,
+  id: number,
+  err: string,
+  attempt: number,
+  claimToken?: number,
+): Promise<void> {
   // The target may have been reserved after claim, and the PUT may already have succeeded.
   await db.query(
     `UPDATE publish_requests
@@ -706,7 +727,10 @@ export async function insertArtifactTag(
   row: { postUri: string; label: string; approvedBy: string },
 ): Promise<boolean> {
   const r = await db.query("SELECT approve_artifact_tag($1, $2, $3, $4) AS inserted", [
-    row.postUri.trim(), row.label, row.approvedBy, MAX_OPEN_TAGS,
+    row.postUri.trim(),
+    row.label,
+    row.approvedBy,
+    MAX_OPEN_TAGS,
   ]);
   return r.rows[0]?.inserted === true;
 }
@@ -767,7 +791,12 @@ export async function markArtifactTagSendStarted(
   if (claimToken !== undefined && !started.rowCount) throw new Error("artifact tag claim was superseded");
 }
 
-export async function markArtifactTagDone(db: Queryable, id: number, tagUri: string, claimToken?: number): Promise<number> {
+export async function markArtifactTagDone(
+  db: Queryable,
+  id: number,
+  tagUri: string,
+  claimToken?: number,
+): Promise<number> {
   const r = await db.query(
     `UPDATE artifact_tags SET status = 'published', tag_uri = $2, updated_at = now()
        WHERE id = $1 AND status = 'publishing'
@@ -777,7 +806,13 @@ export async function markArtifactTagDone(db: Queryable, id: number, tagUri: str
   return r.rowCount ?? 0;
 }
 
-export async function markArtifactTagRetry(db: Queryable, id: number, err: string, attempts: number, claimToken?: number): Promise<void> {
+export async function markArtifactTagRetry(
+  db: Queryable,
+  id: number,
+  err: string,
+  attempts: number,
+  claimToken?: number,
+): Promise<void> {
   const backoffMs = Math.min(30_000, 500 * 2 ** Math.max(0, attempts - 1));
   await db.query(
     `UPDATE artifact_tags SET status = 'retry', last_error = $2,
@@ -815,7 +850,12 @@ export async function markArtifactTagDeferUnanswered(
   return r.rowCount ?? 0;
 }
 
-export async function markArtifactTagFailed(db: Queryable, id: number, err: string, claimToken?: number): Promise<void> {
+export async function markArtifactTagFailed(
+  db: Queryable,
+  id: number,
+  err: string,
+  claimToken?: number,
+): Promise<void> {
   await db.query(
     `UPDATE artifact_tags SET status = 'failed', last_error = $2, updated_at = now()
        WHERE id = $1 AND status IN ('queued', 'retry', 'publishing')

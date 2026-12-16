@@ -25,7 +25,10 @@ let store: Store;
  * a tick finishes, so counting those reschedules tells exactly when one tick
  * (including its switch read) has completed.
  */
-function countReschedules(minIntervalMs: number, maxIntervalMs = minIntervalMs): { count: () => number; lastDelay: () => number; restore: () => void } {
+function countReschedules(
+  minIntervalMs: number,
+  maxIntervalMs = minIntervalMs,
+): { count: () => number; lastDelay: () => number; restore: () => void } {
   const fakeSetTimeout = globalThis.setTimeout;
   let count = 0;
   let lastDelay = minIntervalMs;
@@ -152,35 +155,36 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
       const result = await drill({
         label: `ingest/${name}`,
         intervalMs: DEFAULT_POLL_MS,
-        start: () => kitRunIngest(
-          {
-            botPk: DRILL_BOT,
-            databaseUrl: process.env.DATABASE_URL!,
-            nexusUrl: DRILL_NEXUS,
-            nexusTimeoutMs: 1_000,
-            disabledEnv: false,
-            maxAgeMinutes: 30,
-            workStaleMs: 180_000,
-            pollMs: DEFAULT_POLL_MS,
-          },
-          {
-            createStore: (url) => new Store(url),
-            createNexus: () => ({
-              notificationsStrict: async () => {
-                polls += 1;
-                return [];
-              },
-            }),
-            listenHealth: () => {
-              throw new Error("health listener is not configured in the drill");
+        start: () =>
+          kitRunIngest(
+            {
+              botPk: DRILL_BOT,
+              databaseUrl: process.env.DATABASE_URL!,
+              nexusUrl: DRILL_NEXUS,
+              nexusTimeoutMs: 1_000,
+              disabledEnv: false,
+              maxAgeMinutes: 30,
+              workStaleMs: 180_000,
+              pollMs: DEFAULT_POLL_MS,
             },
-            closeServer: async () => undefined,
-            envSwitchOn: () => false,
-            personaIngestBlocked: personaIngestGate(PROBE),
-            assertNoKeyMaterial: () => undefined,
-            incrementMentions: () => undefined,
-          },
-        ),
+            {
+              createStore: (url) => new Store(url),
+              createNexus: () => ({
+                notificationsStrict: async () => {
+                  polls += 1;
+                  return [];
+                },
+              }),
+              listenHealth: () => {
+                throw new Error("health listener is not configured in the drill");
+              },
+              closeServer: async () => undefined,
+              envSwitchOn: () => false,
+              personaIngestBlocked: personaIngestGate(PROBE),
+              assertNoKeyMaterial: () => undefined,
+              incrementMentions: () => undefined,
+            },
+          ),
         flip: await flipper(PROBE, name),
         actions: () => polls,
       });
@@ -197,24 +201,26 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
         claims += 1;
         return claimWork(personaId);
       };
-      const claimBlocked = createPersonaStageGates(loopStore, PROBE)
-        .generationBlocked(async () => loopStore.switchOn("generation"));
+      const claimBlocked = createPersonaStageGates(loopStore, PROBE).generationBlocked(async () =>
+        loopStore.switchOn("generation"),
+      );
       try {
         const result = await drill({
           label: `reason/${name}`,
           intervalMs: REASON_TICK_MS,
           maxIntervalMs: REASON_IDLE_MAX_MS,
-          start: () => runReasonLoop({
-            store: loopStore,
-            handle: async () => {
-              throw new Error("the drill persona has no queued work");
-            },
-            workStaleMs: 1_000_000_000,
-            workMaxAttempts: 3,
-            concurrency: 1,
-            shouldClaim: async () => !(await claimBlocked()),
-            personaId: PROBE,
-          }),
+          start: () =>
+            runReasonLoop({
+              store: loopStore,
+              handle: async () => {
+                throw new Error("the drill persona has no queued work");
+              },
+              workStaleMs: 1_000_000_000,
+              workMaxAttempts: 3,
+              concurrency: 1,
+              shouldClaim: async () => !(await claimBlocked()),
+              personaId: PROBE,
+            }),
           flip: await flipper(PROBE, name),
           actions: () => claims,
         });
@@ -254,21 +260,29 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
         label: `publish/${name}`,
         intervalMs: PUBLISH_TICK_MS,
         maxIntervalMs: PUBLISH_IDLE_MAX_MS,
-        start: () => kitRunPublish(
-          { databaseUrl: process.env.DATABASE_URL!, nexusUrl: DRILL_NEXUS, writerEpoch: "v0", disabledEnv: false, maxPublishAttempts: 5, selfTags: true },
-          {
-            createStore: () => loopStore,
-            listenHealth: () => {
-              throw new Error("health listener is not configured in the drill");
+        start: () =>
+          kitRunPublish(
+            {
+              databaseUrl: process.env.DATABASE_URL!,
+              nexusUrl: DRILL_NEXUS,
+              writerEpoch: "v0",
+              disabledEnv: false,
+              maxPublishAttempts: 5,
+              selfTags: true,
             },
-            listenAdmin: () => {
-              throw new Error("admin listener is not configured in the drill");
+            {
+              createStore: () => loopStore,
+              listenHealth: () => {
+                throw new Error("health listener is not configured in the drill");
+              },
+              listenAdmin: () => {
+                throw new Error("admin listener is not configured in the drill");
+              },
+              closeServer: async () => undefined,
+              hooks: createRunPublishHooks(() => loopStore, persona),
+              transport,
             },
-            closeServer: async () => undefined,
-            hooks: createRunPublishHooks(() => loopStore, persona),
-            transport,
-          },
-        ),
+          ),
         flip: await flipper(persona.snapshot.pack.id, name),
         actions: () => claims,
       });

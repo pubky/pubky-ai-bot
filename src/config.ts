@@ -1,132 +1,138 @@
 import { z } from "zod";
-import {
-  assertBrainEgressAllowed,
-  MOONSHOT_BASE_URL,
-  OLLAMA_BASE_URL,
-} from "./bot-kit/brain/index.js";
+import { assertBrainEgressAllowed, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "./bot-kit/brain/index.js";
 import { writerConfigFromEnv } from "./writer-config.js";
 import { assertSigningKeyMatchesBotPk } from "./homeserver.js";
 import { secretFromEnv } from "./keys.js";
 import { log } from "./log.js";
 import { SECRET_SCRUB_RULES } from "./secret-scrub.js";
 
-const schema = z.object({
-  nexusUrl: z.string().url(),
-  writerEpoch: z.enum(["v0", "v1"]),
-  homeserverPk: z.string(),
-  signupToken: z.string().optional(),
-  secretKeyHex: z.string().regex(/^[0-9a-f]{64}$/),
-  databaseUrl: z.string().min(1),
-  cannedReply: z.string().optional(),
-  modelDelayMs: z.number().nonnegative(),
-  maxRepliesPerThread: z.number().int().positive(),
-  maxTurnsPerUserPerThread: z.number().int().positive(),
-  maxPerUserPerHour: z.number().int().positive(),
-  maxAgeMinutes: z.number().nonnegative(),
-  pollMs: z.number().positive(),
-  model: z.string().min(1),
-  modelBaseUrl: z.string().url().optional(),
-  modelApiKey: z.string().optional(),
-  modelTimeoutMs: z.number().positive(),
-  modelFallback: z.string().min(1).optional(),
-  modelFallbackAfterMs: z.number().positive().optional(),
-  modelMaxOutputTokens: z.number().int().positive().max(16_384),
-  answerBudgetMs: z.number().positive(),
-  replyDeadlineMs: z.number().positive(),
-  modelTemperature: z.number().min(0).max(2).optional(),
-  brain: z.enum(["moonshot", "openai-compatible", "ollama"]),
-  brainSupportsImages: z.boolean().optional(),
-  brainEgressDangerous: z.boolean(),
-  dailyTokenBudget: z.number().int().positive(),
-  userDailyTokenBudget: z.number().int().positive(),
-  blocklist: z.set(z.string()),
-  knownBots: z.set(z.string()),
-  disabledEnv: z.boolean(),
-  port: z.number().int().positive().optional(),
-  adminPort: z.number().int().positive().optional(),
-  adminToken: z.string().optional(),
-  testnet: z.boolean(),
-  maxPublishAttempts: z.number().int().positive(),
-  publishStaleMs: z.number().int().positive(),
-  workMaxAttempts: z.number().int().positive(),
-  workStaleMs: z.number().int().positive(),
-  toolMaxSteps: z.number().int().positive(),
-  role: z.enum([
-    "all",
-    "ingest",
-    "reason",
-    "publish",
-    "ingest-knowledge",
-    "requeue",
-    "optouts",
-    "drafts",
-    "tags",
-    "collections",
-    "scout-canary",
-    "nlq",
-    "weekly",
-    "projects",
-    "pubchi",
-    "pubchi-migrate",
-  ]),
-  botPk: z.string().optional(),
-  bind: z.string().min(1),
-  reasonConcurrency: z.number().int().positive(),
-  nexusTimeoutMs: z.number().positive(),
-  scoutUrl: z.string().url(),
-  scoutEnabled: z.boolean(),
-  scoutTimeoutMs: z.number().positive(),
-  scoutLimitMax: z.number().int().positive().max(100),
-  scoutRawEnabled: z.boolean(),
-  scoutPerMentionCap: z.number().int().positive(),
-  scoutDailyCeiling: z.number().int().positive(),
-  scoutRawPerUserDaily: z.number().int().positive(),
-  scoutRawGlobalDaily: z.number().int().positive(),
-  scoutProfilePropMax: z.number().int().positive(),
-  scoutClaimantCap: z.number().int().positive(),
-  scoutCanaryEnabled: z.boolean(),
-  scoutCanaryIntervalMs: z.number().positive(),
-  scoutCanaryUnknownThreshold: z.number().int().positive(),
-  scoutMaxQps: z.number().positive(),
-  scoutSchemaRefreshMs: z.number().positive(),
-  appUrl: z.string().url(),
-  webProvider: z.enum(["kimi", "brave", "off"]),
-  braveApiKey: z.string().optional(),
-  webTimeoutMs: z.number().positive(),
-  webPerMentionCap: z.number().int().positive(),
-  webDailyCeiling: z.number().int().positive(),
-  webAllowedAuthorities: z.set(z.enum(["S", "A", "B", "C"])).min(1),
-  webPreferredDomains: z.array(z.string().min(1)).max(64),
-  webFetchMaxChars: z.number().int().positive(),
-  webPriceBasicUsd: z.number().nonnegative(),
-  webPriceProUsd: z.number().nonnegative(),
-  webPriceFetchUsd: z.number().nonnegative(),
-  imageEnabled: z.boolean(),
-  imageMaxCount: z.number().int().positive().max(10),
-  imageMaxBytes: z.number().int().positive().max(10 * 1024 * 1024),
-  imageTotalMaxBytes: z.number().int().positive().max(40 * 1024 * 1024),
-  imageMaxEstimatedTokens: z.number().int().positive().max(500_000),
-  imageTimeoutMs: z.number().int().positive().max(30_000),
-  imageCdnUrl: z.string().url(),
-  imageAllowedHosts: z.set(z.string().min(1)),
-  selfTags: z.boolean(),
-  scrubDisabledRules: z.set(z.string()),
-  /** USD list price per 1M input tokens (Kimi K3 family default). */
-  modelPricePerMtokIn: z.number().nonnegative(),
-  /** USD list price per 1M output tokens (Kimi K3 family default). */
-  modelPricePerMtokOut: z.number().nonnegative(),
-  weeklyEnabled: z.boolean(),
-  weeklyTz: z.string().min(1),
-  weeklyTokenCap: z.number().int().positive(),
-}).superRefine((cfg, ctx) => {
-  if (cfg.imageTotalMaxBytes < cfg.imageMaxBytes) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["imageTotalMaxBytes"],
-      message: "must be greater than or equal to imageMaxBytes",
-    });
-  }
-});
+const schema = z
+  .object({
+    nexusUrl: z.string().url(),
+    writerEpoch: z.enum(["v0", "v1"]),
+    homeserverPk: z.string(),
+    signupToken: z.string().optional(),
+    secretKeyHex: z.string().regex(/^[0-9a-f]{64}$/),
+    databaseUrl: z.string().min(1),
+    cannedReply: z.string().optional(),
+    modelDelayMs: z.number().nonnegative(),
+    maxRepliesPerThread: z.number().int().positive(),
+    maxTurnsPerUserPerThread: z.number().int().positive(),
+    maxPerUserPerHour: z.number().int().positive(),
+    maxAgeMinutes: z.number().nonnegative(),
+    pollMs: z.number().positive(),
+    model: z.string().min(1),
+    modelBaseUrl: z.string().url().optional(),
+    modelApiKey: z.string().optional(),
+    modelTimeoutMs: z.number().positive(),
+    modelFallback: z.string().min(1).optional(),
+    modelFallbackAfterMs: z.number().positive().optional(),
+    modelMaxOutputTokens: z.number().int().positive().max(16_384),
+    answerBudgetMs: z.number().positive(),
+    replyDeadlineMs: z.number().positive(),
+    modelTemperature: z.number().min(0).max(2).optional(),
+    brain: z.enum(["moonshot", "openai-compatible", "ollama"]),
+    brainSupportsImages: z.boolean().optional(),
+    brainEgressDangerous: z.boolean(),
+    dailyTokenBudget: z.number().int().positive(),
+    userDailyTokenBudget: z.number().int().positive(),
+    blocklist: z.set(z.string()),
+    knownBots: z.set(z.string()),
+    disabledEnv: z.boolean(),
+    port: z.number().int().positive().optional(),
+    adminPort: z.number().int().positive().optional(),
+    adminToken: z.string().optional(),
+    testnet: z.boolean(),
+    maxPublishAttempts: z.number().int().positive(),
+    publishStaleMs: z.number().int().positive(),
+    workMaxAttempts: z.number().int().positive(),
+    workStaleMs: z.number().int().positive(),
+    toolMaxSteps: z.number().int().positive(),
+    role: z.enum([
+      "all",
+      "ingest",
+      "reason",
+      "publish",
+      "ingest-knowledge",
+      "requeue",
+      "optouts",
+      "drafts",
+      "tags",
+      "collections",
+      "scout-canary",
+      "nlq",
+      "weekly",
+      "projects",
+      "pubchi",
+      "pubchi-migrate",
+    ]),
+    botPk: z.string().optional(),
+    bind: z.string().min(1),
+    reasonConcurrency: z.number().int().positive(),
+    nexusTimeoutMs: z.number().positive(),
+    scoutUrl: z.string().url(),
+    scoutEnabled: z.boolean(),
+    scoutTimeoutMs: z.number().positive(),
+    scoutLimitMax: z.number().int().positive().max(100),
+    scoutRawEnabled: z.boolean(),
+    scoutPerMentionCap: z.number().int().positive(),
+    scoutDailyCeiling: z.number().int().positive(),
+    scoutRawPerUserDaily: z.number().int().positive(),
+    scoutRawGlobalDaily: z.number().int().positive(),
+    scoutProfilePropMax: z.number().int().positive(),
+    scoutClaimantCap: z.number().int().positive(),
+    scoutCanaryEnabled: z.boolean(),
+    scoutCanaryIntervalMs: z.number().positive(),
+    scoutCanaryUnknownThreshold: z.number().int().positive(),
+    scoutMaxQps: z.number().positive(),
+    scoutSchemaRefreshMs: z.number().positive(),
+    appUrl: z.string().url(),
+    webProvider: z.enum(["kimi", "brave", "off"]),
+    braveApiKey: z.string().optional(),
+    webTimeoutMs: z.number().positive(),
+    webPerMentionCap: z.number().int().positive(),
+    webDailyCeiling: z.number().int().positive(),
+    webAllowedAuthorities: z.set(z.enum(["S", "A", "B", "C"])).min(1),
+    webPreferredDomains: z.array(z.string().min(1)).max(64),
+    webFetchMaxChars: z.number().int().positive(),
+    webPriceBasicUsd: z.number().nonnegative(),
+    webPriceProUsd: z.number().nonnegative(),
+    webPriceFetchUsd: z.number().nonnegative(),
+    imageEnabled: z.boolean(),
+    imageMaxCount: z.number().int().positive().max(10),
+    imageMaxBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(10 * 1024 * 1024),
+    imageTotalMaxBytes: z
+      .number()
+      .int()
+      .positive()
+      .max(40 * 1024 * 1024),
+    imageMaxEstimatedTokens: z.number().int().positive().max(500_000),
+    imageTimeoutMs: z.number().int().positive().max(30_000),
+    imageCdnUrl: z.string().url(),
+    imageAllowedHosts: z.set(z.string().min(1)),
+    selfTags: z.boolean(),
+    scrubDisabledRules: z.set(z.string()),
+    /** USD list price per 1M input tokens (Kimi K3 family default). */
+    modelPricePerMtokIn: z.number().nonnegative(),
+    /** USD list price per 1M output tokens (Kimi K3 family default). */
+    modelPricePerMtokOut: z.number().nonnegative(),
+    weeklyEnabled: z.boolean(),
+    weeklyTz: z.string().min(1),
+    weeklyTokenCap: z.number().int().positive(),
+  })
+  .superRefine((cfg, ctx) => {
+    if (cfg.imageTotalMaxBytes < cfg.imageMaxBytes) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["imageTotalMaxBytes"],
+        message: "must be greater than or equal to imageMaxBytes",
+      });
+    }
+  });
 
 export const DEFAULT_POLL_MS = 3_000;
 /** Code defaults shared with `docs/limits.md`, cost-bounds, and policy summary. */
@@ -181,15 +187,19 @@ function optBool(name: string): boolean | undefined {
 function parseWebPreferredDomains(raw: string | undefined): string[] {
   const values = (raw ?? DEFAULT_WEB_PREFERRED_DOMAINS.join(","))
     .split(",")
-    .map((value) => value.trim().toLowerCase().replace(/^\.+|\.+$/g, ""))
+    .map((value) =>
+      value
+        .trim()
+        .toLowerCase()
+        .replace(/^\.+|\.+$/g, ""),
+    )
     .filter(Boolean);
   const validLabel = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
   if (
     values.length > 64 ||
-    values.some((domain) =>
-      domain.length > 253 ||
-      !domain.includes(".") ||
-      domain.split(".").some((label) => !validLabel.test(label))
+    values.some(
+      (domain) =>
+        domain.length > 253 || !domain.includes(".") || domain.split(".").some((label) => !validLabel.test(label)),
     )
   ) {
     throw new Error("invalid JEB_WEB_PREFERRED_DOMAINS");
@@ -252,9 +262,7 @@ export function resolvedBrainBaseUrl(cfg: Pick<Config, "brain" | "modelBaseUrl">
 }
 
 /** Fail closed at process start: only Moonshot or loopback may receive thread text. */
-export function assertConfigBrainEgress(
-  cfg: Pick<Config, "brain" | "modelBaseUrl" | "brainEgressDangerous">,
-): void {
+export function assertConfigBrainEgress(cfg: Pick<Config, "brain" | "modelBaseUrl" | "brainEgressDangerous">): void {
   assertBrainEgressAllowed(resolvedBrainBaseUrl(cfg), { dangerous: cfg.brainEgressDangerous });
 }
 
@@ -281,8 +289,7 @@ export function configFromProcessEnv(opts?: { requireSecret: boolean; role?: Con
   const canned = process.env.JEB_CANNED_REPLY;
   const role = opts?.role ?? parseRole();
   const { writerEpoch, nexusUrl } = writerConfigFromEnv();
-  const imageCdnUrl =
-    process.env.JEB_IMAGE_CDN_URL?.trim().replace(/\/$/, "") || `${new URL(nexusUrl).origin}/static`;
+  const imageCdnUrl = process.env.JEB_IMAGE_CDN_URL?.trim().replace(/\/$/, "") || `${new URL(nexusUrl).origin}/static`;
   const imageAllowedHosts = new Set(
     [
       new URL(imageCdnUrl).hostname.toLowerCase(),

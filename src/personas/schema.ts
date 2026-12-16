@@ -50,10 +50,11 @@ export const PersonaPackSchema = z
     voice: z
       .object({
         assistant_role_label: z.string().min(1).max(80),
-        intro_line: z.string().min(1).max(1_000).refine(
-          (value) => value.includes("{bot_pk}"),
-          "must contain the {bot_pk} placeholder",
-        ),
+        intro_line: z
+          .string()
+          .min(1)
+          .max(1_000)
+          .refine((value) => value.includes("{bot_pk}"), "must contain the {bot_pk} placeholder"),
       })
       .strict(),
     capabilities: z
@@ -64,10 +65,7 @@ export const PersonaPackSchema = z
   })
   .strict()
   .superRefine((pack, ctx) => {
-    if (
-      pack.corpus_namespace !== "global" &&
-      pack.corpus_namespace !== `persona/${pack.id}/${pack.version}`
-    ) {
+    if (pack.corpus_namespace !== "global" && pack.corpus_namespace !== `persona/${pack.id}/${pack.version}`) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["corpus_namespace"],

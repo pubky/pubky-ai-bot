@@ -191,9 +191,7 @@ export function localEmbedder(runtime?: EmbedRuntime): Embedder {
       const extractor = await loadLocalExtractor(runtime);
       const out: number[][] = [];
       for (let offset = 0; offset < texts.length; offset += LOCAL_EMBED_BATCH_SIZE) {
-        const batch = texts
-          .slice(offset, offset + LOCAL_EMBED_BATCH_SIZE)
-          .map((text) => text.slice(0, 8000) || " ");
+        const batch = texts.slice(offset, offset + LOCAL_EMBED_BATCH_SIZE).map((text) => text.slice(0, 8000) || " ");
         const result = await extractor(batch.length === 1 ? batch[0] : batch, {
           pooling: "mean",
           normalize: true,

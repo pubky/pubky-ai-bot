@@ -71,10 +71,10 @@ export class DatabaseMigrator {
           : sql.includes("-- migrate:persona-backfill")
             ? "persona-backfill"
             : sql.includes("-- migrate:persona-indexes")
-            ? "persona-indexes"
-            : sql.includes("-- migrate:persona-contract")
-              ? "persona-contract"
-              : "transactional";
+              ? "persona-indexes"
+              : sql.includes("-- migrate:persona-contract")
+                ? "persona-contract"
+                : "transactional";
         migrations.push({ id, filename, sql, mode });
       }
       return migrations;
@@ -91,10 +91,9 @@ export class DatabaseMigrator {
       // statements so waiters never retain a snapshot.
       const lockDeadline = Date.now() + 300_000;
       for (;;) {
-        const result = await lock.query<{ acquired: boolean }>(
-          "SELECT pg_try_advisory_lock($1) AS acquired",
-          [JEB_MIGRATION_LOCK],
-        );
+        const result = await lock.query<{ acquired: boolean }>("SELECT pg_try_advisory_lock($1) AS acquired", [
+          JEB_MIGRATION_LOCK,
+        ]);
         if (result.rows[0]?.acquired) break;
         if (Date.now() >= lockDeadline) throw new Error("timed out waiting for Jeb migration advisory lock");
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -118,7 +117,9 @@ export class DatabaseMigrator {
         AND to_regclass('public.handled_mentions') IS NULL
     `);
     if (legacy.rows.length) {
-      throw new Error("Legacy mentions schema detected. Use a separate Jeb database and preserve the original database.");
+      throw new Error(
+        "Legacy mentions schema detected. Use a separate Jeb database and preserve the original database.",
+      );
     }
     await this.createMigrationsTable();
     const applied = await this.appliedFilenames();
@@ -217,10 +218,10 @@ export class DatabaseMigrator {
   }
 
   private async recordAppliedMigration(migration: Migration): Promise<void> {
-    await this.pool.query(
-      "INSERT INTO public.migrations (id, filename) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
-      [migration.id, migration.filename],
-    );
+    await this.pool.query("INSERT INTO public.migrations (id, filename) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", [
+      migration.id,
+      migration.filename,
+    ]);
   }
 
   private async runPersonaExpand(): Promise<void> {
@@ -247,15 +248,11 @@ export class DatabaseMigrator {
         await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS persona_manifest_hash TEXT`);
         await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS target_bot_pk TEXT`);
         await client.query(`ALTER TABLE ${table} ALTER COLUMN persona_id SET DEFAULT 'jeb'`);
-        await client.query(
-          `ALTER TABLE ${table} ALTER COLUMN persona_version SET DEFAULT persona_default_version()`,
-        );
+        await client.query(`ALTER TABLE ${table} ALTER COLUMN persona_version SET DEFAULT persona_default_version()`);
         await client.query(
           `ALTER TABLE ${table} ALTER COLUMN persona_manifest_hash SET DEFAULT persona_default_manifest_hash()`,
         );
-        await client.query(
-          `ALTER TABLE ${table} ALTER COLUMN target_bot_pk SET DEFAULT persona_default_bot_pk()`,
-        );
+        await client.query(`ALTER TABLE ${table} ALTER COLUMN target_bot_pk SET DEFAULT persona_default_bot_pk()`);
 
         const versionConstraint = `${table}_persona_version_fk`;
         const identityConstraint = `${table}_persona_identity_fk`;
