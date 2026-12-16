@@ -1,4 +1,4 @@
-import client from "prom-client";
+import client from "@prometheus-io/client";
 
 export type ImageEventStage = "discovery" | "reservation" | "model" | "settlement";
 export type ImageEventOutcome =
@@ -84,7 +84,11 @@ export class MetricsService {
       labelNames: ["reason"],
       registers: [this.registry],
     });
-    client.collectDefaultMetrics({ register: this.registry });
+    // Keep the existing scrape contract. Removing the new utilization metrics
+    // leaves their timer running, so sample once a minute instead of every 100 ms.
+    client.collectDefaultMetrics({ register: this.registry, eventLoopUtilizationTimeout: 60_000 });
+    this.registry.removeSingleMetric("nodejs_eventloop_utilization_summary");
+    this.registry.removeSingleMetric("nodejs_eventloop_utilization_histogram");
   }
 
   incrementMentions(status: "received" | "processed" | "failed"): void {
