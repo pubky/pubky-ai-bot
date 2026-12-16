@@ -126,6 +126,17 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     await this.pool.query(`ALTER TABLE handled_mentions ADD COLUMN IF NOT EXISTS bot_id TEXT`);
   }
 
+  async assertPublisherIdentity(botPk: string): Promise<void> {
+    const identity = await this.pool.query<{ bot_pk: string }>("SELECT bot_pk FROM personas WHERE id = 'jeb'");
+    const registered = identity.rows[0]?.bot_pk;
+    if (!registered) throw new Error("Jeb database is missing its registered publisher identity");
+    if (registered === botPk) return;
+    // Stage B3 runs a throwaway signer against a restored copy. Only the
+    // two process-level stops survive admin switch changes until restart.
+    if (process.env.JEB_DISABLED === "1" && process.env.JEB_SWITCH_GLOBAL === "1") return;
+    throw new Error("Jeb database belongs to a different bot. Check the signing key and DATABASE_URL.");
+  }
+
   async close(): Promise<void> {
     await this.pool.end();
   }
@@ -747,23 +758,24 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
    * published instead of being re-published.
    */
   async claimPublish(
+    botPk: string,
     maxAttempts: number,
     staleMs = 120_000,
     pausedScopes?: PublishPausedScopes,
   ): Promise<PublishClaimRow | null> {
-    return claimPublishSql(this.ingestDb(), maxAttempts, staleMs, pausedScopes);
+    return claimPublishSql(this.ingestDb(), botPk, maxAttempts, staleMs, pausedScopes);
   }
 
   async markPublishSendStarted(id: number, attempt: number, claimToken?: number): Promise<void> {
     await markPublishSendStartedSql(this.ingestDb(), id, attempt, claimToken);
   }
 
-  async reclaimUnstartedStalePublishes(staleMs = 120_000): Promise<number> {
-    return reclaimUnstartedStalePublishesSql(this.ingestDb(), staleMs);
+  async reclaimUnstartedStalePublishes(botPk: string, staleMs = 120_000): Promise<number> {
+    return reclaimUnstartedStalePublishesSql(this.ingestDb(), botPk, staleMs);
   }
 
-  async reclaimUnstartedStaleArtifactTags(staleMs = 120_000): Promise<number> {
-    return reclaimUnstartedStaleArtifactTagsSql(this.ingestDb(), staleMs);
+  async reclaimUnstartedStaleArtifactTags(botPk: string, staleMs = 120_000): Promise<number> {
+    return reclaimUnstartedStaleArtifactTagsSql(this.ingestDb(), botPk, staleMs);
   }
 
   /**
@@ -771,12 +783,12 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
    * are only touched once they are also stale (an in-flight claim by another
    * publisher process is never failed underneath it).
    */
-  async failExhaustedPublishes(maxAttempts: number, staleMs = 120_000): Promise<number> {
-    return failExhaustedPublishesSql(this.ingestDb(), maxAttempts, staleMs);
+  async failExhaustedPublishes(botPk: string, maxAttempts: number, staleMs = 120_000): Promise<number> {
+    return failExhaustedPublishesSql(this.ingestDb(), botPk, maxAttempts, staleMs);
   }
 
-  async failExhaustedArtifactTags(maxAttempts: number, staleMs = 120_000): Promise<number> {
-    return failExhaustedArtifactTagsSql(this.ingestDb(), maxAttempts, staleMs);
+  async failExhaustedArtifactTags(botPk: string, maxAttempts: number, staleMs = 120_000): Promise<number> {
+    return failExhaustedArtifactTagsSql(this.ingestDb(), botPk, maxAttempts, staleMs);
   }
 
   async holdPublish(id: number, attempt: number, reason: string, claimToken?: number): Promise<void> {
@@ -891,13 +903,13 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
    * retries on the next tick — re-PUT of a tag is idempotent by spec (the tag
    * id is a hash of uri+label).
    */
-  async claimPendingTags(maxAttempts: number): Promise<{
+  async claimPendingTags(botPk: string, maxAttempts: number): Promise<{
     id: number;
     mention_key: string;
     reply_uri: string;
     categories: string[];
   } | null> {
-    return claimPendingTagsSql(this.ingestDb(), maxAttempts);
+    return claimPendingTagsSql(this.ingestDb(), botPk, maxAttempts);
   }
 
   async markTagsDone(id: number, tagUris: string[]): Promise<void> {
@@ -921,7 +933,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return insertArtifactTagSql(this.ingestDb(), row);
   }
 
-  async claimPendingArtifactTag(maxAttempts: number, staleMs = 120_000): Promise<{
+  async claimPendingArtifactTag(botPk: string, maxAttempts: number, staleMs = 120_000): Promise<{
     id: number;
     post_uri: string;
     label: string;
@@ -930,7 +942,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     approved_by: string | null;
     created_at: Date;
   } | null> {
-    return claimPendingArtifactTagSql(this.ingestDb(), maxAttempts, staleMs);
+    return claimPendingArtifactTagSql(this.ingestDb(), botPk, maxAttempts, staleMs);
   }
 
   async markArtifactTagSendStarted(id: number, attempt: number, claimToken?: number): Promise<void> {
