@@ -1,4 +1,5 @@
 import { buildUri, decodeObject } from "pubky-social-specs";
+import { storageHttpStatus } from "../storage-error.js";
 import { isAuthError } from "../security/auth-error.js";
 import { fetchJson } from "../http.js";
 import type { Transport } from "./homeserver.js";
@@ -12,8 +13,7 @@ function record(value: unknown): value is Record<string, unknown> {
 
 /** Only a storage HTTP response can establish absence. A failed name lookup cannot. */
 export function isStorageNotFound(error: unknown): boolean {
-  if (!record(error)) return false;
-  return error.status === 404 || (record(error.data) && error.data.statusCode === 404);
+  return storageHttpStatus(error) === 404;
 }
 
 const PROFILE = "/pub/social/v1/profile.json";
@@ -23,7 +23,10 @@ const TRANSFORM_REV = 4;
 
 /** An unavailable guard defers all writes. It is not a failed attempt at publishing a particular row. */
 export class WriterEpochUnavailable extends Error {
-  constructor(cause: unknown, readonly sessionAuthRequired = isAuthError(cause)) {
+  constructor(
+    cause: unknown,
+    readonly sessionAuthRequired = isAuthError(cause),
+  ) {
     super(cause instanceof Error ? cause.message : "Could not verify the writer epoch", { cause });
     this.name = "WriterEpochUnavailable";
   }
@@ -64,8 +67,14 @@ async function verifyWriterEpoch(
 
   if (expected === "v1") {
     const flag = await transport.getJson(FLAG);
-    if (!record(flag) || flag.transform_rev !== TRANSFORM_REV || !Number.isSafeInteger(flag.migrated_at)
-      || Number(flag.migrated_at) <= 0 || !Array.isArray(flag.migrated) || !record(flag.skipped)) {
+    if (
+      !record(flag) ||
+      flag.transform_rev !== TRANSFORM_REV ||
+      !Number.isSafeInteger(flag.migrated_at) ||
+      Number(flag.migrated_at) <= 0 ||
+      !Array.isArray(flag.migrated) ||
+      !record(flag.skipped)
+    ) {
       throw new Error("Missing or incompatible v1 migration completion flag");
     }
   }
@@ -73,10 +82,19 @@ async function verifyWriterEpoch(
   const { status, body } = await fetchJson(url, 8_000);
   // A first-time publisher may not have an indexed profile at all.
   if (status === 404 && expected === "v0" && !profilePresent) return expected;
-  if (status !== 200 || !record(body) || !record(body.details)
-    || body.details.id !== transport.botPk || body.details.epoch !== expected || body.details.deleted === true) {
+  if (
+    status !== 200 ||
+    !record(body) ||
+    !record(body.details) ||
+    body.details.id !== transport.botPk ||
+    body.details.epoch !== expected ||
+    body.details.deleted === true
+  ) {
     // Nexus HTTP errors cannot be resolved by renewing a homeserver session.
-    throw new WriterEpochUnavailable(new Error(`Nexus has not confirmed the configured writer epoch (${expected}, HTTP ${status})`), false);
+    throw new WriterEpochUnavailable(
+      new Error(`Nexus has not confirmed the configured writer epoch (${expected}, HTTP ${status})`),
+      false,
+    );
   }
   return expected;
 }
