@@ -172,7 +172,7 @@ export async function answerMention(
   const newestAncestor = ancestorsNewestFirst(chain).find((p) => p.uri !== mention.uri);
   const guard = extractionGuardChainAware(mention.content, newestAncestor?.content ?? null, {
     model: cfg.model,
-    sourceUrl: persona?.snapshot.binding.identity.policy_url,
+    sourceUrl: persona?.policyUrl,
     identityDisclosure: persona?.identityDisclosure,
     displayName: persona?.snapshot.binding.identity.display_name,
     operator: persona?.snapshot.binding.identity.operator,

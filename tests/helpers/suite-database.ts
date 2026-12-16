@@ -11,6 +11,75 @@ export const DEFAULT_SUITE_DATABASE_URL = `postgres://127.0.0.1:5432/${SUITE_DAT
 
 const FORBIDDEN_DATABASE_NAMES = new Set(["jeb_stage1_test", "jeb", "postgres"]);
 const SUITE_DATABASE_SUFFIX_PATTERN = /^[a-z0-9_]{1,16}$/;
+const KNOWLEDGE_TEST_DEFAULT = "postgres://127.0.0.1:5432/jeb_knowledge_unit";
+const KNOWLEDGE_URL_KEY = "JEB_KNOWLEDGE_TEST_DATABASE_URL";
+const TARGET_OVERRIDE = /^(host|hostaddr|port|database|dbname|service|connectionString)$/i;
+
+function guardedDatabaseName(key: string, connectionString: string): string {
+  try {
+    const url = new URL(connectionString);
+    // Resolve names the same way as the pools, including pg's defaults for
+    // protected URLs. Constructing a client does not open a connection.
+    const { database } = new pg.Client({ connectionString });
+    if (
+      /^postgres(ql)?:\/\//i.test(connectionString) &&
+      database?.trim() &&
+      !database.includes("\0") &&
+      Buffer.byteLength(database) <= 63
+    ) {
+      if (key !== KNOWLEDGE_URL_KEY) return database;
+      // Destructive tests require a single explicit target. Ordinary options
+      // such as sslmode and application_name are OK.
+      if (
+        url.hostname &&
+        !url.hash &&
+        !database.includes("/") &&
+        database === decodeURI(url.pathname.slice(1)) &&
+        ![...url.searchParams.keys()].some((k) => TARGET_OVERRIDE.test(k))
+      ) return database;
+    }
+  } catch {
+    // Parser errors can include credentials.
+  }
+  throw new Error(`Cannot verify ${key} for knowledge tests. Use a PostgreSQL URL with an explicit database name.`);
+}
+
+// Compare database names even across different hosts and ports. DNS aliases,
+// loopback addresses and port forwarding can all reach the same database.
+function botDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
+  const names = new Set<string>(JSON.parse(env.JEB_TEST_BOT_DATABASE_NAMES ?? "[]"));
+  for (const key of ["DATABASE_URL", "JEB_DB_URL_REASON", "JEB_DB_URL_INGEST"]) {
+    const url = env[key]?.trim();
+    if (url) names.add(guardedDatabaseName(key, url));
+  }
+  return names;
+}
+
+export function knowledgeTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const url = env[KNOWLEDGE_URL_KEY]?.trim() || KNOWLEDGE_TEST_DEFAULT;
+  const name = guardedDatabaseName(KNOWLEDGE_URL_KEY, url);
+  const protectedNames = botDatabaseNames(env);
+  for (const key of [
+    "JEB_EVAL_DATABASE_URL", "JEB_SUITE_DATABASE_URL",
+    "JEB_DATABASE_URL", "PUBCHI_RUNTIME_DATABASE_URL", "PUBCHI_MIGRATOR_DATABASE_URL",
+  ]) {
+    const target = env[key]?.trim();
+    if (target) protectedNames.add(guardedDatabaseName(key, target));
+  }
+  if (
+    protectedNames.has(name) ||
+    FORBIDDEN_DATABASE_NAMES.has(name) ||
+    ["jeb_eval", "pubchi", "template0", "template1"].includes(name) ||
+    name === SUITE_DATABASE_NAME ||
+    name.startsWith(`${SUITE_DATABASE_NAME}_`)
+  ) {
+    throw new Error(
+      `${KNOWLEDGE_URL_KEY} must name a separate disposable database. Knowledge tests delete data. ` +
+      "Do not reuse DATABASE_URL, a role database, the Vitest suite or JEB_EVAL_DATABASE_URL.",
+    );
+  }
+  return url;
+}
 
 export function databaseName(url: string): string {
   const u = new URL(url.replace(/^postgres(ql)?:\/\//, "http://"));
@@ -97,6 +166,9 @@ export function suiteDatabaseUrl(
 }
 
 export function pinSuiteDatabaseEnv(env: NodeJS.ProcessEnv = process.env): string {
+  // Config, global setup and workers all pin the suite. Keep only names across
+  // rewrites, even when an explicit eval URL masks the original DATABASE_URL.
+  env.JEB_TEST_BOT_DATABASE_NAMES = JSON.stringify([...botDatabaseNames(env)]);
   const originalDb = env.DATABASE_URL?.trim();
   const url = suiteDatabaseUrl(env);
   if (!env.JEB_EVAL_DATABASE_URL?.trim()) {

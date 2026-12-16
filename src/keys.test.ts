@@ -61,6 +61,19 @@ const FORBIDDEN = [
 ];
 
 describe("reasonChildEnv", () => {
+  it("passes the Scout breaker settings only to reason", () => {
+    const breaker = {
+      JEB_SCOUT_BREAKER_FAILURES: "7",
+      JEB_SCOUT_BREAKER_WINDOW_MS: "30000",
+      JEB_SCOUT_BREAKER_COOLDOWN_MS: "10000",
+    };
+    expect(reasonChildEnv(breaker)).toMatchObject(breaker);
+    for (const name of Object.keys(breaker)) {
+      expect(ingestChildEnv(breaker)[name]).toBeUndefined();
+      expect(publishChildEnv(breaker)[name]).toBeUndefined();
+    }
+  });
+
   it("passes only allowlisted vars that are set", () => {
     const out = reasonChildEnv(fullEnv);
     expect(out.DATABASE_URL).toBe("postgres://localhost/db");

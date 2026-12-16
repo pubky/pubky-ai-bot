@@ -76,7 +76,7 @@ async function main(): Promise<void> {
       ? flagValue("--how-i-work", "a pubky:// or https:// URI")
       : configuredPolicy
         ? undefined
-        : persona.snapshot.binding.identity.policy_url,
+        : persona.policyUrl,
     requested: howIWorkRequested,
   });
   const writerConfig = writerConfigFromEnv();

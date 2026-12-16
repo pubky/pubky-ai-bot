@@ -7,7 +7,9 @@ import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
 import { skipEmbeddingWarmup } from "../../src/knowledge/embed.js";
 import { createSearchKnowledgeExecute } from "../../src/knowledge/tool.js";
+import { knowledgeTestDatabaseUrl } from "../helpers/suite-database.js";
 
+const url = knowledgeTestDatabaseUrl();
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const distMain = path.join(repoRoot, "dist", "main.js");
 
@@ -48,7 +50,6 @@ describe("search_knowledge missing cache", () => {
   it("returns a typed knowledge unavailable tool error", async () => {
     process.env.JEB_MODEL_LOCAL_ONLY = "1";
     process.env.JEB_MODEL_CACHE = path.join(os.tmpdir(), `jeb-no-models-${Date.now()}`);
-    const url = process.env.JEB_KNOWLEDGE_TEST_DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_knowledge_unit";
     const pool = new pg.Pool({ connectionString: url, max: 2 });
     try {
       const { execute } = createSearchKnowledgeExecute({ pool });
@@ -77,9 +78,7 @@ describe("reason role contract spawn", () => {
         JEB_MODEL_LOCAL_ONLY: "1",
         JEB_SKIP_MIGRATIONS: "1",
         JEB_BOT_PK: "iamjir7im98qnwu3t45zohk7ir5w9wx71679w6e9so6eiq8sriwo",
-        DATABASE_URL:
-          process.env.JEB_KNOWLEDGE_TEST_DATABASE_URL ||
-          "postgres://127.0.0.1:5432/jeb_knowledge_unit",
+        DATABASE_URL: url,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });

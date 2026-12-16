@@ -29,8 +29,8 @@ import pg from "pg";
 async function runAll(cfg: Config): Promise<0 | 1> {
   const botPk = assertSigningKeyMatchesBotPk(cfg.secretKeyHex, cfg.botPk);
   const parentStore = new Store(cfg.databaseUrl);
-  await parentStore.migrate();
   try {
+    await parentStore.migrate(botPk);
     const chunks = await parentStore.knowledgeChunkCount();
     if (chunks === 0) {
       log.info("knowledge corpus empty; run --role ingest-knowledge");
