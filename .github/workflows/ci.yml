@@ -31,6 +31,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck:standalone
       - name: Lint and check formatting for changed files
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -40,7 +41,6 @@ jobs:
             BASE_SHA=$(git rev-parse origin/main)
           fi
           npm run quality:changed -- "$BASE_SHA"
-      - run: npm run typecheck:standalone
       - run: npm run content:check
 
   verify:

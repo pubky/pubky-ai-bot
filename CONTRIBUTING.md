@@ -11,12 +11,18 @@ From the repository root, use the Node version in [`.nvmrc`](.nvmrc). These chec
 ```sh
 nvm use
 ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
+npm run typecheck:standalone
 npm run lint
 npm run format:check
-npm run typecheck:standalone
 npm run build
 npm run test:docker
 ```
+
+Use the root lockfile for all installs. The [Pubchi schemas](packages/pubchi-schemas/README.md)
+are the first npm workspace. Import `@pubky/pubchi-schemas` through its package entry.
+The build, type checks, Vitest, `npm run drafts` and `npm run pubchi` build the workspace first.
+Run `npm run build:schemas` before using a standalone `tsx` consumer after a fresh
+install or after editing the schemas.
 
 Oxlint and Oxfmt check the full contents of changed TypeScript and JavaScript files, including untracked files.
 Oxlint uses type information to catch unhandled promises and async callbacks in synchronous APIs.

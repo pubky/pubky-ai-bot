@@ -5,7 +5,7 @@ import {
   parseQueryResultV1,
   type QueryResultV1,
   type TenantV1,
-} from "../pubchi-schemas/index.js";
+} from "@pubky/pubchi-schemas";
 import { queryNlq, type NlqServiceOptions } from "../bot-kit/nlq/service.js";
 import type { NlqRequest, NlqResult } from "../bot-kit/nlq/types.js";
 import type { Nexus } from "../bot-kit/nexus/nexus.js";
@@ -21,7 +21,8 @@ export type QueryFail = { ok: false; code: ServiceErrorCode; stage: QueryStage; 
 export type QueryOutcome = QueryOk | QueryFail;
 
 export type QueryNlqFn = (req: NlqRequest, opts: NlqServiceOptions) => Promise<NlqResult>;
-export type QueryNexus = Pick<Nexus, "userTags"> & Partial<Pick<Nexus, "notifications" | "influencers" | "post" | "userDetails" | "hotTags" | "searchTags">>;
+export type QueryNexus = Pick<Nexus, "userTags"> &
+  Partial<Pick<Nexus, "notifications" | "influencers" | "post" | "userDetails" | "hotTags" | "searchTags">>;
 
 export type QueryBody = {
   question?: unknown;
@@ -123,7 +124,13 @@ function mapNlqFailure(outcome: NlqResult["outcome"]): ServiceErrorCode {
   return "UPSTREAM_UNAVAILABLE";
 }
 
-function emptyQueryResult(opts: { tenant: TenantV1; now: number; runId: string; tools: string[]; callCount: number }): QueryResultV1 {
+function emptyQueryResult(opts: {
+  tenant: TenantV1;
+  now: number;
+  runId: string;
+  tools: string[];
+  callCount: number;
+}): QueryResultV1 {
   return {
     schema: "pubchi-query-result",
     version: 1,
@@ -143,10 +150,7 @@ function emptyQueryResult(opts: { tenant: TenantV1; now: number; runId: string; 
   };
 }
 
-function itemsFromUserTags(
-  tags: Awaited<ReturnType<QueryNexus["userTags"]>>,
-  owner: string,
-): QueryResultV1["items"] {
+function itemsFromUserTags(tags: Awaited<ReturnType<QueryNexus["userTags"]>>, owner: string): QueryResultV1["items"] {
   if (!tags) return [];
   const rows: QueryResultV1["items"] = [];
   for (const tag of tags) {
@@ -162,9 +166,7 @@ function itemsFromUserTags(
       });
     }
   }
-  return rows
-    .sort((a, b) => a.label.localeCompare(b.label) || a.source_uri.localeCompare(b.source_uri))
-    .slice(0, 100);
+  return rows.sort((a, b) => a.label.localeCompare(b.label) || a.source_uri.localeCompare(b.source_uri)).slice(0, 100);
 }
 
 async function runWhoTaggedMe(opts: {
@@ -188,15 +190,26 @@ async function runWhoTaggedMe(opts: {
       items: itemsFromUserTags(tags, opts.tenant.owner),
     };
     const parsed = parseQueryResultV1(assembled);
-    if (!parsed.ok) return { ok: false, code: parsed.code, stage: "query", cause: parsed.code, timings: { nexus_ms: nexusMs } };
+    if (!parsed.ok)
+      return { ok: false, code: parsed.code, stage: "query", cause: parsed.code, timings: { nexus_ms: nexusMs } };
     return { ok: true, result: parsed.value, timings: { nexus_ms: nexusMs } };
   } catch (e) {
     const nexusMs = Math.round(performance.now() - started);
     const status = e && typeof e === "object" && "status" in e ? (e as { status?: unknown }).status : undefined;
     const statusText = typeof status === "number" ? String(status) : "unknown";
-    const zodIssueCount = e && typeof e === "object" && "zodIssueCount" in e ? (e as { zodIssueCount?: unknown }).zodIssueCount : undefined;
-    log.warn({ event: "pubchi_nexus_user_tags_failed", status, zod_issue_count: zodIssueCount }, "pubchi Nexus user tags failed");
-    return { ok: false, code: "UPSTREAM_UNAVAILABLE", stage: "upstream", cause: `nexus_user_tags ${statusText}`, timings: { nexus_ms: nexusMs } };
+    const zodIssueCount =
+      e && typeof e === "object" && "zodIssueCount" in e ? (e as { zodIssueCount?: unknown }).zodIssueCount : undefined;
+    log.warn(
+      { event: "pubchi_nexus_user_tags_failed", status, zod_issue_count: zodIssueCount },
+      "pubchi Nexus user tags failed",
+    );
+    return {
+      ok: false,
+      code: "UPSTREAM_UNAVAILABLE",
+      stage: "upstream",
+      cause: `nexus_user_tags ${statusText}`,
+      timings: { nexus_ms: nexusMs },
+    };
   }
 }
 

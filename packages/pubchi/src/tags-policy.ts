@@ -1,7 +1,7 @@
 import { InjectionDetector, normalizeForMatching } from "../bot-kit/security/injection-detector.js";
 import { isValidTagLabel, rejectOpenTagReason } from "../bot-kit/tags/policy.js";
 import { isDeniedPersonTag, isDeniedSlurTag, isPubkyIdTag } from "../bot-kit/tags/denylist.js";
-import { isCanonicalPublicEvidenceUri } from "../pubchi-schemas/answer.js";
+import { isCanonicalPublicEvidenceUri } from "@pubky/pubchi-schemas";
 
 export type TaintedField = {
   value: string;
@@ -85,5 +85,10 @@ export function evaluateC5Candidate(
     return { accepted: false, code: "evidence" };
   }
   if (seenLabels.has(label)) return { accepted: false, code: "duplicate" };
-  return { accepted: true, label, evidence: [...new Set(evidence)], already_applied: Boolean(candidate.already_applied) };
+  return {
+    accepted: true,
+    label,
+    evidence: [...new Set(evidence)],
+    already_applied: Boolean(candidate.already_applied),
+  };
 }

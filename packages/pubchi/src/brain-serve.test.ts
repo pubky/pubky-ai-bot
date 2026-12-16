@@ -1,10 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  PHASE0_BRAIN,
-  parseBrainRefV1,
-  parsePubchiConfigV1,
-  type BrainRefV1,
-} from "../pubchi-schemas/index.js";
+import { PHASE0_BRAIN, parseBrainRefV1, parsePubchiConfigV1, type BrainRefV1 } from "@pubky/pubchi-schemas";
 import { completionJson, startFakeOpenAI } from "../../tests/fake-openai.js";
 import {
   BRAIN_ENDPOINT_MAX_BYTES,
@@ -50,7 +45,14 @@ describe("brain descriptor validation", () => {
       ok: false,
       code: "BRAIN_FORBIDDEN",
     });
-    expect(validateServedBrainRef({ ...hosted, execution: "self-hosted", endpoint: "http://127.0.0.1:9/v1", provider_id: "moonshot" })).toMatchObject({
+    expect(
+      validateServedBrainRef({
+        ...hosted,
+        execution: "self-hosted",
+        endpoint: "http://127.0.0.1:9/v1",
+        provider_id: "moonshot",
+      }),
+    ).toMatchObject({
       ok: false,
       code: "BRAIN_FORBIDDEN",
     });
@@ -76,10 +78,12 @@ describe("brain descriptor validation", () => {
       code: "BRAIN_FORBIDDEN",
       cause: "brain_loopback",
     });
-    expect(validateServedBrainRef({
-      ...ollamaLoopback,
-      endpoint: "https://api.openai.com/v1",
-    })).toMatchObject({ ok: false, code: "BRAIN_FORBIDDEN" });
+    expect(
+      validateServedBrainRef({
+        ...ollamaLoopback,
+        endpoint: "https://api.openai.com/v1",
+      }),
+    ).toMatchObject({ ok: false, code: "BRAIN_FORBIDDEN" });
     const oversized = `http://127.0.0.1/${"a".repeat(BRAIN_ENDPOINT_MAX_BYTES)}`;
     expect(validateServedBrainRef(openaiLoopback(oversized))).toMatchObject({
       ok: false,
@@ -254,10 +258,8 @@ describe("brain adapter selection", () => {
     const tenant = testTenant({ brain: hosted });
     const first = serve(tenant);
     const second = serve(tenant);
-    expect(first.ok && second.ok).toBe(true);
-    if (first.ok && second.ok) {
-      expect(first.brain.capabilities.providerId).toBe(second.brain.capabilities.providerId);
-    }
+    if (!first.ok || !second.ok) throw new Error("Expected both hosted brain lookups to succeed");
+    expect(first.brain.capabilities.providerId).toBe(second.brain.capabilities.providerId);
   });
 });
 

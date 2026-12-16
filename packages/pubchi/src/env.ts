@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
 import { createHash } from "node:crypto";
-import { PHASE0_BUDGETS } from "../pubchi-schemas/index.js";
+import { PHASE0_BUDGETS } from "@pubky/pubchi-schemas";
 import { log } from "../bot-kit/log.js";
 import { ownerBudgetKey as scoutOwnerBudgetKey } from "../bot-kit/scout/budget.js";
 
@@ -67,7 +67,9 @@ export function parsePubchiPlannerCohortPercent(raw = process.env.PUBCHI_PLANNER
   return parseCohortPercent("PUBCHI_PLANNER_COHORT_PERCENT", raw, pubchiPlannerEnabled() ? 100 : 0);
 }
 
-export function parsePubchiComposedCypherCohortPercent(raw = process.env.PUBCHI_COMPOSED_CYPHER_COHORT_PERCENT): number {
+export function parsePubchiComposedCypherCohortPercent(
+  raw = process.env.PUBCHI_COMPOSED_CYPHER_COHORT_PERCENT,
+): number {
   return parseCohortPercent("PUBCHI_COMPOSED_CYPHER_COHORT_PERCENT", raw, 0);
 }
 
@@ -136,15 +138,27 @@ export function normalizePubchiOrigin(raw: string): string {
     throw new Error("Pubchi audience origin must be an origin");
   }
   const loopback = parsed.hostname === "localhost" || LOOPBACK_IPS.has(parsed.hostname);
-  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback && process.env.PUBCHI_ALLOW_LOOPBACK_AUDIENCE === "1")) {
+  if (
+    parsed.protocol !== "https:" &&
+    !(parsed.protocol === "http:" && loopback && process.env.PUBCHI_ALLOW_LOOPBACK_AUDIENCE === "1")
+  ) {
     throw new Error("Pubchi audience origin must use HTTPS");
   }
-  if (parsed.username || parsed.password || parsed.pathname !== "/" && parsed.pathname !== "" || parsed.search || parsed.hash) {
+  if (
+    parsed.username ||
+    parsed.password ||
+    (parsed.pathname !== "/" && parsed.pathname !== "") ||
+    parsed.search ||
+    parsed.hash
+  ) {
     throw new Error("Pubchi audience origin must be an origin");
   }
   parsed.protocol = parsed.protocol.toLowerCase();
   parsed.hostname = parsed.hostname.toLowerCase();
-  if ((parsed.protocol === "https:" && parsed.port === "443") || (parsed.protocol === "http:" && parsed.port === "80")) {
+  if (
+    (parsed.protocol === "https:" && parsed.port === "443") ||
+    (parsed.protocol === "http:" && parsed.port === "80")
+  ) {
     parsed.port = "";
   }
   return parsed.origin;
@@ -168,14 +182,16 @@ export function assertPubchiAudienceOrigins(raw = process.env.PUBCHI_AUDIENCE_OR
 export function parsePubchiV1Sunset(raw = process.env.PUBCHI_V1_SUNSET): number | undefined {
   if (!raw || !raw.trim()) return undefined;
   const value = Date.parse(raw.trim());
-  if (!Number.isFinite(value) || !/(?:[zZ]|[+-]\d\d:\d\d)$/.test(raw.trim())) throw new Error("invalid PUBCHI_V1_SUNSET");
+  if (!Number.isFinite(value) || !/(?:[zZ]|[+-]\d\d:\d\d)$/.test(raw.trim()))
+    throw new Error("invalid PUBCHI_V1_SUNSET");
   return Math.floor(value / 1000);
 }
 
 export function parsePubchiDelegationCapAt(raw = process.env.PUBCHI_DELEGATION_CAP_AT): number | undefined {
   if (!raw || !raw.trim()) return undefined;
   const value = Date.parse(raw.trim());
-  if (!Number.isFinite(value) || !/(?:[zZ]|[+-]\d\d:\d\d)$/.test(raw.trim())) throw new Error("invalid PUBCHI_DELEGATION_CAP_AT");
+  if (!Number.isFinite(value) || !/(?:[zZ]|[+-]\d\d:\d\d)$/.test(raw.trim()))
+    throw new Error("invalid PUBCHI_DELEGATION_CAP_AT");
   return Math.floor(value / 1000);
 }
 
@@ -318,7 +334,14 @@ export function clientAddress(opts: {
 export function parseAllowedOrigins(raw?: string): string[] {
   const s = raw === undefined ? (process.env.PUBCHI_ALLOWED_ORIGINS ?? "") : raw;
   if (!s.trim()) return [];
-  return [...new Set(s.split(",").map((p) => p.trim()).filter(Boolean))];
+  return [
+    ...new Set(
+      s
+        .split(",")
+        .map((p) => p.trim())
+        .filter(Boolean),
+    ),
+  ];
 }
 
 export function assertExactAllowedOrigins(raw: string | undefined): string[] {

@@ -2,6 +2,20 @@
 
 Versioned Zod contracts for Pubchi requests, public state, answers and feed proposals.
 
+## Local development
+
+This private Node.js workspace shares the repository lockfile. Run commands from
+the repository root. After `npm ci`, use `npm run build:schemas` to emit ESM
+and TypeScript declarations under `packages/pubchi-schemas/dist`. The backend
+imports `@pubky/pubchi-schemas` through its single public entry point.
+Keep test vectors and fixtures out of the runtime package.
+
+With the [disposable test databases](../../docs/test-database.md) configured, run
+`npx vitest run packages/pubchi-schemas/src src/pubchi-request-v2.test.ts`
+to check both the source and the compiled package against the signing vectors.
+The [Docker smoke test](../../tests/docker/pubchi-app-smoke.sh) uses the App's
+own signer. The App still maintains a separate browser implementation.
+
 ## Versioning
 
 Signed requests and feed proposals each support V1 and V2. Select their versions independently. Answers, query results, delegations and public state remain V1.

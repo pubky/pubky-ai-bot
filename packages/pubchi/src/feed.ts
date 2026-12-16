@@ -7,7 +7,7 @@ import {
   type FeedProposalV1,
   type FeedProposalV2,
   type TenantV1,
-} from "../pubchi-schemas/index.js";
+} from "@pubky/pubchi-schemas";
 import type { Brain } from "../bot-kit/brain/types.js";
 import type { ServiceErrorCode } from "./codes.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";
@@ -16,8 +16,22 @@ import { pubchiFeedProposalV2Enabled } from "./env.js";
 
 export type FeedTiming = { nexus_ms?: number; nlq_ms?: number; brain_ms?: number };
 export type FeedUsage = { promptTokens: number; completionTokens: number; estimated: boolean };
-export type FeedOk = { ok: true; result: FeedProposalV1 | FeedProposalV2; timings?: FeedTiming; settlementTokens?: number; usage?: FeedUsage };
-export type FeedFail = { ok: false; code: ServiceErrorCode; stage?: "feed"; cause?: string; timings?: FeedTiming; settlementTokens?: number; usage?: FeedUsage };
+export type FeedOk = {
+  ok: true;
+  result: FeedProposalV1 | FeedProposalV2;
+  timings?: FeedTiming;
+  settlementTokens?: number;
+  usage?: FeedUsage;
+};
+export type FeedFail = {
+  ok: false;
+  code: ServiceErrorCode;
+  stage?: "feed";
+  cause?: string;
+  timings?: FeedTiming;
+  settlementTokens?: number;
+  usage?: FeedUsage;
+};
 export type FeedOutcome = FeedOk | FeedFail;
 export type FeedTelemetry = {
   increment(name: "feed_retry" | "feed_cause", labels?: Record<string, string>): void;
@@ -26,13 +40,13 @@ export type FeedTelemetry = {
 const FEED_SYSTEM_V1 = [
   "A Pubky feed is a feed of POSTS, never a list of people or profiles.",
   "Convert the request into one JSON object with this shape:",
-  "{\"feed\":{\"tags\":string[],\"domain_tags\":string[],\"reach\":\"following\"|\"friends\"|\"all\"|\"wot\"|\"me\",\"layout\":\"columns\"|\"wide\"|\"visual\"|\"list\",\"sort\":\"recent\"|\"popularity\",\"content\":\"short\"|\"long\"|\"image\"|\"video\"|\"link\"|\"file\"|\"collection\"},\"name\":string}.",
+  '{"feed":{"tags":string[],"domain_tags":string[],"reach":"following"|"friends"|"all"|"wot"|"me","layout":"columns"|"wide"|"visual"|"list","sort":"recent"|"popularity","content":"short"|"long"|"image"|"video"|"link"|"file"|"collection"},"name":string}.',
   "tags and domain_tags are the allowed tag filters; reach, sort, layout, and content must use only the listed enum values.",
   "Do not emit created_at; the server sets it. reach wot means two-hop web of trust.",
   "If asked for people tagged X, express the supported equivalent as posts tagged X and explain that in name.",
-  "Example: 'bitcoin posts from my follows' -> {\"feed\":{\"tags\":[\"bitcoin\"],\"domain_tags\":[],\"reach\":\"following\",\"layout\":\"columns\",\"sort\":\"recent\",\"content\":\"short\"},\"name\":\"Bitcoin posts from my follows\"}.",
-  "Example: 'people tagged bitcoin and synonym' -> {\"feed\":{\"tags\":[\"bitcoin\",\"synonym\"],\"domain_tags\":[],\"reach\":\"all\",\"layout\":\"columns\",\"sort\":\"recent\",\"content\":\"short\"},\"name\":\"Posts tagged bitcoin or synonym\"}.",
-  "Likes are unsupported: return exactly {\"unsupported\":\"likes\"}. Followers reach is unsupported: return exactly {\"unsupported\":\"reach\"}.",
+  'Example: \'bitcoin posts from my follows\' -> {"feed":{"tags":["bitcoin"],"domain_tags":[],"reach":"following","layout":"columns","sort":"recent","content":"short"},"name":"Bitcoin posts from my follows"}.',
+  'Example: \'people tagged bitcoin and synonym\' -> {"feed":{"tags":["bitcoin","synonym"],"domain_tags":[],"reach":"all","layout":"columns","sort":"recent","content":"short"},"name":"Posts tagged bitcoin or synonym"}.',
+  'Likes are unsupported: return exactly {"unsupported":"likes"}. Followers reach is unsupported: return exactly {"unsupported":"reach"}.',
   "Return only JSON.",
 ].join(" ");
 
@@ -55,15 +69,20 @@ const FEED_SYSTEM_V2 = [
   "Return every required field and return only JSON.",
 ].join(" ");
 const FEED_MAX_OUTPUT_TOKENS = 1200;
-const LIKES_COPY = "Feeds can’t filter or sort by likes because Pubky does not model likes. Closest options: Popularity (tags/reposts/replies) or Recent.";
+const LIKES_COPY =
+  "Feeds can’t filter or sort by likes because Pubky does not model likes. Closest options: Popularity (tags/reposts/replies) or Recent.";
 const BRAIN_PROVIDER_OPTIONS = { moonshot: { thinking: { type: "disabled" } } };
 
-function reportedUsageTokens(usage: {
-  totalTokens?: number;
-  promptTokens?: number;
-  completionTokens?: number;
-  reasoningTokens?: number;
-} | undefined): number | undefined {
+function reportedUsageTokens(
+  usage:
+    | {
+        totalTokens?: number;
+        promptTokens?: number;
+        completionTokens?: number;
+        reasoningTokens?: number;
+      }
+    | undefined,
+): number | undefined {
   if (!usage) return undefined;
   const fields = [usage.promptTokens, usage.completionTokens, usage.reasoningTokens].filter(
     (value): value is number => typeof value === "number" && Number.isFinite(value),
@@ -134,7 +153,8 @@ export async function runFeed(opts: {
   const updateId = typeof rec?.target_feed_id === "string" ? rec.target_feed_id : undefined;
   const currentFeed = asRecord(rec?.current_feed);
   const updateMode = Boolean(updateId && currentFeed);
-  if (!proposalVersion && utteranceMentionsLikes(question)) return { ok: false, code: "FEED_UNSUPPORTED_LIKES", stage: "feed", cause: "likes" };
+  if (!proposalVersion && utteranceMentionsLikes(question))
+    return { ok: false, code: "FEED_UNSUPPORTED_LIKES", stage: "feed", cause: "likes" };
   if (!proposalVersion && utteranceMentionsFollowersReach(question)) {
     return { ok: false, code: "FEED_UNSUPPORTED_REACH", stage: "feed", cause: "followers_reach" };
   }
@@ -151,7 +171,7 @@ export async function runFeed(opts: {
     ? ""
     : updateMode
       ? `\nUse mode "update" and target_feed_id "${updateId}".`
-      : "\nUse mode \"create\" and target_feed_id null.";
+      : '\nUse mode "create" and target_feed_id null.';
   const systemPrompt = proposalVersion ? FEED_SYSTEM_V2 : FEED_SYSTEM_V1;
   const userContent = `${question}${currentFeedPrompt}${modePrompt}${ownerContext ? `\n\n${ownerContext}` : ""}`;
   let consumedTokens = 0;
@@ -174,17 +194,24 @@ export async function runFeed(opts: {
         generated,
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error("feed_wall_clock")), remaining)),
       ]);
-      const promptTokens = timed.usage?.promptTokens ?? Math.max(1, Math.ceil((systemPrompt.length + content.length) / 4));
+      const promptTokens =
+        timed.usage?.promptTokens ?? Math.max(1, Math.ceil((systemPrompt.length + content.length) / 4));
       const completionTokens = timed.usage?.completionTokens ?? Math.max(1, Math.ceil(timed.text.length / 4));
       usage = {
         promptTokens: usage.promptTokens + promptTokens,
         completionTokens: usage.completionTokens + completionTokens,
-        estimated: usage.estimated || timed.usage?.promptTokens === undefined || timed.usage?.completionTokens === undefined,
+        estimated:
+          usage.estimated || timed.usage?.promptTokens === undefined || timed.usage?.completionTokens === undefined,
       };
-      consumedTokens += reportedUsageTokens(timed.usage) ?? estimateBrainTokens([
-        { role: "system", content: systemPrompt },
-        { role: "user", content },
-      ], timed.text);
+      consumedTokens +=
+        reportedUsageTokens(timed.usage) ??
+        estimateBrainTokens(
+          [
+            { role: "system", content: systemPrompt },
+            { role: "user", content },
+          ],
+          timed.text,
+        );
       return { ok: true, text: timed.text };
     } catch {
       consumedTokens += estimateBrainTokens([
@@ -194,7 +221,11 @@ export async function runFeed(opts: {
       return { ok: false };
     }
   };
-  const parse = (text: string): { ok: true; result: FeedProposalV1 | FeedProposalV2 } | { ok: false; cause: "json_parse" | "schema" | "unsupported_intent"; code?: ServiceErrorCode } => {
+  const parse = (
+    text: string,
+  ):
+    | { ok: true; result: FeedProposalV1 | FeedProposalV2 }
+    | { ok: false; cause: "json_parse" | "schema" | "unsupported_intent"; code?: ServiceErrorCode } => {
     let parsedJson: unknown;
     try {
       parsedJson = extractJson(text);
@@ -206,28 +237,38 @@ export async function runFeed(opts: {
       const raw = asRecord(parsedJson);
       if (!raw) return { ok: false, cause: "schema" };
       const rawFeed = asRecord(raw.feed);
-      const draft = rawFeed && "feed" in rawFeed
-        ? { name: rawFeed.name, icon: rawFeed.icon, feed: rawFeed.feed }
-        : { name: raw.name, icon: raw.icon, feed: raw.feed };
+      const draft =
+        rawFeed && "feed" in rawFeed
+          ? { name: rawFeed.name, icon: rawFeed.icon, feed: rawFeed.feed }
+          : { name: raw.name, icon: raw.icon, feed: raw.feed };
       const rawMapping = asRecord(raw.mapping);
       if (
         !rawMapping ||
         !["exact", "adjusted", "unsupported"].includes(String(rawMapping.status)) ||
         !Array.isArray(rawMapping.unmapped)
-      ) return { ok: false, cause: "schema" };
+      )
+        return { ok: false, cause: "schema" };
       const draftChecked = FeedDraftV2Schema.safeParse(draft);
       if (!draftChecked.success) return { ok: false, cause: "schema" };
       const rawEntries = rawMapping.unmapped;
-      const entries = rawEntries.filter((item): item is {
-        request: string;
-        reason: "likes_unavailable" | "followers_not_authorable" | "unknown_content" | "ambiguous";
-        suggestion?: string;
-      } => {
-        const value = asRecord(item);
-        return typeof value?.request === "string" &&
-          ["likes_unavailable", "followers_not_authorable", "unknown_content", "ambiguous"].includes(String(value.reason)) &&
-          (value.suggestion === undefined || typeof value.suggestion === "string");
-      });
+      const entries = rawEntries.filter(
+        (
+          item,
+        ): item is {
+          request: string;
+          reason: "likes_unavailable" | "followers_not_authorable" | "unknown_content" | "ambiguous";
+          suggestion?: string;
+        } => {
+          const value = asRecord(item);
+          return (
+            typeof value?.request === "string" &&
+            ["likes_unavailable", "followers_not_authorable", "unknown_content", "ambiguous"].includes(
+              String(value.reason),
+            ) &&
+            (value.suggestion === undefined || typeof value.suggestion === "string")
+          );
+        },
+      );
       if (entries.length !== rawEntries.length) return { ok: false, cause: "schema" };
       const normalizedEntries = entries.map((item) => ({
         request: item.request.slice(0, 200),
@@ -239,32 +280,51 @@ export async function runFeed(opts: {
       if (utteranceMentionsLikes(question) && !entriesForMapping.some((item) => item.reason === "likes_unavailable")) {
         entriesForMapping.push(unmapped(question, "likes_unavailable", LIKES_COPY));
       }
-      if (utteranceMentionsFollowersReach(question) && !entriesForMapping.some((item) => item.reason === "followers_not_authorable")) {
-        entriesForMapping.push(unmapped(question, "followers_not_authorable", "Choose friends, following, wot, me, or all."));
+      if (
+        utteranceMentionsFollowersReach(question) &&
+        !entriesForMapping.some((item) => item.reason === "followers_not_authorable")
+      ) {
+        entriesForMapping.push(
+          unmapped(question, "followers_not_authorable", "Choose friends, following, wot, me, or all."),
+        );
       }
-      if (utteranceMentionsUnknownContent(question) && !entriesForMapping.some((item) => item.reason === "unknown_content")) {
+      if (
+        utteranceMentionsUnknownContent(question) &&
+        !entriesForMapping.some((item) => item.reason === "unknown_content")
+      ) {
         entriesForMapping.push(unmapped(question, "unknown_content", "Omit content to include all content."));
       }
-      if (draftChecked.data.feed.reach === "followers" && !entriesForMapping.some((item) => item.reason === "followers_not_authorable")) {
-        entriesForMapping.push(unmapped("followers reach", "followers_not_authorable", "Choose friends, following, wot, me, or all."));
+      if (
+        draftChecked.data.feed.reach === "followers" &&
+        !entriesForMapping.some((item) => item.reason === "followers_not_authorable")
+      ) {
+        entriesForMapping.push(
+          unmapped("followers reach", "followers_not_authorable", "Choose friends, following, wot, me, or all."),
+        );
       }
-      if (draftChecked.data.feed.content === "unknown" && !entriesForMapping.some((item) => item.reason === "unknown_content")) {
+      if (
+        draftChecked.data.feed.content === "unknown" &&
+        !entriesForMapping.some((item) => item.reason === "unknown_content")
+      ) {
         entriesForMapping.push(unmapped("unknown content", "unknown_content", "Omit content to include all content."));
       }
       const feed = draftChecked.data.feed;
-      const adjusted = (
+      const adjusted =
         (requestedEnum(question, ["following", "followers", "friends", "all", "wot", "me"]) &&
           requestedEnum(question, ["following", "followers", "friends", "all", "wot", "me"]) !== feed.reach) ||
-        (requestedEnum(question, ["recent", "popularity"]) && requestedEnum(question, ["recent", "popularity"]) !== feed.sort) ||
-        (requestedEnum(question, ["columns", "wide", "visual", "list"]) && requestedEnum(question, ["columns", "wide", "visual", "list"]) !== feed.layout) ||
+        (requestedEnum(question, ["recent", "popularity"]) &&
+          requestedEnum(question, ["recent", "popularity"]) !== feed.sort) ||
+        (requestedEnum(question, ["columns", "wide", "visual", "list"]) &&
+          requestedEnum(question, ["columns", "wide", "visual", "list"]) !== feed.layout) ||
         (requestedEnum(question, ["short", "long", "image", "video", "link", "file", "collection", "unknown"]) &&
-          requestedEnum(question, ["short", "long", "image", "video", "link", "file", "collection", "unknown"]) !== feed.content) ||
-        entriesForMapping.some((item) => item.reason === "ambiguous")
-      );
-      const unsupported = entriesForMapping.some((item) =>
-        (item.reason === "likes_unavailable" && utteranceMentionsLikes(question)) ||
-        (item.reason === "followers_not_authorable" && feed.reach === "followers") ||
-        (item.reason === "unknown_content" && feed.content === "unknown"),
+          requestedEnum(question, ["short", "long", "image", "video", "link", "file", "collection", "unknown"]) !==
+            feed.content) ||
+        entriesForMapping.some((item) => item.reason === "ambiguous");
+      const unsupported = entriesForMapping.some(
+        (item) =>
+          (item.reason === "likes_unavailable" && utteranceMentionsLikes(question)) ||
+          (item.reason === "followers_not_authorable" && feed.reach === "followers") ||
+          (item.reason === "unknown_content" && feed.content === "unknown"),
       );
       const status = unsupported ? "unsupported" : adjusted || entriesForMapping.length > 0 ? "adjusted" : "exact";
       const proposal = {
@@ -273,11 +333,13 @@ export async function runFeed(opts: {
         bot: opts.tenant.bot,
         owner: opts.tenant.owner,
         generated_at: opts.now,
-        mode: updateMode ? "update" as const : "create" as const,
+        mode: updateMode ? ("update" as const) : ("create" as const),
         target_feed_id: updateId ?? null,
         feed: draftChecked.data,
         mapping: { status, unmapped: entriesForMapping },
-        warnings: (Array.isArray(raw.warnings) ? raw.warnings : []).filter((warning): warning is string => typeof warning === "string").slice(0, 8),
+        warnings: (Array.isArray(raw.warnings) ? raw.warnings : [])
+          .filter((warning): warning is string => typeof warning === "string")
+          .slice(0, 8),
         installed_user_feed_id: null,
       };
       const checked = parseFeedProposalV2(proposal);
@@ -308,23 +370,45 @@ export async function runFeed(opts: {
     }
     return { ok: true, result: checked.value };
   };
-  const first = opts.internalDraft !== undefined && proposalVersion
-    ? { ok: true as const, text: JSON.stringify({
-        ...opts.internalDraft,
-        mapping: { status: "exact", unmapped: [] },
-        warnings: [],
-      }) }
-    : await generate(userContent);
+  const first =
+    opts.internalDraft !== undefined && proposalVersion
+      ? {
+          ok: true as const,
+          text: JSON.stringify({
+            ...opts.internalDraft,
+            mapping: { status: "exact", unmapped: [] },
+            warnings: [],
+          }),
+        }
+      : await generate(userContent);
   if (!first.ok) {
-      return { ok: false, code: "BRAIN_UNAVAILABLE", stage: "feed", cause: "brain_throw", timings: { brain_ms: Math.round(performance.now() - brainStarted) }, settlementTokens: consumedTokens, usage };
+    return {
+      ok: false,
+      code: "BRAIN_UNAVAILABLE",
+      stage: "feed",
+      cause: "brain_throw",
+      timings: { brain_ms: Math.round(performance.now() - brainStarted) },
+      settlementTokens: consumedTokens,
+      usage,
+    };
   }
   let checked = parse(first.text);
   if (!checked.ok && checked.cause !== "unsupported_intent") {
     opts.telemetry?.increment("feed_retry", requestLabels);
-    const retry = await generate(`${userContent}\n\nValidation error: ${checked.cause}. Retry once with one valid JSON feed proposal.`);
+    const retry = await generate(
+      `${userContent}\n\nValidation error: ${checked.cause}. Retry once with one valid JSON feed proposal.`,
+    );
     if (!retry.ok) {
       opts.telemetry?.increment("feed_cause", { ...requestLabels, cause: "schema" });
-      return { ok: false, code: "FEED_SPECS_INVALID", stage: "feed", cause: "schema", timings: { brain_ms: Math.round(performance.now() - brainStarted) }, settlementTokens: consumedTokens, usage };
+      return {
+        ok: false,
+        code: "FEED_SPECS_INVALID",
+        stage: "feed",
+        cause: "schema",
+        timings: { brain_ms: Math.round(performance.now() - brainStarted) },
+        settlementTokens: consumedTokens,
+        usage,
+      };
     }
     checked = parse(retry.text);
   }
@@ -333,10 +417,32 @@ export async function runFeed(opts: {
     const code = checked.code ?? "FEED_SPECS_INVALID";
     if (code === "FEED_UNSUPPORTED_LIKES" || code === "FEED_UNSUPPORTED_REACH") {
       opts.telemetry?.increment("feed_cause", { ...requestLabels, cause: checked.cause });
-      return { ok: false, code, stage: "feed", cause: checked.cause, timings: { brain_ms: brainMs }, settlementTokens: consumedTokens, usage };
+      return {
+        ok: false,
+        code,
+        stage: "feed",
+        cause: checked.cause,
+        timings: { brain_ms: brainMs },
+        settlementTokens: consumedTokens,
+        usage,
+      };
     }
     opts.telemetry?.increment("feed_cause", { ...requestLabels, cause: checked.cause });
-    return { ok: false, code: "FEED_SPECS_INVALID", stage: "feed", cause: checked.cause, timings: { brain_ms: brainMs }, settlementTokens: consumedTokens, usage };
+    return {
+      ok: false,
+      code: "FEED_SPECS_INVALID",
+      stage: "feed",
+      cause: checked.cause,
+      timings: { brain_ms: brainMs },
+      settlementTokens: consumedTokens,
+      usage,
+    };
   }
-  return { ok: true, result: checked.result, timings: { brain_ms: brainMs }, settlementTokens: Math.max(1, consumedTokens), usage };
+  return {
+    ok: true,
+    result: checked.result,
+    timings: { brain_ms: brainMs },
+    settlementTokens: Math.max(1, consumedTokens),
+    usage,
+  };
 }

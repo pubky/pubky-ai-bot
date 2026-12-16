@@ -357,7 +357,8 @@ inside the private network. Record every `SKIP`. Exit 0 can include skipped
 checks. If optional [name checks](env-manifest.md) require variables for
 disabled features, check names manually and record the omission.
 
-Use `npx tsx scripts/ops/pubchi-probe.ts` with the signed request inputs
+From the root of the installed checkout, run `npm run build:schemas` before
+using `npx tsx scripts/ops/pubchi-probe.ts` with the signed request inputs
 listed in the script. Set `PROBE_C5_URI` and
 `PROBE_IMAGE_ONLY_URI` to public, indexed Social v1 posts of the form
 `pubky://<owner>/pub/social/v1/posts/<post-id>`. Use the versionless post

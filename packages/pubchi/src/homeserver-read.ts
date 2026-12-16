@@ -1,7 +1,7 @@
 import { Pubky, type Address, type PublicStorage } from "@synonymdev/pubky";
 import { decodeObject, limits, parseUri, ValidationError } from "pubky-social-specs";
 import { readResponseBodyCapped } from "../bot-kit/knowledge/bounded-body.js";
-import { parsePubchiTarget, type AskTarget } from "../pubchi-schemas/index.js";
+import { parsePubchiTarget, type AskTarget } from "@pubky/pubchi-schemas";
 
 export type PublicTargetSnapshot =
   | { kind: "post"; content: string; postKind: string }
@@ -26,21 +26,16 @@ export const HOMESERVER_READ_TIMEOUT_MS = 5_000;
 export const HOMESERVER_READ_MAX_BYTES = 64 * 1024;
 
 export class HomeserverReadError extends Error {
-  constructor(
-    readonly code: "homeserver_body_too_large" | "homeserver_invalid_json" | "homeserver_non_object",
-  ) {
+  constructor(readonly code: "homeserver_body_too_large" | "homeserver_invalid_json" | "homeserver_non_object") {
     super(code);
     this.name = "HomeserverReadError";
   }
 }
 
 function isNotFound(err: unknown): boolean {
-  if (!err || typeof err !== "object") {
-    return /404|not found|directory not found/i.test(err instanceof Error ? err.message : String(err));
-  }
-  const rec = err as { message?: unknown; data?: { statusCode?: unknown } };
-  if (rec.data && typeof rec.data === "object" && rec.data.statusCode === 404) return true;
-  const msg = typeof rec.message === "string" ? rec.message : String(err);
+  const rec = err && typeof err === "object" ? (err as { message?: unknown; data?: { statusCode?: unknown } }) : null;
+  if (rec?.data && typeof rec.data === "object" && rec.data.statusCode === 404) return true;
+  const msg = typeof rec?.message === "string" ? rec.message : String(err);
   return /404|not found|directory not found/i.test(msg);
 }
 
@@ -64,7 +59,9 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 const VERSION_PAGE_SIZE = 100;
 
 async function latestPublicPostVersion(
-  storage: PublicSnapshotStorage, reference: string, read: <T>(operation: () => Promise<T>) => Promise<T>,
+  storage: PublicSnapshotStorage,
+  reference: string,
+  read: <T>(operation: () => Promise<T>) => Promise<T>,
 ): Promise<string | null> {
   const directory = `${reference}/`;
   let cursor: string | null = null;
@@ -75,8 +72,12 @@ async function latestPublicPostVersion(
       if (!url.startsWith(directory)) continue;
       try {
         const version = parseUri(url);
-        if (version.kind === "post" && version.root === "public" && version.editId &&
-            (!head || version.editId > head.editId)) {
+        if (
+          version.kind === "post" &&
+          version.root === "public" &&
+          version.editId &&
+          (!head || version.editId > head.editId)
+        ) {
           head = { url, editId: version.editId };
         }
       } catch (error) {
@@ -93,7 +94,9 @@ async function latestPublicPostVersion(
 }
 
 async function readPublicTargetSnapshot(
-  storage: PublicSnapshotStorage, target: AskTarget, timeoutMs: number,
+  storage: PublicSnapshotStorage,
+  target: AskTarget,
+  timeoutMs: number,
 ): Promise<PublicTargetSnapshot | null> {
   const parsed = parsePubchiTarget(target);
   if (!parsed) throw new Error("invalid_public_target");
@@ -132,8 +135,13 @@ async function readPublicTargetSnapshot(
     return { kind: "user", name: user.name, bio: user.bio };
   } catch (error) {
     // The SDK reports a missing file/directory as an HTTP 404. Transport and decoding failures are distinct.
-    if (typeof error === "object" && error !== null && "data" in error &&
-        (error.data as { statusCode?: number } | null)?.statusCode === 404) return null;
+    if (
+      typeof error === "object" &&
+      error !== null &&
+      "data" in error &&
+      (error.data as { statusCode?: number } | null)?.statusCode === 404
+    )
+      return null;
     throw error;
   } finally {
     controller.abort();
@@ -173,7 +181,10 @@ export function createPublicHomeserverReader(opts?: {
   };
 }
 
-export function wrapReaderTimeout(reader: PublicHomeserverReader, timeoutMs = HOMESERVER_READ_TIMEOUT_MS): PublicHomeserverReader {
+export function wrapReaderTimeout(
+  reader: PublicHomeserverReader,
+  timeoutMs = HOMESERVER_READ_TIMEOUT_MS,
+): PublicHomeserverReader {
   return {
     ...(reader.readPublicTargetSnapshot && {
       readPublicTargetSnapshot: (target: AskTarget) => withTimeout(reader.readPublicTargetSnapshot!(target), timeoutMs),

@@ -15,7 +15,7 @@ import {
   type Tier,
   type DeviceDelegationV1,
   type Phase0Purpose,
-} from "../pubchi-schemas/index.js";
+} from "@pubky/pubchi-schemas";
 import { log } from "../bot-kit/log.js";
 import { PUBCHI_TENANT_CACHE_MS } from "./env.js";
 import { memoryKeyedLimiter, type KeyedLimiter } from "./preauth.js";
@@ -58,9 +58,7 @@ export type EffectiveTierInputs = {
   budget_tier: Tier;
 };
 
-export type DelegationResolve =
-  | { ok: true; delegation: DeviceDelegationV1 }
-  | TenantFail;
+export type DelegationResolve = { ok: true; delegation: DeviceDelegationV1 } | TenantFail;
 
 /**
  * Positive delegation cache: 15s after fetch completion. A revoked or replaced
@@ -92,7 +90,7 @@ const TIER_RANK: Record<Tier, number> = {
 
 export function effectiveTier(inputs: EffectiveTierInputs): Tier {
   return Object.values(inputs).reduce<Tier>(
-    (current, candidate) => TIER_RANK[current] <= TIER_RANK[candidate] ? current : candidate,
+    (current, candidate) => (TIER_RANK[current] <= TIER_RANK[candidate] ? current : candidate),
     "autonomous",
   );
 }
@@ -182,9 +180,7 @@ export function createTenantResolver(
     return { ok: false, code: "UPSTREAM_UNAVAILABLE", cause: "asker_fetch_limited" };
   }
 
-  async function fetchObject(uri: string): Promise<
-    { ok: true; status: number; body: unknown } | TenantFail
-  > {
+  async function fetchObject(uri: string): Promise<{ ok: true; status: number; body: unknown } | TenantFail> {
     const owner = uri.match(/^pubky:\/\/([^/]+)/)?.[1];
     if (!owner || !fetchLimiter.take(owner)) return fetchLimited();
     try {
@@ -215,7 +211,8 @@ export function createTenantResolver(
       const tenant = tenantEntry && t - tenantEntry.at < ttlFor(tenantEntry.result) ? "hit" : "miss";
       if (!signer) return { tenant, delegation: "miss" };
       const delegationEntry = delegationCache.get(`${asker}:${signer}`);
-      const delegation = delegationEntry && t - delegationEntry.at < delegationTtlFor(delegationEntry.result) ? "hit" : "miss";
+      const delegation =
+        delegationEntry && t - delegationEntry.at < delegationTtlFor(delegationEntry.result) ? "hit" : "miss";
       return { tenant, delegation };
     },
     async resolve(asker: string, bot: string): Promise<TenantResolve> {

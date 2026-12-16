@@ -1,10 +1,4 @@
-import {
-  PHASE0_BRAIN,
-  canonicalJson,
-  sha256Hex,
-  type BrainRefV1,
-  type TenantV1,
-} from "../pubchi-schemas/index.js";
+import { PHASE0_BRAIN, canonicalJson, sha256Hex, type BrainRefV1, type TenantV1 } from "@pubky/pubchi-schemas";
 import { createBrain } from "../bot-kit/brain/create.js";
 import { BrainEgressError, hostnameFromBaseUrl } from "../bot-kit/brain/egress.js";
 import type { Brain } from "../bot-kit/brain/types.js";

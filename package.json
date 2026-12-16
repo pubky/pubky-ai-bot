@@ -7,14 +7,18 @@
   "private": true,
   "type": "module",
   "main": "dist/main.js",
+  "workspaces": [
+    "packages/pubchi-schemas"
+  ],
   "engines": {
     "node": "^26.14.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && node scripts/copy-build-assets.mjs dist",
+    "build": "tsc -b tsconfig.build.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist",
+    "build:schemas": "npm run build --workspace @pubky/pubchi-schemas",
     "build:contract": "tsc -p tsconfig.contract.json && node scripts/copy-build-assets.mjs dist-contract",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.ops.json --noEmit",
-    "typecheck:standalone": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.ops.json --noEmit",
+    "typecheck": "npm run build:schemas && tsc --noEmit && tsc -p tsconfig.ops.json --noEmit",
+    "typecheck:standalone": "npm run build:schemas && tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.ops.json --noEmit",
     "lint": "node scripts/quality.mjs lint",
     "lint:fix": "node scripts/quality.mjs lint:fix",
     "format": "node scripts/quality.mjs format",
@@ -36,14 +40,16 @@
     "profile:publish": "tsx scripts/profile.ts",
     "post:publish": "tsx scripts/post.ts",
     "dashboard": "tsx scripts/dashboard.ts",
-    "drafts": "tsx src/main.ts --role drafts",
+    "predrafts": "npm run build:schemas",
+    "drafts": "node --preserve-symlinks --preserve-symlinks-main --import tsx src/main.ts --role drafts",
+    "prepubchi": "npm run build:schemas",
     "pubchi": "node --preserve-symlinks --preserve-symlinks-main --import tsx src/main.ts --role pubchi",
     "cost-bounds": "tsx scripts/cost-bounds.ts --write",
     "announcement": "tsx scripts/announcement.ts --write",
     "content:check": "tsx scripts/announcement.ts --check",
     "correct": "tsx scripts/correct.ts",
     "drill:killswitch": "tsx scripts/killswitch-drill.ts",
-    "build:drill": "tsc -p tsconfig.drill.json"
+    "build:drill": "tsc -b tsconfig.drill.json --stopBuildOnErrors"
   },
   "lint-staged": {
     "*.{ts,cts,mts,js,cjs,mjs}": [
@@ -55,6 +61,7 @@
     "@ai-sdk/openai": "4.0.136",
     "@huggingface/transformers": "4.3.2",
     "@prometheus-io/client": "0.16.1",
+    "@pubky/pubchi-schemas": "0.0.0",
     "@synonymdev/pubky": "0.20.0",
     "ai": "7.1.7",
     "bip39": "3.1.2",

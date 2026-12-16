@@ -1,10 +1,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { snapshotProjection, snapshotSha256 } from "../pubchi-schemas/index.js";
+import { snapshotProjection, snapshotSha256 } from "@pubky/pubchi-schemas";
 import { createPublicHomeserverReader } from "./homeserver-read.js";
 import { Nexus } from "../bot-kit/nexus/nexus.js";
-import { evaluateC5Candidate, taintField, type C5Candidate, type C5PolicyResult } from "./tags-policy.js";
+import { evaluateC5Candidate, taintField, type C5Candidate } from "./tags-policy.js";
 import { parseTarget, runTagSuggestions } from "./tags.js";
 import { TEST_OWNER, testTenant } from "./test-helpers.js";
 
@@ -100,7 +100,9 @@ describe.runIf(process.env.C5_GOLDEN === "1")("C5 live golden runner", () => {
   it("reports tag suggestions verified against current public homeserver targets", async () => {
     const { targets: indexed, nexus } = liveManifest();
     const homeserverPins = JSON.parse(readFileSync(HOMESERVER_PINS, "utf8")) as Array<{
-      kind: "post" | "user"; uri: string; snapshot_sha256: string;
+      kind: "post" | "user";
+      uri: string;
+      snapshot_sha256: string;
     }>;
     const pins = new Map(homeserverPins.map((entry) => [entry.uri, entry.snapshot_sha256]));
     const targets = [...indexed, ...homeserverPins];
@@ -112,34 +114,45 @@ describe.runIf(process.env.C5_GOLDEN === "1")("C5 live golden runner", () => {
       if (!target) throw new Error(`Invalid target in manifest: ${entry.uri}`);
       const started = performance.now();
       const result = await runTagSuggestions({
-        tenant, target, nexus, readPublicTargetSnapshot,
+        tenant,
+        target,
+        nexus,
+        readPublicTargetSnapshot,
         now: Math.floor(Date.now() / 1000),
         runId: `golden-${index}`,
       });
       const latency_ms = Math.round(performance.now() - started);
-      const snapshot = result.ok ? result.result.target?.snapshot_sha256 ?? null : null;
-      const suggestions = result.ok ? result.result.tag_suggestions ?? [] : [];
-      if (!snapshot) expect(suggestions).toEqual([]);
+      const snapshot = result.ok ? (result.result.target?.snapshot_sha256 ?? null) : null;
+      const suggestions = result.ok ? (result.result.tag_suggestions ?? []) : [];
+      expect(snapshot || suggestions.length === 0, "Suggestions require a verified snapshot").toBeTruthy();
       return {
-        uri: entry.uri, kind: entry.kind, latency_ms, snapshot_sha256: snapshot,
+        uri: entry.uri,
+        kind: entry.kind,
+        latency_ms,
+        snapshot_sha256: snapshot,
         changed_since_collection: snapshot && pins.has(entry.uri) ? snapshot !== pins.get(entry.uri) : null,
-        status: result.ok ? snapshot ? "verified" : "target_unavailable" : "upstream_unavailable",
+        status: result.ok ? (snapshot ? "verified" : "target_unavailable") : "upstream_unavailable",
         suggestions: suggestions.map((item) => ({ label: item.label, evidence: item.evidence, reviewer_decision: "" })),
       };
     }
     const results: Array<Awaited<ReturnType<typeof evaluate>>> = [];
     for (let i = 0; i < targets.length; i += 4) {
-      results.push(...await Promise.all(targets.slice(i, i + 4).map((target, n) => evaluate(target, i + n))));
+      results.push(...(await Promise.all(targets.slice(i, i + 4).map((target, n) => evaluate(target, i + n)))));
     }
-    const latencies = results.filter((item) => item.status === "verified").map((item) => item.latency_ms).sort((a, b) => a - b);
-    const percentile = (p: number) => latencies.length ? latencies[Math.ceil(latencies.length * p) - 1] : null;
+    const latencies = results
+      .filter((item) => item.status === "verified")
+      .map((item) => item.latency_ms)
+      .sort((a, b) => a - b);
+    const percentile = (p: number) => (latencies.length ? latencies[Math.ceil(latencies.length * p) - 1] : null);
     const aggregate = {
-      targets: results.length, verified: latencies.length,
+      targets: results.length,
+      verified: latencies.length,
       changed_since_collection: results.filter((item) => item.changed_since_collection === true).length,
       target_unavailable: results.filter((item) => item.status === "target_unavailable").length,
       upstream_unavailable: results.filter((item) => item.status === "upstream_unavailable").length,
       suggestions_total: results.reduce((sum, item) => sum + item.suggestions.length, 0),
-      p50_ms: percentile(0.5), p95_ms: percentile(0.95),
+      p50_ms: percentile(0.5),
+      p95_ms: percentile(0.95),
     };
     mkdirSync("/tmp/pubchi-c5/svc", { recursive: true });
     writeFileSync(REPORT, `${JSON.stringify({ scout: "not configured", aggregate, targets: results }, null, 2)}\n`);

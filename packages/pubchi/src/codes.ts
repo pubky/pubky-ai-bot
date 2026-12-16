@@ -1,4 +1,4 @@
-import { ERROR_CODES, type ErrorCode } from "../pubchi-schemas/index.js";
+import { ERROR_CODES, type ErrorCode } from "@pubky/pubchi-schemas";
 
 /** Schema codes plus Phase 0 service-only codes. Never leak internals. */
 export const SERVICE_ERROR_CODES = [

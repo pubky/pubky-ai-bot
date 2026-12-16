@@ -1,6 +1,8 @@
 {
   "extends": "./tsconfig.json",
+  "references": [{ "path": "./packages/pubchi-schemas" }],
   "compilerOptions": {
+    "tsBuildInfoFile": "./tsconfig.drill.tsbuildinfo",
     "rootDir": ".",
     "outDir": "dist"
   },

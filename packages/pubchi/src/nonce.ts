@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { CLOCK_SKEW_SECONDS, type NonceStore } from "../pubchi-schemas/index.js";
+import { CLOCK_SKEW_SECONDS, type NonceStore } from "@pubky/pubchi-schemas";
 
 export const NONCE_RETENTION_SECONDS = CLOCK_SKEW_SECONDS;
 
@@ -31,9 +31,6 @@ export function postgresNonceStore(pool: Pick<pg.Pool, "query">, asker: string):
   };
 }
 
-export function nonceStoreForAsker(
-  factory: (asker: string) => NonceStore,
-  asker: string,
-): NonceStore {
+export function nonceStoreForAsker(factory: (asker: string) => NonceStore, asker: string): NonceStore {
   return factory(asker);
 }
