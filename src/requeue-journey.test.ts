@@ -1,3 +1,4 @@
+import { JEB_PUBKY } from "./weekly/types.js";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
@@ -175,7 +176,7 @@ describe("operator requeue carries the persona snapshot through reason and publi
   }
 
   async function publishNext(transport: RecordingHomeserver): Promise<void> {
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     try {
       await publishOne(store, transport, publishCfg, row!, createRunPublishHooks(() => store, persona));
@@ -318,7 +319,7 @@ describe("operator requeue carries the persona snapshot through reason and publi
       expect((await store.listOverdueUnpublished(0)).some(row => row.mention_key === uri)).toBe(false);
       expect(await store.listStaleProcessingMentions(0)).toContain(uri);
       expect(await queueReapedTimeoutFallback(store, uri, { post: async () => mentionView(id) })).toBe(true);
-      expect((await store.claimPublish(5))?.replace_post_id).toBe(target);
+      expect((await store.claimPublish(JEB_PUBKY, 5))?.replace_post_id).toBe(target);
     } finally {
       await reset(uri);
     }
@@ -336,7 +337,7 @@ describe("operator requeue carries the persona snapshot through reason and publi
       const result = await requeueOne({ uri, store, fetchPost: async () => mentionView(id), botPk: BOT, persona, replace: true });
       expect(result.ok).toBe(true);
       await claimAndReason(new Nexus(url, 2_000), async () => true);
-      expect((await store.claimPublish(5))?.replace_post_id).toBe(target);
+      expect((await store.claimPublish(JEB_PUBKY, 5))?.replace_post_id).toBe(target);
     } finally {
       await closeServer(server);
       await reset(uri);

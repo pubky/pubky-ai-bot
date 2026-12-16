@@ -31,6 +31,7 @@ async function runAll(cfg: Config): Promise<0 | 1> {
   const parentStore = new Store(cfg.databaseUrl);
   try {
     await parentStore.migrate(botPk);
+    await parentStore.assertPublisherIdentity(botPk);
     const chunks = await parentStore.knowledgeChunkCount();
     if (chunks === 0) {
       log.info("knowledge corpus empty; run --role ingest-knowledge");
