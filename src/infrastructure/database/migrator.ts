@@ -82,7 +82,7 @@ export class DatabaseMigrator {
     return this.migrationsCache;
   }
 
-  async runMigrations(botPk = process.env.JEB_BOT_PK): Promise<void> {
+  async runMigrations(botPk = process.env.JEB_BOT_PK, checkPublisher?: () => Promise<void>): Promise<void> {
     const lock = await this.pool.connect();
     try {
       // A blocking pg_advisory_lock() query retains a transaction snapshot
@@ -99,6 +99,18 @@ export class DatabaseMigrator {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       try {
+        // Check under the lock so two first boots with different keys cannot
+        // both observe an empty database. Migration 110 creates the registry.
+        if (checkPublisher) {
+          const { rows } = await lock.query<{ registry: boolean; ledger: boolean }>(
+            "SELECT to_regclass('public.personas') IS NOT NULL AS registry, to_regclass('public.migrations') IS NOT NULL AS ledger",
+          );
+          if (rows[0]?.registry) {
+            await checkPublisher();
+          } else if (rows[0]?.ledger && (await lock.query("SELECT 1 FROM public.migrations WHERE id = 110")).rowCount) {
+            throw new Error("Jeb database is missing its registered publisher identity");
+          }
+        }
         await this.runMigrationsLocked(botPk?.trim());
       } finally {
         await lock.query("SELECT pg_advisory_unlock($1)", [JEB_MIGRATION_LOCK]);

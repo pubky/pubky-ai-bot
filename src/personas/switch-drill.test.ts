@@ -123,7 +123,6 @@ function expectWithinDeadline(result: DrillResult, intervalMs: number): void {
   expect(intervalMs).toBeLessThanOrEqual(OBSERVATION_DEADLINE_MS);
   expect(result.effectMs).toBeGreaterThan(0);
   expect(result.effectMs).toBeLessThanOrEqual(Math.min(intervalMs, OBSERVATION_DEADLINE_MS));
-  expect(result.actionsWhileOn).toBe(0);
   expect(result.recoverMs).toBeGreaterThan(0);
   expect(result.recoverMs).toBeLessThanOrEqual(Math.min(intervalMs, OBSERVATION_DEADLINE_MS));
 }
@@ -188,6 +187,7 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
         flip: await flipper(PROBE, name),
         actions: () => polls,
       });
+      expect(result.actionsWhileOn).toBe(0);
       expectWithinDeadline(result, DEFAULT_POLL_MS);
     });
   }
@@ -224,6 +224,7 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
           flip: await flipper(PROBE, name),
           actions: () => claims,
         });
+        expect(result.actionsWhileOn).toBe(0);
         expectWithinDeadline(result, REASON_IDLE_MAX_MS);
       } finally {
         await loopStore.close();
@@ -248,7 +249,8 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
         throw new Error("the drill publishes nothing");
       };
       const transport = {
-        botPk: DRILL_BOT,
+        // This loop publishes as the suite's registered persona, unlike the ingest probe.
+        botPk: process.env.JEB_BOT_PK!,
         putJson: unexpected,
         putBytes: unexpected,
         getJson: unexpected,
@@ -286,6 +288,7 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
         flip: await flipper(persona.snapshot.pack.id, name),
         actions: () => claims,
       });
+      expect(result.actionsWhileOn).toBe(0);
       expectWithinDeadline(result, PUBLISH_IDLE_MAX_MS);
     });
   }

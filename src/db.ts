@@ -110,26 +110,36 @@ export const JEB_PROACTIVE_CAP_LOCK = 2016090401;
 
 export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, PublishStore, WebStore, TagStore {
   readonly pool: pg.Pool;
+  private verifiedPublisherPk?: string;
 
-  constructor(url: string) {
+  constructor(
+    url: string,
+    private readonly operatorBotPk?: string,
+  ) {
     this.pool = new pg.Pool({ connectionString: url, max: 8 });
   }
 
-  async migrate(botPk?: string): Promise<void> {
+  async migrate(botPk = this.operatorBotPk): Promise<void> {
     if (process.env.JEB_SKIP_MIGRATIONS === "1") return;
     const migrator = new DatabaseMigrator(this.pool);
-    await migrator.runMigrations(botPk);
+    await migrator.runMigrations(botPk, botPk ? () => this.assertPublisherIdentity(botPk) : undefined);
     await this.pool.query(`ALTER TABLE handled_mentions ADD COLUMN IF NOT EXISTS bot_id TEXT`);
   }
 
   async assertPublisherIdentity(botPk: string): Promise<void> {
-    const identity = await this.pool.query<{ bot_pk: string }>("SELECT bot_pk FROM personas WHERE id = 'jeb'");
+    const identity = await this.pool.query<{ bot_pk: string }>("SELECT bot_pk FROM public.personas WHERE id = 'jeb'");
     const registered = identity.rows[0]?.bot_pk;
     if (!registered) throw new Error("Jeb database is missing its registered publisher identity");
-    if (registered === botPk) return;
+    if (registered === botPk) {
+      // Already queued tags retain their original owner even when disabling
+      // the persona turns off the database default for new approvals.
+      this.verifiedPublisherPk = botPk;
+      return;
+    }
     // Stage B3 runs a throwaway signer against a restored copy. Only the
     // two process-level stops survive admin switch changes until restart.
-    if (process.env.JEB_DISABLED === "1" && process.env.JEB_SWITCH_GLOBAL === "1") return;
+    // An operator's revoke command actually signs a DELETE, even while paused.
+    if (!this.operatorBotPk && process.env.JEB_DISABLED === "1" && process.env.JEB_SWITCH_GLOBAL === "1") return;
     throw new Error("Jeb database belongs to a different bot. Check the signing key and DATABASE_URL.");
   }
 
@@ -1011,7 +1021,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   async getArtifactTag(postUri: string, label: string) {
-    return getArtifactTagSql(this.ingestDb(), postUri, label);
+    return getArtifactTagSql(this.ingestDb(), postUri, label, this.verifiedPublisherPk ?? this.operatorBotPk);
   }
 
   async markArtifactTagRevoked(id: number): Promise<void> {
@@ -1031,7 +1041,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     try {
       await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [key]);
       try {
-        const row = await getArtifactTagSql(client, postUri, label);
+        const row = await getArtifactTagSql(client, postUri, label, this.verifiedPublisherPk ?? this.operatorBotPk);
         return await run(
           row && {
             ...row,

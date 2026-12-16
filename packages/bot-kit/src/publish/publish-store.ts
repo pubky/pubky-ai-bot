@@ -62,7 +62,7 @@ export type PublishClaimRow = {
   collection_id: string | null;
   approved_by: string | null;
   categories: string[];
-  persona_snapshot: unknown | null;
+  persona_snapshot: unknown;
 };
 
 export type PublishPausedScopes = {
@@ -284,9 +284,8 @@ export async function getPublishRequestPostId(db: Queryable, mentionKey: string)
     `SELECT replace_post_id FROM publish_requests WHERE mention_key = $1 ORDER BY id DESC LIMIT 1`,
     [mentionKey],
   );
-  return r.rows[0]?.replace_post_id === null || r.rows[0]?.replace_post_id === undefined
-    ? null
-    : String(r.rows[0].replace_post_id);
+  const postId = r.rows[0]?.replace_post_id;
+  return typeof postId === "string" ? postId : null;
 }
 
 function publishScopePredicate(scope: "proactive" | "weekly" | "collections"): string {
@@ -864,13 +863,22 @@ export async function markArtifactTagFailed(
   );
 }
 
-export async function getArtifactTag(db: Queryable, postUri: string, label: string): Promise<ArtifactTagRow | null> {
+export async function getArtifactTag(
+  db: Queryable,
+  postUri: string,
+  label: string,
+  botPk?: string,
+): Promise<ArtifactTagRow | null> {
+  // Scope both the approval and the historical URI spellings used for DELETE.
   const r = await db.query(
-    `SELECT id, post_uri, status, tag_uri,
-            ARRAY(SELECT DISTINCT post_uri FROM artifact_tags WHERE post_key = $1 AND label = $2) AS source_uris
-       FROM artifact_tags WHERE post_key = $1 AND label = $2 AND status <> 'superseded'
+    `WITH owned AS (
+       SELECT id, post_uri, status, tag_uri FROM artifact_tags
+       WHERE post_key = $1 AND label = $2 AND target_bot_pk = COALESCE($3, public.persona_default_bot_pk())
+     )
+     SELECT id, post_uri, status, tag_uri, ARRAY(SELECT DISTINCT post_uri FROM owned) AS source_uris
+       FROM owned WHERE status <> 'superseded'
        ORDER BY (status IN ('queued','retry','publishing','published','revoking')) DESC, id DESC LIMIT 1`,
-    [postIdentityKey(postUri), label],
+    [postIdentityKey(postUri), label, botPk ?? null],
   );
   const row = r.rows[0];
   if (!row) return null;
@@ -879,7 +887,7 @@ export async function getArtifactTag(db: Queryable, postUri: string, label: stri
     status: String(row.status),
     post_uri: String(row.post_uri),
     source_uris: row.source_uris as string[],
-    tag_uri: row.tag_uri === null ? null : String(row.tag_uri),
+    tag_uri: typeof row.tag_uri === "string" ? row.tag_uri : null,
   };
 }
 
