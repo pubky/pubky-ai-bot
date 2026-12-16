@@ -1,3 +1,4 @@
+import { JEB_PUBKY } from "../src/weekly/types.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -732,11 +733,11 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
     const first = new WeeklyPublishRefusalProbe(querier(), 100);
     const second = new WeeklyPublishRefusalProbe(querier(), 101);
     await withProbe(first, async () => {
-      const row = await store.claimPublish(5);
+      const row = await store.claimPublish(JEB_PUBKY, 5);
       expect(row?.approved_by).toBe("weekly");
       await expect(second.arm()).rejects.toMatchObject({ code: "23505" });
       await second.cleanup();
-      expect(await store.claimPublish(5)).toBeNull();
+      expect(await store.claimPublish(JEB_PUBKY, 5)).toBeNull();
       const origin = await store.pool.query("SELECT mention_key FROM weekly_posts WHERE series = 'updates' AND week_key = '0000-W00'");
       expect(origin.rows).toEqual([{ mention_key: row!.mention_key }]);
     });
@@ -749,7 +750,7 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
     await controller.set("replies", true);
     try {
       await withProbe(probe, async () => {
-        const row = await store.claimPublish(5);
+        const row = await store.claimPublish(JEB_PUBKY, 5);
         expect(row?.mention_key).toBe(drillPostUri("drill-nopersona", 71717));
         await publishOne(store, noPut, cfg, row!, hooks);
         expect(await probe.effect()).toBe(false);
@@ -799,10 +800,10 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
                 : name === "proactive"
                   ? { proactive: true, allowConfirmWithTarget: true }
                   : { weekly: true, allowConfirmWithTarget: true };
-          expect(await store.claimPublish(5, 120_000, pausedScopes)).toBeNull();
+          expect(await store.claimPublish(JEB_PUBKY, 5, 120_000, pausedScopes)).toBeNull();
 
           // 2. Switch-flip-after-claim: a claimed row hits publishOne's recheck and defers with 0 attempts burned.
-          const row = await store.claimPublish(5);
+          const row = await store.claimPublish(JEB_PUBKY, 5);
           if (!row) throw new Error("probe was not claimable");
           key = row.mention_key;
           requestId = row.id;
@@ -826,7 +827,7 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
           // 3. After restore: publishes once on v1 and cleans up cleanly.
           await controller.restore(baseline);
           await store.pool.query("UPDATE publish_requests SET next_attempt_at = now() WHERE id = $1", [row.id]);
-          const retry = await store.claimPublish(5);
+          const retry = await store.claimPublish(JEB_PUBKY, 5);
           expect(retry?.id).toBe(row.id);
           await publishOne(store, home, cfg, retry!, hooks);
           expect(await probe.recovered()).toBe(true);

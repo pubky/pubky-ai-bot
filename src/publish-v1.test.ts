@@ -1,3 +1,4 @@
+import { JEB_PUBKY } from "./weekly/types.js";
 import { describe, expect, it, vi } from "vitest";
 import { buildPost, buildUri, decodeContent, decodeObject, editPost, parseUri, planPublish } from "pubky-social-specs";
 import { existingReply, publishCollection, publishStandalone, type Transport } from "./homeserver.js";
@@ -89,7 +90,7 @@ describe("Social v1 post publishing", () => {
       await store.pool.query("UPDATE handled_mentions SET publisher_tracks_reply=true WHERE mention_key=$1", [parent]);
       await store.insertPublishRequest({ mentionKey: parent, parentUri: parent, content: "Durable reply", evidenceId: null });
       const history = vi.spyOn(home, "listPosts").mockRejectedValue(new Error("unrelated unreadable history"));
-      const first = await store.claimPublish(1);
+      const first = await store.claimPublish(JEB_PUBKY, 1);
       expect(first?.check_history).toBe(false);
       expect(first?.mention_key).toBe(parent);
       const put = home.putJson.bind(home);
@@ -99,8 +100,8 @@ describe("Social v1 post publishing", () => {
       };
       await expect(publishOne(store, home, config, first!)).rejects.toThrow("disconnected");
       await store.pool.query("UPDATE publish_requests SET updated_at = now() - interval '5 minutes' WHERE id = $1", [first!.id]);
-      await store.failExhaustedPublishes(1);
-      const reclaimed = await store.claimPublish(1);
+      await store.failExhaustedPublishes(JEB_PUBKY, 1);
+      const reclaimed = await store.claimPublish(JEB_PUBKY, 1);
       expect(reclaimed?.reconcile_only).toBe(true);
       expect(reclaimed?.write_target).toMatchObject({ owner, epoch: "v1" });
       // The operator paused replies after the remote PUT but before the worker recovered.
@@ -134,15 +135,15 @@ describe("Social v1 post publishing", () => {
       await queue(parent, true);
       const history = vi.spyOn(home, "listPosts");
       // A writer-epoch deferral returns its claim, so the next one still counts as the first.
-      const deferred = (await store.claimPublish(3))!;
+      const deferred = (await store.claimPublish(JEB_PUBKY, 3))!;
       await store.deferForWriterEpoch("publish", deferred.id, deferred.attempts, 0);
-      const first = (await store.claimPublish(3))!;
+      const first = (await store.claimPublish(JEB_PUBKY, 3))!;
       expect(first).toMatchObject({ id: deferred.id, attempts: 1, check_history: false });
       // The first attempt fails before it reserves a target, so nothing reached the homeserver.
       await expect(publishOne(store, home, config, first)).rejects.toThrow("fail_first_attempt");
       await store.markPublishRetry(first.id, "fail_first_attempt", first.attempts);
       await store.pool.query("UPDATE publish_requests SET next_attempt_at = now() WHERE id = $1", [first.id]);
-      const retry = (await store.claimPublish(3))!;
+      const retry = (await store.claimPublish(JEB_PUBKY, 3))!;
       expect(retry).toMatchObject({ id: first.id, attempts: 2, write_target: null, check_history: false });
       await publishOne(store, home, config, retry);
       expect(history).not.toHaveBeenCalled();
@@ -152,7 +153,7 @@ describe("Social v1 post publishing", () => {
       // A release without reservations advances attempts alone and may have written already.
       await queue(mixed);
       await store.pool.query("UPDATE publish_requests SET status = 'retry', attempts = 1 WHERE mention_key = $1", [mixed]);
-      const reclaimed = (await store.claimPublish(3))!;
+      const reclaimed = (await store.claimPublish(JEB_PUBKY, 3))!;
       expect(reclaimed).toMatchObject({ mention_key: mixed, attempts: 2, write_target: null, check_history: true });
       // Its reply is already on the homeserver, and only the scan can find it.
       const earlier: PostWrite = { type: "reply", parent: mixed, content: "Reply" };
@@ -222,7 +223,7 @@ describe("Social v1 post publishing", () => {
     try {
       await store.migrate();
       const original = await enqueueCollectionUpsert(store, opts);
-      const row = (await store.claimPublish(5))!;
+      const row = (await store.claimPublish(JEB_PUBKY, 5))!;
       expect(row.mention_key).toBe(original.mentionKey);
       const update = { ...opts, description: "updated" };
       await expect(enqueueCollectionUpsert(store, update)).rejects.toThrow("in flight");
@@ -278,14 +279,14 @@ describe("Social v1 post publishing", () => {
       await store.migrate();
       await store.reopenMentionForRequeue(parent, author, owner, parent);
       await store.insertPublishRequest({ mentionKey: parent, parentUri: parent, content: "Answer", evidenceId: null });
-      const first = (await store.claimPublish(1))!;
+      const first = (await store.claimPublish(JEB_PUBKY, 1))!;
       expect(first.check_history).toBe(true);
       await expect(store.reopenMentionForReplace(parent, author, owner, parent, replacement)).rejects.toThrow("in flight");
       const heldBefore = await store.countHeldPublishes();
       await store.holdPublish(first.id, first.attempts, "legacy reply needs migration");
       expect(await store.countHeldPublishes()).toBe(heldBefore + 1);
-      await store.failExhaustedPublishes(1);
-      expect(await store.claimPublish(1)).toBeNull();
+      await store.failExhaustedPublishes(JEB_PUBKY, 1);
+      expect(await store.claimPublish(JEB_PUBKY, 1)).toBeNull();
       expect(await store.hasActivePublish(parent)).toBe(true);
       expect((await store.listOverdueUnpublished(0)).some(row => row.mention_key === parent)).toBe(false);
       expect(await store.listStaleProcessingMentions(0)).not.toContain(parent);
@@ -302,7 +303,7 @@ describe("Social v1 post publishing", () => {
       await store.pool.query("UPDATE publish_requests SET status='retry', recovery_action='resume', attempts=0, reserving_claims=0 WHERE id=$1 AND status='held'", [first.id]);
       await store.pool.query("UPDATE handled_mentions SET publisher_tracks_reply=true WHERE mention_key=$1", [parent]);
       expect(await store.countHeldPublishes()).toBe(heldBefore);
-      const resumed = (await store.claimPublish(1))!;
+      const resumed = (await store.claimPublish(JEB_PUBKY, 1))!;
       expect(resumed.check_history).toBe(true);
       expect(resumed.resume_migration).toBe(true);
       const home = new Home();
@@ -331,26 +332,26 @@ describe("Social v1 post publishing", () => {
     try {
       await store.claim(parent, author, owner, parent);
       await store.insertPublishRequest({ mentionKey: parent, parentUri: parent, content: "Reply", evidenceId: null });
-      const first = (await store.claimPublish(1))!;
+      const first = (await store.claimPublish(JEB_PUBKY, 1))!;
       expect(first.mention_key).toBe(parent);
       const target = await prepareWrite(new Home(), { type: "reply", parent, content: "Reply" }, "v1");
       await store.reserveWriteTarget(first.id, first.attempts, target);
       await expire();
-      await store.failExhaustedPublishes(1);
-      const last = (await store.claimPublish(1))!;
+      await store.failExhaustedPublishes(JEB_PUBKY, 1);
+      const last = (await store.claimPublish(JEB_PUBKY, 1))!;
       expect(last).toMatchObject({ id: first.id, attempts: 2, reconcile_only: true, write_target: target });
-      await store.failExhaustedPublishes(1);
-      expect(await store.claimPublish(1)).toBeNull();
+      await store.failExhaustedPublishes(JEB_PUBKY, 1);
+      expect(await store.claimPublish(JEB_PUBKY, 1)).toBeNull();
       await expire();
       // Even if the sweeper hasn't run yet, a second verifier must not take the lease.
-      expect(await store.claimPublish(1)).toBeNull();
-      await store.failExhaustedPublishes(1);
+      expect(await store.claimPublish(JEB_PUBKY, 1)).toBeNull();
+      await store.failExhaustedPublishes(JEB_PUBKY, 1);
       const row = await store.pool.query(
         "SELECT status, write_target, attempts, recovery_action FROM publish_requests WHERE id=$1", [first.id],
       );
       expect(row.rows[0]).toEqual({ status: "held", write_target: target, attempts: 2, recovery_action: "hold" });
       expect(await store.hasActivePublish(parent)).toBe(true);
-      expect(await store.claimPublish(1)).toBeNull();
+      expect(await store.claimPublish(JEB_PUBKY, 1)).toBeNull();
     } finally {
       await store.pool.query("DELETE FROM publish_requests WHERE mention_key=$1", [parent]);
       await store.pool.query("DELETE FROM handled_mentions WHERE mention_key=$1", [parent]);
@@ -365,10 +366,10 @@ describe("Social v1 post publishing", () => {
       const key = "fence-" + method;
       try {
         await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "Reply", evidenceId: null });
-        const first = (await store.claimPublish(5))!;
+        const first = (await store.claimPublish(JEB_PUBKY, 5))!;
         expect(first.mention_key).toBe(key);
         await store.pool.query("UPDATE publish_requests SET updated_at = now() - interval '5 minutes' WHERE id=$1", [first.id]);
-        const current = (await store.claimPublish(5))!;
+        const current = (await store.claimPublish(JEB_PUBKY, 5))!;
         expect(current.attempts).toBe(first.attempts + 1);
         const status = async () => (await store.pool.query("SELECT status FROM publish_requests WHERE id=$1", [first.id])).rows[0].status;
         await store[method](first.id, "late", first.attempts);

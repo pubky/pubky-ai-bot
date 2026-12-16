@@ -124,7 +124,7 @@ export type CollectionQueue = Pick<PublishStore, "getPublishRequestPostId" | "su
 export interface PublishStore extends ArtifactTagWriter {
   withCollectionUpdate<T>(mentionKey: string, run: (queue: CollectionQueue) => Promise<T>): Promise<T>;
   ping(): Promise<boolean>;
-  migrate(): Promise<void>;
+  migrate(botPk?: string): Promise<void>;
   close(): Promise<void>;
   killSwitchOn?(): Promise<boolean>;
   globalSwitchOn?(): Promise<boolean>;
@@ -145,15 +145,16 @@ export interface PublishStore extends ArtifactTagWriter {
   insertPublishRequest(row: PublishRequestInsert): Promise<boolean>;
   getPublishRequestPostId(mentionKey: string): Promise<string | null>;
   claimPublish(
+    botPk: string,
     maxAttempts: number,
     staleMs?: number,
     pausedScopes?: PublishPausedScopes,
   ): Promise<PublishClaimRow | null>;
   markPublishSendStarted?(id: number, attempt: number, claimToken?: number): Promise<void>;
-  reclaimUnstartedStalePublishes?(staleMs: number): Promise<number>;
-  reclaimUnstartedStaleArtifactTags?(staleMs: number): Promise<number>;
-  failExhaustedPublishes(maxAttempts: number, staleMs?: number): Promise<number>;
-  failExhaustedArtifactTags(maxAttempts: number, staleMs?: number): Promise<number>;
+  reclaimUnstartedStalePublishes?(botPk: string, staleMs: number): Promise<number>;
+  reclaimUnstartedStaleArtifactTags?(botPk: string, staleMs: number): Promise<number>;
+  failExhaustedPublishes(botPk: string, maxAttempts: number, staleMs?: number): Promise<number>;
+  failExhaustedArtifactTags(botPk: string, maxAttempts: number, staleMs?: number): Promise<number>;
   deferForWriterEpoch(
     queue: "publish" | "artifact",
     id: number,
@@ -186,11 +187,11 @@ export interface PublishStore extends ArtifactTagWriter {
   setPublishCategories(id: number, categories: string[]): Promise<void>;
   clearFailFirst(id: number): Promise<void>;
   supersedePublishForReplace(mentionKey: string): Promise<void>;
-  claimPendingTags(maxAttempts: number): Promise<PendingTagRow | null>;
+  claimPendingTags(botPk: string, maxAttempts: number): Promise<PendingTagRow | null>;
   markTagsDone(id: number, tagUris: string[]): Promise<void>;
   markTagRetry(id: number, err: string): Promise<void>;
   insertArtifactTag(row: { postUri: string; label: string; approvedBy: string }): Promise<boolean>;
-  claimPendingArtifactTag(maxAttempts: number, staleMs?: number): Promise<PendingArtifactTagRow | null>;
+  claimPendingArtifactTag(botPk: string, maxAttempts: number, staleMs?: number): Promise<PendingArtifactTagRow | null>;
   markArtifactTagSendStarted?(id: number, attempt: number, claimToken?: number): Promise<void>;
   markArtifactTagDone(id: number, tagUri: string, claimToken?: number): Promise<number>;
   markArtifactTagRetry(id: number, err: string, attempts: number, claimToken?: number): Promise<void>;
@@ -297,6 +298,7 @@ function publishScopePredicate(scope: "proactive" | "weekly" | "collections"): s
 
 export async function claimPublish(
   db: Queryable,
+  botPk: string,
   maxAttempts: number,
   staleMs = 120_000,
   pausedScopes?: PublishPausedScopes,
@@ -326,7 +328,7 @@ export async function claimPublish(
   const r = await db.query(
     `WITH candidate AS (
        SELECT id FROM publish_requests
-       WHERE recovery_action IS DISTINCT FROM 'hold' AND attempts <= $1 AND (
+       WHERE target_bot_pk = $3 AND recovery_action IS DISTINCT FROM 'hold' AND attempts <= $1 AND (
            (status IN ('queued', 'retry') AND next_attempt_at <= now()
              AND (attempts < $1 OR write_target IS NOT NULL OR last_error IS NOT NULL))
            OR (status = 'publishing' AND updated_at < now() - ($2::text || ' milliseconds')::interval)
@@ -361,7 +363,7 @@ export async function claimPublish(
          LIMIT 1
        ) AS persona_snapshot
      FROM updated`,
-    [maxAttempts, String(staleMs)],
+    [maxAttempts, String(staleMs), botPk],
   );
   const row = r.rows[0];
   if (!row) return null;
@@ -418,6 +420,7 @@ export async function markPublishSendStarted(
  */
 export async function reclaimUnstartedStalePublishes(
   db: Queryable,
+  botPk: string,
   staleMs = 120_000,
 ): Promise<number> {
   const r = await db.query(
@@ -428,12 +431,12 @@ export async function reclaimUnstartedStalePublishes(
            claim_send_started = FALSE,
            next_attempt_at = now(),
            updated_at = now()
-     WHERE status = 'publishing'
+     WHERE target_bot_pk = $2 AND status = 'publishing'
        AND claim_send_started = FALSE
        AND write_target IS NULL
        AND attempts > 0
        AND updated_at < now() - ($1::text || ' milliseconds')::interval`,
-    [String(staleMs)],
+    [String(staleMs), botPk],
   );
   return r.rowCount ?? 0;
 }
@@ -447,6 +450,7 @@ export async function reclaimUnstartedStalePublishes(
  */
 export async function reclaimUnstartedStaleArtifactTags(
   db: Queryable,
+  botPk: string,
   staleMs = 120_000,
 ): Promise<number> {
   const r = await db.query(
@@ -456,18 +460,19 @@ export async function reclaimUnstartedStaleArtifactTags(
            claim_send_started = FALSE,
            next_attempt_at = now(),
            updated_at = now()
-     WHERE status = 'publishing'
+     WHERE target_bot_pk = $2 AND status = 'publishing'
        AND claim_send_started = FALSE
        AND attempts > 0
        AND updated_at < now() - ($1::text || ' milliseconds')::interval
        AND pg_try_advisory_xact_lock(hashtextextended(post_key, 0))`,
-    [String(staleMs)],
+    [String(staleMs), botPk],
   );
   return r.rowCount ?? 0;
 }
 
 export async function failExhaustedPublishes(
   db: Queryable,
+  botPk: string,
   maxAttempts: number,
   staleMs = 120_000,
 ): Promise<number> {
@@ -479,30 +484,31 @@ export async function failExhaustedPublishes(
            recovery_action = CASE WHEN status = 'publishing' OR write_target IS NOT NULL THEN 'hold' ELSE recovery_action END,
            last_error = CASE WHEN status = 'publishing' THEN 'final publish verification interrupted' ELSE last_error END,
            updated_at = now()
-       WHERE recovery_action IS DISTINCT FROM 'hold' AND (
+       WHERE target_bot_pk = $3 AND recovery_action IS DISTINCT FROM 'hold' AND (
          (status = 'retry' AND (attempts > $1 OR
            (attempts = $1 AND write_target IS NULL AND last_error IS NULL)))
          OR (status = 'publishing' AND attempts > $1
            AND updated_at < now() - ($2::text || ' milliseconds')::interval)
        )`,
-    [maxAttempts, String(staleMs)],
+    [maxAttempts, String(staleMs), botPk],
   );
   return r.rowCount ?? 0;
 }
 
 export async function failExhaustedArtifactTags(
   db: Queryable,
+  botPk: string,
   maxAttempts: number,
   staleMs = 120_000,
 ): Promise<number> {
   const r = await db.query(
     `UPDATE artifact_tags SET status = 'failed', updated_at = now()
-       WHERE attempts >= $1 AND (
+       WHERE target_bot_pk = $3 AND attempts >= $1 AND (
          status = 'retry'
          OR (status = 'publishing' AND updated_at < now() - ($2::text || ' milliseconds')::interval
            AND pg_try_advisory_xact_lock(hashtextextended(post_key, 0)))
        )`,
-    [maxAttempts, String(staleMs)],
+    [maxAttempts, String(staleMs), botPk],
   );
   return r.rowCount ?? 0;
 }
@@ -637,16 +643,16 @@ export async function clearFailFirst(db: Queryable, id: number): Promise<void> {
   await db.query("UPDATE publish_requests SET fail_first_attempt = FALSE WHERE id = $1", [id]);
 }
 
-export async function claimPendingTags(db: Queryable, maxAttempts: number): Promise<PendingTagRow | null> {
+export async function claimPendingTags(db: Queryable, botPk: string, maxAttempts: number): Promise<PendingTagRow | null> {
   const r = await db.query(
     `SELECT p.id, p.mention_key, COALESCE(a.uri, h.reply_uri) AS reply_uri, p.categories
        FROM publish_requests p
        LEFT JOIN handled_mentions h ON h.mention_key = p.mention_key
        LEFT JOIN published a ON p.standalone AND a.publish_request_id = p.id
-       WHERE p.status = 'published' AND p.tag_uris IS NULL AND p.tag_attempts < $1
+       WHERE p.target_bot_pk = $2 AND p.status = 'published' AND p.tag_uris IS NULL AND p.tag_attempts < $1
          AND p.categories <> '[]'::jsonb AND COALESCE(a.uri, h.reply_uri) IS NOT NULL
        ORDER BY p.id LIMIT 1`,
-    [maxAttempts],
+    [maxAttempts, botPk],
   );
   const row = r.rows[0];
   if (!row) return null;
@@ -707,6 +713,7 @@ export async function insertArtifactTag(
 
 export async function claimPendingArtifactTag(
   db: Queryable,
+  botPk: string,
   maxAttempts: number,
   staleMs = 120_000,
 ): Promise<PendingArtifactTagRow | null> {
@@ -719,7 +726,7 @@ export async function claimPendingArtifactTag(
            updated_at = now()
        WHERE id = (
          SELECT id FROM artifact_tags
-         WHERE attempts < $1 AND (
+         WHERE target_bot_pk = $3 AND attempts < $1 AND (
            (status IN ('queued', 'retry') AND next_attempt_at <= now())
            OR (status = 'publishing' AND updated_at < now() - ($2::text || ' milliseconds')::interval
              AND pg_try_advisory_xact_lock(hashtextextended(post_key, 0)))
@@ -727,7 +734,7 @@ export async function claimPendingArtifactTag(
          ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
        )
        RETURNING id, post_uri, label, attempts, claim_token, approved_by, created_at`,
-    [maxAttempts, String(staleMs)],
+    [maxAttempts, String(staleMs), botPk],
   );
   const row = r.rows[0];
   if (!row) return null;

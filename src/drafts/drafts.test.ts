@@ -1,3 +1,4 @@
+import { JEB_PUBKY } from "../weekly/types.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Store } from "../db.js";
 import { configFromProcessEnv } from "../config.js";
@@ -165,7 +166,7 @@ describe("draft storage and approval", () => {
       [first.publishRequestId],
     );
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     expect(row!.id).toBe(first.publishRequestId);
     await publishOne(store, t, { disabledEnv: false, maxPublishAttempts: 5 } as Config, row!);
@@ -238,7 +239,7 @@ describe("draft storage and approval", () => {
       [approved.publishRequestId],
     );
     const t = new FakeTransport();
-    const row = await store.claimPublish(5);
+    const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     expect(row!.id).toBe(approved.publishRequestId);
     await publishOne(store, t, { disabledEnv: false, maxPublishAttempts: 5 } as Config, row!);
