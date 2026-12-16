@@ -1,6 +1,7 @@
 import { Pubky, type Address, type PublicStorage } from "@synonymdev/pubky";
 import { decodeObject, limits, parseUri, ValidationError } from "pubky-social-specs";
 import { readResponseBodyCapped } from "../bot-kit/knowledge/bounded-body.js";
+import { storageHttpStatus } from "../bot-kit/storage-error.js";
 import { parsePubchiTarget, type AskTarget } from "../pubchi-schemas/index.js";
 
 export type PublicTargetSnapshot =
@@ -26,22 +27,15 @@ export const HOMESERVER_READ_TIMEOUT_MS = 5_000;
 export const HOMESERVER_READ_MAX_BYTES = 64 * 1024;
 
 export class HomeserverReadError extends Error {
-  constructor(
-    readonly code: "homeserver_body_too_large" | "homeserver_invalid_json" | "homeserver_non_object",
-  ) {
+  constructor(readonly code: "homeserver_body_too_large" | "homeserver_invalid_json" | "homeserver_non_object") {
     super(code);
     this.name = "HomeserverReadError";
   }
 }
 
-function isNotFound(err: unknown): boolean {
-  if (!err || typeof err !== "object") {
-    return /404|not found|directory not found/i.test(err instanceof Error ? err.message : String(err));
-  }
-  const rec = err as { message?: unknown; data?: { statusCode?: unknown } };
-  if (rec.data && typeof rec.data === "object" && rec.data.statusCode === 404) return true;
-  const msg = typeof rec.message === "string" ? rec.message : String(err);
-  return /404|not found|directory not found/i.test(msg);
+// Only an individual post revision or profile GET can establish that a target is gone.
+function isMissingSnapshot(status: number | undefined): boolean {
+  return status === 404 || status === 410;
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -64,19 +58,31 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 const VERSION_PAGE_SIZE = 100;
 
 async function latestPublicPostVersion(
-  storage: PublicSnapshotStorage, reference: string, read: <T>(operation: () => Promise<T>) => Promise<T>,
+  storage: PublicSnapshotStorage,
+  reference: string,
+  read: <T>(operation: () => Promise<T>) => Promise<T>,
 ): Promise<string | null> {
   const directory = `${reference}/`;
   let cursor: string | null = null;
   let head: { url: string; editId: string } | null = null;
   for (;;) {
-    const page = await read(() => storage.list(directory as Address, cursor, false, VERSION_PAGE_SIZE, false));
+    let page: string[];
+    try {
+      page = await read(() => storage.list(directory as Address, cursor, false, VERSION_PAGE_SIZE, false));
+    } catch (error) {
+      if (cursor === null && storageHttpStatus(error) === 404) return null;
+      throw error;
+    }
     for (const url of page) {
       if (!url.startsWith(directory)) continue;
       try {
         const version = parseUri(url);
-        if (version.kind === "post" && version.root === "public" && version.editId &&
-            (!head || version.editId > head.editId)) {
+        if (
+          version.kind === "post" &&
+          version.root === "public" &&
+          version.editId &&
+          (!head || version.editId > head.editId)
+        ) {
           head = { url, editId: version.editId };
         }
       } catch (error) {
@@ -93,7 +99,9 @@ async function latestPublicPostVersion(
 }
 
 async function readPublicTargetSnapshot(
-  storage: PublicSnapshotStorage, target: AskTarget, timeoutMs: number,
+  storage: PublicSnapshotStorage,
+  target: AskTarget,
+  timeoutMs: number,
 ): Promise<PublicTargetSnapshot | null> {
   const parsed = parsePubchiTarget(target);
   if (!parsed) throw new Error("invalid_public_target");
@@ -108,18 +116,24 @@ async function readPublicTargetSnapshot(
   try {
     const uri = parsed.kind === "post" ? await latestPublicPostVersion(storage, target.uri, read) : target.uri;
     if (!uri) return null;
-    const response = await read(async () => {
-      const response = await storage.get(uri as Address);
-      // The SDK has no signal for the GET itself. Cancel a stream whose headers arrived after our deadline.
-      if (controller.signal.aborted) {
-        void response.body?.cancel().catch(() => undefined);
-        controller.signal.throwIfAborted();
-      }
-      return response;
-    });
+    let response: Response;
+    try {
+      response = await read(async () => {
+        const result = await storage.get(uri as Address);
+        // The SDK has no signal for the GET itself. Cancel a stream whose headers arrived after our deadline.
+        if (controller.signal.aborted) {
+          void result.body?.cancel().catch(() => undefined);
+          controller.signal.throwIfAborted();
+        }
+        return result;
+      });
+    } catch (error) {
+      if (isMissingSnapshot(storageHttpStatus(error))) return null;
+      throw error;
+    }
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
-      if (response.status === 404) return null;
+      if (isMissingSnapshot(response.status)) return null;
       throw new Error(`homeserver_snapshot_http_${response.status}`);
     }
     const max = parsed.kind === "post" ? limits.postMaxBytes : limits.objectMaxBytes;
@@ -130,11 +144,6 @@ async function readPublicTargetSnapshot(
     }
     const user = decodeObject(uri, bytes, "user");
     return { kind: "user", name: user.name, bio: user.bio };
-  } catch (error) {
-    // The SDK reports a missing file/directory as an HTTP 404. Transport and decoding failures are distinct.
-    if (typeof error === "object" && error !== null && "data" in error &&
-        (error.data as { statusCode?: number } | null)?.statusCode === 404) return null;
-    throw error;
   } finally {
     controller.abort();
   }
@@ -150,30 +159,35 @@ export function createPublicHomeserverReader(opts?: {
   return {
     readPublicTargetSnapshot: (target) => readPublicTargetSnapshot(publicStorage, target, timeoutMs),
     async getJson(uri: string, maxBytes = HOMESERVER_READ_MAX_BYTES): Promise<PublicReadResult> {
+      let text: string;
       try {
-        const text = await withTimeout(publicStorage.getText(uri as never), timeoutMs);
-        if (new TextEncoder().encode(text).byteLength > maxBytes) {
-          throw new HomeserverReadError("homeserver_body_too_large");
-        }
-        let body: unknown;
-        try {
-          body = JSON.parse(text) as unknown;
-        } catch {
-          throw new HomeserverReadError("homeserver_invalid_json");
-        }
-        if (body === null || typeof body !== "object" || Array.isArray(body)) {
-          throw new HomeserverReadError("homeserver_non_object");
-        }
-        return { status: 200, body };
-      } catch (err) {
-        if (isNotFound(err)) return { status: 404, body: null };
-        throw err;
+        text = await withTimeout(publicStorage.getText(uri as Address), timeoutMs);
+      } catch (error) {
+        // A missing bot.json allows a legacy binding lookup. Only a storage 404 qualifies.
+        if (storageHttpStatus(error) === 404) return { status: 404, body: null };
+        throw error;
       }
+      if (new TextEncoder().encode(text).byteLength > maxBytes) {
+        throw new HomeserverReadError("homeserver_body_too_large");
+      }
+      let body: unknown;
+      try {
+        body = JSON.parse(text) as unknown;
+      } catch {
+        throw new HomeserverReadError("homeserver_invalid_json");
+      }
+      if (body === null || typeof body !== "object" || Array.isArray(body)) {
+        throw new HomeserverReadError("homeserver_non_object");
+      }
+      return { status: 200, body };
     },
   };
 }
 
-export function wrapReaderTimeout(reader: PublicHomeserverReader, timeoutMs = HOMESERVER_READ_TIMEOUT_MS): PublicHomeserverReader {
+export function wrapReaderTimeout(
+  reader: PublicHomeserverReader,
+  timeoutMs = HOMESERVER_READ_TIMEOUT_MS,
+): PublicHomeserverReader {
   return {
     ...(reader.readPublicTargetSnapshot && {
       readPublicTargetSnapshot: (target: AskTarget) => withTimeout(reader.readPublicTargetSnapshot!(target), timeoutMs),

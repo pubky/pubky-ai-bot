@@ -11,6 +11,7 @@ import {
   type SigninSigner,
 } from "./homeserver.js";
 import { log } from "./log.js";
+import { scanForSecrets } from "./secret-scrub.js";
 import { POSTS_PREFIX } from "./types.js";
 
 const BOT = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -138,11 +139,13 @@ describe("Social v1 homeserver recovery", () => {
 });
 
 describe("signinOrSignup", () => {
+  const homeserver = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo";
   const botPk = "ufibwbmed6jeq9k4p583go95wofakh9fwpp4k734trq79pd9u1uy";
   const session = { id: "sess" } as never;
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   function pkarrMissing(): Error {
@@ -217,6 +220,79 @@ describe("signinOrSignup", () => {
     }
   });
 
+  it("keeps the invitation until validation and the pause check both pass", async () => {
+    vi.stubEnv("JEB_SIGNUP_TOKEN", "once");
+    const signin = vi.fn<SigninSigner["signin"]>().mockRejectedValue(missingHomeserver(botPk));
+    const signup = vi.fn<SigninSigner["signup"]>();
+    const opts = { homeserverPk: "invalid", signupToken: "once" };
+    await expect(signinOrSignup({ signin, signup }, opts, botPk)).rejects.toMatchObject({ name: "InvalidInput" });
+    const paused = new Error("paused");
+    const beforeSignup = vi.fn<() => Promise<void>>().mockRejectedValue(paused);
+    const guarded = { ...opts, beforeSignup };
+    await expect(signinOrSignup({ signin, signup }, guarded, botPk, (pk) => pk)).rejects.toBe(paused);
+    expect(signup).not.toHaveBeenCalled();
+    expect(guarded.signupToken).toBe("once");
+    expect(process.env.JEB_SIGNUP_TOKEN).toBe("once");
+  });
+
+  it("reports an unconfirmed registration without exposing the invitation and still allows sign-in", async () => {
+    const token = "private-invitation";
+    vi.stubEnv("JEB_SIGNUP_TOKEN", token);
+    const errorLog = vi.spyOn(log, "error").mockImplementation(() => log);
+    const infoLog = vi.spyOn(log, "info").mockImplementation(() => log);
+    const signin = vi
+      .fn<SigninSigner["signin"]>()
+      .mockRejectedValueOnce(missingHomeserver(botPk))
+      .mockResolvedValue(session);
+    const signup = vi
+      .fn<SigninSigner["signup"]>()
+      .mockRejectedValue(new Error("request failed ?signup_token=" + token));
+    const opts = { homeserverPk: `https://${homeserver}/?signup_token=${token}`, signupToken: token };
+    const open = () => signinOrSignup({ signin, signup }, opts, botPk);
+    const attempt = open();
+    await expect(attempt).rejects.toThrow(/^Signup unconfirmed/);
+    await expect(attempt).rejects.not.toThrow(token);
+    expect(opts.signupToken).toBeUndefined();
+    expect(process.env.JEB_SIGNUP_TOKEN).toBeUndefined();
+    expect(infoLog).not.toHaveBeenCalled();
+    expect(errorLog).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "signup_unconfirmed", homeserver }),
+      expect.any(String),
+    );
+    expect(JSON.stringify(errorLog.mock.calls)).not.toContain(token);
+    await expect(open()).resolves.toBe(session);
+    expect(signup).toHaveBeenCalledExactlyOnceWith(expect.anything(), token);
+    expect(scanForSecrets("quoted " + token).clean).toBe(false);
+  });
+
+  it("defers the follow-up session if a pause starts during registration", async () => {
+    vi.stubEnv("JEB_SIGNUP_TOKEN", "once");
+    const paused = new Error("paused");
+    let blocked = false;
+    const signin = vi
+      .fn<SigninSigner["signin"]>()
+      .mockRejectedValueOnce(missingHomeserver(botPk))
+      .mockResolvedValue(session);
+    const signup = vi.fn<SigninSigner["signup"]>(async () => {
+      blocked = true;
+    });
+    const opts = {
+      homeserverPk: "homeserverpk",
+      signupToken: "once",
+      beforeSignup: async () => {
+        if (blocked) throw paused;
+      },
+    };
+    const open = () => signinOrSignup({ signin, signup }, opts, botPk, (pk) => pk);
+    await expect(open()).rejects.toBe(paused);
+    expect(signin).toHaveBeenCalledTimes(1);
+    expect(opts.signupToken).toBeUndefined();
+    expect(process.env.JEB_SIGNUP_TOKEN).toBeUndefined();
+    blocked = false;
+    await expect(open()).resolves.toBe(session);
+    expect(signup).toHaveBeenCalledTimes(1);
+  });
+
   it("does not register on an unrelated SDK lookup failure", async () => {
     const signup = vi.fn<SigninSigner["signup"]>().mockResolvedValue(undefined);
     for (const error of [missingHomeserver(BOT), missingHomeserver(botPk, "Network")]) {
@@ -247,7 +323,10 @@ describe("signinOrSignup", () => {
     const spy = vi.spyOn(log, "info").mockImplementation(() => log);
     const prev = process.env.JEB_SIGNUP_TOKEN;
     process.env.JEB_SIGNUP_TOKEN = "secret-signup-token";
-    const opts = { homeserverPk: "homeserverpk", signupToken: "secret-signup-token" };
+    const opts = {
+      homeserverPk: `https://${homeserver}/?signup_token=secret-signup-token`,
+      signupToken: "secret-signup-token",
+    };
     try {
       await signinOrSignup(
         {
@@ -256,13 +335,12 @@ describe("signinOrSignup", () => {
         },
         opts,
         botPk,
-        (pk) => pk,
       );
       const signupCalls = spy.mock.calls.filter((c) => String(c[1]).includes("signup performed"));
       expect(signupCalls).toHaveLength(1);
       const [fields, msg] = signupCalls[0] as [Record<string, unknown>, string];
       expect(msg).toBe(`signup performed for _pubky.${botPk}`);
-      expect(fields.homeserver).toBe("homeserverpk");
+      expect(fields.homeserver).toBe(homeserver);
       expect(JSON.stringify(signupCalls[0])).not.toContain("secret-signup-token");
     } finally {
       if (prev === undefined) delete process.env.JEB_SIGNUP_TOKEN;

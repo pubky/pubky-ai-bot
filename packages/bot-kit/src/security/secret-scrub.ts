@@ -65,8 +65,7 @@ export interface ScanResult {
 }
 
 /** Deterministic reply published (or returned) instead of any scrubbed text. */
-export const SECRET_DECLINE_REPLY =
-  "I don't share configuration or credentials, mine or anyone's.";
+export const SECRET_DECLINE_REPLY = "I don't share configuration or credentials, mine or anyone's.";
 
 const REDACTED = "[redacted]";
 
@@ -76,7 +75,8 @@ const API_TOKEN =
 /** Tool-results-only shape rule: RFC example bearer tokens must pass the outbound gate. */
 const BEARER = /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi;
 
-const CREDENTIALED_URL = /\b(?:postgres(?:ql)?|redis|mysql|mongodb(?:\+srv)?|amqp(?:s)?|mssql):\/\/[^\s/?#@]*:[^\s/?#@]+@/gi;
+const CREDENTIALED_URL =
+  /\b(?:postgres(?:ql)?|redis|mysql|mongodb(?:\+srv)?|amqp(?:s)?|mssql):\/\/[^\s/?#@]*:[^\s/?#@]+@/gi;
 
 /** Only fires on an actual header assignment, never the bare header name. */
 const ADMIN_HEADER = /X-Admin-Password\s*:\s*\S+/gi;
@@ -134,6 +134,14 @@ export function registerFileSigningKey(hex: string): void {
   fileKeyHex = hex;
 }
 
+// Registration removes the invitation from the environment before the SDK call.
+// Keep matching its value in outbound text even if the result is uncertain.
+let dispatchedInvitation: string | undefined;
+
+export function registerDispatchedInvitation(token: string): void {
+  if (token.length >= ENV_SECRET_MIN_LEN) dispatchedInvitation = token;
+}
+
 function signingKeyHex(env: NodeJS.ProcessEnv): string | undefined {
   return env.PUBKY_BOT_SECRET_KEY_HEX?.trim() || (env === process.env ? fileKeyHex : undefined);
 }
@@ -160,6 +168,9 @@ function configuredSecrets(env: NodeJS.ProcessEnv): ConfiguredSecret[] {
     if (!raw || raw.length < ENV_SECRET_MIN_LEN || seen.has(raw)) continue;
     seen.add(raw);
     out.push({ rule: name === "JEB_SIGNUP_TOKEN" ? "signup_token" : "env_secret", raw });
+  }
+  if (env === process.env && dispatchedInvitation && !seen.has(dispatchedInvitation)) {
+    out.push({ rule: "signup_token", raw: dispatchedInvitation });
   }
   return out;
 }
@@ -432,7 +443,10 @@ function scanBip39Shape(text: string, tokens: WordToken[]): Span[] {
         const first = tokens[run[0]];
         const last = tokens[run[run.length - 1]];
         const before = text.slice(run[0] === 0 ? 0 : tokens[run[0] - 1].end, first.index);
-        const after = text.slice(last.end, run[run.length - 1] === tokens.length - 1 ? text.length : tokens[run[run.length - 1] + 1].index);
+        const after = text.slice(
+          last.end,
+          run[run.length - 1] === tokens.length - 1 ? text.length : tokens[run[run.length - 1] + 1].index,
+        );
         const embeddedBefore = run[0] > 0 && BIP39_EMBEDDED_GAP.test(before);
         const embeddedAfter = run[run.length - 1] < tokens.length - 1 && BIP39_EMBEDDED_GAP.test(after);
         if (!embeddedBefore && !embeddedAfter) {
@@ -440,10 +454,7 @@ function scanBip39Shape(text: string, tokens: WordToken[]): Span[] {
           // checksum validation against the raw list (NFKD-shipped lists —
           // Spanish/French/Korean — would otherwise never validate).
           const words = run.map((k) => wl.raw.get(tokens[k].word) ?? tokens[k].word.normalize("NFKD"));
-          if (
-            validateMnemonic(words.join(" "), wl.list) ||
-            validateMnemonic([...words].reverse().join(" "), wl.list)
-          ) {
+          if (validateMnemonic(words.join(" "), wl.list) || validateMnemonic([...words].reverse().join(" "), wl.list)) {
             spans.push({ start: first.index, end: last.end });
           }
         }
@@ -649,7 +660,10 @@ export function scanForSecrets(text: string, opts?: ScrubOptions): ScanResult {
  * shape rules (hex64, bearer_token) that are deliberately absent from the
  * outbound gate.
  */
-export function redactSecrets(text: string, opts?: ScrubOptions): {
+export function redactSecrets(
+  text: string,
+  opts?: ScrubOptions,
+): {
   text: string;
   hits: ScrubHit[];
 } {

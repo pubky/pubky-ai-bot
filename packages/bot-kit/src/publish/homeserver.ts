@@ -1,5 +1,6 @@
 import { Keypair, Pubky, PublicKey, type Session } from "@synonymdev/pubky";
 import { isNotRegistered } from "../security/auth-error.js";
+import { registerDispatchedInvitation } from "../security/secret-scrub.js";
 import { log } from "../log.js";
 import { parseUri, buildUri, decodeObject } from "pubky-social-specs";
 import type { CollectionLayout, StandalonePostKind } from "./post.js";
@@ -31,8 +32,14 @@ export interface Transport {
 
 /** Definitive "no posts directory yet" (first publish) — not a transient failure. */
 export function isDirNotFound(e: unknown): boolean {
-  const msg = e instanceof Error ? e.message : String(e);
-  return /404/.test(msg) && /directory not found/i.test(msg);
+  if (isStorageNotFound(e)) return true;
+  // Older transports supplied just this message. Never let a response body override SDK metadata.
+  return (
+    e instanceof Error &&
+    e.name === "Error" &&
+    !("data" in e || "status" in e) &&
+    e.message === "Request failed: Server responded with an error: 404 Not Found - Directory Not Found"
+  );
 }
 
 // Shown in the account's grant list for both initial sign-in and session renewal.
@@ -43,7 +50,7 @@ export type SigninSigner = {
   signup(homeserver: unknown, token: string): Promise<void>;
 };
 
-/** Sign in, or signup once when the identity has no homeserver yet. */
+/** Try registration once per shared options object. Guard both signup and its follow-up session. */
 export async function signinOrSignup(
   signer: SigninSigner,
   opts: { homeserverPk: string; signupToken?: string; beforeSignup?: () => Promise<void> },
@@ -54,14 +61,27 @@ export async function signinOrSignup(
     return await signer.signin(CLIENT_ID);
   } catch (e) {
     if (!isNotRegistered(e, botPk) || !opts.signupToken || !opts.homeserverPk) throw e;
+    const homeserver = resolveHomeserver(opts.homeserverPk);
+    // PublicKey.from also accepts URLs, which may contain credentials.
+    const homeserverKey = homeserver instanceof PublicKey ? homeserver.z32() : undefined;
     await opts.beforeSignup?.();
-    await signer.signup(resolveHomeserver(opts.homeserverPk), opts.signupToken);
-    delete process.env.JEB_SIGNUP_TOKEN;
+    // The SDK can create the account and then fail to publish PKDNS. Claim
+    // the invitation after local checks, before dispatching either operation.
+    const token = opts.signupToken;
+    if (!token) throw e;
     opts.signupToken = undefined;
-    // R-05: signup consumes the single-use token — record that it happened.
-    // Never log the token itself.
-    log.info({ homeserver: opts.homeserverPk }, `signup performed for _pubky.${botPk}`);
-    // Signup creates the account. The token stays consumed even if this sign-in fails.
+    registerDispatchedInvitation(token);
+    if (process.env.JEB_SIGNUP_TOKEN?.trim() === token) delete process.env.JEB_SIGNUP_TOKEN;
+    try {
+      await signer.signup(homeserver, token);
+    } catch {
+      // SDK request errors can include the invitation URL. CLI callers print the error message.
+      const message = "Signup unconfirmed. Check the homeserver account and PKDNS record before retrying.";
+      log.error({ event: "signup_unconfirmed", bot: botPk, homeserver: homeserverKey }, message);
+      throw new Error(message);
+    }
+    log.info({ homeserver: homeserverKey }, `signup performed for _pubky.${botPk}`);
+    await opts.beforeSignup?.();
     return signer.signin(CLIENT_ID);
   }
 }
@@ -116,7 +136,7 @@ export class SessionTransport implements Transport {
           ? await this.session.storage.list(prefix as never, cursor, true, 200, false)
           : await this.pubky.publicStorage.list(address as never, cursor, true, 200, false);
       } catch (error) {
-        if (cursor === null && (isDirNotFound(error) || isStorageNotFound(error))) return;
+        if (cursor === null && isDirNotFound(error)) return;
         throw error;
       }
       if (!Array.isArray(urls)) throw new Error("invalid homeserver post listing");
