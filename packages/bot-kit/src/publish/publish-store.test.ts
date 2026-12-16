@@ -31,7 +31,7 @@ describe("publish persona snapshot propagation", () => {
         };
       },
     };
-    const row = await claimPublish(db, 5);
+    const row = await claimPublish(db, "y".repeat(52), 5);
     expect(sql).toContain("jsonb_array_elements");
     expect(sql).toContain("persona_snapshot");
     expect(row?.persona_snapshot).toEqual(snapshot);

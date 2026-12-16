@@ -267,12 +267,12 @@ node dist/main.js --role requeue --mention '<original-mention-uri>' --replace --
 
 From the bot checkout run `npm run build` and `npm run build:contract`.
 The adapter needs the sibling contract declarations at build time and
-`dist/main.js` at runtime. Use a fresh disposable database for the harness
-identity. Migration 110 requires the public key of that identity on first
-boot. Adapters that migrate before deriving the harness key fail here
-on a fresh database. Check that the adapter passes the harness public key
-to the initial migration before running the suite. Never substitute another
-bot’s key to get past a migration failure.
+`dist/main.js` at runtime. Use a fresh disposable database for each harness
+identity. Since #8, the [adapter](src/contract-adapter.ts) derives the
+harness public key before migration 110 and passes it to the migrator.
+It refuses to start the workers if the stored Jeb identity is missing or
+belongs to a different bot.
+
 Set `CONTRACT_PASSWORD_FILE` to the absolute path of your private staging
 password file and keep its contents out of logs. The suite creates staging
 accounts and posts.

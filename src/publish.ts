@@ -264,8 +264,9 @@ export async function runPublish(cfg: Config, opts?: { transport?: Transport }):
     closeServer,
     hooks,
     transport: opts?.transport,
-    onStart: async (store) => {
+    onStart: async (store, botPk) => {
       loopStore = store as Store;
+      await loopStore.assertPublisherIdentity(botPk);
       await reconcileCollections(loopStore);
       if (knowledgeEnabled) {
         knowledgeServer = listenKnowledge({

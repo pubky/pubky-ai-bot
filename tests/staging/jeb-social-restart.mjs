@@ -128,7 +128,7 @@ async function publish() {
     assert.ok(before.write_target?.id && before.write_target.owner === botPk && before.write_target.epoch === expectedEpoch);
     await delay(250); // Let the initial publishing lease expire in real time.
   }
-  const claim = await store.claimPublish(5, 200);
+  const claim = await store.claimPublish(botPk, 5, 200);
   assert.ok(claim && String(claim.id) === String(before.id), "The worker must reclaim the original request");
   for (const method of ["putJson", "putBytes"]) {
     const put = transport[method].bind(transport);

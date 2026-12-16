@@ -39,6 +39,12 @@ identity, including a standalone test harness and a deployed service.
    `JEB_NEXUS_URL` and `JEB_WRITER_EPOCH` to the staging identity. Existing
    accounts sign in through their published homeserver record. Verify that
    staging can reach the relays, homeserver, Nexus, Scout and model provider.
+   On a restored database, compare the public key with
+   `SELECT bot_pk FROM personas WHERE id = 'jeb'`. The supervisor and
+   publisher reject a mismatch on normal startup. If that happens, restore
+   the correct database or signing configuration. Never rewrite the stored
+   identity to get past this check. The fully paused rehearsal in
+   [Stage B3](infra-handoff.md) is the only exception.
 4. Set `JEB_KNOWLEDGE_ENDPOINT_ENABLED=0`. Omit the private knowledge host,
    shared Pubchi token and unused admin settings. Jeb still searches its own
    database. Keep scheduled posts off with `JEB_WEEKLY_ENABLED=0`.
@@ -68,14 +74,13 @@ For `JEB_PORT=8080` on the same host or in the same network namespace:
 JEB_HEALTHZ_URL=http://127.0.0.1:8080/healthz \
 JEB_REASON_HEALTHZ_URL=http://127.0.0.1:8081/healthz \
 JEB_PUBLISH_HEALTHZ_URL=http://127.0.0.1:8082/healthz \
-  scripts/ops/preflight-handoff.sh
+  scripts/ops/preflight-handoff.sh --jeb-only
 ```
 
-Check that the database section actually ran, including schema head 124.
-A skipped check gives no evidence. On revisions that support `--jeb-only`,
-add that flag to require the database check and optionally pass
-`JEB_ENV_NAMES_FILE` with one variable name per line. Otherwise omit the
-inventory, which assumes a combined deployment. During normal operation require
+Standalone preflight requires the database check, including schema head 124.
+Unset all Pubchi and knowledge probe inputs, including model expectations,
+the private host and the token. Optionally pass `JEB_ENV_NAMES_FILE` with
+one variable name per line. During normal operation require
 HTTP 200, `ok` and the correct role on each endpoint, ingest
 `lastPollAgeMs <= 30000`, publish `publisher_auth=ok`,
 `writer_epoch=confirmed` and `held_publishes=0`.
@@ -89,10 +94,30 @@ between probes. Keep credentials and connection strings out of evidence.
 
 Use an isolated test account. Record initial switch values. Start with
 intake and generation running, no outstanding work and no global pause.
-Keep the template's proactive pause. Turn on the test persona's
-[`tags` switch](../personas-platform.md#persona-switches) before the first
-mention so new tag jobs cannot accumulate behind that pause. Keep it on
-for both passes and restore its original value at the end.
+Keep the template's proactive pause. Before the first mention, turn on the
+test persona's [`tags` switch](../personas-platform.md#persona-switches)
+so new tag jobs cannot accumulate behind that pause. Persona switches have
+no CLI or admin route. Use one direct `psql` session on the isolated staging
+database for both passes. Set `persona_id` to `JEB_DEFAULT_PERSONA` (default
+`jeb`) and `actor` to your operator ID. Record the original row or its
+absence in case the session closes.
+
+```sql
+\set persona_id jeb
+\set actor staging-operator
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+CREATE TEMP TABLE saved_tags AS
+SELECT * FROM public.persona_switches
+WHERE persona_id = :'persona_id' AND name = 'tags';
+TABLE saved_tags;
+
+INSERT INTO public.persona_switches (persona_id, name, on_flag, actor)
+VALUES (:'persona_id', 'tags', true, :'actor')
+ON CONFLICT (persona_id, name) DO UPDATE
+SET on_flag = true, actor = EXCLUDED.actor, updated_at = now()
+RETURNING updated_at AS paused_at \gset
+COMMIT;
+```
 
 1. Pause only the database `replies` switch using the operator controls.
    If using the [loopback admin endpoint](../../README.md#jeb-signing-key),
@@ -125,6 +150,25 @@ WHERE h.source_uri = :'parent_uri';
    for the disposable bot. Confirm completion, profile and Nexus agree
    before setting `JEB_WRITER_EPOCH=v1`. Resume with the same database
    and repeat with a new mention. Keep the results for both epochs.
+
+5. After both passes or on abort, restore the original flag, actor and
+   timestamp in the same session. If there was no row, this removes the
+   temporary switch. If the delete affects zero rows, investigate who
+   changed it before proceeding.
+
+```sql
+BEGIN;
+DELETE FROM public.persona_switches
+WHERE persona_id = :'persona_id' AND name = 'tags'
+  AND actor = :'actor' AND updated_at = :'paused_at';
+\if :ROW_COUNT
+  INSERT INTO public.persona_switches SELECT * FROM pg_temp.saved_tags;
+  DROP TABLE pg_temp.saved_tags;
+  COMMIT;
+\else
+  ROLLBACK;
+\endif
+```
 
 The [post-write crash test](../../README.md#staging-verification) uses a
 separate loopback database and controls its own publisher. The

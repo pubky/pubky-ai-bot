@@ -56,10 +56,16 @@ if [ "$JEB_ONLY" -eq 1 ]; then
     exit 2
   fi
   # Never silently drop a requested check for the joint deployment.
-  if [ -n "${PUBCHI_HEALTHZ_URL:-}${PUBCHI_RUNTIME_DATABASE_URL:-}${PUBCHI_MIGRATOR_DATABASE_URL:-}${PUBCHI_ENV_NAMES_FILE:-}${PUBCHI_MIGRATOR_ENV_NAMES_FILE:-}${KNOWLEDGE_PROBE_URL:-}" ]; then
-    printf '%s\n' '--jeb-only cannot be combined with Pubchi checks' >&2
-    exit 2
-  fi
+  for joint_input in \
+    PUBCHI_HEALTHZ_URL PUBCHI_EXPECTED_PRIMARY PUBCHI_EXPECTED_FALLBACK \
+    PUBCHI_RUNTIME_DATABASE_URL PUBCHI_MIGRATOR_DATABASE_URL \
+    PUBCHI_ENV_NAMES_FILE PUBCHI_MIGRATOR_ENV_NAMES_FILE \
+    KNOWLEDGE_PROBE_URL KNOWLEDGE_PRIVATE_HOST PUBCHI_KNOWLEDGE_TOKEN; do
+    if [ -n "${!joint_input:-}" ]; then
+      printf '%s\n' '--jeb-only cannot be combined with Pubchi checks' >&2
+      exit 2
+    fi
+  done
 fi
 
 PASS=0

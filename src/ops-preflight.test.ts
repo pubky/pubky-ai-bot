@@ -355,6 +355,22 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
     expect(result.stdout + result.stderr).toContain("psql");
   });
 
+  it.each([
+    "PUBCHI_HEALTHZ_URL", "PUBCHI_EXPECTED_PRIMARY", "PUBCHI_EXPECTED_FALLBACK",
+    "PUBCHI_RUNTIME_DATABASE_URL", "PUBCHI_MIGRATOR_DATABASE_URL",
+    "PUBCHI_ENV_NAMES_FILE", "PUBCHI_MIGRATOR_ENV_NAMES_FILE",
+    "KNOWLEDGE_PROBE_URL", "KNOWLEDGE_PRIVATE_HOST", "PUBCHI_KNOWLEDGE_TOKEN",
+  ])("rejects --jeb-only with %s before running checks or exposing its value", async (name) => {
+    const result = await runPreflight({
+      JEB_DATABASE_URL: "postgres://example.invalid/staging",
+      [name]: "private-probe-setting",
+    }, ["--jeb-only"]);
+    expect(result.code).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("cannot be combined");
+    expect(result.stderr).not.toContain("private-probe-setting");
+  });
+
   it("checks standalone Jeb without requiring disabled admin or knowledge credentials", async () => {
     responses = healthyDefaults();
     const bin = mkdtempSync(join(tmpDir, "bin-"));
@@ -396,9 +412,6 @@ esac
     const missing = await runPreflight({ ...env, JEB_DATABASE_URL: undefined }, ["--jeb-only"]);
     expect(missing.code).not.toBe(0);
     expect(missing.stderr).toContain("JEB_DATABASE_URL");
-    const mixed = await runPreflight({ ...env, PUBCHI_HEALTHZ_URL: baseUrl }, ["--jeb-only"]);
-    expect(mixed.code).toBe(2);
-    expect(mixed.stderr).toContain("cannot be combined");
     writeFileSync(inventory, names.filter((name) => name !== "JEB_WRITER_EPOCH").join("\n"));
     expect((await runPreflight(env, ["--jeb-only"])).stdout).toContain("FAIL  jeb missing JEB_WRITER_EPOCH");
     writeFileSync(inventory, names.concat("GITHUB_TOKEN").join("\n") + "\n");
