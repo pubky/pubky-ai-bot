@@ -179,6 +179,40 @@ describe("createToolLoop", () => {
     expect(calls).toBe(2);
   });
 
+  it("distinguishes a reported zero from missing usage", async () => {
+    const loop = createToolLoop({
+      model: { temperature: 1, generate: async () => textResult("free", 0) },
+      tools: {},
+      screen: passthroughScreen,
+      compose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 1 },
+    });
+    expect((await loop.run({ prompt: "inspect" })).tokens).toBe(0);
+  });
+
+  it("does not settle a partial total after a later model step times out", async () => {
+    let calls = 0;
+    const loop = createToolLoop({
+      model: {
+        temperature: 1,
+        generate: async () => {
+          calls += 1;
+          if (calls === 1) return { ...textResult("", 5), toolCalls: [{ toolName: "lookup", args: {} }] };
+          if (calls === 2) throw new DOMException("model timed out", "TimeoutError");
+          return textResult("composed", 2);
+        },
+      },
+      tools: {},
+      screen: passthroughScreen,
+      compose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 2 },
+    });
+    expect(await loop.run({ prompt: "inspect" })).toMatchObject({ text: "composed", tokens: null });
+    expect(calls).toBe(3);
+  });
+
   it("returns the deadline outcome when the per-step timeout fires", async () => {
     const generate: ToolLoopGenerate = async ({ abortSignal }) => abortWait(abortSignal);
     const loop = createToolLoop({
@@ -747,6 +781,7 @@ describe("evidence composition retry", () => {
     const out = await loop.run({ prompt: "How does recovery work?" });
     expect(modelCalls).toBe(2);
     expect(out.text).toBe("composed-on-retry");
+    expect(out.tokens).toBeNull();
   });
 
   it("returns an honest fallback after both compose attempts fail", async () => {

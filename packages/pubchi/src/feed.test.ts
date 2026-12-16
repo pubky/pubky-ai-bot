@@ -68,6 +68,22 @@ describe("runFeed", () => {
     expect(result.version).toBe(2);
   });
 
+  it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1])("estimates usage for invalid counters (%s)", async (promptTokens) => {
+    const { brain } = countingBrain(() => JSON.stringify(v2()));
+    const original = brain.generate;
+    brain.generate = async (args) => ({ ...(await original(args)), usage: { promptTokens, completionTokens: 1 } });
+    const outcome = await runFeed({
+      tenant: testTenant(),
+      body: { question: "bitcoin", proposal_version: 2 },
+      now: TEST_NOW,
+      brain,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.usage?.estimated).toBe(true);
+    expect(outcome.usage?.promptTokens).toBeGreaterThan(1);
+    expect(outcome.settlementTokens).toBe(outcome.usage!.promptTokens + outcome.usage!.completionTokens);
+  });
+
   it("omits content for all content and preserves name/icon", async () => {
     const result = await runV2("all content", { content: undefined });
     expect(result).toMatchObject({ version: 2, feed: { name: "Bitcoin feed", icon: "bitcoin" } });
@@ -115,8 +131,7 @@ describe("runFeed", () => {
       now: TEST_NOW,
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result).toMatchObject({ mode: "update", target_feed_id: "feed_123" });
+    expect(out).toMatchObject({ ok: true, result: { mode: "update", target_feed_id: "feed_123" } });
   });
 
   it("keeps v1 behavior when proposal version is absent", async () => {
@@ -127,8 +142,7 @@ describe("runFeed", () => {
       now: TEST_NOW,
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.version).toBe(1);
+    expect(out).toMatchObject({ ok: true, result: { version: 1 } });
   });
 
   it("keeps v1 behavior when the V2 flag is unset", async () => {
@@ -140,8 +154,7 @@ describe("runFeed", () => {
       now: TEST_NOW,
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.version).toBe(1);
+    expect(out).toMatchObject({ ok: true, result: { version: 1 } });
   });
 
   it("does not let a wire-shaped draft bypass the V2 flag", async () => {
@@ -153,8 +166,7 @@ describe("runFeed", () => {
       now: TEST_NOW,
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.version).toBe(1);
+    expect(out).toMatchObject({ ok: true, result: { version: 1 } });
     expect(brain.calls).toBe(1);
   });
 
@@ -182,7 +194,7 @@ describe("runFeed", () => {
     });
     expect(out).toMatchObject({ ok: false, code: "FEED_SPECS_INVALID" });
     expect(brain.calls).toBe(2);
-    if (!out.ok) expect(out.settlementTokens).toBeGreaterThan(1);
+    expect(out.settlementTokens).toBeGreaterThan(1);
   });
 
   it("overwrites model-supplied created_at with server now", async () => {
@@ -196,8 +208,7 @@ describe("runFeed", () => {
     expect(out.ok).toBe(true);
     if (!out.ok) return;
     const parsed = parseFeedProposalV1(out.result);
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) expect(parsed.value.feed.created_at).toBe(TEST_NOW);
+    expect(parsed).toMatchObject({ ok: true, value: { feed: { created_at: TEST_NOW } } });
     expect(brain.lastMaxOutputTokens).toBe(1200);
     expect(brain.lastProviderOptions).toEqual({ moonshot: { thinking: { type: "disabled" } } });
   });
@@ -320,11 +331,10 @@ describe("runFeed", () => {
       now: TEST_NOW,
       brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.feed.feed.tags).toEqual(["bitcoin", "synonym"]);
-      expect(out.result.feed.name.toLowerCase()).toContain("posts");
-    }
+    expect(out).toMatchObject({
+      ok: true,
+      result: { feed: { feed: { tags: ["bitcoin", "synonym"] }, name: expect.stringMatching(/posts/i) } },
+    });
     expect(systemPrompt).toContain("A Pubky feed is a feed of POSTS");
     expect(userPrompt).toContain("all the people tagged bitcoin and all the people tagged synonym");
   });

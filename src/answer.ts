@@ -25,6 +25,7 @@ import {
   releaseTextTokens,
   reserveTextTokens,
   reserveVisualTokens,
+  settleTextTokens,
   settleVisualTokens,
   type TextTokenReservation,
   type TokenLedgerPersona,
@@ -395,6 +396,7 @@ export async function answerMention(
   let modelStartedAt: number | null = null;
   let imageModelCalls = 0;
   let textReservation: TextTokenReservation | undefined;
+  let textMayBeBilled = false;
   const answerBudgetMs = cfg.answerBudgetMs ?? 180_000;
   const reservationTtlMs = Math.max(answerBudgetMs, cfg.replyDeadlineMs ?? answerBudgetMs) + 30_000;
   const imageContext = new ImageContext(
@@ -495,7 +497,18 @@ export async function answerMention(
     const genStarted = Date.now();
     modelStartedAt = genStarted;
     const loop = createToolLoop({
-      model: brain,
+      model: {
+        temperature: brain.temperature,
+        generate: (args) =>
+          brain.generate({
+            ...args,
+            onPossibleSpend: messagesContainImages(args.messages)
+              ? undefined
+              : () => {
+                  textMayBeBilled = true;
+                },
+          }),
+      },
       tools: selected,
       screen: (value, { tool: name }) => screenToolResult(detector, value, { tool: name, sanitize: true }),
       compose: {
@@ -690,11 +703,19 @@ export async function answerMention(
     }
     if (textReservation && scout?.pool) {
       try {
-        await releaseTextTokens(scout.pool, textReservation);
+        if (textMayBeBilled) {
+          await settleTextTokens(scout.pool, textReservation, {
+            phase: "text_model_error",
+            model: cfg.model,
+            totalTokens: null,
+          });
+        } else {
+          await releaseTextTokens(scout.pool, textReservation);
+        }
       } catch {
         log.error(
-          { event: "token_reservation_release_failed", mention_key: scout.mentionKey },
-          "text token reservation release failed after answer error; it expires as conservative usage",
+          { event: "token_settlement_failed", mention_key: scout.mentionKey },
+          "text token reservation cleanup failed after answer error; it expires as conservative usage",
         );
       }
     }

@@ -1,5 +1,6 @@
-import { tool, zodSchema, type ModelMessage, type ToolSet, type JSONValue } from "ai";
+import { tool, zodSchema, type ModelMessage, type FilePart, type ImagePart, type ToolSet, type JSONValue } from "ai";
 import { z } from "zod";
+import { isTokenCount } from "../brain/usage.js";
 import type { ScreenFlag } from "../security/tool-screen.js";
 
 export type ToolLoopIdentity = {
@@ -72,6 +73,8 @@ export type ToolLoopGenerate = (args: {
    * without a fallback route ignore it.
    */
   primaryOnly?: boolean;
+  /** Called when the provider may have spent tokens, before decoding or executing tools. */
+  onPossibleSpend?: () => void;
 }) => Promise<ToolLoopGenerateResult>;
 
 export type ToolLoopModel = {
@@ -209,12 +212,13 @@ function withFlags(trace: unknown[], screenFlags: ScreenFlag[], budgetExhausted:
   return out;
 }
 
+/** SDK 7 accepts both legacy images and files with a top-level or full media type. */
+export function isImagePart(part: Exclude<ModelMessage["content"], string>[number]): part is FilePart | ImagePart {
+  return part.type === "image" || (part.type === "file" && /^image(?:\/|$)/i.test(part.mediaType.trim()));
+}
+
 export function messagesContainImages(messages: ModelMessage[]): boolean {
-  return messages.some(
-    (message) =>
-      Array.isArray(message.content) &&
-      message.content.some((part) => part.type === "file" && part.mediaType.startsWith("image/")),
-  );
+  return messages.some((message) => Array.isArray(message.content) && message.content.some(isImagePart));
 }
 
 function boundedJson(value: unknown, max: number): string {
@@ -425,18 +429,21 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
           maxOutputTokens: opts.maxOutputTokens,
         });
         const used = out.usage?.totalTokens;
-        if (used === undefined || !Number.isSafeInteger(used) || used < 0) {
+        if (!isTokenCount(used)) {
           tokens = null;
           if (imageBearing) imageUsageUnknown = true;
         } else {
-          if (tokens !== null) tokens += used;
+          if (tokens !== null) tokens = isTokenCount(tokens + used) ? tokens + used : null;
           if (imageBearing) {
             imageCallTokens += used;
             imageUsageObserved = true;
+            if (!isTokenCount(imageCallTokens)) imageUsageUnknown = true;
           }
         }
         return out;
       } catch (error) {
+        // A later compose retry cannot recover usage from a failed generation.
+        tokens = null;
         if (imageBearing) imageUsageUnknown = true;
         throw error;
       }
@@ -465,7 +472,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         if (!out.toolCalls?.length) {
           return {
             text,
-            tokens: tokens || null,
+            tokens,
             imageCallTokens: imageUsageObserved && !imageUsageUnknown ? imageCallTokens : null,
             hasEvidence,
             budgetExhausted,
@@ -487,7 +494,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         if (isAbort(e)) {
           return {
             text,
-            tokens: tokens || null,
+            tokens,
             imageCallTokens: imageUsageObserved && !imageUsageUnknown ? imageCallTokens : null,
             hasEvidence,
             budgetExhausted: true,
@@ -506,7 +513,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     if (!hasEvidence && !text.trim()) {
       return {
         text: "",
-        tokens: tokens || null,
+        tokens,
         imageCallTokens: imageUsageObserved && !imageUsageUnknown ? imageCallTokens : null,
         hasEvidence: false,
         budgetExhausted,
@@ -549,7 +556,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     if (!composeSucceeded) text = opts.compose.deterministicText;
     return {
       text,
-      tokens: tokens || null,
+      tokens,
       imageCallTokens: imageUsageObserved && !imageUsageUnknown ? imageCallTokens : null,
       hasEvidence: true,
       budgetExhausted,

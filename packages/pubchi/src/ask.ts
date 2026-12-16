@@ -29,7 +29,7 @@ import { screenAskUntrusted, screenUntrusted } from "./screen.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";
 import { log } from "../bot-kit/log.js";
 import type { ServiceErrorCode } from "./codes.js";
-import { estimateBrainTokens } from "./brain-usage.js";
+import { estimateBrainTokens, reportedUsageTokens } from "./brain-usage.js";
 import { WHAT_DID_I_MISS } from "../bot-kit/nlq/intent.js";
 import { clampSince } from "../bot-kit/nlq/planner.js";
 import { formatDayWindow } from "../bot-kit/nlq/window.js";
@@ -125,7 +125,6 @@ const STYLE_MAX_INPUT_CHARS = 1500;
 const STYLE_MAX_OUTPUT_TOKENS = 250;
 const BRAIN_PROVIDER_OPTIONS = { moonshot: { thinking: { type: "disabled" } } };
 const DAY_MS = 24 * 60 * 60 * 1000;
-const THIRTY_DAYS_MS = 30 * DAY_MS;
 const FEED_CATALOG_URL = "https://github.com/pubky/pubky-social-specs";
 
 export function isFeedCatalogQuestion(question: string): boolean {
@@ -315,24 +314,6 @@ function stateWindowInSummary(summary: string, context: AnswerContext): string {
   return summary.toLocaleLowerCase("en-US").includes(context.phrase.toLocaleLowerCase("en-US"))
     ? summary
     : `${summary} (${context.phrase}).`;
-}
-
-function reportedUsageTokens(
-  usage:
-    | {
-        totalTokens?: number;
-        promptTokens?: number;
-        completionTokens?: number;
-        reasoningTokens?: number;
-      }
-    | undefined,
-): number | undefined {
-  if (!usage) return undefined;
-  const fields = [usage.promptTokens, usage.completionTokens, usage.reasoningTokens].filter(
-    (value): value is number => typeof value === "number" && Number.isFinite(value),
-  );
-  if (fields.length > 0) return fields.reduce((sum, value) => sum + value, 0);
-  return typeof usage.totalTokens === "number" && Number.isFinite(usage.totalTokens) ? usage.totalTokens : undefined;
 }
 
 const TOOL_NAMES = [
@@ -1491,7 +1472,7 @@ export async function runAsk(opts: {
       };
     }
   }
-  let feedProposal: FeedOk["result"] | undefined;
+  let feedProposal: AskOk["feedProposal"];
   let feedTokens = 0;
   if (nlq.planKind === "feed") {
     // The planner can discover feed intent after the ask reservation.
@@ -2217,6 +2198,7 @@ export async function runAsk(opts: {
     knowledgeTokens,
     webTokens: 0,
   });
+  const measuredUsage = reportedUsageTokens(brainGeneration?.usage) === undefined ? undefined : brainGeneration?.usage;
   log.info(
     {
       event: "pubchi_ask",
@@ -2234,9 +2216,9 @@ export async function runAsk(opts: {
       cohort_planner: opts.plannerCohort?.(opts.tenant.owner) ?? true,
       cohort_composer: opts.composerCohort?.(opts.tenant.owner) ?? true,
       brain_finish_reason: brainGeneration?.finishReason ?? null,
-      brain_prompt_tokens: brainGeneration?.usage?.promptTokens ?? null,
-      brain_completion_tokens: brainGeneration?.usage?.completionTokens ?? null,
-      brain_reasoning_tokens: brainGeneration?.usage?.reasoningTokens ?? null,
+      brain_prompt_tokens: measuredUsage?.promptTokens ?? null,
+      brain_completion_tokens: measuredUsage?.completionTokens ?? null,
+      brain_reasoning_tokens: measuredUsage?.reasoningTokens ?? null,
       ...(summaryForm ? { summary_form: summaryForm } : {}),
       ...(summarySource === "fallback_brain_error" && brainError ? brainError : {}),
       plan_kind:

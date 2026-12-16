@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ModelMessage } from "ai";
+import { messagesContainImages, withoutImages } from "./model-call-budget.js";
 import type { Config } from "./config.js";
 import { asChainPost, PER_POST_CHARS } from "./context.js";
 import { log } from "./log.js";
@@ -416,6 +418,23 @@ describe("bounded image download and decoding", () => {
         },
       ),
     ).rejects.toMatchObject({ name: "AbortError" });
+  });
+
+  it("applies the same image gate to SDK image and file variants", () => {
+    const bytes = new Uint8Array([1]);
+    const context = new ImageContext(cfg);
+    const document = { type: "file" as const, data: bytes, mediaType: "application/pdf" };
+    for (const part of [
+      { type: "image" as const, image: bytes },
+      { type: "file" as const, data: bytes, mediaType: "image" },
+      { type: "file" as const, data: bytes, mediaType: "IMAGE/PNG" },
+    ]) {
+      const messages: ModelMessage[] = [{ role: "user", content: [document, part] }];
+      expect(messagesContainImages(messages)).toBe(true);
+      expect(() => context.visualTokensIn(messages)).toThrow("unbounded image");
+      expect(withoutImages(messages)).toEqual([{ role: "user", content: [document] }]);
+      expect(messagesContainImages(withoutImages(messages))).toBe(false);
+    }
   });
 
   it("deduplicates candidates and emits bounded multimodal context once", async () => {

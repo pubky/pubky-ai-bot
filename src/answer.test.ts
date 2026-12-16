@@ -207,8 +207,11 @@ describe("model loop with fake OpenAI", () => {
     expect(out.tokens).toBe(5);
   });
 
-  it("releases the exact ledger token reservation when the provider fails", async () => {
-    const failing = await startFakeOpenAI({ handler: () => ({ status: 500, json: {} }) });
+  it.each([
+    { status: 500, charged: false },
+    { status: 200, charged: true },
+  ])("settles a failed text call according to provider acceptance ($status)", async ({ status, charged }) => {
+    const failing = await startFakeOpenAI({ handler: () => ({ status, json: {} }) });
     const store = new Store(process.env.DATABASE_URL!);
     await store.migrate();
     await store.pool.query("DELETE FROM token_usage WHERE mention_key = $1", [mention.uri]);
@@ -253,9 +256,18 @@ describe("model loop with fake OpenAI", () => {
           undefined,
           loadRuntimePersona(cfg),
         ),
-      ).rejects.toThrow(/fake-openai-error/);
-      const rows = await store.pool.query("SELECT phase FROM token_usage WHERE mention_key = $1", [mention.uri]);
-      expect(rows.rows).toEqual([]);
+      ).rejects.toThrow(charged ? /invalid|validation/i : /fake-openai-error/);
+      expect(failing.calls.n).toBe(1);
+      const rows = await store.pool.query(
+        "SELECT phase, total_tokens, (meta_json->>'estimate')::integer AS estimate FROM token_usage WHERE mention_key = $1",
+        [mention.uri],
+      );
+      expect(
+        rows.rows.map(({ phase, total_tokens, estimate }) => ({
+          phase,
+          retained: total_tokens > 0 && total_tokens === estimate,
+        })),
+      ).toEqual(charged ? [{ phase: "text_model_error", retained: true }] : []);
     } finally {
       await store.pool.query("DELETE FROM token_usage WHERE mention_key = $1", [mention.uri]);
       await store.close();
@@ -338,7 +350,9 @@ describe("answer-level image capability and reservation gate", () => {
     personaImageTokensDaily?: number;
   }) {
     const bytes = await readFile(new URL("../tests/fixtures/images/grayscale-alpha.png", import.meta.url));
-    const imageFetch = vi.fn(async () => new Response(bytes, { headers: { "content-type": "image/png" } }));
+    const imageFetch = vi.fn<() => Promise<Response>>(
+      async () => new Response(bytes, { headers: { "content-type": "image/png" } }),
+    );
     const fake = await startFakeOpenAI({ handler: opts.handler });
     const store = new Store(process.env.DATABASE_URL!);
     await store.migrate();
@@ -656,7 +670,7 @@ describe("answer-level image capability and reservation gate", () => {
             fetchImpl: async () => new Response(bytes, { headers: { "content-type": "image/png" } }),
           },
         }),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/fake-openai-error/);
       const rows = await store.pool.query<{ phase: string; total_tokens: number }>(
         "SELECT phase, total_tokens FROM token_usage WHERE mention_key = $1",
         [imageMention.uri],
@@ -673,10 +687,9 @@ describe("answer-level image capability and reservation gate", () => {
             "event" in fields &&
             ["image_model_failure", "image_settlement"].includes(String((fields as { event?: unknown }).event)),
         );
-      expect(events.map((event) => (event as { event?: string }).event).sort()).toEqual([
-        "image_model_failure",
-        "image_settlement",
-      ]);
+      expect(
+        events.map((event) => String((event as { event?: string }).event)).sort((a, b) => a.localeCompare(b)),
+      ).toEqual(["image_model_failure", "image_settlement"]);
       const rendered = JSON.stringify(events);
       expect(rendered).not.toContain(imageMention.uri);
       expect(rendered).not.toContain("images.example");
@@ -768,7 +781,7 @@ describe("evidence_map graph-aware prompt", () => {
     const factCheck: ChainPost = { ...mention, content: "fact-check this claim who supports it" };
     const composed = "Claim: X. Graph: everyone: 14 taggers; within 2 follows of you: 3. Jeb's read: mixed.";
     const fake = await startFakeOpenAI({
-      handler: (_n, body) => ({ json: completionJson(composed) }),
+      handler: () => ({ json: completionJson(composed) }),
     });
     const cfg = {
       cannedReply: undefined,

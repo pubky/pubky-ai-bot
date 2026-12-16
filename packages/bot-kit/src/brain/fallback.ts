@@ -336,11 +336,25 @@ export function withModelFallback(primary: Brain, fallback: Brain | null, opts: 
     return { ...primary, generate };
   }
   const primaryOnlyRoute: ModelRoute = { ...route, fallback: null };
-  const generate: ToolLoopGenerate = (args) =>
-    args.primaryOnly
-      ? runRoute(primaryOnlyRoute, args.abortSignal, () => primary.generate(args))
-      : runRoute(route, args.abortSignal, (attempt) =>
-          (attempt.role === "primary" ? primary : fallback).generate({ ...args, abortSignal: attempt.abortSignal }),
-        );
+  const generate: ToolLoopGenerate = (args) => {
+    if (args.primaryOnly) return runRoute(primaryOnlyRoute, args.abortSignal, () => primary.generate(args));
+    let primaryMayHaveSpent = false;
+    return runRoute(route, args.abortSignal, async ({ role, abortSignal }) => {
+      if (role === "primary") {
+        return primary.generate({
+          ...args,
+          abortSignal,
+          onPossibleSpend: () => {
+            primaryMayHaveSpent = true;
+            args.onPossibleSpend?.();
+          },
+        });
+      }
+      const result = await fallback.generate({ ...args, abortSignal });
+      // A successful fallback reports only its own usage. After a lost
+      // primary response, the combined total is still unknown.
+      return primaryMayHaveSpent ? { ...result, usage: {} } : result;
+    });
+  };
   return { ...primary, generate };
 }
