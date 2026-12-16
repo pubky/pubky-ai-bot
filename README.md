@@ -77,6 +77,8 @@ See [Pubchi images and startup order](docs/pubchi-docker.md) for the SQL
 scripts and container commands. For a local end-to-end check, run
 `bash tests/docker/pubchi-app-smoke.sh`. It builds the pinned App signer
 and tests migration, a signed query and replay rejection on a disposable Docker network.
+The same run exercises the packaged Pubky SDK against a local relay and testnet
+to check signup decisions, session recovery and public reads.
 
 ## Jeb behavior and configuration
 

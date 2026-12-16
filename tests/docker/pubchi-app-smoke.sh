@@ -148,6 +148,8 @@ docker run -d --name "$testnet" --network "$net" \
   -e "TEST_PUBKY_CONNECTION_STRING=postgres://postgres@${db}/homeserver" "$testnet_image" >/dev/null
 testnet_ready() { docker logs "$testnet" 2>&1 | grep 'Testnet running' >/dev/null; }
 wait_for "the homeserver testnet to start" testnet_ready
+# Exercise the SDK from the backend lockfile in its own short-lived process.
+docker run --rm -i --network "container:$testnet" --entrypoint node "$runtime" --input-type=module < tests/docker/pubky-sdk.mjs
 # The SDK's testnet relay uses localhost. All three processes share the same isolated network namespace.
 docker run -d --name "$api" --network "container:$testnet" \
   -e "DATABASE_URL=postgres://pubchi_runtime@${db}/pubchi" -e JEB_TESTNET=1 -e JEB_BRAIN=ollama \
