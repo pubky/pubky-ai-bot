@@ -147,22 +147,56 @@ describe("SDK chat contract", () => {
     }
   });
 
-  it("does not settle a partial token count when one image turn has no usage", async () => {
+  it("validates the whole batch before running any billable sibling", async () => {
+    const first = completionJson("", {
+      toolCalls: ["home", 42].map((topic, i) => ({
+        id: "c" + i,
+        type: "function",
+        function: { name: "lookup", arguments: JSON.stringify({ topic }) },
+      })),
+    });
+    const { model, bodies, close } = await fixture(first);
+    try {
+      let calls = 0;
+      const loop = createToolLoop({
+        ...defaults,
+        model,
+        beforeTool: async () => {
+          calls++;
+        },
+      });
+      await expect(loop.run({ prompt: "question" })).rejects.toThrow(/invalid input|validation|invalid arguments/i);
+      expect(calls).toBe(0);
+      expect(bodies).toHaveLength(1);
+    } finally {
+      await close();
+    }
+  });
+
+  it.each([
+    { image: false, usage: undefined },
+    { image: false, usage: { completion_tokens: 2 } },
+    { image: true, usage: undefined },
+    { image: true, usage: { prompt_tokens: 3 } },
+  ])("never settles partial usage (image=$image, usage=$usage)", async ({ image, usage }) => {
     const first = toolRequest({ topic: "home" });
-    delete first.usage;
+    first.usage = usage;
     const { model, bodies, close } = await fixture(first);
     try {
       const loop = createToolLoop({
         ...defaults,
         model,
-        beforeModel: async ({ messages }) => [
-          ...messages,
-          { role: "user", content: [{ type: "file", data: new Uint8Array([0]), mediaType: "image/png" }] },
-        ],
+        beforeModel: async ({ messages }) =>
+          image
+            ? [
+                ...messages,
+                { role: "user", content: [{ type: "file", data: new Uint8Array([0]), mediaType: "image/png" }] },
+              ]
+            : messages,
       });
       const result = await loop.run({ prompt: "question" });
       expect(bodies).toHaveLength(2);
-      expect(result.tokens).toBe(5);
+      expect(result.tokens).toBeNull();
       expect(result.imageCallTokens).toBeNull();
     } finally {
       await close();

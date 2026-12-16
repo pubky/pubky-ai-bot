@@ -89,7 +89,14 @@ export function createOpenAICompatibleBrain(
       // Only the bot builds the leading system message. Keep any later messages
       // subject to the SDK's default rejection of embedded system instructions.
       const system = messages[0]?.role === "system" ? messages[0] : undefined;
+      // SDK 7 validates the batch but would still execute its valid siblings.
+      // Do not pay for tools from a rejected batch and again on a later retry.
+      let invalidBatch = false;
       const out = await generateText({
+        onLanguageModelCallEnd: ({ content }) => {
+          invalidBatch = content.some((part) => part.type === "tool-call" && part.invalid);
+        },
+        toolApproval: () => (invalidBatch ? "denied" : "not-applicable"),
         model: openai.chat(opts.model),
         instructions: system,
         messages: system ? messages.slice(1) : messages,
@@ -107,17 +114,23 @@ export function createOpenAICompatibleBrain(
         if (part.type === "tool-call" && part.invalid) throw part.error;
         if (part.type === "tool-error") throw part.error;
       }
+      // The OpenAI adapter supplies zero for a missing counter. Missing is not
+      // measured usage, so keep the reservation if either counter was absent.
+      const raw = out.usage.raw;
+      const complete = typeof raw?.prompt_tokens === "number" && typeof raw.completion_tokens === "number";
       return {
         text: out.text,
         finishReason: out.finishReason,
         toolCalls: out.toolCalls.map(({ toolName, input }) => ({ toolName, args: input })),
         toolResults: out.toolResults,
-        usage: {
-          promptTokens: out.usage.inputTokens,
-          // Completion already includes reasoning. Pubchi sums these fields.
-          completionTokens: out.usage.outputTokens,
-          totalTokens: out.usage.totalTokens,
-        },
+        usage: complete
+          ? {
+              promptTokens: out.usage.inputTokens,
+              // Completion already includes reasoning. Pubchi sums these fields.
+              completionTokens: out.usage.outputTokens,
+              totalTokens: out.usage.totalTokens,
+            }
+          : {},
         // Drop undefined SDK metadata before the next step's strict byte
         // accounting. Only normalize generated chat messages, never user images.
         response: { messages: JSON.parse(JSON.stringify(out.response.messages)) },

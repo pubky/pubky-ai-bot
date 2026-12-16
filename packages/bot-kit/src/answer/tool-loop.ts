@@ -341,7 +341,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       { role: "user", content: input.prompt },
     ];
     let text = "";
-    let tokens = 0;
+    let tokens: number | null = 0;
     let imageCallTokens = 0;
     let imageUsageObserved = false;
     let imageUsageUnknown = false;
@@ -424,8 +424,18 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
           abortSignal: signal,
           maxOutputTokens: opts.maxOutputTokens,
         });
-        if (imageBearing && out.usage?.totalTokens === undefined) imageUsageUnknown = true;
-        return { out, imageBearing };
+        const used = out.usage?.totalTokens;
+        if (used === undefined || !Number.isSafeInteger(used) || used < 0) {
+          tokens = null;
+          if (imageBearing) imageUsageUnknown = true;
+        } else {
+          if (tokens !== null) tokens += used;
+          if (imageBearing) {
+            imageCallTokens += used;
+            imageUsageObserved = true;
+          }
+        }
+        return out;
       } catch (error) {
         if (imageBearing) imageUsageUnknown = true;
         throw error;
@@ -443,20 +453,14 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       try {
         const additional = opts.takeAdditionalMessages?.() ?? [];
         if (additional.length) messages = [...messages, ...additional];
-        const generated = await runWithStepTimeout(stepMs, input.abortSignal, (signal) =>
+        const out = await runWithStepTimeout(stepMs, input.abortSignal, (signal) =>
           generate(messages, modelTools, signal),
         );
-        const out = generated.out;
         trace.push({
           toolCalls: out.toolCalls?.map((c) => ({ name: c.toolName, args: c.args })),
         });
         if (stepHasEvidence(out)) hasEvidence = true;
         if (out.text.trim()) text = out.text;
-        tokens += out.usage?.totalTokens ?? 0;
-        if (generated.imageBearing && out.usage?.totalTokens !== undefined) {
-          imageCallTokens += out.usage.totalTokens;
-          imageUsageObserved = true;
-        }
         messages = [...messages, ...out.response.messages];
         if (!out.toolCalls?.length) {
           return {
@@ -529,15 +533,9 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
           ? composeMessages
           : trimmedComposeMessages(messages, opts.compose.fromEvidencePrompt, forcedKnowledgeEvidence);
       try {
-        const generated = await runWithStepTimeout(composeMs, input.abortSignal, (signal) =>
+        const out = await runWithStepTimeout(composeMs, input.abortSignal, (signal) =>
           generate(attemptMessages, undefined, signal),
         );
-        const out = generated.out;
-        tokens += out.usage?.totalTokens ?? 0;
-        if (generated.imageBearing && out.usage?.totalTokens !== undefined) {
-          imageCallTokens += out.usage.totalTokens;
-          imageUsageObserved = true;
-        }
         if (!out.text.trim()) continue;
         text = out.text;
         composeSucceeded = true;
