@@ -16,6 +16,7 @@
   "scripts": {
     "build": "tsc -b tsconfig.build.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist",
     "build:schemas": "npm run build --workspace @pubky/pubchi-schemas",
+    "check:workspaces": "npm run build:schemas && tsx tests/workspaces/check.ts && tsc -p tests/workspaces && node tests/workspaces/consumer.mts",
     "build:contract": "tsc -p tsconfig.contract.json && node scripts/copy-build-assets.mjs dist-contract",
     "typecheck": "npm run build:schemas && tsc --noEmit && tsc -p tsconfig.ops.json --noEmit",
     "typecheck:standalone": "npm run build:schemas && tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.ops.json --noEmit",

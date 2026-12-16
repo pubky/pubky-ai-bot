@@ -1,8 +1,8 @@
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { parseSync, Visitor } from "oxc-parser";
 import { describe, expect, it } from "vitest";
+import { importSpecs } from "../../tests/helpers/import-specs.js";
 
 const packagesRoot = resolve(process.cwd(), "packages");
 const schemasPackage = "@pubky/pubchi-schemas";
@@ -11,34 +11,6 @@ const schemasEntry = join(schemasSource, "index.ts");
 // Pubchi reaches Bot Kit as `../bot-kit`, which exists only in the `src/` symlink layout. The walk
 // stays on those paths: a real path under `packages/pubchi/src` has no `../bot-kit` beside it.
 const layoutRoot = resolve(process.cwd(), "src", "pubchi");
-
-// Include type-only references and re-exports. The visitor also decodes escaped
-// specifiers without treating import-like text in comments and strings as code.
-function importSpecs(file: string, source: string): string[] {
-  const parsed = parseSync(file, source);
-  if (parsed.errors.length) throw new Error(`Cannot parse ${file}: ${parsed.errors[0].message}`);
-
-  const specs: string[] = [];
-  new Visitor({
-    ImportDeclaration: (node) => specs.push(node.source.value),
-    ExportAllDeclaration: (node) => specs.push(node.source.value),
-    ExportNamedDeclaration(node) {
-      if (node.source) specs.push(node.source.value);
-    },
-    TSImportType: (node) => specs.push(node.source.value),
-    TSExternalModuleReference: (node) => specs.push(node.expression.value),
-    ImportExpression({ source, start }) {
-      if (source.type === "Literal" && typeof source.value === "string") {
-        specs.push(source.value);
-      } else if (source.type === "TemplateLiteral" && source.expressions.length === 0) {
-        specs.push(source.quasis[0].value.cooked ?? source.quasis[0].value.raw);
-      } else {
-        throw new Error(`Cannot follow computed import in ${file} at offset ${start}`);
-      }
-    },
-  }).visit(parsed.program);
-  return specs;
-}
 
 const generatedDirs = new Set(["node_modules", "dist", "dist-contract", "coverage", ".cache", ".prove-emit"]);
 
@@ -168,6 +140,12 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
       export { sample };
     `;
     expect(importSpecs("example.ts", source)).toEqual([]);
+  });
+
+  it("follows direct requires and worker dependencies resolved with createRequire", () => {
+    const source = 'const load = createRequire(import.meta.url); load.resolve("sharp"); require("@org/lib/part");';
+    expect(importSpecs("worker.ts", source)).toEqual(["sharp", "@org/lib/part"]);
+    expect(() => importSpecs("worker.ts", "require(name)")).toThrow("Cannot follow computed import");
   });
 
   it("fails closed on syntax errors and computed imports", () => {

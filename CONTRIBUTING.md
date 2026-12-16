@@ -12,6 +12,7 @@ From the repository root, use the Node version in [`.nvmrc`](.nvmrc). These chec
 nvm use
 ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 npm run typecheck:standalone
+npm run check:workspaces
 npm run lint
 npm run format:check
 npm run build
@@ -23,6 +24,12 @@ are the first npm workspace. Import `@pubky/pubchi-schemas` through its package 
 The build, type checks, Vitest, `npm run drafts` and `npm run pubchi` build the workspace first.
 Run `npm run build:schemas` before using a standalone `tsx` consumer after a fresh
 install or after editing the schemas.
+
+`npm run check:workspaces` checks production imports against each package's own
+dependencies and compares shared version pins across the root and the listed
+workspaces. It also type-checks a standalone consumer with strict declaration
+checks and runs it in Node against the compiled package and the App fixture.
+Neither check needs a database.
 
 Oxlint and Oxfmt check the full contents of changed TypeScript and JavaScript files, including untracked files.
 Oxlint uses type information to catch unhandled promises and async callbacks in synchronous APIs.

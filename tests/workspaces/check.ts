@@ -1,0 +1,71 @@
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { isBuiltin } from "node:module";
+import { join, relative, resolve, sep } from "node:path";
+import { importSpecs } from "../helpers/import-specs.js";
+
+type Manifest = {
+  name: string;
+  version: string;
+  dependencies?: Record<string, string>;
+};
+
+function packageName(spec: string): string {
+  return spec
+    .split("/")
+    .slice(0, spec.startsWith("@") ? 2 : 1)
+    .join("/");
+}
+
+function projectFiles(project: string): string[] {
+  return execFileSync("tsc", ["-p", resolve(project), "--listFilesOnly"], { encoding: "utf8" })
+    .trim()
+    .split(/\r?\n/);
+}
+
+const root = JSON.parse(readFileSync("package.json", "utf8")) as Manifest & { workspaces: string[] };
+const versions = new Map<string, { version: string; owner: string }>();
+const problems = new Set<string>();
+
+function checkVersion(name: string, version: string, owner: string): void {
+  const pin = versions.get(name);
+  if (!pin) versions.set(name, { version, owner });
+  else if (pin.version !== version) {
+    problems.add(`${name}: ${owner} specifies ${version}, but ${pin.owner} specifies ${pin.version}`);
+  }
+}
+
+for (const dir of [".", ...root.workspaces]) {
+  const owner = join(dir, "package.json");
+  const manifest: Manifest = dir === "." ? root : JSON.parse(readFileSync(owner, "utf8"));
+  checkVersion(manifest.name, manifest.version, owner);
+  for (const [name, version] of Object.entries(manifest.dependencies ?? {})) checkVersion(name, version, owner);
+
+  // Use the production project's inputs, including the root's remaining src/ symlinks.
+  const project = dir === "." ? "tsconfig.build.json" : join(dir, "tsconfig.json");
+  const source = resolve(dir, "src") + sep;
+  const files = projectFiles(project).filter((file) => file.startsWith(source));
+  if (!files.length) throw new Error(`No source files found for ${owner}`);
+  for (const file of files) {
+    const path = relative(process.cwd(), file);
+    for (const spec of importSpecs(path, readFileSync(file, "utf8"))) {
+      if (spec.startsWith(".") || isBuiltin(spec)) continue;
+      const name = packageName(spec);
+      if (name !== manifest.name && !Object.hasOwn(manifest.dependencies ?? {}, name)) {
+        problems.add(`${path} imports ${spec} without declaring ${name} in ${owner} dependencies`);
+      }
+    }
+  }
+  console.log(`Checked ${files.length} production sources against ${owner}`);
+}
+
+// TypeScript can also successfully compile a consumer against workspace source.
+// Require the shipped declarations even if the source happens to type-check.
+const consumer = projectFiles("tests/workspaces");
+if (
+  !consumer.includes(resolve("packages/pubchi-schemas/dist/index.d.ts")) ||
+  consumer.some((file) => file.startsWith(resolve("packages/pubchi-schemas/src") + sep))
+) {
+  problems.add("The standalone consumer must resolve @pubky/pubchi-schemas through dist/index.d.ts");
+}
+if (problems.size) throw new Error([...problems].join("\n"));
