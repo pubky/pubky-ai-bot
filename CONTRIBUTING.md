@@ -18,8 +18,9 @@ npm run build
 npm run test:docker
 ```
 
-Local lint and formatting commands check each file with uncommitted TypeScript or JavaScript changes
-in full, including untracked files. After committing, use `npm run quality:changed -- origin/main`
+Oxlint and Oxfmt check the full contents of changed TypeScript and JavaScript files, including untracked files.
+Oxlint uses type information to catch unhandled promises and async callbacks in synchronous APIs.
+Vitest rules catch focused tests. The Pubchi import boundary test also walks indirect imports with the Oxc parser. After committing, use `npm run quality:changed -- origin/main`
 with an up-to-date base to check the branch.
 Use `npm run lint:fix` and `npm run format` to apply fixes. CI uses `npm run quality:changed -- <base-commit>`
 to check files changed between the base commit and `HEAD`. Keep unrelated formatting out of your PR.

@@ -2,11 +2,12 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
 
 const [mode, base, ...extra] = process.argv.slice(2);
+const lint = ["oxlint", "--type-aware", "--deny-warnings"];
 const commands = {
-  lint: ["eslint", "--max-warnings=0"],
-  "lint:fix": ["eslint", "--max-warnings=0", "--fix"],
-  "format:check": ["prettier", "--check"],
-  format: ["prettier", "--write"],
+  lint: lint,
+  "lint:fix": [...lint, "--fix"],
+  "format:check": ["oxfmt", "--check"],
+  format: ["oxfmt", "--write"],
 };
 
 function git(...args) {

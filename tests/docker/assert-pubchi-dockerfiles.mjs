@@ -76,7 +76,10 @@ function parseFrom(rest) {
 }
 
 function copySources(inst) {
-  const parts = inst.rest.split(/\s+/).filter(Boolean).filter((p) => !p.startsWith("--"));
+  const parts = inst.rest
+    .split(/\s+/)
+    .filter(Boolean)
+    .filter((p) => !p.startsWith("--"));
   if (parts.length < 2) return [];
   return parts.slice(0, -1);
 }
@@ -128,7 +131,10 @@ function assertPinnedExternalFroms(stages, label, { allowInternalStageRefs }) {
 function assertNoCredentialEnv(instructions, label) {
   const envs = instructions.filter((i) => i.op === "ENV");
   for (const e of envs) {
-    assert(!/(SECRET|TOKEN|PASSWORD|MNEMONIC|API_KEY|CREDENTIAL)/i.test(e.rest), `${label}: ENV must not set credentials`);
+    assert(
+      !/(SECRET|TOKEN|PASSWORD|MNEMONIC|API_KEY|CREDENTIAL)/i.test(e.rest),
+      `${label}: ENV must not set credentials`,
+    );
   }
 }
 
@@ -166,13 +172,14 @@ function assertJebDockerfile(text, label) {
   }
   const finalStage = stages[stages.length - 1];
   const finalUser =
-    lastOf(finalStage.instructions, "USER")?.rest ??
-    stageUser.get(finalStage.from.image.toLowerCase()) ??
-    null;
+    lastOf(finalStage.instructions, "USER")?.rest ?? stageUser.get(finalStage.from.image.toLowerCase()) ?? null;
   assert(isNonRootUser(finalUser), `${label}: final USER must be nonroot, got ${JSON.stringify(finalUser)}`);
 
   const entry = lastOf(finalStage.instructions, "ENTRYPOINT");
-  assert(entry?.json?.join(" ") === "node dist/main.js", `${label}: final ENTRYPOINT must be exec-form node dist/main.js`);
+  assert(
+    entry?.json?.join(" ") === "node dist/main.js",
+    `${label}: final ENTRYPOINT must be exec-form node dist/main.js`,
+  );
   const cmd = lastOf(finalStage.instructions, "CMD");
   assert(
     cmd?.json?.length === 2 && cmd.json[0] === "--role" && cmd.json[1] === "all",
@@ -181,6 +188,7 @@ function assertJebDockerfile(text, label) {
 
   assertNoCredentialEnv(instructions, label);
   assertSkipsOnnxCuda(instructions, label);
+  assertBuildAssets(stages[0].instructions, label);
   return externalImages;
 }
 
@@ -226,7 +234,15 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
   assert(!text.includes("sources.yaml"), `${label}: must not include sources.yaml`);
   assert(!text.includes("JEB_MODEL_CACHE"), `${label}: must not bake Jeb model cache env`);
   assertSkipsOnnxCuda(instructions, label);
+  assertBuildAssets(stages[0].instructions, label);
   return externalImages;
+}
+
+function assertBuildAssets(instructions, label) {
+  const helper = "scripts/copy-build-assets.mjs";
+  const copy = instructions.findIndex((i) => i.op === "COPY" && copySources(i).includes(helper));
+  const build = instructions.findIndex((i) => i.op === "RUN" && /\bnpm\s+run\s+build(?:\s|$)/.test(i.rest));
+  assert(copy >= 0 && copy < build, `${label}: must COPY ${helper} before npm run build`);
 }
 
 function assertSkipsOnnxCuda(instructions, label) {
@@ -314,10 +330,7 @@ CMD ["--role", "pubchi"]
     "negative test: Dockerfile missing ONNXRUNTIME_NODE_INSTALL_CUDA=skip must be rejected",
   );
 
-  const wrongStage = bad.replace(
-    "USER jeb",
-    "ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip\nUSER jeb",
-  );
+  const wrongStage = bad.replace("USER jeb", "ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip\nUSER jeb");
   expectThrows(
     () => assertDedicatedDockerfile(wrongStage, "pubchi", "negative-wrong-stage-cuda-skip"),
     "negative test: ENV ONNXRUNTIME_NODE_INSTALL_CUDA=skip in a later stage must not satisfy build-stage npm ci",
@@ -330,16 +343,14 @@ function negativeJebBaseParityFails(validJeb) {
     "negative test: Jeb Dockerfile with node:latest must be rejected",
   );
   expectThrows(
-    () => assertJebDockerfile(validJeb.replace(NODE_IMAGE, `node:${nodeVersion}-bookworm-slim`), "negative-jeb-unpinned"),
+    () =>
+      assertJebDockerfile(validJeb.replace(NODE_IMAGE, `node:${nodeVersion}-bookworm-slim`), "negative-jeb-unpinned"),
     "negative test: Jeb Dockerfile with unpinned node tag must be rejected",
   );
   expectThrows(
     () =>
       assertJebDockerfile(
-        validJeb.replace(
-          NODE_IMAGE,
-          `node:${nodeVersion}-bookworm-slim@sha256:${"0".repeat(64)}`,
-        ),
+        validJeb.replace(NODE_IMAGE, `node:${nodeVersion}-bookworm-slim@sha256:${"0".repeat(64)}`),
         "negative-jeb-digest-drift",
       ),
     "negative test: Jeb Dockerfile with mismatched sha256 digest must be rejected",
@@ -360,7 +371,19 @@ function negativeJebBaseParityFails(validJeb) {
       ),
     "negative test: Jeb Dockerfile referencing undeclared internal stage must be rejected",
   );
-  for (const rootSpec of ["root", "ROOT", "root:root", "root:1000", "0", "0:0", "0:1000", "0:jeb", "00:1000", "+0:1000", ":1000"]) {
+  for (const rootSpec of [
+    "root",
+    "ROOT",
+    "root:root",
+    "root:1000",
+    "0",
+    "0:0",
+    "0:1000",
+    "0:jeb",
+    "00:1000",
+    "+0:1000",
+    ":1000",
+  ]) {
     expectThrows(
       () =>
         assertJebDockerfile(
