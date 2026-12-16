@@ -11,6 +11,9 @@ afterEach(() => {
 it("does not replay a spent invitation when the resumed publisher retries a failed sign-in", async () => {
   vi.useFakeTimers();
   vi.stubEnv("JEB_SIGNUP_TOKEN", "once");
+  const secretKeyHex = "55".repeat(32);
+  const botPk = home.publicBotPk(secretKeyHex);
+  const expectedKeys: (string | undefined)[] = [];
   let paused = true;
   const store = {
     migrate: async () => {},
@@ -26,13 +29,14 @@ it("does not replay a spent invitation when the resumed publisher retries a fail
     .mockRejectedValueOnce(new Error("timeout"))
     .mockRejectedValue(missing);
   const open = vi.spyOn(home, "openTransport").mockImplementation(async (opts) => {
+    expectedKeys.push(opts.expectedBotPk);
     await home.signinOrSignup({ signup, signin }, opts, "test", (key) => key);
     throw new Error("Unexpected successful login");
   });
   const stop = await runPublish(
     {
       databaseUrl: "unused",
-      secretKeyHex: "55".repeat(32),
+      secretKeyHex,
       homeserverPk: "test",
       signupToken: "once",
       nexusUrl: "http://localhost",
@@ -57,7 +61,7 @@ it("does not replay a spent invitation when the resumed publisher retries a fail
     expect(open).not.toHaveBeenCalled();
     paused = false;
     await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS + 100);
-    expect(open).toHaveBeenCalledTimes(2);
+    expect(expectedKeys).toEqual([botPk, botPk]);
     expect(signin).toHaveBeenCalledTimes(3);
     expect(signup).toHaveBeenCalledExactlyOnceWith("test", "once");
   } finally {

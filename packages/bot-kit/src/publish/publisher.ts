@@ -6,7 +6,6 @@ import {
   assertSigningKeyMatchesBotPk,
   existingReply,
   openTransport,
-  publicBotPk,
   getWriterEpoch,
   type Transport,
 } from "./homeserver.js";
@@ -144,7 +143,7 @@ export type PublishLoopDeps = {
   closeServer: (server: Server | null) => Promise<void>;
   hooks: PublishHooks;
   transport?: Transport;
-  onStart?: (store: PublishStore) => Promise<void>;
+  onStart?: (store: PublishStore, botPk: string) => Promise<void>;
 };
 
 export function validatePublishShape(row: {
@@ -897,18 +896,27 @@ export const WRITER_EPOCH_PROBE_MS = 30_000;
 
 export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps): Promise<() => Promise<void>> {
   assertNoPublisherForbiddenEnv();
+  let botPk: string;
   if (!deps.transport) {
     if (!process.env.PUBKY_BOT_SECRET_KEY_HEX && !process.env.PUBKY_BOT_MNEMONIC && !cfg.secretKeyHex) {
       throw new Error("publish requires key material");
     }
-    const verifiedBotPk = assertSigningKeyMatchesBotPk(cfg.secretKeyHex ?? "", cfg.botPk);
-    log.info({ bot: verifiedBotPk, verified_bot_pk: true }, "publisher signing identity verified");
-  } else if (cfg.botPk?.trim() && deps.transport.botPk && deps.transport.botPk !== cfg.botPk.trim()) {
-    throw new Error("JEB_BOT_PK does not match transport public key");
+    botPk = assertSigningKeyMatchesBotPk(cfg.secretKeyHex ?? "", cfg.botPk);
+    log.info({ bot: botPk, verified_bot_pk: true }, "publisher signing identity verified");
+  } else {
+    botPk = deps.transport.botPk;
+    if (!botPk || (cfg.botPk?.trim() && botPk !== cfg.botPk.trim())) {
+      throw new Error("JEB_BOT_PK does not match transport public key");
+    }
   }
   const store = deps.createStore(cfg.databaseUrl);
-  await store.migrate();
-  if (deps.onStart) await deps.onStart(store);
+  try {
+    await store.migrate(botPk);
+    await deps.onStart?.(store, botPk);
+  } catch (error) {
+    await store.close();
+    throw error;
+  }
   const hooks = deps.hooks;
   let transport = deps.transport;
   let stopped = false;
@@ -933,7 +941,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     testnet: cfg.testnet === true,
     nexusUrl: cfg.nexusUrl,
     writerEpoch: cfg.writerEpoch,
-    expectedBotPk: cfg.botPk,
+    expectedBotPk: botPk,
   };
   const signIn = async (phase: "startup" | "resume"): Promise<Transport | undefined> => {
     try {
@@ -943,7 +951,6 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     } catch (e) {
       if (e instanceof PublishBlockedError) return;
       if (!authFailed) {
-        const botPk = cfg.botPk || publicBotPk(cfg.secretKeyHex ?? "");
         log.error({ reason: classifyAuthFailure(e, botPk) }, "publisher auth failed");
         if (phase === "startup") process.exit(1);
         hooks.incrementAuthFailed();
@@ -1007,8 +1014,8 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
 
         // Refund unstarted claims on every tick, including hard pauses. The
         // claim queries can pick up stale rows between exhaustion sweeps.
-        await store.reclaimUnstartedStalePublishes?.(staleMs);
-        await store.reclaimUnstartedStaleArtifactTags?.(staleMs);
+        await store.reclaimUnstartedStalePublishes?.(botPk, staleMs);
+        await store.reclaimUnstartedStaleArtifactTags?.(botPk, staleMs);
 
         // Hard pause (`JEB_DISABLED=1`, `global`, `kill_switch`) skips ALL
         // transport/homeserver/Nexus network I/O (including reauth and
@@ -1044,16 +1051,16 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
 
           const nowMs = Date.now();
           if (nowMs - lastReapAt >= PUBLISH_REAP_INTERVAL_MS) {
-            await store.failExhaustedPublishes(cfg.maxPublishAttempts, cfg.publishStaleMs);
+            await store.failExhaustedPublishes(botPk, cfg.maxPublishAttempts, cfg.publishStaleMs);
             if (!artifactTagsPaused) {
-              await store.failExhaustedArtifactTags(hooks.tagMaxAttempts, cfg.publishStaleMs);
+              await store.failExhaustedArtifactTags(botPk, hooks.tagMaxAttempts, cfg.publishStaleMs);
             }
             lastReapAt = nowMs;
           }
 
           const row = personaRepliesPaused
             ? null
-            : await store.claimPublish(cfg.maxPublishAttempts, cfg.publishStaleMs, {
+            : await store.claimPublish(botPk, cfg.maxPublishAttempts, cfg.publishStaleMs, {
                 hardPaused: false,
                 replies: fleetRepliesPaused,
                 proactive: proactivePaused,
@@ -1099,7 +1106,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
           if (cfg.selfTags !== false && !replyTagsPaused) {
             try {
               if (stopped) return;
-              const tagRow = await store.claimPendingTags(hooks.tagMaxAttempts);
+              const tagRow = await store.claimPendingTags(botPk, hooks.tagMaxAttempts);
               if (tagRow && !stopped) {
                 didWork = true;
                 await tagOne(store, transport, cfg, tagRow, { stopping, tagVocabulary: hooks.tagVocabulary }, hooks);
@@ -1114,7 +1121,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
           if (stopped) return;
           if (!artifactTagsPaused) {
             try {
-              const artifactRow = await store.claimPendingArtifactTag(hooks.tagMaxAttempts, cfg.publishStaleMs);
+              const artifactRow = await store.claimPendingArtifactTag(botPk, hooks.tagMaxAttempts, cfg.publishStaleMs);
               if (artifactRow && !stopped) {
                 didWork = true;
                 try {

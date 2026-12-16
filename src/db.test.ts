@@ -1,6 +1,7 @@
+import { JEB_PUBKY } from "./weekly/types.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "./db.js";
-import { claimPublish, markPublishDeferred } from "./bot-kit/publish/publish-store.js";
+import { claimPublish, failExhaustedPublishes, markPublishDeferred, reclaimUnstartedStalePublishes } from "./bot-kit/publish/publish-store.js";
 
 const url = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 let store: Store;
@@ -30,6 +31,36 @@ describe("idempotency state machine", () => {
     expect((await store.get(skipKey))?.skip_reason).toBe("user_turn_cap");
   });
 
+  it("scopes claims and recovery to the signer even on a shared queue", async () => {
+    const client = await store.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("DELETE FROM publish_requests");
+      await client.query(`
+        INSERT INTO publish_requests (mention_key, parent_uri, content, status, attempts, updated_at)
+        VALUES ('pending', 'pending', 'reply', 'queued', 0, now()),
+               ('stale', 'stale', 'reply', 'publishing', 1, now() - interval '1 hour'),
+               ('exhausted', 'exhausted', 'reply', 'retry', 5, now())
+      `);
+      const other = "y".repeat(52);
+      expect(await claimPublish(client, other, 5)).toBeNull();
+      expect(await reclaimUnstartedStalePublishes(client, other)).toBe(0);
+      expect(await failExhaustedPublishes(client, other, 5)).toBe(0);
+      const rows = await client.query("SELECT status, attempts FROM publish_requests ORDER BY id");
+      expect(rows.rows).toEqual([
+        { status: "queued", attempts: 0 },
+        { status: "publishing", attempts: 1 },
+        { status: "retry", attempts: 5 },
+      ]);
+      expect((await claimPublish(client, JEB_PUBKY, 5))?.mention_key).toBe("pending");
+      expect((await claimPublish(client, JEB_PUBKY, 5))?.mention_key).toBe("stale");
+      expect(await failExhaustedPublishes(client, JEB_PUBKY, 5)).toBe(1);
+    } finally {
+      await client.query("ROLLBACK");
+      client.release();
+    }
+  });
+
   it("rotates due paused reservations behind an allowed reply even when their backoff has elapsed", async () => {
     const client = await store.pool.connect();
     try {
@@ -51,14 +82,14 @@ describe("idempotency state machine", () => {
       const pause = { collections: true, allowConfirmWithTarget: true };
       const checked = new Set<number>();
       for (let i = 0; i < 18; i++) {
-        const row = (await claimPublish(client, 5, 120_000, pause))!;
+        const row = (await claimPublish(client, JEB_PUBKY, 5, 120_000, pause))!;
         expect(row.write_target).toBeTruthy();
         checked.add(row.id);
         await markPublishDeferred(client, row.id, row.attempts, "paused", row.claim_token, 0);
       }
       expect(checked.size).toBe(18);
-      expect((await claimPublish(client, 5, 120_000, pause))?.mention_key).toBe("allowed");
-      const next = await claimPublish(client, 5, 120_000, pause);
+      expect((await claimPublish(client, JEB_PUBKY, 5, 120_000, pause))?.mention_key).toBe("allowed");
+      const next = await claimPublish(client, JEB_PUBKY, 5, 120_000, pause);
       expect(next?.attempts).toBe(1);
       expect(next?.write_target).toBeTruthy();
     } finally {
@@ -105,7 +136,7 @@ describe("replace_post_id round-trip", () => {
         replacePostId: "0035N9BXXT9VG",
       }),
     ).toBe(true);
-    const row = await local.claimPublish(5);
+    const row = await local.claimPublish(JEB_PUBKY, 5);
     expect(row?.mention_key).toBe(key);
     expect(row?.replace_post_id).toBe("0035N9BXXT9VG");
     await local.markPublishDone(row!.id, { attempt: row!.attempts });
