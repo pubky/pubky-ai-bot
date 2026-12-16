@@ -1,0 +1,23 @@
+name: Development Task
+description: Plan maintenance, testing, documentation or infrastructure work.
+title: "[Task] "
+body:
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope
+      description: What needs to change and why? Name the affected services, packages or tools.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Which tests or observable results will confirm the change works?
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Link related issues or describe any migration or deployment order.

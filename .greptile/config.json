@@ -1,0 +1,41 @@
+{
+  "strictness": 2,
+  "commentTypes": ["logic", "syntax", "style"],
+  "triggerOnUpdates": false,
+  "ignorePatterns": "dist/**\ndist-contract/**\nnode_modules/**\ncoverage/**",
+  "excludeAuthors": ["dependabot[bot]"],
+  "instructions": "Jeb publishes public replies. Pubchi verifies App-signed requests and returns results to the App. Both use Bot Kit and deploy independently. Check shared changes against both callers. Verify each finding against the changed code and describe the failing scenario. See README.md and docs/ops/deployment-topology.md.",
+  "rules": [
+    {
+      "id": "jeb-publisher-recovery",
+      "rule": "Check that retries and restarts respect pauses and the writer epoch. A retry after an uncertain write must reconcile the recorded target without creating a duplicate reply.",
+      "scope": ["src/publish.ts", "packages/bot-kit/src/publish/**", "packages/bot-kit/src/queue/**"],
+      "severity": "high"
+    },
+    {
+      "id": "service-credentials",
+      "rule": "Keep Jeb signing material out of the ingest and reason children and Pubchi. Flag credentials or private request data exposed through logs. Pubchi must remain free of user sessions and homeserver writes.",
+      "scope": [
+        "src/main.ts",
+        "src/keys.ts",
+        "src/role-supervisor.ts",
+        "src/pubchi-production.ts",
+        "packages/pubchi/src/**",
+        "packages/bot-kit/src/**"
+      ],
+      "severity": "high"
+    },
+    {
+      "id": "pubchi-signed-requests",
+      "rule": "Check request and body verification, tenant and device authorization, and nonce replay protection against packages/pubchi-schemas/README.md. Keep request versions independent of feed proposal versions.",
+      "scope": ["packages/pubchi/src/**", "packages/pubchi-schemas/src/**"],
+      "severity": "high"
+    },
+    {
+      "id": "database-isolation",
+      "rule": "Check that each service uses its own database, grants and migration history. Flag changes that would make one service depend on the other service's database or invalidate an existing installation.",
+      "scope": ["src/infrastructure/database/**", "src/pubchi-database.ts", "ops/sql/**", "docker-compose.yml"],
+      "severity": "high"
+    }
+  ]
+}

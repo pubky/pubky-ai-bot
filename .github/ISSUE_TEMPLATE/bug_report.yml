@@ -1,0 +1,37 @@
+name: Bug Report
+description: Report unexpected behaviour in Jeb, Pubchi or shared code.
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: Use synthetic examples. Remove credentials, database URLs, signed requests and private content from logs.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Jeb
+        - Pubchi
+        - Shared Bot Kit
+        - Deployment or tooling
+        - Unsure
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened?
+      description: Include the affected role or endpoint and any error code.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Include the commit or image version and how you ran the service, if known.
+    validations:
+      required: true

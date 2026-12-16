@@ -15,6 +15,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  quality:
+    name: Check Code Quality
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Lint and check formatting for changed files
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # A newly created deployment branch has no previous commit.
+          if [[ "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+            BASE_SHA=$(git rev-parse origin/main)
+          fi
+          npm run quality:changed -- "$BASE_SHA"
+      - run: npm run typecheck:standalone
+      - run: npm run content:check
+
   verify:
     # Ubuntu 24.04 includes the PostgreSQL 16 clients for the restore test.
     runs-on: ubuntu-24.04
@@ -49,9 +77,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
-
-      - name: Typecheck
-        run: npx tsc -p tsconfig.build.json --noEmit
 
       - name: Build
         run: npm run build

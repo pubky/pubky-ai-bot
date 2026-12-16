@@ -14,6 +14,14 @@
     "build": "tsc -p tsconfig.build.json && mkdir -p dist/infrastructure/database/migrations dist/infrastructure/database/pubchi-migrations dist/scout dist/bot-kit/scout && cp src/infrastructure/database/migrations/*.sql dist/infrastructure/database/migrations/ && cp src/infrastructure/database/pubchi-migrations/*.sql dist/infrastructure/database/pubchi-migrations/ && cp packages/bot-kit/src/scout/schema.golden.json dist/scout/schema.golden.json && cp packages/bot-kit/src/scout/schema.golden.json dist/bot-kit/scout/schema.golden.json",
     "build:contract": "tsc -p tsconfig.contract.json && mkdir -p dist-contract/infrastructure/database/migrations dist-contract/infrastructure/database/pubchi-migrations && cp src/infrastructure/database/migrations/*.sql dist-contract/infrastructure/database/migrations/ && cp src/infrastructure/database/pubchi-migrations/*.sql dist-contract/infrastructure/database/pubchi-migrations/",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.ops.json --noEmit",
+    "typecheck:standalone": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.ops.json --noEmit",
+    "lint": "node scripts/quality.mjs lint",
+    "lint:fix": "node scripts/quality.mjs lint:fix",
+    "format": "node scripts/quality.mjs format",
+    "format:check": "node scripts/quality.mjs format:check",
+    "quality:changed": "node scripts/quality.mjs quality:changed",
+    "precommit": "lint-staged && npm run typecheck:standalone",
+    "prepare": "if [ -d .git ] && [ ! -d .git/worktrees ] && [ -z \"$CI\" ] && [ -x node_modules/.bin/husky ]; then husky; fi",
     "test": "vitest run && node tests/docker/assert-pubchi-dockerfiles.mjs",
     "test:docker": "node tests/docker/assert-pubchi-dockerfiles.mjs",
     "test:jeb-restart": "node tests/docker/jeb-publisher-restart.mjs",
@@ -38,6 +46,12 @@
     "build:drill": "tsc -p tsconfig.drill.json",
     "db:migrate": "node dist/infrastructure/database/migrator.js"
   },
+  "lint-staged": {
+    "*.{ts,cts,mts,js,cjs,mjs}": [
+      "eslint --fix --max-warnings=0",
+      "prettier --write"
+    ]
+  },
   "dependencies": {
     "@ai-sdk/openai": "1.3.24",
     "@huggingface/transformers": "3.8.1",
@@ -54,10 +68,17 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
+    "@eslint/js": "10.0.1",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.11.10",
+    "eslint": "10.17.0",
+    "globals": "17.15.0",
+    "husky": "9.1.7",
+    "lint-staged": "17.7.0",
+    "prettier": "3.10.3",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
+    "typescript-eslint": "8.76.0",
     "vitest": "^2.1.0"
   },
   "allowScripts": {
