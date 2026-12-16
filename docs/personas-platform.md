@@ -52,10 +52,11 @@ a bounded metric, and marks the work failed. Every reply evidence row the
 reason worker writes (model answers, canned and deterministic replies,
 fallback replies, policy notices, opt-out confirmations) stores the same
 snapshot; publisher claims resolve it through the evidence reference and
-refuse a missing or mismatched snapshot before any PUT. Standalone,
-collection, and weekly rows are operator-approved and bypass the persona
-check by design. The kill-switch drill's reply and generation probes carry the
-runtime snapshot so they reach the switch gates.
+refuse a missing or mismatched snapshot before any PUT. Standalone rows, including collections
+and weekly articles, skip the reply snapshot check. Approved drafts carry
+the operator's handle. Autonomous weekly articles use the system marker
+`approved_by=weekly` and require a matching issue or recovery record.
+The kill-switch drill's reply and generation probes carry the runtime snapshot.
 
 ## Capability containment
 
@@ -93,16 +94,15 @@ stage acts, and the publisher refuses when it has no store to read.
 | --- | --- | --- | --- |
 | ingest | `global`, `ingest` | fleet consumption gate | before each poll and before each mention is enqueued; the cursor does not advance past a blocked item |
 | reason/model | `global`, `generation` | fleet `generation`/`global`, `JEB_DISABLED` | before claiming work, before the answer, and before every model and tool step |
-| publish | `global`, `replies` | fleet `replies`/`global` | before claiming and again before each reply PUT |
+| publish | `global`, `replies` | fleet `replies`/`global` | before claims and PUTs for replies and queued standalone posts, including weekly articles and collections |
 | web | `global`, `web` | fleet `web` | in the `search_web` executor, before any budget row |
 | Scout | `global`, `scout` | fleet `scout` | in every Scout executor, before any budget row |
 | images | `global`, `images` | image capability, `JEB_IMAGE_ENABLED` | at answer start and before every image-bearing model call |
-| tags | `global`, `tags` | fleet `replies`/`global`, `JEB_SELF_TAGS=0` | before reason composes tags, before each publisher tag pass, and before each tag PUT |
+| tags | `global`, `tags` | fleet `replies`/`global` for both kinds, `JEB_SELF_TAGS=0` for self-tags and fleet `proactive` for artifact tags | persona gates apply before reason proposes tags and before the publisher sends tags |
 
-Switches are read on every loop tick: ingest every `DEFAULT_POLL_MS` (3 s)
-and reason and publish every 40 ms, so a flip takes effect within one tick
-and well inside 60 s. `src/personas/switch-drill.test.ts` proves this with
-fake timers driving the production intervals.
+The default ingest poll interval is 3 seconds. Reason and publish use
+40 ms queue ticks. `src/personas/switch-drill.test.ts` checks the gates
+with fake timers. Allow for in-flight work when checking a pause.
 
 ## Persona budgets
 

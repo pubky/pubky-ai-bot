@@ -1,12 +1,17 @@
 # Jeb public limits
 
-These are the **code defaults** in `src/config.ts`. Environment variables override them. Operators should treat `.env` as the live source of truth and confirm with `npm run dashboard` (header: effective policy limits). A stale `JEB_MAX_REPLIES_PER_THREAD=1` in production env will cap threads at one reply even though the code default is 12; config load logs a warn when that value is below 4 or when `JEB_DAILY_TOKEN_BUDGET` is below 1_000_000.
+These defaults come from `src/config.ts`. Check the running service's
+environment and the reason startup log. `npm run dashboard` reads the
+environment of the shell running the command. Jeb's
+[persona budgets](personas-platform.md#persona-budgets) also apply to answer
+calls. Increasing a fleet limit alone cannot raise a persona ceiling.
+Config load warns below four replies per thread or one million daily tokens.
 
 | Limit | Env | Default | What it does |
 | --- | --- | --- | --- |
 | Thread cap | `JEB_MAX_REPLIES_PER_THREAD` | 12 | Maximum Jeb replies (`published` or still `processing`) in one thread (`root_uri`). Further addressed turns are **skipped** (`skip_reason=thread_cap`) and get one public notice unless anti-spam suppresses it. |
-| Per-user thread turns | `JEB_MAX_TURNS_PER_USER_PER_THREAD` | 6 | Maximum Jeb replies already in the ancestor chain that answered this asker. Further turns are **skipped** (`user_turn_cap`) with a notice. |
-| Per-user hourly cap | `JEB_MAX_PER_USER_PER_HOUR` | 5 | Maximum **published** replies to one author in the last hour. Further mentions are **skipped** (`user_hourly_cap`) with a notice. |
+| Per-user thread turns | `JEB_MAX_TURNS_PER_USER_PER_THREAD` | 6 | Uses the larger of the ancestor count and the number of published or processing turns for this asker and thread. Further turns hit `user_turn_cap`. |
+| Per-user hourly cap | `JEB_MAX_PER_USER_PER_HOUR` | 5 | Checks published replies and admission events separately over the last hour. Either count can trigger `user_hourly_cap` before further answers are generated. |
 | Daily token budget (global) | `JEB_DAILY_TOKEN_BUDGET` | 5_000_000 | UTC-day global token ceiling. The check adds a typical-answer estimate (p50 of `token_usage.total_tokens` over 7 days, fallback 20_000) before spending. Exceeding it **skips** (`budget`) with a notice. Mid-turn exhaustion still **publishes a fallback** (`fallback_reason=budget`). |
 | Daily token budget (per user) | `JEB_USER_DAILY_TOKEN_BUDGET` | 600_000 | Same estimate-before-spend check, per asker public key. |
 | Model input list price | `JEB_MODEL_PRICE_PER_MTOK_IN` | 0.6 | USD per 1M input tokens (Kimi K3 family list). Dashboard cost metrics and `docs/cost-bounds.md`. |
@@ -15,7 +20,7 @@ These are the **code defaults** in `src/config.ts`. Environment variables overri
 | Model fallback | `JEB_MODEL_FALLBACK` / `JEB_MODEL_FALLBACK_AFTER_MS` | unset / 60_000 | Same-provider second model (same key and base URL). On 429/overloaded, 5xx, transport error, or no response within the window, the same request is retried once on it before the canned **fallback** applies. This covers answers, tag proposals, weekly classification and articles, and drafts. When the model layer has settled a failure (fallback tried, or a 4xx), reason does not repeat the whole answer. 4xx auth/request errors are never retried. While a fallback is configured the per-step abort is `JEB_MODEL_TIMEOUT_MS` plus the window. `/healthz` reports `modelRouting` (names and counters only); `/metrics` has `jeb_model_answers_total{model,role}` and `jeb_model_fallbacks_total{reason}`. |
 | Model output cap | `JEB_MODEL_MAX_OUTPUT_TOKENS` | 4,096 | Provider-enforced maximum on every answer/tool-loop call; hard configuration maximum 16,384. This comfortably covers the existing 2,000-character reply limit. |
 | Answer budget | `JEB_ANSWER_BUDGET_MS` | 180_000 | Overall reason-loop wall clock. Exhaustion composes from evidence or **fallback**. |
-| Reply deadline | `JEB_REPLY_DEADLINE_MS` | 240_000 | Mentions still unpublished past this window get a guaranteed fallback so a policy-passed mention does not end with zero replies. |
+| Reply deadline | `JEB_REPLY_DEADLINE_MS` | 240_000 | The watchdog can queue a timeout fallback for an admitted mention. A held publish blocks a second reply. Paused writes can delay delivery. |
 | Tool loop steps | `JEB_TOOL_MAX_STEPS` | 4 | Max model steps that may invoke tools in one answer. |
 | Images per answer | `JEB_IMAGE_MAX_COUNT` | 4 | Maximum public mention/thread/tool-evidence images sent through the same budgeted model calls. `JEB_IMAGE_ENABLED=0` disables image fetching. |
 | Bytes per image | `JEB_IMAGE_MAX_BYTES` | 5,242,880 | Enforced on `Content-Length` and the streamed body. |
@@ -32,7 +37,9 @@ These are the **code defaults** in `src/config.ts`. Environment variables overri
 
 ## Skip vs fallback vs notice
 
-**Silent skip** (`handled_mentions.status=skipped`, no publish request): abuse-class only — `blocklist`, `bot_author`, `unaddressed`, `bot_loop`, `self`.
+**Silent skip** (`handled_mentions.status=skipped`, no publish request)
+covers `blocklist`, `bot_author`, `unaddressed`, `bot_loop`, `self` and `optout`.
+A confirmed missing source also skips publication (`post_deleted`).
 
 **Notified skip** (`status=processing` until the publisher PUTs, then `published`; `skip_reason` preserved; exactly one `publish_requests` row, category `declined`, evidence `kind=policy_notice`, `fallback_reason` = the skip reason, tokens 0): `budget`, `user_hourly_cap`, `user_turn_cap`, `thread_cap`. A suppressed hit is `skipped` with `notice_suppressed=true` and no publish row.
 
@@ -55,11 +62,16 @@ Notice texts (voice-linted, no model call):
 
 **Fallback** (`status=published` or still processing toward publish, `fallback_reason` on the mention): Jeb still posts a short deterministic reply (timeout, model error, tool unavailable, mid-turn budget). A last-allowed quota prefix is kept if policy already decided one. History of the mention is not rewritten later.
 
-Kill switches (`JEB_DISABLED`, `JEB_SWITCH_*`, Postgres `switches` / `kill_switch`) pause ingest, generation, replies, scout, web, proactive standalone posts, weekly articles, or collections without changing these numeric caps. `JEB_SWITCH_WEEKLY=1` (or the `weekly` DB switch) refuses autonomous weekly PUTs. `JEB_SWITCH_COLLECTIONS=1` (or the `collections` DB switch) stops collection seed/reconcile/append/rebuild and collection PUTs.
+Fleet and persona switches pause work without changing numeric limits.
+`weekly_schedule` lets the existing weekly queue drain. `weekly` also pauses
+weekly PUTs. See the [weekly controls](weekly.md#pause-controls).
+`collections` stops collection reconciliation, appends, rebuilds and PUTs.
 
 ## Tags
 
-Open vocabulary. Jeb writes at most **5** public labels per post, including weekly articles. Series labels come first. Weekly articles retain all project labels locally for collection membership. Style: lowercase `[a-z0-9-]`, ≤ 3 hyphenated words, ≤ 32 characters (homeserver spec `tagLabelMaxLength` is the tighter cap, currently 20). Denied: person names/handles/pubky ids, slurs, secret-scrubber hits. Prefer an existing Nexus tag when it means the same thing. Jeb automatically tags its reply and each post it directly answers, quotes/reposts, explicitly cites, or is asked to describe/translate/summarize; background evidence is excluded. Labels derive only from that target post and Jeb's answer. Operator approval is required for any other artifact tag. All tags are attributable to Jeb's key and remain revocable (`--role tags revoke`).
+Open vocabulary. Jeb writes at most **5** public labels per post, including weekly articles. Series labels come first. Weekly articles retain all project labels locally for collection membership. Style: lowercase `[a-z0-9-]`, ≤ 3 hyphenated words, ≤ 32 characters (homeserver spec `tagLabelMaxLength` is the tighter cap, currently 20). Denied: person names/handles/pubky ids, slurs, secret-scrubber hits. Prefer an existing Nexus tag when it means the same thing. Jeb automatically tags its reply and each post it directly answers, quotes/reposts, explicitly cites, or is asked to describe/translate/summarize; background evidence is excluded. Labels derive only from that target post and Jeb's answer. Operator approval is required for any other artifact tag. All tags are attributable to Jeb's key. `--role tags revoke` applies to artifact tags.
+`JEB_SELF_TAGS=0` pauses self-tag publication. `JEB_SWITCH_PROACTIVE=1`
+pauses artifact tag publication. See [publishing](publishing.md#open-tag-vocabulary).
 
 ## User opt-out
 
@@ -76,10 +88,18 @@ Opt-outs are public as an aggregate: the dashboard shows a **count**, and `--rol
 Questions about the mechanism for other people ("how do I stop Jeb replying to others?") are not treated as opt-out.
 
 
-## Operator: requeue and in-place replace
+## Requeue and replace a reply
 
-`--role requeue --mention <uri>` reopens a skipped/failed mention. Add `--replace` to overwrite Jeb's existing reply (same post id) instead of posting a second one. Both forms queue the persona snapshot recorded for the mention, or the runtime persona when none is recorded, and refuse without changes when the recorded snapshot is not the runtime persona. With `--replace`, the published reply stays on the homeserver until the replacement PUT succeeds. See README "Requeue skipped or failed mentions".
+`--role requeue --mention <uri>` reopens a skipped or failed mention.
+Add `--replace` to reuse Jeb's original reply ID. This overwrites the v0
+object or adds a v1 revision. If the stored reply URI is missing, provide
+`--reply <uri>` for a single mention. The reply must belong to Jeb. Both
+forms preserve the recorded persona snapshot, default to the runtime
+persona when none was recorded and refuse a mismatch before changing rows.
 
-Exception: if the re-answer ends in a **notified policy skip** (blocklist, budget, hourly/turn/thread cap), the previously published answer is NOT overwritten with the skip notice — the notice is posted as a new reply and the old reply stays in place. This is logged at warn with the mention key and skip reason ("requeue --replace ended in a notified skip; leaving the prior reply in place").
+When a replacement hits a **notified policy skip** (budget, hourly, turn or
+thread cap), the notice goes out as a separate reply. A blocklisted author
+gets no notice. The original reply stays in place.
 
-The same holds for **opt-out/opt-in confirmations**: a `requeue --replace` of an opt-out mention never overwrites the prior reply with the confirm text (the confirm posts as a new reply, logged at warn as above), and if the key is already in the requested state nothing new is posted at all.
+Opt-out and opt-in confirmations also use separate replies. Repeating a
+request when the key is already in that state produces no new confirmation.

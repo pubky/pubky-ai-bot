@@ -3,14 +3,22 @@
 Pubchi verifies App-signed requests against public homeserver state. It can
 answer questions, suggest tags and return drafts and feed proposals. The App
 decides what to publish or save. The gateway holds no Pubky signing key or
-user session. See the [wire contracts](../pubchi-schemas/src) and
-[database and runtime setup](../../docs/pubchi-docker.md).
+user session. See the [wire contracts](../pubchi-schemas/README.md),
+[database startup order](../../docs/pubchi-docker.md#database-startup-order)
+and [required settings](../../docs/pubchi-phase0-service.md#staging-vs-production).
+
+Send a signed `RequestObjectV2` with its hashed body to `/v1/query` or
+`/v1/feed`. The gateway checks the API audience and, when available, the
+enrolled bot's key generation. At `PUBCHI_V1_SUNSET` it starts rejecting V1
+requests. The endpoint paths and feed proposal versions are independent of
+the signed request version.
 
 For requests such as “build a feed of bitcoin posts from people I follow”,
 `/v1/query` returns the proposal directly, using the same validation as
 `/v1/feed`. Ask returns `FeedProposalV2` when `PUBCHI_FEED_PROPOSAL_V2=1`
-and `FeedProposalV1` otherwise. Both routes return `FEED_DISABLED` when
-the feed switch is on. The App opens the proposal in its feed builder.
+and `FeedProposalV1` otherwise. Direct `/v1/feed` requests also need
+`body.proposal_version: 2` to receive V2. Both paths return `FEED_DISABLED`
+when feed generation is paused. The App opens the proposal in its feed builder.
 The service never writes or installs the feed.
 
 ## Tag suggestion snapshots
@@ -55,17 +63,13 @@ after signature verification is attacker-reachable work.
   `delegation:DELEGATION_NOT_FOUND`). `UPSTREAM_UNAVAILABLE` (503) stays
   distinct because it reveals nothing about the victim. Root-signed callers
   (no `signer`, key ownership proven by the signature) keep the legacy codes.
-- **Per-victim fetch budget.** Outbound homeserver fetches are token-bucketed
-  per target `asker`/`owner` identity (`ASKER_FETCH_BURST = 4`, refill
-  `ASKER_FETCH_RPS = 2/60s`), not per client IP — so one victim cannot be
-  fanned out against no matter how many source IPs ask. Cache hits never
-  consume the budget. Residual bound: **at most 4 fetches in a burst, then 2
-  per 60s, per victim identity**.
-- **Caching.** Positive delegation results: 15s (`DELEGATION_CACHE_MS`).
-  Authoritative negatives (404 / unparsable doc): 60s
-  (`DELEGATION_MISS_CACHE_MS`). Upstream blips: 30s
-  (`DELEGATION_NEGATIVE_CACHE_MS` / `TENANT_NEGATIVE_CACHE_MS`). Enrollment
-  results: 15s (`PUBCHI_TENANT_CACHE_MS`).
+- **Per-owner fetch budget.** The [tenant resolver](src/tenant.ts) allows a
+  burst of 24 homeserver GETs per owner per process and refills at 30 GETs
+  per minute. A cold request can use four tokens for `bot.json`, the binding,
+  config and device delegation. Cache hits cost no tokens.
+- **Caching.** Both enrollment and delegation cache successful reads for
+  15 seconds after completion, authoritative misses for 3 seconds and
+  upstream failures for 5 seconds.
 - **Memory caps.** Delegation cache: 1024 entries
   (`DELEGATION_CACHE_MAX_ENTRIES`); enrollment cache: 4096
   (`TENANT_CACHE_MAX_ENTRIES`); fetch-bucket key space: 10 000 keys. Expired
@@ -74,19 +78,18 @@ after signature verification is attacker-reachable work.
 
 ### Revocation bound
 
-Owner/bot/purpose/expiry are re-verified on every delegation cache hit, so the
-only staleness is the cached document itself. After an owner revokes or
-replaces a device delegation on their homeserver, the service honors the old
-one for **at most 15s** (`DELEGATION_CACHE_MS`); the subsequent fetch observes
-the revocation and the negative is cached for 60s. Delegation expiry itself is
-enforced with the same 60s clock-skew allowance as the request path.
+The gateway rechecks owner, bot, purpose and expiry on every delegation cache
+hit. A read already in progress at revocation can take up to 5 seconds before
+the 15-second cache window begins. Allow **up to 20 seconds** for a device
+revocation. Delegations have 60 seconds of expiry tolerance. V2 requests
+expire at their signed deadline without that grace period.
 
 ### Cutover switch
 
-`PUBCHI_REQUIRE_DEVICE_SIGNER=1` rejects any request lacking a `signer`
-(`UNAUTHORIZED`, 403). Default OFF (unset or any other value): legacy
-root-signed requests stay accepted during the beta. This matches
-`@pubky/pubchi-schemas` README exactly.
+`PUBCHI_REQUIRE_DEVICE_SIGNER=1` rejects requests lacking a `signer`
+(`UNAUTHORIZED`, 403). This defaults to off for both request versions.
+`PUBCHI_DELEGATION_CAP_AT` limits delegations created from that instant
+onward to seven days. The schema itself allows up to 30 days.
 
 ### Fail-closed library path
 

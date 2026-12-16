@@ -1,33 +1,34 @@
 # Infrastructure Handoff Plan (Jeb and Pubchi)
 
-Use this guide to set up Jeb and Pubchi on staging and move each service to
-production when ready. Confirm the current deployment and database for each
-service before planning a transfer. See
-[deployment-topology.md](deployment-topology.md) for the service, port, and
-database architecture, [env-manifest.md](env-manifest.md) for the full variable
-reference (with pre-filled non-secret templates under `ops/env/`), and
-[secret-reissue-checklist.md](secret-reissue-checklist.md) for credential
-ownership and verification.
+**Staging Jeb alone?** Follow the [Jeb staging guide](jeb-staging.md). Leave
+`JEB_KNOWLEDGE_ENDPOINT_ENABLED=0`. Jeb searches its own database without
+Pubchi, private HTTP retrieval or an App preview.
+
+This plan covers a **joint handoff** of Jeb and Pubchi. Confirm which
+services and databases exist before planning a transfer. See the
+[deployment topology](deployment-topology.md), [environment reference](env-manifest.md)
+and [credential checklist](secret-reissue-checklist.md).
 
 ## Build source and deployment
 
 The canonical source for all three images is [pubky/pubky-ai-bot on main](https://github.com/pubky/pubky-ai-bot/tree/main).
-Use a tagged commit that has passed CI and staging verification. The Node version
-comes from `.nvmrc`. Record the commit and each image digest with the deployment.
+Build staging from a revision that passed CI. Promote the tested images to
+production only after staging verification. Use the Node version from
+`.nvmrc`. Record the commit and each image digest with the deployment.
 
 Verify the running repository, revision and image digests on the active host.
 Record them for rollback. A merge alone gives no evidence of what is running.
 Keep the hosting change and the bot account migration separate.
 
-This procedure assumes the existing Jeb database starts with
+For a transfer, this procedure assumes the existing Jeb database starts with
 `001_jeb_foundation.sql` and Pubchi already has its own database. Preserve
 any original application database using `001_initial_schema.sql` separately.
 Confirm both migration histories before rehearsal. See the
 [database and role requirements](deployment-topology.md#3-databases-roles-and-bootstrap-sql).
 
-Owners by handle: `SpontaneousOverthrow` (target infrastructure),
-`BitcoinErrorLog` (current operator, repository, key custody), `infin1t3`
-(Pubky App and upstream `pubky-ai-bot`). All dates are UTC.
+Confirm the proposed owners and dates before scheduling work. The plan assigns
+infrastructure to `SpontaneousOverthrow`, key custody to `BitcoinErrorLog`
+and App integration to `infin1t3`. All dates are UTC.
 
 ## 1. What moves
 
@@ -37,7 +38,7 @@ Owners by handle: `SpontaneousOverthrow` (target infrastructure),
 | Pubchi runtime (`--role pubchi`) | `Dockerfile.pubchi` | Private network reach to Jeb's `8091` knowledge endpoint, plus its own dedicated PostgreSQL database (no extensions required) |
 | Pubchi migrator (`--role pubchi-migrate`, one-shot) | `Dockerfile.pubchi-migrate` | The Pubchi database, run once before the runtime starts |
 | Staging twins (`jeb-staging`, `pubchi-staging`, `pubchi-staging-migrate`, staging databases) | Same three Dockerfiles | Moves first; staging acceptance gates production |
-| Production publisher identity (`PUBKY_BOT_SECRET_KEY_HEX`, public `JEB_BOT_PK`) | Secret store entry | Jeb publish process only; see [§6](#6-publisher-key-custody) |
+| Production publisher identity (`PUBKY_BOT_SECRET_KEY_HEX`, public `JEB_BOT_PK`) | Secret store entry | Jeb parent and publish child only. See [§6](#6-publisher-key-custody) |
 
 Jeb can run without a Pubky App release. Pubchi can also be deployed and
 tested before the App integration ships. For an App deployment that already
@@ -52,16 +53,16 @@ the target service. See [the App integration](https://github.com/pubky/pubky-app
 | P1 | Target runtime for a long-running single-replica Jeb container (multi-port, child processes, outbound internet, private network to Pubchi) and managed PostgreSQL 16+ with `pgvector >= 0.8` and `pg_trgm` | `SpontaneousOverthrow` | Platform, region, and PostgreSQL offering chosen (see [§9](#9-open-questions-for-the-platform-operator)) |
 | P2 | Verify the active revision and select the target revision | `BitcoinErrorLog`, `infin1t3` | Current revision recorded for rollback and target build pinned to a tested tag from `pubky/pubky-ai-bot:main` |
 | P3 | Build pipeline producing all three images (`Dockerfile`, `Dockerfile.pubchi`, `Dockerfile.pubchi-migrate`) with pinned base digests and commit SHA labels | `SpontaneousOverthrow` | Images built for `linux/amd64` from a tagged commit, digests recorded |
-| P4 | Secret store entries for [secret-reissue-checklist.md](secret-reissue-checklist.md) | per row | Checklist rows 1 to 8 and 10 ready for staging |
+| P4 | Secret store entries from the [credential checklist](secret-reissue-checklist.md) | per row | Applicable staging rows ready, including the staging identity in row 10 |
 | P5 | Private DNS name for Jeb's `8091` knowledge endpoint (`JEB_KNOWLEDGE_PRIVATE_HOST`) | `SpontaneousOverthrow` | Name resolves only inside the target private network |
-| P6 | Public hostname and TLS for the Pubchi API (and optionally Jeb `/healthz`), preferably stable custom domains under `pubky.app` | `SpontaneousOverthrow`, `BitcoinErrorLog` | TLS certificates issued; origins listed in [§5](#5-dns-and-domains) |
-| P7 | Database dump handoff (`pg_dump -Fc` of Jeb and Pubchi production databases) | `BitcoinErrorLog` produces; `SpontaneousOverthrow` receives | Encrypted transfer complete and checksums verified |
+| P6 | Public hostname and TLS for the Pubchi API. Keep Jeb health checks private | `SpontaneousOverthrow`, `BitcoinErrorLog` | TLS certificates issued and origins configured as in [§5](#5-dns-and-domains) |
+| P7 | Arrange encrypted transfer of production backups for Stages B and C | `BitcoinErrorLog` produces and `SpontaneousOverthrow` receives | Transfer method agreed. Verify checksums at each restore |
 | P8 | Monitoring and alerting for `/healthz`, Jeb `lastPollAgeMs`, and Pubchi `model_routing` / 5xx rates | `SpontaneousOverthrow` | Alert routes live for both services |
 
 ## 3. Artefacts provided in this repository
 
-- [deployment-topology.md](deployment-topology.md): services, 4-port Jeb layout, `JEB_PORT` vs `PORT`, images, database roles, local Compose PG16 upgrade path, and network dependencies.
-- [env-manifest.md](env-manifest.md): full config-parity variable reference across all three services.
+- [Deployment topology](deployment-topology.md) covers services, private ports, images, database roles, local Compose upgrades and network dependencies.
+- [Environment reference](env-manifest.md) covers Jeb, Pubchi and its migrator.
 - `ops/env/`: pre-filled non-secret environment templates (`jeb.prod.env.example`, `pubchi.prod.env.example`, `jeb.staging.env.example`, `pubchi.staging.env.example`, `pubchi-migrate.env.example`).
 - `ops/sql/`: idempotent, tested PostgreSQL bootstrap SQL (`bootstrap-jeb.sql`, `bootstrap-jeb-grants.sql`, `bootstrap-pubchi-init.sql`, `bootstrap-pubchi-grants.sql`) and maintenance-window SQL (`maintenance-pause-drain.sql`, `maintenance-global-pause.sql`, `maintenance-restore-switches.sql`).
 - [secret-reissue-checklist.md](secret-reissue-checklist.md): per-credential ownership, action, and behavioural verification.
@@ -70,25 +71,31 @@ the target service. See [the App integration](https://github.com/pubky/pubky-app
 - `scripts/ops/maintenance-window.ts`: operator CLI helper for switch snapshot + intake pause + queue drain, global pause, pre-maintenance notification accounting + `maintenance_windows` / `cursor_state` advance, and exact switch restoration.
 - `docker-compose.yml`: local end-to-end reference stack (`pgvector/pgvector:pg17`, dedicated `postgres:17-alpine` for Pubchi, `user: postgres` with `cap_drop: [ALL]` and `no-new-privileges:true`, TCP `pg_isready` healthchecks, migrator, and private knowledge networking).
 - Supporting runbooks: [pubchi-railway.md](../pubchi-railway.md), [pubchi-docker.md](../pubchi-docker.md), [pubchi-phase0-service.md](../pubchi-phase0-service.md), [knowledge.md](../knowledge.md), [publishing.md](../publishing.md), [killswitch-drill.md](../killswitch-drill.md), [persona-migrations.md](../persona-migrations.md).
-- Out-of-repo artefacts delivered privately to the platform operator: encrypted `pg_dump -Fc` archives at G2/G3.
+- Transfer encrypted `pg_dump -Fc` archives privately to the platform operator at G2 and G3.
 
 ## 4. Sequence
 
-### Stage A: staging on the target platform (gate for everything else)
+### Stage A: joint staging
+
+Use this sequence when testing both services together. Run operator scripts
+from a checkout matching the images with development dependencies installed.
+The Jeb image already runs `node dist/main.js`, so pass only the role arguments
+when overriding its default command.
 
 | Step | Action | Owner |
 |---|---|---|
 | A1 | Build all three `linux/amd64` images from the tested revision selected in P2 and record commit SHA and image digests | `SpontaneousOverthrow` |
 | A2 | Provision staging PostgreSQL 16+; run `ops/sql/bootstrap-jeb.sql` (non-superuser `jeb_app`, `vector >= 0.8`, `pg_trgm`) and `ops/sql/bootstrap-pubchi-init.sql` (`pubchi_migrator` + `pubchi_runtime`) | `SpontaneousOverthrow` |
-| A3 | Run `pubchi-migrate` once with `pubchi_migrator`'s `DATABASE_URL`; confirm exit 0 and ledger head 2; then run `ops/sql/bootstrap-pubchi-grants.sql` | `SpontaneousOverthrow` |
-| A4 | Configure staging env from `ops/env/jeb.staging.env.example` and `ops/env/pubchi.staging.env.example` plus secret store entries (checklist row 10); set `PUBCHI_AUDIENCE_ORIGINS` to the new staging origin | `SpontaneousOverthrow`, `BitcoinErrorLog` |
-| A5 | Start staging Jeb with its matching public `JEB_BOT_PK` for first-boot migrations. Run `node dist/main.js --role ingest-knowledge --full` against the staging database. Check the report for rejected sources and record actual document and chunk counts. The manifest has 27 enabled sources. | `SpontaneousOverthrow` |
-| A6 | Start staging Pubchi; run `scripts/ops/preflight-handoff.sh` (including the private knowledge probe from inside the network) and `scripts/ops/pubchi-probe.ts` against the staging origin | `BitcoinErrorLog` |
-| A7 | Mention the staging bot from a staging account on `nexus.staging.pubky.app`; confirm exactly one reply; run the kill-switch drill ([killswitch-drill.md](../killswitch-drill.md)) | `BitcoinErrorLog` |
-| A8 | Point a Pubky App preview at the staging Pubchi origin; verify one signed ask and one C5 tag suggestion round-trip from the browser | `infin1t3` |
+| A3 | Choose the [staging identity](secret-reissue-checklist.md#staging-identity). For a new account, prepare its keypair, registration token and fresh database. To transfer an existing account, stop the old Jeb instance and all writers, prevent restarts and restore its matching database **before starting the replacement**. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
+| A4 | Configure the [staging templates](../../ops/env/). Set the matching `JEB_BOT_PK`, homeserver, writer epoch and Nexus URL. Enable Jeb’s private endpoint and set its private DNS name, Pubchi retrieval URL and matching token. Set the Pubchi API audience and allowed browser origins separately. | `SpontaneousOverthrow`, `BitcoinErrorLog` |
+| A5 | Prepare the Jeb database with no signing key. On an empty database run `node dist/main.js --role ingest-knowledge --full` with the owner `DATABASE_URL`, public `JEB_BOT_PK` and migrations enabled. Check refusals and record nonzero document and chunk counts. On a restored database follow the Jeb steps in [C3](#step-c3-database-migrations-and-grants) with staging values and check the existing corpus first. | `SpontaneousOverthrow` |
+| A6 | If transferring Pubchi state, close old intake, drain, stop the old runtime and restore its dedicated backup. Run `pubchi-migrate` once with only the migrator’s `DATABASE_URL`. Confirm exit 0 and ledger head 2, then apply `ops/sql/bootstrap-pubchi-grants.sql`. Check both databases with `scripts/ops/preflight-handoff.sh --db-only`. | `SpontaneousOverthrow` |
+| A7 | Start one staging Jeb with `--role all`. For first registration, supply `JEB_SIGNUP_TOKEN` at startup, then remove it, [verify the profile](jeb-staging.md#prepare-the-service) and check sign-in after restart. Start Pubchi. Run [§7](#7-acceptance-proofs), including the paused-reply restart, private retrieval and signed probes. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
+| A8 | For App integration, point a preview at the staging Pubchi origin and verify one signed ask and one C5 tag suggestion from the browser. | `infin1t3` |
 
-Stage A passes when every proof in [§7](#7-acceptance-proofs) is green on the
-new staging environment and the legacy staging environment can be stopped.
+Record service results and App integration separately. Joint service acceptance
+requires the applicable [§7 checks](#7-acceptance-proofs) on staging. A8 applies
+when testing the App. Keep any replaced staging instances stopped.
 
 ### Stage B: production build and rehearsal (disposable rehearsal databases)
 
@@ -97,10 +104,18 @@ for Step C3 (avoiding restore collisions on already-populated tables), Stage B
 uses dedicated **disposable rehearsal databases** (`jeb_rehearsal`,
 `pubchi_rehearsal`) and stops all rehearsal workloads before Stage C begins.
 
+Use a separate cluster for rehearsal or set distinct `jeb_role`,
+`migrator_role` and `runtime_role` alongside the database names in B1.
+Bootstrap resets passwords for matching roles across the cluster. Carry
+the rehearsal roles through restore, migrations, grants and service URLs.
+Keep rehearsal Pubchi private with a rehearsal-only audience until shutdown.
+Apply B4 to the production configurations only. Each database keeps its own
+nonce history, so rehearsal must never accept production signatures.
+
 | Step | Action | Owner |
 |---|---|---|
 | B1 | Provision production PostgreSQL 16+. Bootstrap clean empty production target databases (`jeb`, `pubchi`) via `ops/sql/bootstrap-jeb.sql` (`jeb_app`) and `ops/sql/bootstrap-pubchi-init.sql` (`pubchi_migrator`, `pubchi_runtime`). Separately bootstrap **disposable rehearsal databases** (`jeb_rehearsal`, `pubchi_rehearsal`) using `-v jeb_db=jeb_rehearsal` and `-v pubchi_db=pubchi_rehearsal` | `SpontaneousOverthrow` |
-| B2 | Rehearse the data copy against the **disposable rehearsal databases only**: `BitcoinErrorLog` exports `pg_dump -Fc` of both production databases; `SpontaneousOverthrow` restores into `jeb_rehearsal` with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=jeb_app` and into `pubchi_rehearsal` with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=pubchi_migrator`. Compare row counts before migrations for `handled_mentions`, `publish_requests`, `published`, `work_queue`, `cursor_state`, `user_optouts`, `knowledge_chunks`, and `pubchi_migrations`. Run the dedicated Pubchi migrator on `pubchi_rehearsal` before applying `ops/sql/bootstrap-pubchi-grants.sql` | `BitcoinErrorLog` dumps, `SpontaneousOverthrow` restores |
+| B2 | Rehearse the data copy against the disposable databases only. Export both production databases with `pg_dump -Fc` and follow the [restore rules](deployment-topology.md#data-migration-rules). Before migrations, compare row counts for `handled_mentions`, `publish_requests`, `published`, `work_queue`, `cursor_state`, `user_optouts`, `knowledge_chunks` and `pubchi_migrations`. Apply the [C3 migrations and grants](#step-c3-database-migrations-and-grants) on the rehearsal copies using the original public bot key without the signing key. | `BitcoinErrorLog` dumps, `SpontaneousOverthrow` restores |
 | B3 | Rehearse the production images and networking against `jeb_rehearsal` and `pubchi_rehearsal`. Set `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1` on Jeb and use the same rehearsal `PUBCHI_KNOWLEDGE_TOKEN` on both services. Start Jeb with `--role all`, a **throwaway rehearsal keypair** (`npm run keygen -- --out <new-private-file>`), its matching `JEB_BOT_PK`, `JEB_SWITCH_GLOBAL=1` and `JEB_DISABLED=1`. Never use the production identity. The publisher verifies the key locally and defers homeserver sign-in and signup while paused. This rehearsal needs no registered account or `JEB_SIGNUP_TOKEN`. Check all three Jeb `/healthz` endpoints (`JEB_PORT`, `+1`, `+2`) and Pubchi health. Expect `publisher_auth` and `writer_epoch` to be `paused` on `+2`. From Pubchi, probe `/internal/knowledge/retrieve` on the publish child’s private port `8091`. Keep both switches on throughout rehearsal. Full preflight requires an authenticated publisher after resume. | `SpontaneousOverthrow` |
 | B4 | Add the new production Pubchi origin as the first entry of `PUBCHI_AUDIENCE_ORIGINS` on both the legacy and target Pubchi configurations so both origins remain valid audiences during the App switch | `BitcoinErrorLog`, `SpontaneousOverthrow` |
 | B5 | Rollback rehearsal and rehearsal teardown: stop all rehearsal services (both rehearsal Jeb and rehearsal Pubchi), drop `jeb_rehearsal` and `pubchi_rehearsal`, confirm the production target databases (`jeb`, `pubchi`) remain clean and empty, and confirm the App continues working against the legacy origin | `SpontaneousOverthrow`, `BitcoinErrorLog`, `infin1t3` |
@@ -125,26 +140,27 @@ resumes). See [Maintenance pause semantics and cursor verification](#maintenance
 | C1 | **Snapshot switches, stop intake, drain queues, then pause legacy Jeb and close legacy Pubchi intake:** (a) Run `ops/sql/maintenance-pause-drain.sql` (or `npx tsx scripts/ops/maintenance-window.ts snapshot-and-drain`) on the legacy Jeb database to snapshot exact pre-cutover `switches` + `kill_switch` into `public.maintenance_switch_snapshot`, pause only new mention intake and new weekly scheduling (`consumption`, `weekly_schedule`) while keeping `weekly`/`generation`/`replies` running so already-queued weekly posts and replies drain, record `window_start_ms` derived from the snapshot's persisted `captured_at`, and wait until `work_queue`, `publish_requests`, `held_publishes`, `artifact_tags`, and `pending_collection_updates` all reach `0`. If a queue is already blocked by a prior operator pause (for example `proactive`, `weekly`, or `collections` was enabled before cutover), inspect those rows before pausing globally: either lift that specific operator switch briefly to drain them (re-enabling it afterward), or explicitly supersede/cancel them after operator sign-off. (b) Once all active queues, holds, and pending collection updates are `0`, run `ops/sql/maintenance-global-pause.sql` (or `maintenance-window.ts global-pause`) to assert full global pause. (c) **Close legacy Pubchi public intake** (block external ingress / return 503) and wait for all in-flight Pubchi requests to finish so `pubchi_nonces` and `pubchi_budget_day` stop changing and both deployments cannot accept the same signed request against separate nonce stores. | `BitcoinErrorLog` |
 | C2 | **Stop all legacy writers completely:** Stop legacy Jeb (single-publisher invariant: never run two publishers with the same identity) AND stop legacy Pubchi so zero writes occur to either legacy database before snapshot. Confirm all Stage B rehearsal services remain stopped. | `BitcoinErrorLog` |
 | C3 | **Final snapshots, clean restore with `--exit-on-error`, post-restore grants, schema upgrade, and DB preflight:** Export final `pg_dump -Fc` archives of both stopped legacy databases. Confirm target production databases (`jeb`, `pubchi`) are clean/empty (re-bootstrap via `ops/sql/bootstrap-jeb.sql` and `ops/sql/bootstrap-pubchi-init.sql` if needed). Restore Jeb with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=jeb_app` and Pubchi with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=pubchi_migrator`. Compare row counts before migrations and confirm `public.maintenance_switch_snapshot` carried over. Apply the [C3 migration and grant steps](#step-c3-database-migrations-and-grants). Then run `JEB_DATABASE_URL="$TARGET_JEB_DATABASE_URL" PUBCHI_RUNTIME_DATABASE_URL="$TARGET_PUBCHI_RUNTIME_DATABASE_URL" PUBCHI_MIGRATOR_DATABASE_URL="$TARGET_PUBCHI_MIGRATOR_DATABASE_URL" scripts/ops/preflight-handoff.sh --db-only` and verify `migrations` head `124`, `PUBLIC SELECT` grants on `maintenance_windows` and `publisher_history_cutover`, `held_publishes=0`, and `pending_collection_updates=0`. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
-| C4 | **Verify pre-maintenance accounting, advance cursor, restore exact switches, enter identity, and start target Jeb:** Enter the production identity (`PUBKY_BOT_SECRET_KEY_HEX`) into the target secret store (checklist row 9; boot fails fast if derived key disagrees with `JEB_BOT_PK`) and remove rehearsal `JEB_SWITCH_GLOBAL=1` / `JEB_DISABLED=1` overrides. On the restored target Jeb database, run `DATABASE_URL="$TARGET_JEB_DATABASE_URL" JEB_BOT_PK="$JEB_BOT_PK" JEB_NEXUS_URL="$JEB_NEXUS_URL" npx tsx scripts/ops/maintenance-window.ts verify-and-advance` (derives `window_start_ms` from the saved snapshot's `captured_at`, rechecks the snapshot, global pause, and drained queues/holds/pending collections under the maintenance advisory lock, verifies all pre-maintenance Nexus notifications, records `[window_start_ms, window_end_ms]` in `public.maintenance_windows`, and advances `public.cursor_state.last_ts`). Then run `ops/sql/maintenance-restore-switches.sql` (or `maintenance-window.ts restore-switches`) against `$TARGET_JEB_DATABASE_URL` to restore exact pre-cutover `switches` and `kill_switch` flags. Start target Jeb and confirm boot identity verification plus all three `/healthz` ports (`JEB_PORT` `role: "ingest"`, `+1` `role: "reason"`, `+2` `role: "publish"` with `publisher_auth: "ok"`, `writer_epoch: "confirmed"`, `held_publishes: 0`). | `BitcoinErrorLog` enters key, `SpontaneousOverthrow` starts |
+| C4 | Confirm legacy Jeb is stopped. Put the production signing key in the target secret store and remove the rehearsal `JEB_SWITCH_GLOBAL=1` and `JEB_DISABLED=1` overrides. Run the [C4 verification and restore](#step-c4-verify-the-cursor-and-restore-switches). Only after both commands succeed, start one target Jeb and check all three private health endpoints against [§7](#7-acceptance-proofs). | `BitcoinErrorLog` enters the key and `SpontaneousOverthrow` starts Jeb |
 | C5 | Start target production Pubchi; run `scripts/ops/preflight-handoff.sh` (with `JEB_HEALTHZ_URL`, `JEB_REASON_HEALTHZ_URL`, `JEB_PUBLISH_HEALTHZ_URL`, `PUBCHI_HEALTHZ_URL`, `JEB_DATABASE_URL`, `PUBCHI_RUNTIME_DATABASE_URL`, `PUBCHI_MIGRATOR_DATABASE_URL`, and private knowledge probe) and `scripts/ops/pubchi-probe.ts` against the new production origin. | `BitcoinErrorLog` |
 | C6 | Switch the App configuration (`PUBKY_RUNTIME_PUBCHI_API_URL` and any frontend deployment env) to the new Pubchi origin and redeploy. | `infin1t3`, `BitcoinErrorLog` |
 | C7 | Confirm legacy Jeb and legacy Pubchi remain stopped (not deleted) for the 7-day rollback window. | `BitcoinErrorLog` |
-| C8 | Observe for 30 minutes: 21 health samples on both services, Pubchi logs clean of unexpected 5xx, and one live mention answered by Jeb from a test account. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
+| C8 | Observe for 30 minutes. Save the [§7](#7-acceptance-proofs) health samples, check for unexpected 5xx responses and verify one reply to a live mention from a test account. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
 
 ### Step C1 SQL: snapshot prior switches, drain queues, then pause
 
-Run the authoritative schema-116-safe SQL files (do not duplicate or hand-edit them):
+Run the two SQL files separately. First snapshot the switches, pause intake
+and pause weekly scheduling. Retrying this step preserves the original
+snapshot time.
 
 ```bash
-# 1. Snapshot exact pre-maintenance switches + kill_switch idempotently
-#    (ON CONFLICT DO NOTHING preserves the original baseline and captured_at
-#    window_start_ms across retries) and pause ONLY consumption + weekly_schedule
-#    so active replies and already-queued weekly posts drain cleanly:
 psql "$LEGACY_JEB_DATABASE_URL" -v ON_ERROR_STOP=1 -f ops/sql/maintenance-pause-drain.sql
+```
 
-# 2. Wait until active_work = 0, active_publish = 0, held_publishes = 0,
-#    active_artifact_tags = 0, and pending_collection_updates = 0, then assert
-#    full global pause (fails closed if snapshot is missing or queues remain):
+Continue only after success and once `active_work`, `active_publish`,
+`held_publishes`, `active_artifact_tags` and `pending_collection_updates`
+are all zero. Then assert the global pause and stop if the check fails.
+
+```bash
 psql "$LEGACY_JEB_DATABASE_URL" -v ON_ERROR_STOP=1 -f ops/sql/maintenance-global-pause.sql
 ```
 
@@ -207,63 +223,27 @@ Verified codebase behaviour (`packages/bot-kit/src/ingest.ts`,
   1. **Saved-pause verification and pre-maintenance accounting (fail-closed):** `scripts/ops/maintenance-window.ts verify-and-advance` derives `window_start_ms` directly from the persisted `maintenance_switch_snapshot.captured_at` (rejecting mismatched, stale, or Unix-seconds starts), strictly paginates Nexus notifications since `cursor_state.last_ts`, verifies zero active `work_queue`/`publish_requests`/`artifact_tags` rows plus zero `held` publishes and zero `pending_items` collection updates, rejects malformed known `mention`/`reply` events while ignoring unrelated types, honors prior recorded `maintenance_windows` for the same `(bot_id, nexus_url)` during rollback (recording intentional skips atomically with `postIdentityKey` and original `source_uri`), clamps `nextCursorTs` if clock skew places a post-maintenance mention behind `window_end_ms`, and rechecks the same snapshot, active global pause, and drained queues under `pg_advisory_xact_lock(2026121001)` inside an active transaction before committing. Any verification violation fails closed with zero database mutations: exit `2` when verification returns `advanced: false` (unaccounted mentions, active queues/holds/pending collections, inactive global pause, malformed actionable notifications, or pagination truncation), and exit `1` on invalid arguments, missing/mismatched preconditions (such as missing snapshot, Unix-seconds timestamp, or non-transactional call), or DB/Nexus transport errors.
   2. **Delayed Nexus indexing guard:** When verification succeeds, `verify-and-advance` atomically inserts `[window_start_ms, window_end_ms]` into `public.maintenance_windows` and advances `public.cursor_state.last_ts`. After resume, the poller loads the latest 100 matching windows before refreshing `lastPollAt`. `ingestOne` checks the decoded Crockford post timestamp against those windows. A new late-indexed mention authored during `[window_start_ms, window_end_ms]` is recorded in `handled_mentions` under `postIdentityKey` (preserving `source_uri`) as `status = 'skipped', skip_reason = 'maintenance_window'` with zero work enqueued, while mentions authored before `window_start_ms` or after `window_end_ms` are processed normally.
 
-Command at **Step C4** on the restored **target** Jeb database (before restoring switches and starting target Jeb):
+### Step C4: verify the cursor and restore switches
+
+Confirm the old instance is stopped and the target has no writers. Run the
+following in a dedicated Bash script with the restored **target** database
+and the original ingest identity and Nexus URL. `restore-switches` consumes
+the saved snapshot. Run it only after `verify-and-advance` exits 0.
 
 ```bash
 DATABASE_URL="$TARGET_JEB_DATABASE_URL" \
 JEB_BOT_PK="$JEB_BOT_PK" \
 JEB_NEXUS_URL="$JEB_NEXUS_URL" \
-  npx tsx scripts/ops/maintenance-window.ts verify-and-advance
+  npx tsx scripts/ops/maintenance-window.ts verify-and-advance &&
+DATABASE_URL="$TARGET_JEB_DATABASE_URL" \
+  npx tsx scripts/ops/maintenance-window.ts restore-switches || exit "$?"
 ```
 
-### Step C4 SQL: restore exact prior switch flags
-
-Only after confirming legacy Jeb is stopped and `verify-and-advance` exited `0`,
-run `ops/sql/maintenance-restore-switches.sql` (or
-`DATABASE_URL="$TARGET_JEB_DATABASE_URL" npx tsx scripts/ops/maintenance-window.ts restore-switches`)
-against the restored target database to restore the exact pre-maintenance
-`switches` rows and `kill_switch.disabled` flag:
-
-```sql
-BEGIN;
-
-SELECT pg_advisory_xact_lock(2026121001);
-
-DO $$
-DECLARE
-  snap RECORD;
-BEGIN
-  SELECT kill_switch_disabled, switch_flags
-    INTO snap
-    FROM public.maintenance_switch_snapshot
-   WHERE id = 1
-     FOR UPDATE;
-  IF NOT FOUND THEN
-    RAISE EXCEPTION 'maintenance_switch_snapshot row missing; refusing to blindly clear switches';
-  END IF;
-
-  DELETE FROM public.switches s
-   WHERE NOT (snap.switch_flags ? s.name);
-
-  INSERT INTO public.switches (name, on_flag, updated_at)
-  SELECT key, (value)::boolean, now()
-    FROM jsonb_each_text(snap.switch_flags)
-  ON CONFLICT (name) DO UPDATE
-    SET on_flag = EXCLUDED.on_flag,
-        updated_at = now();
-
-  UPDATE public.kill_switch
-     SET disabled = snap.kill_switch_disabled
-   WHERE id = 1;
-
-  DELETE FROM public.maintenance_switch_snapshot WHERE id = 1;
-END $$;
-
-SELECT name, on_flag FROM public.switches ORDER BY name;
-SELECT id, disabled FROM public.kill_switch WHERE id = 1;
-
-COMMIT;
-```
+**Stop on any nonzero exit.** Keep both instances stopped. If verification
+failed, preserve the pause and snapshot, investigate the cursor, Nexus and
+queue state, then retry verification. If restoration failed after verification,
+check the recorded window and snapshot before retrying restoration. Confirm
+the original `switches` and `kill_switch` flags before starting Jeb.
 
 ### Rollback (any time inside the 7-day window)
 
@@ -300,23 +280,26 @@ partial table copies.
    grants on the legacy Jeb database (`psql "$LEGACY_JEB_DATABASE_URL" -v ON_ERROR_STOP=1 -f ops/sql/bootstrap-jeb-grants.sql`)
    and least-privilege grants on the legacy Pubchi database
    (`ops/sql/bootstrap-pubchi-grants.sql`), and verify table row counts and DB
-   preflight passing both DB URLs explicitly
+   preflight passing all three role URLs explicitly
    (`JEB_DATABASE_URL="$LEGACY_JEB_DATABASE_URL" PUBCHI_RUNTIME_DATABASE_URL="$LEGACY_PUBCHI_RUNTIME_DATABASE_URL" PUBCHI_MIGRATOR_DATABASE_URL="$LEGACY_PUBCHI_MIGRATOR_DATABASE_URL" scripts/ops/preflight-handoff.sh --db-only`).
-3. **Verify pre-rollback mentions, skip rollback-window mentions, and restore exact switches on the restored legacy DB (with a compatible build):**
+3. **Verify the cursor before restoring switches.** Run this as a dedicated
+   Bash script against the restored **legacy** database. Verification accounts
+   for prior cutover windows, including mentions first indexed during rollback.
 
-```bash
-DATABASE_URL="$LEGACY_JEB_DATABASE_URL" \
-JEB_BOT_PK="$JEB_BOT_PK" \
-JEB_NEXUS_URL="$JEB_NEXUS_URL" \
-  npx tsx scripts/ops/maintenance-window.ts verify-and-advance
+   ```bash
+   DATABASE_URL="$LEGACY_JEB_DATABASE_URL" \
+   JEB_BOT_PK="$JEB_BOT_PK" \
+   JEB_NEXUS_URL="$JEB_NEXUS_URL" \
+     npx tsx scripts/ops/maintenance-window.ts verify-and-advance &&
+   DATABASE_URL="$LEGACY_JEB_DATABASE_URL" \
+     npx tsx scripts/ops/maintenance-window.ts restore-switches || exit "$?"
+   ```
 
-DATABASE_URL="$LEGACY_JEB_DATABASE_URL" \
-  npx tsx scripts/ops/maintenance-window.ts restore-switches
-```
+   **Stop rollback on any nonzero exit.** Keep all writers stopped and follow
+   the [C4 failure guidance](#step-c4-verify-the-cursor-and-restore-switches)
+   on the legacy database. A failed verification must leave the global pause
+   and saved snapshot in place. Continue only after both commands succeed.
 
-   Prior cutover windows in `public.maintenance_windows` are honored
-   automatically so cutover-window mentions first surfacing during rollback do
-   not block verification.
 4. **Restart legacy services (compatible build) and repoint the App:** Start
    legacy Jeb (confirm all three `/healthz` roles healthy plus
    `publisher_auth: "ok"`, `writer_epoch: "confirmed"`, `held_publishes: 0`)
@@ -356,14 +339,26 @@ calls Jeb directly.
 - Publisher boot verifies that the public key derived from `PUBKY_BOT_SECRET_KEY_HEX` matches `JEB_BOT_PK` (`assertSigningKeyMatchesBotPk`) and refuses to start on any mismatch.
 - Exactly one publisher process per identity may run at any time (Step C2
   before Step C4; Rollback step 1).
-- Staging uses a separate identity; minting a fresh staging keypair with
-  `npm run keygen -- --out <new-private-file>` is acceptable.
+- For a [staging identity](secret-reissue-checklist.md#staging-identity),
+  register a new account or transfer its matching database with the key.
 
 ## 7. Acceptance proofs
 
-Every production deployment must pass these checks on staging first; the same
-set accepts the target production environment. See `scripts/ops/pubchi-probe.ts`
-for signed request inputs and semantic validation. Set `PROBE_C5_URI` and
+For a joint deployment, run these checks on staging before production. Keep
+the restart test on staging. Use the [Jeb-only checks](jeb-staging.md#check-readiness)
+for standalone Jeb.
+
+Run [preflight](../../scripts/ops/preflight-handoff.sh) with Bash, curl, jq
+and psql. For `--db-only`, supply `JEB_DATABASE_URL`, `PUBCHI_RUNTIME_DATABASE_URL`
+and `PUBCHI_MIGRATOR_DATABASE_URL` in the operator shell. For live checks also set
+`JEB_HEALTHZ_URL`, `JEB_REASON_HEALTHZ_URL`, `JEB_PUBLISH_HEALTHZ_URL`,
+`PUBCHI_HEALTHZ_URL`, `KNOWLEDGE_PROBE_URL` and `PUBCHI_KNOWLEDGE_TOKEN`
+inside the private network. Record every `SKIP`. Exit 0 can include skipped
+checks. If optional [name checks](env-manifest.md) require variables for
+disabled features, check names manually and record the omission.
+
+Use `npx tsx scripts/ops/pubchi-probe.ts` with the signed request inputs
+listed in the script. Set `PROBE_C5_URI` and
 `PROBE_IMAGE_ONLY_URI` to public, indexed Social v1 posts of the form
 `pubky://<owner>/pub/social/v1/posts/<post-id>`. Use the versionless post
 address without an edit filename. Select an image-only post for the latter.
@@ -378,40 +373,41 @@ address without an edit filename. Select an image-only post for the latter.
 | Web search | `pubchi-probe.ts` case `web` | HTTP 200, non-empty `summary`, `basis: "web"` or at least one `kind: "web"` citation present |
 | Scout and thread | `pubchi-probe.ts` cases `rank-users` and `image-only-thread` (with `PROBE_IMAGE_ONLY_URI`) | HTTP 200 with evidence/summary (requires `DELETE` on `scout_queries` and `USAGE` on `scout_queries_id_seq`) |
 | Knowledge endpoint | From inside the private network, `POST http://<jeb-private-host>:8091/internal/knowledge/retrieve` with bearer and `{"query":"what is Pubky","k":3}` | HTTP 200, JSON `audience: "public"` and 1 to 3 chunks; invalid bearer returns 401 |
-| Jeb reply | Mention the bot from a test account | Exactly one reply within poll interval plus model latency; `handled_mentions` gains one row |
-| Kill switch | Snapshot switches + stop intake (`ops/sql/maintenance-pause-drain.sql`), drain queues, enable global pause (`ops/sql/maintenance-global-pause.sql`), mention, run `scripts/ops/maintenance-window.ts verify-and-advance`, then restore exact prior switches (`ops/sql/maintenance-restore-switches.sql`) | No reply while enabled; paused jobs do not burn retry counts to `failed`; maintenance-window mentions (including late-indexed mentions) are skipped on resume while prior switches are preserved |
-| Soak | 21 health samples over roughly 11 minutes on both services | 21/21 HTTP 200, zero unexpected 5xx in logs |
+| Jeb reply | Mention the bot from a v1 test account | Exactly one reply on Nexus from the expected bot. Match it against `handled_mentions.reply_uri` and one published request using the [reply query](jeb-staging.md#restart-with-replies-paused) |
+| Restart on staging | [Pause only replies](jeb-staging.md#restart-with-replies-paused), send a fresh mention, wait for a queued request and restart on the same database | No reply until resume, then exactly one even after another restart. Repeat after migrating the disposable test bot |
+| Health samples | Save 21 samples over roughly 11 minutes for each of the three Jeb roles and Pubchi during normal operation | 21/21 HTTP 200 per endpoint with the health fields above |
+| Unexpected errors | Check logs or equivalent request telemetry over the same interval | Zero unexpected 5xx responses. Record this as unverified if only basic alerts or health samples are available |
+
+The [maintenance pause](#maintenance-pause-semantics-and-cursor-verification)
+intentionally skips mentions authored during the window. The
+[full switch drill](../killswitch-drill.md) publishes four real posts and
+expects recovery of `proactive` and `weekly`, which the staging template
+keeps paused. Exclude that drill from this sequence.
 
 Save each run's `PROBE_OUT` JSON, preflight output, and `/healthz` snapshots in
 the operator's evidence store. Never record tokens or database URLs in evidence.
 
-## 8. Timeline against the 15 January 2027 code freeze
+## 8. Original proposed timeline
+
+These targets record the original joint plan. Confirm the schedule and
+freeze with the operators. A target date gives no evidence of completion.
+Count the seven-day rollback window from the actual cutover.
 
 | Gate | Target (UTC) | Content |
 |---|---|---|
 | G0 decisions | by 2026-12-12 | P1 and P2 answered; plan reviewed by `SpontaneousOverthrow` and `infin1t3` |
 | G1 staging live | by 2026-12-19 | Stage A complete; legacy staging stopped |
 | G2 production rehearsed | by 2027-01-08 | Stage B complete on disposable rehearsal databases (no live traffic touched) |
-| G3 cutover | 2027-01-09 to 2027-01-12 | Stage C complete; rollback window closes 2027-01-19 |
+| G3 cutover | 2027-01-09 to 2027-01-12 | Stage C complete with a seven-day rollback window |
 | Freeze | 2027-01-15 | If G3 slips, legacy hosting stays live through the freeze and cutover resumes afterward |
 
 ## 9. Open questions for the platform operator
 
-1. **Compute platform for Jeb (port and single-instance constraints):**
-   Jeb `--role all` is a long-running single-replica process that spawns three
-   children and opens **four listening ports** simultaneously: `JEB_PORT`
-   (ingest `/healthz` and `/metrics`), `JEB_PORT+1` (reason), `JEB_PORT+2`
-   (publish), and `JEB_KNOWLEDGE_PORT` (`8091` on `::` for
-   `/internal/knowledge/retrieve`), plus optional loopback `JEB_ADMIN_PORT`.
-   Furthermore, Jeb reads `JEB_PORT` (or `JEB_HEALTH_PORT`) and **ignores `PORT`**.
-   Because single-service Cloud Run routes traffic to only one container port
-   and scales horizontally unless tightly constrained, Jeb `--role all` fits a
-   **VM or Kubernetes Deployment (replicas=1, Recreate strategy)** much better
-   than single-service Cloud Run (unless the read-only knowledge endpoint is
-   split into its own service first). Pubchi (`--role pubchi`) is a stateless
-   single-port HTTP service honoring `PORT`, so it runs cleanly on either
-   Cloud Run or Kubernetes. Which runtime is preferred for each service, and
-   what CPU/memory limits should be set?
+1. **Compute platform.** Which runtime supports one Jeb replica with
+   stop-before-start replacement and three private health ports (`JEB_PORT`,
+   `+1` and `+2`)? Private retrieval for Pubchi adds `JEB_KNOWLEDGE_PORT`
+   (default `8091`). Admin is optional and loopback-only. Jeb ignores
+   `PORT`, while Pubchi can use it. What CPU and memory limits apply?
 2. **PostgreSQL offering:** Managed PostgreSQL 16+ with `pgvector >= 0.8` and
    `pg_trgm` (for example Cloud SQL); one server with two databases or two
    separate instances? What backup and PITR retention policy applies?

@@ -4,7 +4,8 @@ Stage 1 week 2 ticket 8. Corpus is public-only. Internal strategy documents, ann
 
 ## Private retrieval for Pubchi
 
-Jeb can run with retrieval disabled. When `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`,
+Jeb searches its local corpus even when the private HTTP endpoint is off.
+When `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`,
 set `JEB_KNOWLEDGE_PRIVATE_HOST` to the private DNS hostname without a port
 and supply a shared `PUBCHI_KNOWLEDGE_TOKEN` of at least 32 bytes. Missing
 settings prevent publisher startup. The handler checks the host and bearer
@@ -29,7 +30,7 @@ Setting `enabled: false` or `confidentiality: excluded` in `sources.yaml` remove
 
 Only public material belongs there: released repositories, public release notes, the live sites and the published Terms. No private repositories, draft releases, unreleased proposals or internal schedules.
 
-`kind: pubky-collection` fetches a collection post from Nexus (`GET {nexus}/v0/post/{author}/{id}`, host-pinned), then each `kind: long` item. Citations are app links (`https://pubky.app/post/{author}/{id}`), not `pubky://`. Removed collection items are deleted on `--full`.
+`kind: pubky-collection` fetches a collection post from Nexus (`GET {nexus}/v0/post/{author}/{id}`, host-pinned). It reads legacy `long` posts and Social v1 `article` posts, counting each author and post ID once across both paths. Citations use app links (`https://pubky.app/post/{author}/{id}`). Removed collection items are deleted on `--full`.
 
 `kind: http-site` crawls `location` on the same host, respects robots.txt, caps `max_pages` (default 60), 30 s / 2 MiB per page, optional `allow_paths` globs. HTML is reduced to headings and paragraphs.
 
@@ -39,12 +40,14 @@ Embeddings default to **local** `Xenova/bge-small-en-v1.5` (384-d) via `@hugging
 
 | Database | Env | Purpose |
 | --- | --- | --- |
-| `jeb_vitest` | `DATABASE_URL` during `npm test` (forced; see `docs/test-database.md`) | Bot / Scout / DB tests. Created and migrated by Vitest global setup. Not truncated by knowledge tests. |
-| `jeb_knowledge_unit` | `JEB_KNOWLEDGE_TEST_DATABASE_URL` (default `postgres://127.0.0.1:5432/jeb_knowledge_unit`) | Knowledge unit tests (`tests/knowledge/**`). These tests **truncate** knowledge tables. They refuse to run if this URL equals `DATABASE_URL` or `JEB_EVAL_DATABASE_URL`. |
-| `jeb_eval` | `JEB_EVAL_DATABASE_URL` (fallback `DATABASE_URL`) | Ingested public corpus for retrieval/answer eval. Do not point knowledge tests here. |
+| `jeb_vitest_<suffix>` | Suite URL selected by [Vitest setup](test-database.md) | Bot, Scout and database tests. By default the suffix depends on the worktree. |
+| `jeb_knowledge_unit` | Set `JEB_KNOWLEDGE_TEST_DATABASE_URL` explicitly | Knowledge tests **delete data**. Give each concurrent run a separate disposable database. |
+| `jeb_eval` | Set `JEB_EVAL_DATABASE_URL` explicitly | Ingested public corpus for retrieval and answer evaluation. Keep separate from both test databases. |
 | production | `DATABASE_URL` | Live bot. Never use for tests. |
 
-Create the knowledge unit database once: `/opt/homebrew/opt/postgresql@17/bin/createdb jeb_knowledge_unit`.
+On the disposable server, create the knowledge test database before running tests.
+For example, use `createdb jeb_knowledge_unit` with a local test role. Check the
+destination of each connection before running the [evaluation setup](evaluation.md#how-to-run).
 
 Ingest and eval still take `DATABASE_URL` (or `JEB_EVAL_DATABASE_URL` for eval). Historical proof below used `jeb_knowledge_test`; the eval corpus now lives in `jeb_eval`.
 

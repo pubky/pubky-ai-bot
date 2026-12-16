@@ -1,8 +1,9 @@
 # Weekly articles and feedback
 
-Two autonomous article series (no approval step; the operator asked for that) plus a feedback skill that feeds the Sunday post.
-
-The reason role runs the scheduler. `--role all` starts reason, so the loop is live in production. Kill switch: `weekly` (`JEB_SWITCH_WEEKLY=1` or `POST /admin/switch/weekly`). Master flag: `JEB_WEEKLY_ENABLED` (default on; set `0` to disable compose and the loop).
+Jeb can publish two weekly series without operator approval. The reason role
+checks the schedule at startup and every minute, including under `--role all`.
+The publisher sends queued articles separately. See [pause controls](#pause-controls)
+to stop new issues or pause delivery.
 
 ## Schedule
 
@@ -11,7 +12,7 @@ Timezone: `JEB_WEEKLY_TZ` (default `Europe/London`). Fire hour: 09:00 local.
 | Day | Series | Title | Week key |
 | --- | --- | --- | --- |
 | Sunday 09:00+ | `feedback` | Community feedback, week of \<Monday of that ISO week\> | ISO week containing that Sunday. Window: 7 days ending at Sunday 09:00 in `JEB_WEEKLY_TZ`. |
-| Monday 09:00+ | `updates` | Pubky weekly, \<Monday of that ISO week\> | that ISO week, Monday 00:00 → Sunday 23:59:59 in `JEB_WEEKLY_TZ`. |
+| Monday 09:00+ | `updates` | Pubky weekly, \<Monday of the previous ISO week\> | Previous ISO week, Monday 00:00 through the end of Sunday in `JEB_WEEKLY_TZ`. |
 
 Catch-up: if the process was down at 09:00, the next tick on the **same weekday** after 09:00 still fires. Monday does not publish a missed Sunday. Idempotency is `(series, week_key)` in `weekly_posts` — never twice for the same week.
 
@@ -19,23 +20,26 @@ A compose/enqueue throw retries once after 2 seconds. A second failure latches `
 
 Zero feedback rows → log and write `status=skipped`. No post.
 
-Standalone weekly posts get their 13-character `replace_post_id` from the
-`PubkySpecsBuilder` post metadata. The content hash remains only the
-idempotency `mention_key`; retries reuse the stored spec ID and overwrite the
-same URI. IDs must use the spec's Crockford alphabet, excluding `I`, `L`, `O`,
-and `U`. The scheduler is single-flight: a tick already running causes the
-next interval to be skipped and logged, while exceptions and cancellation
-always release the guard for a later tick.
+The queue allocates a 13-character Crockford timestamp ID for
+`replace_post_id`. Retries reuse that ID. The separate `mention_key`
+uses a content hash to deduplicate requests. A `queued` week can already
+have a `post_uri`. Check for `status=published` to confirm delivery.
+Overlapping scheduler ticks are skipped and logged.
 
-### Recover a latched week
+### Recover a skipped week
+
+Use `--force` only for a `skipped` slot without a `post_uri`. It reclaims the
+slot and runs the issue again. It cannot be combined with `--dry-run`.
+This example retries the feedback issue for week 37 of 2026.
 
 ```
-node dist/main.js --role weekly run --force feedback|updates YYYY-Www
+node dist/main.js --role weekly run --force feedback 2026-W37
 ```
 
 ### Recover legacy W36 post IDs
 
-After deployment, use the operator-only recovery CLI. Never delete homeserver
+After deployment, set `JEB_BOT_PK` and use the operator-only recovery CLI
+for malformed IDs from 2026-W36 only. Never delete homeserver
 posts, weekly rows, publish rows, or repair this state with raw SQL.
 
 ```bash
@@ -45,12 +49,8 @@ node dist/main.js --recover-legacy-post-ids --series updates --week 2026-W36 --d
 node dist/main.js --recover-legacy-post-ids --series updates --week 2026-W36 --apply
 ```
 
-Dry-run must be inspected before apply. Apply is idempotent; the publisher
+Inspect the dry run before applying. Apply is idempotent. The publisher
 performs the replacement PUT and records the actual URI on success.
-
-`--force` reclaims the `skipped` row (unpublished only) and runs that week
-again. It refuses `--dry-run` and refuses when the slot is not `skipped`.
-Operators must use this CLI; do not repair weekly state with raw SQL.
 
 ## Feedback skill
 
@@ -64,11 +64,16 @@ Live classification and Sunday catch-up share the `JEB_WEEKLY_TOKEN_CAP` allowan
 
 ## Sunday article
 
-Every `feedback_items` row from the last 7 days that is not yet `included_in_post_uri`, grouped as Advice / Complaints / Feature requests / Bugs / Praise / Tagged questions and feedback. Each line is a short quote, a `pk:` profile link, and a post link (same `pubky.app` render as replies).
+The Sunday issue groups eligible, previously unused feedback from the seven-day
+window by kind. It excludes blocked or opted-out authors, deduplicates migrated
+posts and omits posts that Nexus reports as deleted. Each entry includes a
+short quote and, for valid post URIs, profile and post links.
 
-"What Jeb changed this week" is included only when `corrections` has rows in that window.
+"What Jeb changed this week" includes corrections recorded since the start of the window.
 
-Published as a long article (`enqueueStandalonePost`, `approvedBy=weekly`) with self-tags `community-feedback` and `pubky-weekly`. Included rows get `included_in_post_uri`.
+The long article carries `approved_by=weekly` and self-tags `community-feedback`
+and `pubky-weekly`. The queue sets `included_in_post_uri` when the article URI
+is available, which can be before publication.
 
 ## Monday article
 
@@ -86,6 +91,10 @@ Model spend is recorded as `phase=weekly` against the global daily budget, with 
 
 ## CLI
 
+Use a built checkout, the Jeb database (`JEB_DB_URL_REASON` or `DATABASE_URL`),
+`JEB_BOT_PK` and the same writer epoch and endpoints as the running service.
+The weekly role needs no signing key.
+
 ```
 npm start -- --role weekly run feedback|updates [--week YYYY-Www] [--dry-run]
 npm start -- --role weekly run --force feedback|updates YYYY-Www
@@ -95,7 +104,17 @@ npm start -- --role projects add --name <name> [--id <id>] [--aliases a,b] [--ta
 npm start -- --role projects remove <id>
 ```
 
-`--dry-run` prints Markdown and does not enqueue, migrate, collect-write, or claim a week slot. Nexus and Scout calls stay read-only. `--week` selects that ISO week. With no `--week`, the CLI renders the issue that would fire next (on Saturday that is this ISO week for both series, not the last completed week).
+**Previews can spend tokens.** `weekly run … --dry-run` prints the issue and
+window without migrating the database, saving new feedback or candidate
+projects, claiming a slot or queueing a post. It can query Nexus and Scout,
+call the model and write usage records. Feedback classification counts against
+the current week's allowance. Updates count against the selected issue's
+allowance. Both count against the daily budget, so repeated previews can
+leave fewer tokens for the live run.
+
+`--week` selects the ISO week to cover. By default, feedback uses the current
+week. Updates use the previous week on Monday and the current week on other
+days. A live run that prints `published=queued` has queued the issue.
 
 ## Tables
 
@@ -109,8 +128,17 @@ npm start -- --role projects remove <id>
 2. Or promote a candidate: `npm start -- --role projects promote example`
 3. Optional `--pubky` only for a verified 52-character public key.
 
-## Disable
+## Pause controls
 
-- `JEB_WEEKLY_ENABLED=0` — loop and CLI refuse to compose.
-- `JEB_SWITCH_WEEKLY=1` or admin switch `weekly` — loop skips; publisher refuses `approved_by=weekly` PUTs. Dry-run still prints.
-- `JEB_SWITCH_GLOBAL=1` / `JEB_DISABLED=1` — same as every other write path.
+| Control | Scheduled issues and live `weekly run` | `weekly run … --dry-run` | Queued weekly PUTs |
+| --- | --- | --- | --- |
+| `JEB_WEEKLY_ENABLED=0` (default is enabled) | Disabled | Disabled | Can drain |
+| `JEB_SWITCH_WEEKLY_SCHEDULE=1` or DB `weekly_schedule` | Paused | Allowed | Can drain |
+| `JEB_SWITCH_WEEKLY=1` or DB `weekly` | Paused | Allowed | Paused |
+| `JEB_SWITCH_REPLIES=1` or DB `replies` | Allowed | Allowed | Paused |
+
+The table assumes other switches are clear. A global pause or `JEB_DISABLED=1`
+blocks scheduling and publishing. The `proactive` switch does not stop weekly
+articles. Weekly controls also leave the live mention classifier active when
+reason processes replies. To drain queued articles, pause `weekly_schedule`
+and keep `weekly` and `replies` clear.

@@ -2,42 +2,54 @@
 
 Read-only hosted Pubchi. Two trust domains only: **Gateway/API** and **Reason/NLQ**. No scheduler, no publisher, no session broker, no bot key.
 
-Process entry: `npm run pubchi` or `node dist/main.js --role pubchi`. `npm run pubchi` runs `node --preserve-symlinks --preserve-symlinks-main --import tsx` so `src/pubchi` → `../bot-kit` resolves through the `src/` symlink tree. `NODE_OPTIONS=--preserve-symlinks` is not used: this repo's `node_modules` is a symlink and that flag breaks the `tsx` `.bin` shim. Compiled `dist/main.js` is unchanged. The public role checks migration state without DDL; the dedicated `node dist/main.js --role pubchi-migrate` mode is the only Pubchi migration executor and exits without HTTP.
-
-`--role pubchi` pins the feed brain to `PHASE0_BRAIN.model_id` (`kimi-k3.1-pro`). `JEB_MODEL` is ignored for this role so a leftover `gpt-4o-mini` default cannot make every `/v1/feed` fail as `BRAIN_UNAVAILABLE`.
+Run `npm run pubchi` from source or `node dist/main.js --role pubchi` after building.
+Follow the [database startup order](pubchi-docker.md#database-startup-order)
+first. Only `--role pubchi-migrate` applies Pubchi migrations. The runtime checks
+the ledger and required tables before listening.
 
 ## Staging vs production
 
-Write this down once: **defaults are mixed on purpose.**
+Both commands run [production configuration validation](../src/pubchi-production.ts)
+even on loopback. Set `DATABASE_URL`, `JEB_BRAIN`, `PUBCHI_AUDIENCE_ORIGINS`
+and both HTTPS upstream URLs explicitly. The shared Jeb defaults cannot satisfy
+these checks. Use the [staging](../ops/env/pubchi.staging.env.example) or
+[production](../ops/env/pubchi.prod.env.example) template for the intended environment.
 
-| Dependency | Default | Notes |
+| Dependency | Staging template | Production template |
 | --- | --- | --- |
-| Nexus (`JEB_NEXUS_URL`) | `https://nexus.staging.pubky.app` | Staging graph/search. Override for production Nexus. |
-| Homeserver (`JEB_HOMESERVER`) | unset | Tenant resolution uses Pubky `publicStorage` (pkarr + the asker's homeserver). A local/dev homeserver is fine. |
-| Scout (`JEB_SCOUT_URL`) | `https://nexus-scout.pubky.app` | **Production** Scout host. This is not a staging URL. |
+| Nexus (`JEB_NEXUS_URL`) | `https://nexus.staging.pubky.app` | `https://nexus.pubky.app` |
+| Scout (`JEB_SCOUT_URL`) | `https://nexus-scout.pubky.app` | `https://nexus-scout.pubky.app` |
 
-Dev/staging Pubchi may therefore read staging Nexus and production Scout at the same time. That is the documented default, not a mislabel.
+Pubchi uses Nexus Social v1 regardless of Jeb's writer setting. It resolves
+public homeserver data with Pubky `publicStorage`. Omit `JEB_HOMESERVER` and
+all [forbidden variables](pubchi-railway.md#variables-to-omit), even when empty.
 
 ## Endpoints
 
 | Method | Path | Success | Notes |
 | --- | --- | --- | --- |
-| `GET` | `/healthz` | `{ ok: true, role: "pubchi", mode: "runtime" }` | Not pre-auth rate limited. |
-| `POST` | `/v1/query` | `QueryResultV1` or `PubchiAnswerV1` | Purpose is `who-tagged-me` or `ask`. `who-tagged-me` is deterministic from Nexus user tags for the verified owner (no NLQ, no Scout). `ask` runs NLQ with `asker` forced to the verified owner and interprets graph evidence, never a verdict. |
-| `POST` | `/v1/feed` | `FeedProposalV1` or opt-in `FeedProposalV2` | Purpose must be `build-feed`. Brain structured output, then Social v1 feed validation. `created_at`/`generated_at` are set server-side. Send `body.proposal_version: 2` to opt into V2; omission remains byte-compatible V1. |
+| `GET` | `/healthz` or `/health` | HTTP 200 with `ok: true`, role, mode, readiness and model routing | HTTP 503 when unready. No pre-auth rate limit. |
+| `POST` | `/v1/query` | `QueryResultV1` | `who-tagged-me` reads the verified owner's Nexus tags directly. |
+| `POST` | `/v1/query` | `PubchiAnswerV1` or a feed proposal | `ask` can return a feed proposal directly. |
+| `POST` | `/v1/feed` | `FeedProposalV1` or `FeedProposalV2` | `build-feed` generates a proposal for the App to validate and apply. |
 
 Feed generation treats a feed as posts filtered by tags, reach, sort, layout, and
 content. Requests for “people tagged X” are translated to posts tagged X, with
 that clarification preserved in the proposal name. If the first model response
-is invalid, the service makes at most one bounded retry and returns
-`FEED_SPECS_INVALID` with `stage: "feed"` and a `cause` of `unsupported_intent`,
-`schema`, or `json_parse` when both attempts fail.
+has a JSON or schema error, the service retries once. A second invalid output
+can return `FEED_SPECS_INVALID`. V1 rejects unsupported likes and followers
+reach with `FEED_UNSUPPORTED_LIKES` and `FEED_UNSUPPORTED_REACH` respectively.
+Stage and cause appear in logs only.
 
 ### FeedProposalV2 catalog and mapping
 
-V2 is requested in the hashed feed body with `proposal_version: 2`. It is additive:
-callers that omit the field receive the existing V1 envelope and behavior. V2 never
-writes a feed; the App remains responsible for editing, validating, and applying it.
+| Flag | `/v1/feed` | `/v1/query` when `ask` returns a proposal |
+| --- | --- | --- |
+| `PUBCHI_FEED_PROPOSAL_V2` unset or `0` | V1 | V1 |
+| `PUBCHI_FEED_PROPOSAL_V2=1` | V2 only with `proposal_version: 2` in the hashed body, otherwise V1 | V2 |
+
+The request signature version is independent of the proposal version.
+The App edits, validates and applies proposals. Pubchi never writes a feed.
 Update mode is emitted only when the body contains both an App-loaded
 `target_feed_id` and `current_feed`; the model cannot choose an identifier.
 
@@ -62,23 +74,23 @@ by likes because Pubky does not model likes. Closest options: Popularity
 (tags/reposts/replies) or Recent.” A proposal containing `followers` reach or
 `unknown` content is always flagged and must not be applied by the App.
 
-Request body:
+### Query body
 
-```json
-{ "request": { "...RequestObjectV1" }, "body": { "question": "who tagged me?" } }
-```
+Send a JSON object with both `request` (the signed [request object](#request-v2))
+and `body` (the exact value covered by `body_sha256`). A missing `body` returns
+`SCHEMA_INVALID`. The gateway takes owner identity from the verified request
+and enrollment. Client-supplied `body.asker` and `body.scope` cannot override it.
 
-`body` must be present (missing key → `SCHEMA_INVALID`). A missing value is hashed as `null`. `body.asker` / `body.scope` are ignored. The gateway forces `asker = U` and `scope.graph_scope.pubky = U` from the verified request + enrollment.
-
-For `who-tagged-me`, Pubchi reads `GET /v0/user/<verified-owner>/tags` from Nexus
+For `who-tagged-me`, Pubchi reads `GET /v1/user/<verified-owner>/tags` from Nexus
 and maps each tagger to the owner's profile URI. This path is deterministic so a
 natural-language planner cannot select unrelated Scout tools for a question with
 a direct upstream answer. Nexus 404 is an honest empty result; upstream failures
 return `UPSTREAM_UNAVAILABLE`.
 
 For `purpose: "ask"`, the body is `{ "question": "..." }` with a trimmed question of 1–500
-characters. The response is the strict version-1 `pubchi-answer` schema: it contains a
-non-empty interpretation `summary`, up to 50 evidence items, source URIs, and the tool
+characters. Unless returning a feed proposal, the service responds with a strict
+version-1 `pubchi-answer` containing a non-empty `summary`,
+up to 50 evidence items, source URIs and the tool
 trace summary. C3 `what did I miss` answers may additionally include `continuation`:
 `since` is inclusive, `until` is exclusive and uses the server clock, `complete` reports
 whether the source window was complete, and `skipped` counts deleted or unreadable events.
@@ -109,8 +121,9 @@ disabled by default behind `PUBCHI_PLANNER_ENABLED` and `PUBCHI_COMPOSED_CYPHER_
 | `PUBCHI_COMPOSED_CYPHER_COHORT_PERCENT` | `0` | Deterministic owner cohort percentage. |
 | `PUBCHI_COHORT_SALT` | unset | Required when either cohort percentage is strictly between `0` and `100`; full-cohort rollouts do not hash owners. Never log it. |
 
-An owner is enrolled when `sha256(owner_pubky + PUBCHI_COHORT_SALT) mod 100` is
-less than the configured percentage. Roll out flags in order: flags off, planner
+For a partial cohort, take the first four bytes of `sha256(owner_pubky + PUBCHI_COHORT_SALT)`
+as an unsigned big-endian integer. The owner is enrolled if its remainder modulo 100
+is below the configured percentage. Roll out flags in order: flags off, planner
 at 100%, then composer at 10%, 50%, and 100%. Out-of-cohort owners receive the
 composer-disabled copy, and telemetry records only `cohort_planner` and
 `cohort_composer` booleans.
@@ -122,14 +135,13 @@ up to ten bounded filters, and whether the result is complete. A no-lookup
 conversational answer uses `graph.kind: "none"` when scope is present; the service
 does not infer scope from the question after execution.
 
-During the assistant contract rollout, answers also accept optional strict
-`basis` (`graph`, `knowledge`, `model`, or `mixed`) and up to eight HTTPS
-`citations`. Non-graph knowledge/model answers use `scope.graph.kind = "none"`;
-mixed answers may include graph evidence and its executed scope. Model-only
+Answers accept optional `basis` (`graph`, `knowledge`, `model`, `mixed` or `web`)
+and up to eight HTTPS `citations`. Knowledge, web and model answers use
+`scope.graph.kind = "none"`, while mixed answers may include graph evidence and its executed scope. Model-only
 answers do not carry citations. The signed ask body may include a client-held
 conversation window of up to eight alternating turns, 600 Unicode code points
-per turn and 4,800 total. It is validated as `SCHEMA_INVALID`, screened as
-untrusted input, and never stored or logged by the service.
+per turn and 4,800 total. Invalid windows return `SCHEMA_INVALID`. The service
+screens conversation text as untrusted input and keeps it only for the request.
 
 #### C3 and C4 routes
 
@@ -149,8 +161,9 @@ minority position when present. Invalid references are not routed.
 
 #### Routing
 
-Pubchi routes through the deterministic regex router first. When it produces no route,
-the model planner may run as a fallback; this is Pubchi-only and never changes Jeb mode.
+Deterministic routes run first. For unmatched questions in the enabled cohort,
+Pubchi uses the [conversational planner](pubchi-intelligence-planner.md).
+Otherwise it can fall back to the legacy model planner described below.
 The fallback receives a catalog rendered from the served tool definitions (purpose and
 the live JSON argument schemas), excluding `query_graph` and any tool not registered on
 the service. Its strict response is either
@@ -161,7 +174,7 @@ unsupported selections return the honest no-route response. Telemetry records on
 `route_source` (`regex`, `model`, or `none`) and the selected tool; question text is
 not logged. The fallback adds roughly 1–3 seconds only when regex routing misses.
 
-The brain is called only when screened evidence exists. Its JSON may be prose-wrapped or
+Graph summarization calls the brain only when screened evidence exists. Its JSON may be prose-wrapped or
 fenced, but must contain only `{ "summary": string }`; summaries naming a Pubky absent from
 the evidence are rejected. Deterministic summaries receive the same check and fall back
 when rejected. If output is invalid, times out, or errors, Pubchi returns a
@@ -220,53 +233,53 @@ capped at 2,600 characters and is delimited with `<owner_context>` and `</owner_
 System rules (evidence-only, no verdict words, no Pubkys absent from evidence, and a 1,200
 character answer limit) take precedence over owner context, which takes precedence over
 evidence. Owner context may steer interpretation, emphasis, language, and tone, but may not add
-facts. The service rollout precedes the App mirror and request-object v2 delivery.
+facts.
 
 ### Request v2
 
-Request v2 is accepted alongside v1 during migration. Its strict signed object contains
+The strict signed V2 request object contains
 `schema: "pubchi-request-object-v2"`, `version: 2`, normalized `audience`, `asker`,
-optional `signer`, `bot`, `key_generation`, one of `ask`, `who-tagged-me`, or `build-feed`,
+optional `signer`, `bot`, `key_generation`, `purpose` (`ask`, `who-tagged-me` or `build-feed`),
 `body_sha256`, `issued_at`, `expires_at`, `nonce`, optional signed `context`, and
 `signature`. Canonical form is UTF-8 JSON with recursively sorted object keys, no whitespace,
 and undefined fields omitted; the signature covers every unsigned field.
 
-The verifier checks body/schema, signature, audience, route/purpose, then tenant
-or delegation read. It resolves tenant and delegation, enforces the cutover-based
-delegation lifetime for both v1 and v2, consumes the shared nonce, reserves owner and
-per-signer budgets, and then runs the handler. `PUBCHI_AUDIENCE_ORIGINS` is a required
-comma-separated list of normalized
-HTTPS API deployment origins; the first is canonical and requests may name any listed
-origin. It is independent from `PUBCHI_ALLOWED_ORIGINS`, which controls browser CORS.
-The App derives `audience` from the origin of its configured Pubchi API URL.
-`PUBCHI_V1_SUNSET` is an ISO timestamp after which v1
-returns `VERSION_UNSUPPORTED`; the App emits v2 only and never retries as v1.
+The gateway checks the request schema, timestamps, signature, body hash,
+audience and route before any enrollment or delegation read. Both versions
+allow `issued_at` up to 60 seconds ahead and a lifetime of up to 600 seconds.
+V2 rejects `now > expires_at`. V1 rejects `now > expires_at + 60s`.
 
-Delegations created at or after `PUBCHI_DELEGATION_CAP_AT` are limited to seven days.
-A delegation created before cutover may be backdated to just before the cutover and
-retain a lifetime of at most 30 days until `PUBCHI_DELEGATION_CAP_AT + 30 days`;
-after that bounded grandfather window, the seven-day rule is universal. A delegation
-whose expiry exceeds that window is rejected.
+The gateway can fetch a device delegation in parallel with enrollment.
+It checks the request bot and, for V2, the enrolled key generation when
+available. It requires both enrollment and any device authorization before
+consuming the nonce and reserving the owner and signer budgets.
+
+`PUBCHI_AUDIENCE_ORIGINS` lists the API deployment origins. The first is
+canonical and requests may name any listed origin. It is independent of
+`PUBCHI_ALLOWED_ORIGINS`, which controls browser CORS.
+The App derives `audience` from the origin of its configured Pubchi API URL.
+At or after `PUBCHI_V1_SUNSET`, the gateway returns `VERSION_UNSUPPORTED`
+for signed V1 requests. Both HTTP paths remain under `/v1/`.
+
+Delegations created at or after `PUBCHI_DELEGATION_CAP_AT` are limited to
+seven days. Earlier delegations may last up to 30 days and must expire by
+`PUBCHI_DELEGATION_CAP_AT + 30 days`.
 
 Scout mention keys are logged as HMAC pseudonyms, using `PUBCHI_LOG_HASH_KEY` when
 configured. If unset, a random per-process key is used; pseudonyms are linkable only
 within that key lifetime and are not a substitute for access control.
 
-The verifier order is **body parse/schema → signature → audience → route↔purpose →
-tenant → delegation → nonce → budget**. The route↔purpose check runs before any
-tenant or delegation read and returns `PURPOSE_UNSUPPORTED` without revealing
-tenant or delegation state. The service resolves the bot from the owner's
-state and preserves the request-bot check before the delegation decision.
-Nonce consumption remains after tenant and delegation authorization.
+Query and feed errors contain only `{ "error": "<CODE>" }`. See the
+[schema codes](../packages/pubchi-schemas/src/codes.ts) and
+[HTTP status mapping](../packages/pubchi/src/codes.ts).
 
-Errors are `{ "error": "<CODE>" }` only. Whitelisted codes:
-
-- Schema/verifier: `SCHEMA_INVALID`, `VERSION_UNSUPPORTED`, `UNKNOWN_FIELD`, `FORBIDDEN_*`, `INVALID_PUBKY`, `TIER_UNSUPPORTED`, `BRAIN_FORBIDDEN`, `BUDGET_NOT_FIXED`, `FEED_SPECS_INVALID`, `FEED_UNSUPPORTED_LIKES`, `FEED_UNSUPPORTED_REACH`, `REQUEST_MALFORMED`, `SIGNATURE_INVALID`, `REQUEST_EXPIRED`, `CLOCK_SKEW`, `NONCE_REPLAY`, `BODY_HASH_MISMATCH`, `ASKER_MISMATCH`, `BOT_MISMATCH`, `PURPOSE_UNSUPPORTED`, `PATH_FORBIDDEN`, `URI_FORBIDDEN`
-- Service: `TENANT_NOT_ENROLLED`, `BUDGET_EXCEEDED`, `RATE_LIMITED`, `UPSTREAM_UNAVAILABLE`, `BRAIN_UNAVAILABLE`
-
-HTTP status: `200` success; `400` most verify/schema failures; `404` `TENANT_NOT_ENROLLED`; `429` `BUDGET_EXCEEDED` / `RATE_LIMITED`; `503` `UPSTREAM_UNAVAILABLE` / `BRAIN_UNAVAILABLE`.
-
-Every non-2xx response logs **one** pino line at level 40 (`warn`) with `code`, `stage` (`verify` | `tenant` | `query` | `feed` | `upstream`), `status`, and a sanitized `cause` (no prompt text, no keys). Upstream call failures also include `upstream_host` (host[:port]) and `upstream_status`. Tenant resolution does not log on its own.
+| Status | Typical codes |
+| --- | --- |
+| 400 | Schema or verification errors, including `AUDIENCE_MISMATCH` and `PURPOSE_UNSUPPORTED` |
+| 403 | `UNAUTHORIZED`, including failed device authorization |
+| 404 | `TENANT_NOT_ENROLLED` for root-signed requests |
+| 429 | `BUDGET_EXCEEDED`, `RATE_LIMITED` |
+| 503 | `UPSTREAM_UNAVAILABLE`, `BRAIN_UNAVAILABLE`, `FEED_DISABLED` |
 
 ### CORS
 
@@ -277,14 +290,14 @@ Browser callers (Pubky App on `http://localhost:3001`) need an explicit origin a
 | `OPTIONS` preflight | `204` + `Access-Control-Allow-Origin: <that origin>`, `Vary: Origin`, `Access-Control-Allow-Methods: POST, OPTIONS`, `Access-Control-Allow-Headers: content-type, accept`, `Access-Control-Max-Age: 600` | `204` with **no** ACAO headers (browser blocks; this is not auth) |
 | `POST` success or error | same `Access-Control-Allow-Origin` + `Vary: Origin` | no CORS headers; the handler still runs |
 
-Never `*`. Never reflect an unknown origin. Never `Access-Control-Allow-Credentials`. Empty / unset `PUBCHI_ALLOWED_ORIGINS` sends no CORS headers at all (server-to-server). App `fetch` sends `content-type` and `accept`.
+Never `*`. Never reflect an unknown origin. Never `Access-Control-Allow-Credentials`. An empty allowlist is permitted only on loopback and sends no CORS headers. App `fetch` sends `content-type` and `accept`.
 
 ## Trust domains
 
 Present in Phase 0:
 
 1. **Gateway/API** — bind, body cap, timeout, pre-auth rate limit, request-object verify, tenant resolve, token bucket, response codes. No session, no provider key in this module.
-2. **Reason/NLQ** — Bot Kit NLQ (`asker` forced), Scout budgets keyed `pubchi:<U>` (owner only), brain via `createPubchiDeploymentBrain({ id, model: PHASE0_BRAIN.model_id, ... })` from `JEB_BRAIN` / `JEB_MODEL_*`. A 429/overloaded, 5xx, transport error or silent primary is retried once on `PUBCHI_MODEL_FALLBACK` (default `kimi-k3`, same key and base URL); tenants that pin another synonym-hosted Moonshot model get the same single fallback. 4xx errors are never retried. A brain error after that is `BRAIN_UNAVAILABLE`. C6 draft asks never use the fallback: the draft brain call runs on the tenant's stated model for the whole remaining request wall, and a timeout or provider error is `BRAIN_UNAVAILABLE` (logged cause `C6_BRAIN_TIMEOUT` or `C6_BRAIN_UNAVAILABLE`). There is no fallback to another provider. Redirects on the model HTTP path are refused so `Authorization` cannot leave the allowlisted host.
+2. **Reason/NLQ** — Bot Kit NLQ uses the verified owner as `asker` and keys Scout budgets by `pubchi:<U>`. The deployment brain uses `PHASE0_BRAIN.model_id` (`kimi-k3.1-pro`) and ignores `JEB_MODEL`. For eligible errors (HTTP 408, 429, 5xx, overload, timeout or transport failure), a configured fallback retries once on the same provider. C6 drafts use the primary model only. Model requests refuse redirects.
 
 Absent until later phases: scheduler, publisher, session broker, homeserver PUT,
 `PUBKY_BOT_SECRET_KEY*`, and bot write credentials. Budgets remain keyed by owner,
@@ -301,12 +314,12 @@ budget, never by the attacker's supply of rotated signers.
 1. Read `pubky://U/pub/app.pubchi/v1/bot.json` and derive canonical bot B and
    `key_generation`.
 2. Require the signed request to name B. A different request bot is rejected
-   before any binding or delegation read and is opaque `UNAUTHORIZED` to
-   signer-bearing callers.
-3. Read `pubky://U/pub/app.pubchi/v1/bots/<B>.json`; require an active binding and
-   the same generation.
-4. Read `pubky://U/pub/app.pubchi/v1/config.json`. A 404 selects the read-only
-   default. Other read/parse failures fail closed.
+   before the binding and config reads. Device-signed requests receive
+   `UNAUTHORIZED` for this mismatch.
+3. Fetch `pubky://U/pub/app.pubchi/v1/bots/<B>.json` and
+   `pubky://U/pub/app.pubchi/v1/config.json` in parallel.
+4. Require an active binding with the same generation. A config 404 selects
+   the read-only default. Other read or parse failures fail closed.
 5. Compute the effective tier as the minimum of the configured preference,
    verified credential ceiling, active switches, and budget capability. The v1
    build ceiling is `assisted`, because the service holds no B credential.
@@ -320,18 +333,11 @@ present canonical `bot.json` never falls back; without `bot.json` there is no
 canonical key-generation value to enforce, so legacy bindings remain coherent
 and read-only rather than being rejected for missing metadata.
 
-The positive tenant document set expires 15 seconds after the cold resolution
-finishes, aligned with the device-delegation cache. This bounds tier downgrades
-and bot re-mints to 15 seconds plus the fetch span from the beginning of the
-cold resolution: at most 30 seconds under the 5-second-per-read timeout and
-three sequential tenant reads. The corresponding delegation bound is at most
-20 seconds (one 5-second read plus the 15-second cache window). A slow fetch is
-therefore still warm immediately after completion instead of being stamped
-expired by its start time. Each cold tenant resolution adds up to three public
-homeserver GETs and one limiter token is consumed per GET. Authoritative tenant
-misses cache for 60 seconds; upstream failures cache for 30 seconds.
-Delegations still cache positively for 15 seconds and re-verify owner, bot,
-purpose, and expiry on every hit.
+Both caches retain successes for 15 seconds after resolution, authoritative
+misses for 3 seconds and upstream failures for 5 seconds. Allow up to 25 seconds
+for a tenant change (two rounds of 5-second reads plus the cache) and 20 seconds
+for a device revocation (one read plus the cache). The gateway rechecks owner,
+bot, purpose and expiry on every delegation hit.
 
 `config.brain` is served per tenant. A synonym-hosted Moonshot descriptor
 (`execution = synonym-hosted`, `endpoint = null`) uses the deployment brain and
@@ -367,21 +373,28 @@ approval; no served v1 endpoint requires assisted server authority. The
 purpose-to-endpoint and purpose-to-minimum-tier tables are exhaustive schema
 constants, so a new served purpose must declare both.
 
-Nonces are unique per `(bot, asker)` in `pubchi_nonces` (migration `108_pubchi.sql`). Rows remain retained until `expires_at` is older than the verifier's `CLOCK_SKEW_SECONDS` tolerance, so replay protection covers the full accepted expiry window. Expired rows are deleted by the periodic sweeper.
+[Migration 001](../src/infrastructure/database/pubchi-migrations/001_pubchi_foundation.sql)
+creates `pubchi_nonces` and `pubchi_budget_day`. The gateway consumes each
+nonce once per `(bot, asker)` across both versions. A sweeper runs every
+minute and retains rows through the V1 expiry grace period.
 
-Daily token reservations are atomic per owner UTC day in `pubchi_budget_day` (migration `109_pubchi_budget.sql`). Brain requests reserve the input estimate plus output allowance, then settle the sum of reported prompt, completion, and reasoning tokens across all attempts, floored at one and capped at the reservation; deterministic/no-brain paths keep their tiny charge. When the provider omits usage, Pubchi estimates `(rendered system and user prompt characters / 4) + (returned output characters / 4)`, rounded up and floored at one; provider failures use the rendered prompt estimate without output. Settlement and release always use the reservation's stored UTC day, even when they run after midnight. `resize` clamps the reservation to `min(reservation, usage)` and returns the unused portion; `refund` returns the full remaining reservation, and both are no-ops after a terminal settle or refund. Unused reservation is refunded; delegated device signers default to the full owner daily ceiling unless an explicit `signerDailyCeiling` is configured.
+For `ask` and `build-feed`, the gateway reserves the tier's input and output
+allowances, subject to the per-request cap. `who-tagged-me` reserves one token.
+Settlement returns unused tokens to the original UTC day even after midnight.
+Device signers share the owner limit and also have a per-signer limit that
+defaults to the owner's full daily ceiling.
 
 ## Environment
 
 | Variable | Default | Role |
 | --- | --- | --- |
-| `PUBCHI_PORT` | `3015` | Listen port |
+| `PUBCHI_PORT` | `PORT`, then `3015` | Explicit port overrides the platform port. |
 | `PUBCHI_BIND` | `127.0.0.1` | Loopback unless `PUBCHI_BIND_DANGEROUS=1` |
 | `PUBCHI_BIND_DANGEROUS` | unset | Required for a non-loopback bind |
-| `PUBCHI_MODEL_FALLBACK` | `kimi-k3` (`PHASE0_BRAIN_FALLBACK.fallback_model_id`) | Same-provider model used once when the pinned hosted brain returns 429/overloaded, a 5xx, a transport error, or no response in time (same `JEB_MODEL_API_KEY`, no retry on 4xx). `off` disables. Ignored when equal to the pinned model. Not part of the tenant schema or its hash. `/healthz` reports `model_routing` (model names and counters only). |
+| `PUBCHI_MODEL_FALLBACK` | `kimi-k3` for Moonshot, otherwise unset | Same-provider fallback model. `off` disables it. Ignored when equal to the primary model. |
 | `PUBCHI_MODEL_FALLBACK_AFTER_MS` | `15000` | First-response window before the fallback; clamped to half the fixed 30 s request wall clock. Not applied to C6 drafts. |
 | `PUBCHI_DAILY_TOKEN_CEILING` | `200000` | Per-**owner** UTC-day tokens (`mention_key = pubchi:<U>`). The window is `date_trunc` in UTC, not the Postgres session timezone. |
-| `PUBCHI_PER_REQUEST_TOKEN_CAP` | `10000` | Clamp on a single reserve/charge. Actual query/feed charges use the effective tenant's literal per-tier budgets: read-only output is 2000 and assisted output is 4000. |
+| `PUBCHI_PER_REQUEST_TOKEN_CAP` | `10000` | Caps each reservation and charge. The default caps both the read-only allowance (8,000 input + 2,000 output) and assisted allowance (8,000 + 4,000) at 10,000. |
 | `PUBCHI_BODY_MAX_BYTES` | `65536` | Request body cap |
 | `PUBCHI_REQUEST_TIMEOUT_MS` | `30000` | Slowloris bound |
 | `PUBCHI_BUCKET_RATE_PER_SEC` | `2` | Per-**owner** token bucket refill |
@@ -392,23 +405,27 @@ Daily token reservations are atomic per owner UTC day in `pubchi_budget_day` (mi
 | `PUBCHI_PREAUTH_IP_BURST` | `10` | Per-remote-address burst |
 | `PUBCHI_TRUST_PROXY` | unset | Honour `X-Forwarded-For` **only** when set to `1`. The service binds loopback and is expected behind a proxy. |
 | `PUBCHI_AUDIENCE_ORIGINS` | — | **Required.** Comma-separated exact API deployment origins; first is canonical. The service's own API origins are listed here. HTTPS only, except loopback HTTP when `PUBCHI_ALLOW_LOOPBACK_AUDIENCE=1`; normalized and without paths, credentials, queries, fragments, or wildcards. |
-| `PUBCHI_V1_SUNSET` | unset | **Optional.** ISO instant with an explicit zone; when set, v1 returns `VERSION_UNSUPPORTED` after this instant. |
+| `PUBCHI_V1_SUNSET` | unset | **Optional.** ISO instant with an explicit zone; when set, v1 returns `VERSION_UNSUPPORTED` at or after this instant. |
 | `PUBCHI_DELEGATION_CAP_AT` | unset | **Optional.** ISO instant with an explicit zone; when set, delegations created at or after this instant are capped at seven days for v1 and v2. |
 | `PUBCHI_ALLOW_LOOPBACK_AUDIENCE` | unset | Optional, development only. Set to `1` to allow loopback HTTP audience origins; production API origins remain HTTPS. |
 | `DATABASE_URL` | — | Runtime Postgres URL for `--role pubchi` only. The migrator `DATABASE_URL` belongs solely to the separate `--role pubchi-migrate` service and is not a runtime alternative. `JEB_DB_URL_REASON` is forbidden. |
-| `JEB_BRAIN` / `JEB_MODEL_*` | moonshot | Deployment (synonym-hosted) brain adapter/key/base URL. Model id defaults to `kimi-k3.1-pro` from `PHASE0_BRAIN`. A tenant config that pins another hosted Moonshot `model_id` (for example `kimi-k3`) gets its own brain for that model with the same key. Egress allowlist unchanged (Moonshot or loopback); redirects refused. `JEB_BRAIN_EGRESS_DANGEROUS=1` is this deployment adapter only — never tenant URLs. |
+| `JEB_BRAIN` | required | `moonshot`, `openai-compatible` or `ollama`. Hosted tenant descriptors naming `kimi-k3.1-pro` or `kimi-k3` use the deployment brain. Other hosted model IDs select a separate Moonshot adapter. |
+| `JEB_MODEL_API_KEY` | unset | Required unless using Ollama. Kimi web search always requires it. |
+| `JEB_MODEL_BASE_URL` | adapter default | Required for `openai-compatible`. Explicit values must use HTTPS and pass the adapter's egress checks. |
+| `PUBCHI_REQUIRE_DEVICE_SIGNER` | `0` | Set to `1` to reject requests without a device signer. |
 | `PUBCHI_SELF_HOSTED_BRAIN_API_KEY` | unset | Optional key for `provider_id=openai-compatible` self-hosted brains only, and only after the endpoint hostname is `127.0.0.1`, `localhost`, or `::1`. Never sent to Ollama, Moonshot, or any remote host. Never substituted with `JEB_MODEL_API_KEY`. Missing key → `BRAIN_UNAVAILABLE`. Shared across tenants in this process; see self-hosted trust model above. |
 | `PUBCHI_PLANNER_ENABLED` | unset (`0`) | Enables the conversational planner. When off, ask keeps the existing deterministic/template and legacy model-routing behavior. |
 | `PUBCHI_COMPOSED_CYPHER_ENABLED` | unset (`0`) | Enables composed read-only Cypher after planner validation and the owner/global daily budgets (60 per owner, 2,000 global). Cost denial returns a friendly answer and does not return HTTP 429. |
-| `PUBCHI_FEED_PROPOSAL_V2` | unset (`0`) | Reserved rollout flag for FeedProposalV2. The request-level `proposal_version: 2` opt-in remains required until the flag is enabled. |
+| `PUBCHI_FEED_PROPOSAL_V2` | `0` | Enables V2 proposals for ask and for direct feed requests that opt in. |
+| `PUBCHI_BASIS_V2` | `0` | Set to `1` to emit `basis: "web"`. Otherwise the service maps it to `knowledge`. |
+| `PUBCHI_KNOWLEDGE_ENABLED` | `0` | Set to `1` for [private retrieval](pubchi-railway.md#internal-knowledge-retrieval). Requires `PUBCHI_KNOWLEDGE_URL` and a shared `PUBCHI_KNOWLEDGE_TOKEN` of at least 32 bytes. |
+| `PUBCHI_KNOWLEDGE_PER_OWNER_DAY` | `20` | Knowledge searches per owner per UTC day. |
 | `PUBCHI_WEB_ENABLED` | unset (`0`) | Enables Pubchi's search-only web action. Disabled requests do not contact a provider. |
-| `PUBCHI_WEB_PROVIDER` | `off` | Web provider (`kimi`, `brave`, or `off`). `kimi` reuses `JEB_MODEL_API_KEY` and is pinned to `https://api.moonshot.ai/v1/tools/search`. Provider configuration is validated at boot, before the HTTP server listens. |
+| `PUBCHI_WEB_PROVIDER` | `off` | Web provider (`kimi`, `brave`, or `off`). `kimi` reuses `JEB_MODEL_API_KEY` and is pinned to `https://api.moonshot.ai/v1/tools/search`. Brave requires `JEB_BRAVE_API_KEY`. Provider configuration is validated at boot. |
 | `PUBCHI_WEB_PER_OWNER_DAY` | `5` | Maximum web searches for one owner per UTC day. |
 | `PUBCHI_WEB_GLOBAL_DAY` | `500` | Maximum web searches across Pubchi per UTC day. |
-| `JEB_SCOUT_*` / `JEB_NEXUS_URL` | see table above | NLQ/Scout. The process refreshes `/v1/schema` on start (same as `--role nlq`); without a live schema the planner fails closed as `UPSTREAM_UNAVAILABLE`. |
-| `PUBCHI_ALLOWED_ORIGINS` | empty | Comma-separated exact browser origins. Empty = no CORS headers. |
-
-Must be **absent**: `PUBKY_BOT_SECRET_KEY_HEX`, `PUBKY_BOT_SECRET_KEY_FILE`, `PUBKY_BOT_MNEMONIC`. Startup calls `assertNoKeyMaterial()`.
+| `JEB_SCOUT_URL` / `JEB_NEXUS_URL` | required | HTTPS URLs. Pubchi refreshes Scout's `/v1/schema` at startup unless Scout is paused. |
+| `PUBCHI_ALLOWED_ORIGINS` | empty on loopback | Required for non-loopback binds. Use exact HTTPS browser origins, with HTTP allowed only for local development origins. |
 
 ## Web search
 
@@ -420,7 +437,7 @@ Kimi Web Search Basic and `api.search.brave.com` for Brave; redirects are
 rejected. Kimi receives only the literal query, a maximum of five results,
 `include_content: false`, and a 7-second provider timeout beneath a 7.5-second
 HTTP timeout and the existing 8-second outer deadline. Pubchi never calls
-Search Pro or URL Fetch. Kimi charges $0.002 only for an HTTP 200 response with
+Search Pro or URL Fetch. Pubchi records an estimated $0.002 for an HTTP 200 Kimi response with
 non-empty results, including a billed response later rejected by strict parsing
 or local screening. Brave retains its 2.5-second provider HTTP timeout beneath
 the same 8-second outer deadline. `PUBCHI_WEB_PROVIDER` is authoritative for
@@ -434,11 +451,13 @@ raw owner identifiers, and credentials are never logged.
 
 ## Ops notes
 
-In-memory maps (`preauth` per-IP buckets, tenant cache, owner token-bucket state) have no eviction; growth is bounded by the global preauth bucket (~20 inserts/s worst case) and resets on process restart (accepted for Phase 0).
+Each process caps tenant entries at 4,096, delegations at 1,024 and
+homeserver fetch buckets at 10,000 owners. The separate pre-auth IP and
+owner request buckets have no eviction. Restarting clears in-memory limits.
 
 ## Latency
 
-Each `/v1/query` and `/v1/feed` request emits one `pubchi_request_timing` log with monotonic millisecond stages:
+Requests that reach the query or feed handler emit a `pubchi_request_timing` log with monotonic millisecond stages:
 `body_parse_schema`, `signature_verify`, `tenant_resolve`, `delegation_resolve`, `nonce_consume`,
 `budget_reserve`, `handler`, handler sub-stages (`nexus_ms`, `nlq_ms`, `brain_ms` when applicable),
 `response_serialize`, and `total`. The log also records tenant/delegation cache hit or miss without
@@ -453,20 +472,15 @@ happy-path harness after instrumentation measured 3 ms total with mocked verific
 Nexus dependencies; it is not a production comparison. A live public homeserver reader reused one
 `Pubky` client for two consecutive reads: 591 ms then 185 ms (the second read benefits from warmed
 resolution). The service already constructs this reader once per process, and the Scout schema is
-loaded once at process start then refreshed by the process cache. Tenant success
-caching is 15s after fetch completion, while authoritative 404 misses remain
-cached for 60s; upstream failures remain cached for 30s. This keeps slow-fetch
-resolutions warm after completion, with the stale positive-entry window bounded
-by the fetch timeout and the documented 30s tenant / 20s delegation worst cases.
+refreshed periodically.
 
 ## Telemetry
 
-Pubchi telemetry is hash-only and request-correlated. `run_id` is the response
-`run_id` and is attached to `pubchi_ask`, `planner_outcome`, `pubchi_feed`,
-`pubchi_request_timing`, and `pubchi non-2xx` events. Owner telemetry uses
-`owner_hash`, the first eight hexadecimal characters of the existing HMAC
-pseudonym; raw Pubky identifiers, questions, and conversation text are never
-logged.
+Use `run_id` to correlate logs. Answer and query result envelopes include it.
+Feed proposals and error bodies omit it. Owner telemetry uses `owner_hash`,
+the first eight hexadecimal characters of the HMAC pseudonym. A homeserver
+failure can include the owner's public identifier in `upstream_host`. Redact
+that field before sharing logs.
 
 - `pubchi_ask`: planner, repair, composition, feed, knowledge, and web token
   totals in `cost_breakdown`; `planner_tokens`, `repair_tokens`,
@@ -482,9 +496,8 @@ logged.
   and `owner_hash` after owner resolution; upstream host/status are included
   only when known.
 
-The code default for `PUBCHI_DAILY_TOKEN_CEILING` remains `200000`. Production
-currently overrides it to `1000000` as a stopgap operator setting while prompt
-costs are reduced; this is not a code or budget-cap semantic change.
+The staging and production templates set `PUBCHI_DAILY_TOKEN_CEILING=1000000`.
+The code default is `200000`.
 
 ## Proof commands
 
@@ -493,7 +506,9 @@ npm run build
 PUBCHI_AUDIENCE_ORIGINS=https://pubchi.example PUBCHI_V1_SUNSET=2026-10-09T00:00:00Z PUBCHI_DELEGATION_CAP_AT=2026-09-09T18:00:00Z npx vitest run src/pubchi src/pubchi-schemas src/pubchi-query.test.ts src/pubchi-production.test.ts packages/bot-kit/src/nlq
 ```
 
-Full `npm test` needs a reachable Postgres. Vitest creates and migrates `jeb_vitest` automatically (see `docs/test-database.md`). Do not point the suite at `jeb_stage1_test`.
+Vitest needs a disposable PostgreSQL server with pgvector for the
+[shared test database](test-database.md), even for the filtered tests above.
+Keep deployment credentials out of the test environment.
 
 Live smoke (parent): if `JEB_MODEL_API_KEY` is unset, mark live smoke **unverified**. Do not hunt for keys.
 

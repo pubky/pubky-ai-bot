@@ -1,6 +1,8 @@
 # Proactive drafts (stage 2)
 
-Jeb may **compose** six standalone formats. Nothing in this stage **publishes** a proactive post unless an operator runs `approve` with `--by <handle>`. Draft formats still have no cron-to-network path. The Sunday/Monday weekly articles are a separate autonomous path (`docs/weekly.md`). A draft format graduates to autonomous publication only after measured accuracy and reception (`drafts stats`), not after a switch flip.
+Jeb can compose six standalone formats. Publishing a draft requires an
+operator to approve it through the CLI or admin page. Cron jobs can generate
+drafts. The [weekly articles](weekly.md) run on a separate autonomous path.
 
 Global default is off (`JEB_DRAFTS_ENABLED` unset/0). Each format is independently off until `JEB_DRAFT_<FORMAT>_ENABLED=1`. Cap: `JEB_PROACTIVE_MAX_PER_DAY` (default **1** approved proactive post per UTC day; any integer ≥ 1 is allowed). That cap is the **single source of truth**, enforced in the approve transaction (`countApprovedProactiveToday` / `approveDraft`) and stored as `drafts.proactive_utc_day`. Because the cap is configurable, concurrent approves are serialized with `pg_advisory_xact_lock(JEB_PROACTIVE_CAP_LOCK)` before the count — not a unique index on `proactive_utc_day` (that would force the cap to 1). Approved, published, and `declined` rows all count against the day. The publisher does not re-check the daily cap.
 
@@ -23,7 +25,7 @@ npm run drafts -- stats
 
 | Env | Default | Effect |
 | --- | --- | --- |
-| `JEB_DRAFTS_ENABLED` | off | Master switch for `generate` |
+| `JEB_DRAFTS_ENABLED` | off | Master switch for CLI `generate` and `regenerate`. Each format also needs its own flag. |
 | `JEB_DRAFT_WHAT_CHANGED_ENABLED` | off | What changed |
 | `JEB_DRAFT_THREAD_WORTH_READING_ENABLED` | off | The thread worth reading |
 | `JEB_DRAFT_THE_DISAGREEMENT_ENABLED` | off | The disagreement |
@@ -33,7 +35,7 @@ npm run drafts -- stats
 | `JEB_DRAFT_WINDOW_DAYS` | 7 | Lookback for every generator. Filter by real post time (Crockford post id = µs timestamp; else Nexus created_at/indexed_at in s/ms/µs), not Scout's default window. |
 | `JEB_GITHUB_TOKEN` | unset | Read-only GitHub token for draft evidence (public repos). Read only by the drafts CLI in the main process (`npm run drafts -- generate|regenerate …`). Never `GITHUB_TOKEN` / `GH_TOKEN`, and not passed to the reason or ingest children. The publisher / `/admin/drafts` regenerate path does not call GitHub or the model. Scope: `public_repo` or fine-grained read-only metadata. Unset → unauthenticated → rate-limit → `none: evidence source unavailable`. Never log. |
 | `JEB_PROACTIVE_MAX_PER_DAY` | 1 | Approved proactive posts per UTC day (approve-time only) |
-| `JEB_SWITCH_PROACTIVE` / DB switch `proactive` | off | Publisher refuses standalone PUTs while on |
+| `JEB_SWITCH_PROACTIVE` / DB switch `proactive` | off | Pauses approved draft, collection and artifact tag PUTs. Weekly articles have a separate switch. |
 | `JEB_SWITCH_REPLIES` / `JEB_SWITCH_GLOBAL` / `JEB_DISABLED` | off | Publisher also refuses replies and standalone PUTs |
 
 ## Formats
@@ -74,15 +76,15 @@ GitHub releases in the window for the Pubky-ecosystem allowlist only (`pubky/*` 
 
 ## Approval rule
 
-`approve` is the only path from a draft to the network, and it uses the **same standalone queue as collections/tags**:
+Draft approval uses the same `publish_requests` queue as weekly articles and collections.
 
-1. Operator runs `approve <id> --by <handle>`.
-2. After the UTC-day cap check (under the advisory lock), `enqueueStandalonePost` inserts a `publish_requests` row (`standalone=true`, `post_kind` short if body length ≤2000 else long, no attachments, `approved_by`, deterministic `replace_post_id` / `mention_key`). Content is the **locked** draft body from the `FOR UPDATE` row (evidence URIs stay on the draft row). If the enqueue reports `inserted === false`, approve rolls back with `identical content already queued/published as request #N` instead of linking the existing request.
+1. The operator runs `approve <id> --by <handle>` or uses the admin page, which records `dashboard`.
+2. After checking the UTC-day cap under the advisory lock, `enqueueStandalonePost` queues the locked draft body and format tags. A content hash identifies duplicate requests. The queue allocates a separate timestamp-based `replace_post_id`. A duplicate rolls back the approval.
 3. The draft is marked `approved` with `decided_by` and `publish_request_id` pointing at that row. A CHECK constraint requires `decided_by` on `approved` / `published` / `declined`.
-4. The publisher claims the row, re-checks replies/global/proactive kill switches, runs `validatePublishShape` and the outbound secret scrubber, rebuilds with `buildStandalonePost` + `standalonePostId`, and PUTs.
+4. The publisher checks the applicable switches, validates the shape, screens for secrets and reserves a write for the configured writer epoch before sending it.
 5. On a successful PUT of the approved content, `markLinkedDraftPublished` sets the linked draft to `published` (same guard as `markDraftPublished`: must already be `approved` with a non-empty `decided_by`). If the outbound gate scrubbed the row and published the decline instead, `markLinkedDraftDeclined` sets status `declined`. Reception stats (`drafts stats`) count only `published` rows that were not scrubbed.
 
-There is no `post_json` / `post_path` column. `scripts/post.ts` is an operator CLI that also calls `buildStandalonePost`; queued bot posts go through `enqueueStandalonePost` only.
+The [manual post CLI](publishing.md) writes directly and does not approve a draft.
 
 ## Graduation
 

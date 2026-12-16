@@ -15,6 +15,10 @@ endpoint hosted by Jeb’s publisher (port `8091` by default). It does not need
 access to Jeb’s database. Each service has its own startup command, credentials
 and migration history. See the [deployment topology](docs/ops/deployment-topology.md).
 
+**Deploying Jeb on staging?** Use the [Jeb staging guide](docs/ops/jeb-staging.md)
+for a standalone deployment, private health checks and the paused-reply restart test.
+Pubchi and a Pubky App release can follow independently.
+
 ## Build locally
 
 From the repository root, use the Node version pinned in [`.nvmrc`](.nvmrc).
@@ -30,8 +34,8 @@ npm run test:docker
 
 ## Run Jeb
 
-The default Jeb image starts three long-running roles. The last two commands
-in the table are one-off operator tools.
+The default Jeb image runs `node dist/main.js --role all`. It starts the first
+three roles below. The last two commands are one-off operator tools.
 
 | Role | Command | Keys | Job |
 | --- | --- | --- | --- |
@@ -45,9 +49,10 @@ Configure the environment first. Start with the [staging template](ops/env/jeb.s
 and [environment reference](docs/ops/env-manifest.md). Replace all example
 identities and endpoints with the values for your deployment.
 
-- Use a dedicated Jeb `DATABASE_URL`. Set `JEB_BOT_PK` before migrating an empty database.
+- Use a dedicated Jeb `DATABASE_URL` with [the required extensions](ops/sql/bootstrap-jeb.sql). Set `JEB_BOT_PK` before migrating an empty database.
 - Set `JEB_NEXUS_URL`, `JEB_HOMESERVER` and `JEB_WRITER_EPOCH` for the same account and network. Match the writer epoch to the account’s migration state.
 - Set `JEB_MODEL_API_KEY` for the default model provider. Give the signing key only to the publisher or the parent process that starts it.
+- For Jeb alone, set `JEB_KNOWLEDGE_ENDPOINT_ENABLED=0` in the staging template. Jeb still searches its own knowledge database.
 
 Once configured, `node dist/main.js --role all` can publish live posts. The
 parent verifies the key against the configured identity, runs migrations by
@@ -56,9 +61,9 @@ receives the signing key. If a child exits unexpectedly, the parent stops
 the other two and exits with an error so the service manager can restart Jeb.
 Run only one publisher for each identity.
 
-Jeb polls Nexus every three seconds by default. An empty knowledge corpus
-logs a warning at startup. Run `node dist/main.js --role ingest-knowledge --full`
-in a separate environment without a signing key to populate it.
+Jeb polls Nexus every three seconds by default. Populate a fresh knowledge
+corpus before enabling replies. Run `node dist/main.js --role ingest-knowledge --full`
+in a separate environment without a signing key.
 
 ## Run Pubchi
 
@@ -94,7 +99,7 @@ Jeb accepts mentions and replies from both social epochs. `JEB_WRITER_EPOCH` sel
 
 ### Recover a pending publish during migration
 
-Take a pre-upgrade database snapshot. Stop the previous writers before applying migrations 117–122. Migration 122 rebuilds both active request indexes and moves earlier holds out of the retry queue. Allow time for the index locks. An old worker already holding a claim can still write by ID, so keep only one publisher for this identity. A migration ID recorded under a different filename requires a schema review before starting. Never resolve a conflict by editing the ledger alone.
+Take a pre-upgrade database snapshot and stop the previous writers before applying migrations 117–124. Migration 122 rebuilds both active request indexes and moves earlier holds out of the retry queue. Allow time for the index locks. Migration 123 records maintenance windows. Before 124, [check for duplicate publication request IDs](docs/ops/infra-handoff.md#step-c3-database-migrations-and-grants). An old worker holding a claim can still write by ID. Keep only one publisher for this identity. A migration ID recorded under a different filename requires a schema review. Never resolve a conflict by editing the ledger alone.
 
 Inspect any pending requests on the publisher database.
 
@@ -135,7 +140,7 @@ Web research (`search_web`): `JEB_WEB_PROVIDER=kimi|brave|off` (default `kimi`).
 
 Pubchi selects its provider independently with `PUBCHI_WEB_PROVIDER=kimi|brave|off`; shared Jeb configuration cannot override it. Pubchi's Kimi path is Basic-only, returns at most five screened HTTPS sources, never fetches result pages, and retains its separate per-owner/global caps and keyed cost telemetry.
 
-Image understanding is enabled by default for public images attached to or embedded in the mention, ancestor thread, and structured Nexus/Scout post evidence. Pubky file URIs resolve through `JEB_IMAGE_CDN_URL` (default `${origin(JEB_NEXUS_URL)}/static`); external HTTPS image hosts require an exact `JEB_IMAGE_ALLOWED_HOSTS` entry. Defaults are 4 images, 5 MiB each, 10 MiB total, 64,000 conservatively estimated visual tokens, and 5s per image, with hard ceilings documented in `docs/image-understanding.md`. Estimates use decoded dimensions, not compressed bytes. Each accepted image atomically reserves its aggregate estimate in Postgres under both daily ceilings; failures refund it and successful usage is charged at least the estimate when provider usage is absent or lower. DNS and every connection are pinned to validated public addresses; HTTP, redirects, credentials in URLs, private/reserved IPs, non-image content, MIME/magic mismatches, malformed image structures, and non-public Pubky paths are refused. Moonshot vision is enabled by default; generic OpenAI-compatible and Ollama brains require explicit `JEB_BRAIN_SUPPORTS_IMAGES=1`. Text-only brains skip all image fetches. Only canonical post/slot provenance reaches the model and no signing material enters reason.
+Image understanding is enabled by default for public images attached to or embedded in the mention, ancestor thread, and structured Nexus/Scout post evidence. Pubky file URIs resolve through `JEB_IMAGE_CDN_URL` (default `${origin(JEB_NEXUS_URL)}/static`); external HTTPS image hosts require an exact `JEB_IMAGE_ALLOWED_HOSTS` entry. Defaults are 4 images, 5 MiB each, 10 MiB total, 64,000 conservatively estimated visual tokens, and 5s per image, with hard ceilings documented in `docs/image-understanding.md`. Estimates use decoded dimensions, not compressed bytes. An image-bearing model call reserves tokens against the daily budgets. An attempted call with no usable provider usage, including one that fails, is charged the reservation. A text fallback requires its own budget check. DNS and every connection are pinned to validated public addresses; HTTP, redirects, credentials in URLs, private/reserved IPs, non-image content, MIME/magic mismatches, malformed image structures, and non-public Pubky paths are refused. Moonshot vision is enabled by default; generic OpenAI-compatible and Ollama brains require explicit `JEB_BRAIN_SUPPORTS_IMAGES=1`. Text-only brains skip all image fetches. Only canonical post/slot provenance reaches the model and no signing material enters reason.
 
 ### Jeb signing key
 
@@ -193,13 +198,17 @@ against a simulated homeserver. Set `DATABASE_URL` to a fresh local
 
 ### Staging verification
 
+For an installed service, start with the [paused-reply test](docs/ops/jeb-staging.md#restart-with-replies-paused).
+The separate test below simulates a crash after the homeserver accepts a write.
+It controls its own publisher. Stop other writers for the test identity first.
+
 To reproduce the staging reply test, publish a fresh mention from a second v1 test account. Use a dedicated loopback PostgreSQL database named `jeb_social_stage_<name>`. Set `DATABASE_URL`, `JEB_NEXUS_URL`, `JEB_HOMESERVER`, `JEB_BOT_PK` and `JEB_WRITER_EPOCH` for the staging bot. After building, run `node tests/staging/jeb-social-restart.mjs <phase> <public-post-uri>` in four separate processes. Run `prepare`, `crash`, `recover`, then `verify`. Supply the staging signing key only to `crash` and `recover` through `PUBKY_BOT_SECRET_KEY_HEX`. Exit status 86 from `crash` confirms that the process stopped immediately after the homeserver accepted the write. Repeat with a new mention and the same database after migrating the test bot to v1.
 
 ### Operator tools
 
 See the [voice spec](docs/voice.md). Run `npm run eval:voice` for the offline voice eval. A live pass uses `JEB_MODEL_API_KEY`. The operator can preview a profile with `npm run profile:publish -- --dry-run`. Publishing the profile uses the configured writer epoch and honors the existing contract-mode and reply switches.
 
-Use `npm run post:publish -- --dry-run --file <path>` to preview a standalone post. The live command validates the post, publishes it under the bot key, reads it back and prints the public URI and App link. Long posts accept plain text or a JSON object with `title` and `body`. With `--edit <postId>`, v0 updates the stored object in place and v1 writes a revision under the same post ID. Repeat `--keep-attachment <file uri>` for each existing attachment to retain.
+Use `npm run post:publish -- --dry-run --file <path>` to preview a standalone post. The live command validates the post, publishes it under the bot key, reads it back and prints the public URI and App link. Long posts accept plain text or a JSON object with `title` and `body`. With `--edit <postId>`, v0 updates the stored object in place and v1 writes a revision under the same post ID. A v1 edit with no attachment options keeps existing attachments. Use `--clear-attachments` to remove them or [select the ones to keep](docs/publishing.md).
 
 Public numeric caps (thread, hourly, global/per-user token budgets, skip-notice texts, last-allowed prefixes) are listed in `docs/limits.md`. Confirm live values with the dashboard header. `JEB_USER_DAILY_TOKEN_BUDGET` is the per-asker UTC-day ceiling (default 600000); `JEB_DAILY_TOKEN_BUDGET` is global (default 5000000). Config load warns if the global budget is under 1e6 or `JEB_MAX_REPLIES_PER_THREAD` is under 4. Operator-maintained public copy ("How I work" / intro post) should mention that the last reply under a quota is labeled as such before the answer.
 
@@ -236,7 +245,7 @@ Use this when a policy bug skipped a real user and you want the reason/publish l
 
 Older releases could advance the notification cursor past a v1 mention. For a missed mention, check the thread for a previous Jeb answer, then pass the known v1 URI to `--role requeue --mention` without `--replace`. A mention missing from the database can be queued this way. Replaying the whole notification cursor may answer unrelated old conversations.
 
-Every requeued work item carries the persona snapshot `{id, version, hash}` that reason requires. The snapshot recorded for the mention (its answer evidence, else the work item ingest queued) is kept; a mention with no recorded snapshot gets the loaded runtime persona (`JEB_DEFAULT_PERSONA`, default `jeb`). If the recorded snapshot is not the loaded runtime persona, requeue prints `skipped <uri>: persisted persona snapshot <id>@<version> (<hash prefix>) from <evidence|work_queue> is not the loaded runtime persona …` and changes nothing. When a queued or claimed work item already exists, the snapshot is merged into it.
+Every requeued work item carries the persona snapshot `{id, version, hash}` that reason requires. The snapshot recorded for the mention (its answer evidence, else the work item ingest queued) is kept; a mention with no recorded snapshot gets the loaded runtime persona (`JEB_DEFAULT_PERSONA`, default `jeb`). If the recorded snapshot is not the loaded runtime persona, requeue prints `skipped <uri>: persisted persona snapshot <id>@<version> (<hash prefix>) from <evidence|work_queue> is not the loaded runtime persona …` and changes nothing. For a normal requeue, Jeb merges the snapshot into existing queued or claimed work. Replacements require unclaimed work.
 
 Prints one line per URI (`requeued <uri>` or `skipped <uri>: <reason>`) and exits 0 only if every URI was requeued. Pass repeated `--mention` flags (plain argv; no shell quoting tricks required):
 
@@ -244,10 +253,11 @@ Prints one line per URI (`requeued <uri>` or `skipped <uri>: <reason>`) and exit
 node dist/main.js --role requeue --mention 'pubky://<author>/pub/social/v1/posts/<id>'
 ```
 
-Use `--replace` only for a verified correction. Jeb checks the recorded bot
-identity and reuses the original reply ID. When a historical row has no
-`reply_uri`, supply the verified bot reply with `--reply`. A v1 edit creates
-a new revision of the same post.
+Use `--replace` only for a verified correction. Jeb refuses a stored mention
+without a recorded bot identity or with a different bot identity. When only
+`reply_uri` is missing, supply the verified bot reply with `--reply`. If work
+is already claimed, wait for it to finish before retrying the replacement.
+A v1 edit creates a new revision of the same post.
 
 ```bash
 node dist/main.js --role requeue --mention '<original-mention-uri>' --replace --reply '<existing-jeb-reply-uri>'
@@ -255,18 +265,31 @@ node dist/main.js --role requeue --mention '<original-mention-uri>' --replace --
 
 ### Staging contract suite
 
-Build the adapter with `npm run build:contract`. Set `CONTRACT_PASSWORD_FILE` to your private staging password file and keep its contents out of logs. Run the suite from the sibling checkout.
+From the bot checkout run `npm run build` and `npm run build:contract`.
+The adapter needs the sibling contract declarations at build time and
+`dist/main.js` at runtime. Use a fresh disposable database for the harness
+identity. Migration 110 requires the public key of that identity on first
+boot. Adapters that migrate before deriving the harness key fail here
+on a fresh database. Check that the adapter passes the harness public key
+to the initial migration before running the suite. Never substitute another
+bot’s key to get past a migration failure.
+Set `CONTRACT_PASSWORD_FILE` to the absolute path of your private staging
+password file and keep its contents out of logs. The suite creates staging
+accounts and posts.
 
 ```bash
 BOT_DIR="$PWD"
 JEB_CONTRACT_DIR="${JEB_CONTRACT_DIR:-../jeb-contract}"
-cd "$JEB_CONTRACT_DIR"
+(
+cd "$JEB_CONTRACT_DIR" || exit 1
 CONTRACT_HOMESERVER=staging \
 CONTRACT_STAGING_ADMIN_PASSWORD="$(cat "${CONTRACT_PASSWORD_FILE:?set a private password file}")" \
 DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_stage1_test \
 JEB_CONTRACT_MODE=1 \
+JEB_PERSONA_REPOSITORY_ROOT="$BOT_DIR" \
 CONTRACT_ADAPTER="$BOT_DIR/dist-contract/contract-adapter.js" \
 npm test
+)
 ```
 
 The adapter starts `--role ingest|reason|publish` child processes from `dist/main.js` and refuses to start unless `JEB_CONTRACT_MODE=1` and the Nexus URL is loopback.
@@ -299,6 +322,8 @@ POSTGRES_PASSWORD=x PUBCHI_POSTGRES_PASSWORD=x JEB_BOT_PK=x \
 ```
 
 ## Deployment and handoff
+
+For a standalone staging deployment, follow the [Jeb staging guide](docs/ops/jeb-staging.md).
 
 Use [the handoff guide](docs/ops/infra-handoff.md) to verify the running
 revision, preserve database state and check the new services before switching

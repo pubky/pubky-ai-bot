@@ -1,18 +1,27 @@
 # Publishing the announcement article (operator)
 
-Parent-only. Do not run these from CI. Kill switches must be off (`JEB_SWITCH_REPLIES`, `JEB_SWITCH_GLOBAL`, `JEB_DISABLED`). Do not run under `JEB_CONTRACT_MODE=1`. Key loading is the publisher path (`src/keys.ts`); never print key material.
+Run these operator commands from the repository root, outside CI and contract
+mode. Set `JEB_BOT_PK`, `JEB_NEXUS_URL`, `JEB_APP_URL` and `JEB_WRITER_EPOCH`
+to match the deployment. The writer defaults to `v0`. Use `v1` for an account
+already on Social v1. For live writes use the publisher's signing key and
+`DATABASE_URL` for the same Jeb database. The scripts check database switches
+only when that URL is present and may run migrations.
 
-The live profile link title stays **How I work**; it points at this announcement post.
+Both scripts refuse live writes when `replies` or `global` is paused or
+`JEB_DISABLED=1`. Publishing and editing posts also require `proactive` to be
+unpaused. The staging template pauses it by default. Keep the pause in place
+for reply-only staging.
 
-Regenerate the article from code before every publish:
+Regenerate and check the article before publishing.
 
 ```bash
-cd $WORKSPACE/pubky-ai-bot-dashboard
 npm run announcement
 npm run content:check
 ```
 
-Dry-run first (no network, key optional):
+Preview first. Both post and profile previews work offline with just the public
+key. They do not fetch existing posts, attachments or profile fields. The
+announcement can produce non-blocking `markdown_emphasis` voice warnings.
 
 ```bash
 npm run post:publish -- --dry-run --kind long --file content/announcement.json
@@ -24,11 +33,14 @@ npm run post:publish -- --dry-run --kind long --file content/announcement.json
 npm run post:publish -- --kind long --file content/announcement.json
 ```
 
-The command prints the `pubky://<bot>/pub/pubky.app/posts/<ID>` URI and the pubky.app post URL. Copy the `pubky://` URI (or the https post URL) into `JEB_HOW_I_WORK_POST_URI`. Do not commit the live URI if it is environment-specific.
+The command prints the post URI and the App URL. Save either for the profile
+link. The URI is `pubky://<bot>/pub/social/v1/posts/<ID>` on v1 and
+`pubky://<bot>/pub/pubky.app/posts/<ID>` on v0. Keep deployment-specific
+URIs out of version control.
 
-## (b) Edit the article in place later
+## (b) Edit the article later
 
-Use the timestamp-based Crockford post id from the URI (`0035N8NR4ATE0` in the example below):
+Replace the example ID `0035N8NR4ATE0` with the 13-character post ID from the URI.
 
 ```bash
 npm run announcement
@@ -36,27 +48,43 @@ npm run content:check
 npm run post:publish -- --kind long --file content/announcement.json --edit 0035N8NR4ATE0
 ```
 
-`--edit` overwrites the same URI. Existing attachments are dropped unless you pass `--keep-attachment <file uri>` for each one to keep.
+| Writer | What `--edit` does | Without attachment options |
+| --- | --- | --- |
+| v1 | Reads the current public revision and writes a new revision under the same post ID. | Keeps existing attachments. |
+| v0 | Replaces the object at the same URI as a standalone post. Editing a reply this way drops its parent. | Drops existing attachments. |
+
+To replace the attachment list, repeat `--keep-attachment <file-uri>` for
+each existing file to retain and `--attach <path>` for each new file. To
+remove all attachments, use `--clear-attachments` with `--edit` and no other
+attachment options. A v1 dry run previews the supplied content only. The live
+edit requires an existing post and checks that the current revision has not
+changed.
 
 ## (c) Republish the profile with the How I work link
 
-The profile bio already includes the compact tag vocabulary. The How I work link is omitted unless a URI is provided. Requesting the link without a URI fails.
+The profile uses the loaded persona's name, bio and status. Replace the
+example URI below with the printed post URI or HTTPS URL. Inspect the dry
+run before running the live command in the same shell.
 
 ```bash
-# dry-run
-JEB_SOURCE_URL='https://github.com/pubky/pubky-ai-bot' \
-JEB_HOW_I_WORK_POST_URI='pubky://<botpk>/pub/pubky.app/posts/<ID>' \
-  npm run profile:publish -- --dry-run --how-i-work "$JEB_HOW_I_WORK_POST_URI"
-
-# live PUT
-JEB_SOURCE_URL='https://github.com/pubky/pubky-ai-bot' \
-JEB_HOW_I_WORK_POST_URI='pubky://<botpk>/pub/pubky.app/posts/<ID>' \
-  npm run profile:publish -- --how-i-work "$JEB_HOW_I_WORK_POST_URI"
+export JEB_SOURCE_URL='https://github.com/pubky/pubky-ai-bot'
+export JEB_HOW_I_WORK_POST_URI='pubky://<botpk>/pub/social/v1/posts/<ID>'
+npm run profile:publish -- --dry-run
 ```
 
-`JEB_POLICY_URL` is accepted as an alias of `JEB_HOW_I_WORK_POST_URI`. Optional `--image ./avatar.png` is unchanged.
+```bash
+npm run profile:publish
+```
 
-Replies/global switches must stay off for the PUT; the script refuses if they are on.
+`--how-i-work <uri>` overrides `JEB_HOW_I_WORK_POST_URI`. The script also
+accepts `JEB_POLICY_URL` when the primary variable is unset. With no configured
+link it falls back to the persona binding's `identity.policy_url`. A v1
+profile converts a Pubky post URI to an App link. These options affect the
+profile only. Jeb's identity answers still use the binding.
+
+Use `--image ./avatar.png` to upload a new avatar or `--image-uri <file-uri>`
+to reuse a public file owned by the bot. With neither option, v1 preserves
+the existing avatar and v0 writes the profile without one.
 
 ## Open tag vocabulary
 
@@ -78,13 +106,18 @@ or a direct parent the asker asked Jeb to describe, translate, summarize, or
 explain. Reading background evidence is not interaction. Each target's labels
 derive only from that target post and Jeb's answer.
 
-Those artifact rows still carry a nonempty `approved_by`: `jeb-answered` for
+Those artifact rows use `approved_by=jeb-answered` for
 legacy mention-only rows, or `jeb-interaction:<source-mention-uri>` for an
 answer interaction. A blank `approved_by` is failed at the publisher and
 never PUT. The publisher accepts either auto form only after
 `handled_mentions` shows that the source mention has a published Jeb reply.
 Operator approval is still required for artifact tags on posts Jeb did not
 interact with.
+
+`JEB_SELF_TAGS=0` pauses self-tag publication only. The fleet `proactive`
+switch pauses artifact tag PUTs. Fleet `replies` and the persona's `tags`
+switch each pause both kinds of tag PUT. The `tags` CLI loads the signing
+key even for `list` and `apply`.
 
 ```bash
 npm start -- --role tags apply <postUri> <label> --by <handle>
@@ -117,7 +150,7 @@ job; Jeb's CLI apply path does not pass a transport.
 
 Sunday community-feedback and Monday pubky-weekly posts are long articles enqueued
 by the reason-role scheduler (`approved_by=weekly`). There is no approval CLI for
-those two series. See `docs/weekly.md`.
+those two series. See [weekly articles](weekly.md) for scheduling and recovery.
 
 ```bash
 npm start -- --role weekly run feedback --dry-run
@@ -125,20 +158,19 @@ npm start -- --role weekly run updates --dry-run
 npm start -- --role weekly run feedback --week 2026-W36
 ```
 
-`--dry-run` prints Markdown only. A live run claims `weekly_posts(series, week_key)`
-and enqueues via `enqueueStandalonePost`. The `weekly` kill switch refuses the PUT.
-Do not republish a week by deleting the slot unless you intend a second article.
+`--dry-run` can call the model and record token usage against the daily and
+weekly budgets. It skips the week claim and enqueue. A live run claims
+`weekly_posts(series, week_key)` and queues the article. Use `weekly_schedule`
+to pause new issues while queued articles drain. Use `weekly` to pause both
+new issues and weekly PUTs. Leave existing week slots intact.
 
 Published weekly articles carry self-tags `pubky-weekly` and, for Sunday,
 `community-feedback`. The publisher's collections hook appends those posts
 by tag rule (see below).
 
-The enqueue stores the `replace_post_id` returned by `PubkySpecsBuilder` for
-the standalone post. The SHA-256 content seed is used only for the
-idempotency `mention_key`; it is never used as a post ID. Publisher retries
-reuse that stored Crockford ID and therefore overwrite the same URI. Weekly
-interval ticks are single-flight: overlapping ticks are skipped and logged,
-and the guard is released after success, error, or cancellation.
+The queue stores a timestamp-based Crockford ID in `replace_post_id` and
+uses a content hash in `mention_key` for deduplication. Retries reuse the
+stored post ID. A queued post URI alone does not confirm publication.
 
 If a legacy weekly W36 row contains a malformed hexadecimal post URI, use the
 operator-only recovery CLI after deployment with `--dry-run` followed by
@@ -186,10 +218,11 @@ same transaction.
 
 ## Drafts review
 
-Pending drafts are listed on the loopback admin page `GET /admin/drafts`
-(same bind and `ADMIN_TOKEN` as the rest of `/admin`). Approve / Reject /
-Regenerate are POST-only, CSRF-protected, and call the same functions as
-`npm run drafts`.
+The loopback admin page `GET /admin/drafts` uses `ADMIN_TOKEN` and
+CSRF-protected POSTs. **Regenerate** rejects the pending draft and displays
+the CLI command to generate a new one. To update a pending draft in place,
+use `npm run drafts -- regenerate <id>` before rejecting it. See
+[proactive drafts](proactive.md) for generation switches and approval limits.
 
 ```bash
 npm run drafts -- generate

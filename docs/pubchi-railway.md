@@ -23,7 +23,8 @@ Railway supplies `PORT`; leave `PUBCHI_PORT` unset so the process uses it.
 `PUBCHI_BIND=0.0.0.0` and `PUBCHI_BIND_DANGEROUS=1` are required for Railway's
 public proxy.
 
-Required variable names and values/classes:
+Use a separate environment for each service. The runtime checks these settings
+even in development. The dates below come from the [staging template](../ops/env/pubchi.staging.env.example).
 
 ```text
 DATABASE_URL                 Railway Postgres connection string
@@ -32,14 +33,14 @@ JEB_SCOUT_URL                exact https URL for the intended Scout
 JEB_BRAIN                    moonshot, openai-compatible, or ollama
 JEB_MODEL_API_KEY            Railway secret; required unless JEB_BRAIN=ollama
 JEB_TESTNET                  optional; defaults to 0, and if set must be 0 or 1
-JEB_MODEL_BASE_URL           optional; only an allowlisted brain endpoint
+JEB_MODEL_BASE_URL           allowlisted HTTPS endpoint, required for openai-compatible
 PUBCHI_BIND                  0.0.0.0
 PUBCHI_BIND_DANGEROUS        1
 PUBCHI_ALLOWED_ORIGINS       comma-separated exact https origins; never *
 PUBCHI_TRUST_PROXY           1
 PUBCHI_AUDIENCE_ORIGINS      https://<pubchi-api-origin>
-PUBCHI_V1_SUNSET             2026-10-09T00:00:00Z
-PUBCHI_DELEGATION_CAP_AT     2026-09-09T18:00:00Z
+PUBCHI_V1_SUNSET             optional, e.g. 2026-10-09T00:00:00Z
+PUBCHI_DELEGATION_CAP_AT     optional, e.g. 2026-09-09T18:00:00Z
 JEB_SWITCH_FEED              optional 0 or 1; 1 stops feed model calls
 PUBCHI_WEB_ENABLED           optional 0 or 1; keep 0 until staging gates pass
 PUBCHI_WEB_PROVIDER          off, kimi, or brave; use kimi with existing model key
@@ -47,8 +48,10 @@ PUBCHI_WEB_PER_OWNER_DAY     optional; safe default 5
 PUBCHI_WEB_GLOBAL_DAY        optional; safe default 500
 ```
 
-The remaining `PUBCHI_*` budget, body, timeout, bucket, and pre-auth variables
-are optional and use the safe defaults in `.env.example`. Do not set
+See the [runtime defaults](pubchi-phase0-service.md#environment). The staging
+and production templates enable web search and private knowledge retrieval.
+Set `PUBCHI_WEB_ENABLED=0` and `PUBCHI_KNOWLEDGE_ENABLED=0` to start without
+those integrations. Do not set
 `JEB_DB_URL_REASON`: the Pubchi boot gate rejects it so this service cannot
 silently select the Jeb reason role. `DATABASE_URL` must point to a dedicated
 Pubchi database role, never the Jeb publisher role. `JEB_MODEL_BASE_URL`, when
@@ -56,37 +59,46 @@ set, and the required Nexus and Scout URLs must use `https://`. The Pubchi
 tenant reader resolves homeserver public data from Pubky URIs and accepts no
 homeserver URL or credential.
 
-Kimi web search adds no secret: it reuses `JEB_MODEL_API_KEY`. Enabling later
-requires exactly `PUBCHI_WEB_ENABLED=1` and `PUBCHI_WEB_PROVIDER=kimi`; keep
-production at `PUBCHI_WEB_ENABLED=0` until the staging, review, audit, parity,
-and rollback gates are complete. The adapter calls only
+For Kimi web search, set `PUBCHI_WEB_ENABLED=1` and `PUBCHI_WEB_PROVIDER=kimi`.
+It requires `JEB_MODEL_API_KEY` even with Ollama. For Brave, set the provider
+to `brave` and supply `JEB_BRAVE_API_KEY`. The Kimi adapter calls only
 `https://api.moonshot.ai/v1/tools/search` with `include_content=false`; it
 never calls Search Pro, URL Fetch, result pages, or a Pubky write path.
 `JEB_WEB_PROVIDER` configures Jeb only and cannot override Pubchi's provider.
 
 `PUBCHI_AUDIENCE_ORIGINS` must list the service's own API origins, with the first
-origin canonical. `PUBCHI_V1_SUNSET` is an ISO instant with a zone and switches
-v1 to `VERSION_UNSUPPORTED` after the stated time. `PUBCHI_DELEGATION_CAP_AT`
-is an ISO instant with a zone; delegations created at or after it are capped at
-seven days for both v1 and v2. The production values above are the current
-cutover configuration.
+origin canonical. Use ISO instants with a time zone for both cutovers. Starting
+at `PUBCHI_V1_SUNSET`, signed V1 requests return `VERSION_UNSUPPORTED`. The
+HTTP paths stay at `/v1/query` and `/v1/feed`. Delegations created at or after
+`PUBCHI_DELEGATION_CAP_AT` are capped at seven days for both request versions.
 
-`JEB_SWITCH_FEED=1` is the deployment-level emergency stop and takes effect
-after restart. The database `feed` switch is checked immediately before
-reservation/model work, and the existing database global/kill switch remains
-authoritative. Operators can stop only feed generation with the existing
-database maintenance channel:
+### Pause feed generation
+
+Set `JEB_SWITCH_FEED=1` and restart the runtime, or use the database switch
+without restarting. On the dedicated Pubchi database, run this as the table
+owner or an authorized operator. The runtime has only `SELECT` on this table.
+A fresh database has no `feed` row.
 
 ```sql
-UPDATE switches SET on_flag = TRUE WHERE name = 'feed';
+INSERT INTO public.switches (name, on_flag) VALUES ('feed', TRUE)
+ON CONFLICT (name) DO UPDATE
+SET on_flag = EXCLUDED.on_flag, updated_at = now()
+RETURNING name, on_flag, updated_at;
 ```
 
-Set it back to `FALSE` only after the incident is understood. Scout remains a
-separate switch; disabling Scout does not implicitly enable or disable feed
-generation.
+Confirm one row with `name = feed` and `on_flag = true` and commit the change.
+Allow 1.5 seconds for cached switch reads to expire. A fresh, authorized
+`build-feed` request should return HTTP 503 `FEED_DISABLED`. The switch
+blocks new feed generation. An `ask` request can still use the planner before
+it identifies a feed request.
 
-The boot gate rejects these names when present, even if empty values are not
-used by the application:
+To resume, repeat the statement with `FALSE` and verify the returned row.
+Check for an environment override or a global stop (`global` or `kill_switch`)
+if the feed remains paused. Scout has its own switch.
+
+### Variables to omit
+
+The runtime rejects any of these variables, even when empty.
 
 ```text
 PUBKY_BOT_SECRET_KEY_HEX
@@ -101,6 +113,8 @@ GITHUB_TOKEN
 GH_TOKEN
 JEB_DB_URL_INGEST
 JEB_DB_URL_REASON
+PUBCHI_RUNTIME_DATABASE_URL
+PUBCHI_MIGRATOR_DATABASE_URL
 ```
 
 Homeserver URL, signup, and publisher identity settings are deliberately not
@@ -129,21 +143,15 @@ without starting HTTP. The public service command remains exactly:
 node dist/main.js --role pubchi
 ```
 
-The public runtime never runs DDL. It performs only read-only
-`public.pubchi_migrations` state queries before listening and exits if any
-manifest version, filename, or checksum is missing or mismatched.
+Before listening, the public runtime checks that the required tables exist and
+`public.pubchi_migrations` matches the manifest exactly by version, filename and
+checksum. It never runs DDL. Neither service accepts an alternate database URL.
 
-Backlog (out of this split): `--role nlq` still runs `runMigrations()` at boot.
-That is a Jeb NLQ process concern, not a Pubchi runtime/migrator defect; do not
-fold NLQ DDL into `pubchi-migrate`.
-Its `/healthz` response identifies `role: "pubchi", mode: "runtime"`.
-Neither service accepts an alternate database URL variable.
-
-Railway's health check is `GET /healthz`. It returns `200` only when the
-configuration boot gate passed, `SELECT 1` succeeds, and every checked-in
-migration is recorded as applied. It returns `503` with only boolean readiness
-fields otherwise. It does not call the model, Scout, Nexus, or any upstream
-write path. The response contains no URL, token, prompt, or database detail.
+`GET /healthz` reports `role: "pubchi"`, `mode: "runtime"`, readiness booleans
+and model routing counters. It returns `200` when ready and `503` otherwise.
+Pubchi caches successful table and ledger checks for 60 seconds and failures
+for five seconds. It still runs `SELECT 1` on a cached success. Health checks
+do not exercise write privileges, the model, Scout or Nexus.
 
 ### Database role prerequisite
 
@@ -170,12 +178,9 @@ after migration, and do not grant the runtime role ownership, `CREATE`,
 `public` and only the table privileges above. Because `token_usage.id` and
 `scout_queries.id` are `BIGSERIAL`, grant `USAGE, SELECT` on
 `public.token_usage_id_seq` and `public.scout_queries_id_seq` as well.
-Portable bootstrap SQL implementing these exact roles and grants lives in
-`ops/sql/bootstrap-pubchi-init.sql` and `ops/sql/bootstrap-pubchi-grants.sql`.
-This
-repository does not perform database work; operators must apply these grants
-using their normal Railway Postgres administration path. The two Railway
-services each receive their own `DATABASE_URL`: migrator credentials are set
+Apply the two bootstrap scripts through the database administration channel
+in the order below. The two Railway services each receive their own
+`DATABASE_URL`. Migrator credentials are set
 only on the migration service, and runtime credentials only on the public
 service. Never copy Jeb bot, signer, admin, signup, GitHub, or model secrets
 into the migration service.
@@ -190,36 +195,41 @@ without a trusted proxy.
 
 ## Rollout and rollback
 
-1. Create the dedicated database and `pubchi_migrator` /
-   `pubchi_runtime` roles; apply the grants above.
+1. As database administrator, run [bootstrap-pubchi-init.sql](../ops/sql/bootstrap-pubchi-init.sql)
+   to create the dedicated database and `pubchi_migrator` and `pubchi_runtime`
+   roles. For a transfer, [restore the Pubchi archive](ops/deployment-topology.md)
+   before migrating. The table grants must wait until the tables exist.
 2. Create the Railway migration service with IaC `dockerfilePath`
    `Dockerfile.pubchi-migrate`. Set only its migrator `DATABASE_URL` and
    non-secret build/runtime values. Do not add a public domain or model,
    signer, bot, admin, signup, GitHub, or alternate database URL variables.
-   The migrator must target a dedicated empty Pubchi database, never the Jeb
+   The migrator must target the dedicated Pubchi database, never the Jeb
    publisher database. The Pubchi runner never reads or executes the
    historical Jeb migration directory and never creates extensions, vector
    types, or Jeb publisher/knowledge tables.
 3. Run the migration service once and confirm logs show
    `"role":"pubchi-migrate","mode":"migration"` in its JSON log output, then
    confirm the process exited 0.
-4. Create the public service with IaC `dockerfilePath` `Dockerfile.pubchi`. Set its runtime
+4. Only after exit 0, connect to the Pubchi database as the table owner or
+   administrator and apply [bootstrap-pubchi-grants.sql](../ops/sql/bootstrap-pubchi-grants.sql).
+   Stop if any grant fails.
+5. Create the public service with IaC `dockerfilePath` `Dockerfile.pubchi`. Set its runtime
    `DATABASE_URL`, the required Nexus/Scout/model configuration, and the
    documented public bind values. Never set `JEB_DB_URL_REASON` or any
    migrator URL variable.
-5. Confirm `/healthz` returns `200` with `role: "pubchi"` and
+6. Confirm `/healthz` returns `200` with `role: "pubchi"` and
    `mode: "runtime"`; confirm logs contain
    `"role":"pubchi","mode":"runtime"` and no migration DDL activity.
-6. Point the App integration at the public service only after readiness is
+7. Point the App integration at the public service only after readiness is
    green.
 
 For a negative deployment check, temporarily omit one migration ledger row in
 a disposable database or use a runtime role against a database that has not
 run the migration service. The runtime must exit before listening; restore the
 database state before traffic. Alternate database URL variable names are
-rejected by the boot gate. A wrong credential value in `DATABASE_URL` is
-protected by the Postgres role grants and fails closed with a database
-permission error; the boot gate cannot inspect or identify credential values.
+rejected by the boot gate. Verify each connection's `current_database()` and
+`current_user` independently. The boot gate cannot detect an overprivileged
+login in `DATABASE_URL`.
 
 Verify the dedicated database is empty or inspect only its migration ledger
 before retrying a failed migration run. Do not grant extension or superuser
@@ -232,10 +242,9 @@ role grants; do not manually insert ledger rows.
 If the migration run fails, fix the database/grant issue and rerun the
 dedicated migration service; it is idempotent. If the public service fails
 readiness, keep it out of traffic and rerun the migration service against the
-same database. Roll back the public image only after the database is known to
-contain the migrations required by that image. Never roll back to the Jeb
-`--role all` service as a substitute, and never run production SQL from this
-repository.
+same database if migrations are missing. Roll back the public image only if
+its entire migration manifest matches the ledger, including the row count.
+Never roll back to the Jeb `--role all` service as a substitute.
 
 Proof of keylessness is an environment inspection of the Railway service
 variable names plus the boot gate's explicit rejection list. The dedicated
@@ -264,6 +273,7 @@ Requests are accepted only when the `Host` header is the private hostname
 | `jeb` publisher | `PUBCHI_KNOWLEDGE_TOKEN` | rotated secret, 32+ bytes |
 | `jeb` publisher | `JEB_KNOWLEDGE_PRIVATE_HOST` | `<jeb-private-host>` |
 | `jeb` publisher | `JEB_KNOWLEDGE_BIND` / `JEB_KNOWLEDGE_PORT` | `::` / `8091` |
+| `pubchi` runtime | `PUBCHI_KNOWLEDGE_ENABLED` | `1` |
 | `pubchi` runtime | `PUBCHI_KNOWLEDGE_URL` | `http://<jeb-private-host>:8091/internal/knowledge/retrieve` |
 | `pubchi` runtime | `PUBCHI_KNOWLEDGE_TOKEN` | the same rotated secret |
 
@@ -273,9 +283,9 @@ public-visibility policy (`confidentiality = 'public'` and status
 `canonical`/`released`) regardless of the source's `audience` (`user` or
 `developer`). The response keeps `audience: "public"` for wire compatibility;
 that field means the public-visibility corpus, not the source `audience` column.
-Jeb returns at most six HTTPS citations, one chunk per source, and 6,000
-characters. The endpoint has a 2.5 second deadline and a per-caller token
-bucket.
+Jeb returns up to six chunks with HTTPS citations, one per source and up to
+240 characters per snippet. The endpoint has a 2.5 second retrieval deadline
+and a per-caller token bucket.
 `JEB_KNOWLEDGE_BIND` defaults to `::`; the bearer token is the sole
 authentication factor if this route is ever mapped publicly, so it must not
 be exposed without an equivalent private-network boundary.
@@ -283,5 +293,8 @@ be exposed without an equivalent private-network boundary.
 To rotate the credential, generate a new random value of at least 32 bytes,
 update `PUBCHI_KNOWLEDGE_TOKEN` on both services, restart Jeb first, then
 restart Pubchi, and remove the old value. There is no database migration or
-database credential handoff. If the endpoint is disabled or the token is
-missing, Jeb fails closed at startup rather than listening.
+database credential handoff. With the endpoint disabled, Jeb starts without
+the listener and can still query its own knowledge database. Enabling it
+requires a valid host and token at startup. Enabling Pubchi's client separately
+requires its URL and token. For deployments without this integration, leave
+both flags at `0` and omit the shared token.
