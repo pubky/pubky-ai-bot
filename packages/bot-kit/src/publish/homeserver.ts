@@ -121,7 +121,8 @@ export class SessionTransport implements Transport {
       if (!urls.length) return;
       for (const url of urls) {
         const normalized = url.startsWith("pubky://") ? url : url.replace(/^pubky/, "pubky://");
-        if (!normalized.startsWith(origin + prefix)) throw new Error("homeserver listed a post outside the requested tree");
+        if (!normalized.startsWith(origin + prefix))
+          throw new Error("homeserver listed a post outside the requested tree");
         yield normalized.slice(origin.length);
       }
       const next = urls[urls.length - 1]!;
@@ -133,7 +134,9 @@ export class SessionTransport implements Transport {
   async listPostVersions(id: string, root: "public" | "private" = "public"): Promise<string[]> {
     const uri = buildUri(this.botPk, "post", id);
     const paths: string[] = [];
-    const prefix = uri.slice(`pubky://${this.botPk}`.length).replace(/^\/pub\//, root === "private" ? "/priv/" : "/pub/");
+    const prefix = uri
+      .slice(`pubky://${this.botPk}`.length)
+      .replace(/^\/pub\//, root === "private" ? "/priv/" : "/pub/");
     for await (const path of this.listPaths(prefix + "/")) {
       const at = parseUri(`pubky://${this.botPk}${path}`);
       if (at.kind === "post" && at.id === id && at.editId) paths.push(path);
@@ -150,24 +153,35 @@ export class SessionTransport implements Transport {
     return { path, json: JSON.parse(new TextDecoder().decode(body)), body };
   }
 
-  async listPosts(opts?: { untilParent?: string; epoch?: WriterEpoch }): Promise<Array<{ parent?: string; uri: string }>> {
+  async listPosts(opts?: {
+    untilParent?: string;
+    epoch?: WriterEpoch;
+  }): Promise<Array<{ parent?: string; uri: string }>> {
     const out: Array<{ parent?: string; uri: string }> = [];
-    const matches = (parent: string | undefined) => !!parent && !!opts?.untilParent &&
-      (parent === opts.untilParent || samePost(parent, opts.untilParent));
+    const matches = (parent: string | undefined) =>
+      !!parent && !!opts?.untilParent && (parent === opts.untilParent || samePost(parent, opts.untilParent));
     const socialIds = new Set<string>();
     let unreadable: string | undefined;
     if (opts?.epoch === "v1") {
       for await (const path of this.listPaths("/pub/social/v1/posts/")) {
         let at;
-        try { at = parseUri(`pubky://${this.botPk}${path}`); }
-        catch { unreadable ??= path; continue; }
+        try {
+          at = parseUri(`pubky://${this.botPk}${path}`);
+        } catch {
+          unreadable ??= path;
+          continue;
+        }
         // Reverse lexical LIST orders a post's largest edit id first, including slugged revisions.
         if (at.kind !== "post" || !at.editId || socialIds.has(at.id)) continue;
         socialIds.add(at.id);
         const bytes = await this.getBytes(path);
         let current;
-        try { current = decodeObject(`pubky://${this.botPk}${path}`, bytes, "post"); }
-        catch { unreadable ??= path; continue; }
+        try {
+          current = decodeObject(`pubky://${this.botPk}${path}`, bytes, "post");
+        } catch {
+          unreadable ??= path;
+          continue;
+        }
         const parent = current.parent ?? undefined;
         out.push({ parent, uri: buildUri(this.botPk, "post", at.id) });
         if (matches(parent)) return out;
@@ -176,14 +190,18 @@ export class SessionTransport implements Transport {
     for await (const path of this.listPaths(POSTS_PREFIX)) {
       if (socialIds.has(path.slice(POSTS_PREFIX.length))) continue;
       const uri = `pubky://${this.botPk}${path}`;
-      const json = await this.pubky.publicStorage.getJson(uri as never) as { parent?: string };
+      const json = (await this.pubky.publicStorage.getJson(uri as never)) as { parent?: string };
       out.push({ parent: json.parent, uri });
       if (matches(json.parent)) {
-        if (opts?.epoch === "v1") throw new PublishReconciliationRequired(`previous reply has no migrated v1 version; reconcile ${uri} before publishing`);
+        if (opts?.epoch === "v1")
+          throw new PublishReconciliationRequired(
+            `previous reply has no migrated v1 version; reconcile ${uri} before publishing`,
+          );
         return out;
       }
     }
-    if (unreadable) throw new PublishReconciliationRequired(`cannot verify historical replies; unreadable path: ${unreadable}`);
+    if (unreadable)
+      throw new PublishReconciliationRequired(`cannot verify historical replies; unreadable path: ${unreadable}`);
     return out;
   }
 }
@@ -203,9 +221,7 @@ export function assertSigningKeyMatchesBotPk(secretKeyHex: string, configuredBot
   const derived = publicBotPk(secretKeyHex);
   const configured = configuredBotPk?.trim();
   if (configured && configured !== derived) {
-    throw new Error(
-      `JEB_BOT_PK does not match public key derived from signing key (derived=${derived})`,
-    );
+    throw new Error(`JEB_BOT_PK does not match public key derived from signing key (derived=${derived})`);
   }
   return derived;
 }
@@ -226,7 +242,10 @@ export async function openTransport(opts: {
   const pubky = opts.testnet ? Pubky.testnet() : new Pubky();
   const signer = pubky.signer(keypair);
   const session = await signinOrSignup(signer, opts, botPk);
-  return new SessionTransport(botPk, session, pubky, signer, { writerEpoch: opts.writerEpoch, nexusUrl: opts.nexusUrl });
+  return new SessionTransport(botPk, session, pubky, signer, {
+    writerEpoch: opts.writerEpoch,
+    nexusUrl: opts.nexusUrl,
+  });
 }
 
 export async function publishReply(
@@ -247,19 +266,30 @@ export async function getWriterEpoch(t: Transport): Promise<WriterEpoch> {
   }
 }
 
-export async function existingReply(t: Transport, parentUri: string, epoch: WriterEpoch = "v0"): Promise<string | null> {
+export async function existingReply(
+  t: Transport,
+  parentUri: string,
+  epoch: WriterEpoch = "v0",
+): Promise<string | null> {
   const posts = await t.listPosts({ untilParent: parentUri, epoch });
   return posts.find((p) => p.parent === parentUri || (!!p.parent && samePost(p.parent, parentUri)))?.uri ?? null;
 }
 
 export function publishStandalone(
-  t: Transport, content: string, kind: StandalonePostKind, postId: string, attachments: string[] | null, edit = false,
+  t: Transport,
+  content: string,
+  kind: StandalonePostKind,
+  postId: string,
+  attachments: string[] | null,
+  edit = false,
 ): Promise<Published> {
   return writePost(t, { type: "standalone", content, kind, id: postId, attachments, edit });
 }
 
 export function publishCollection(
-  t: Transport, opts: { title: string; description: string; itemUris: string[]; layout?: CollectionLayout }, postId: string,
+  t: Transport,
+  opts: { title: string; description: string; itemUris: string[]; layout?: CollectionLayout },
+  postId: string,
 ): Promise<Published> {
   return writePost(t, { type: "collection", id: postId, collection: opts });
 }
