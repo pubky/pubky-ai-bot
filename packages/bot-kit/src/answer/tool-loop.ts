@@ -1,4 +1,5 @@
-import { tool, zodSchema, type CoreMessage } from "ai";
+import { tool, zodSchema, type ModelMessage, type ToolSet, type JSONValue } from "ai";
+import { z } from "zod";
 import type { ScreenFlag } from "../security/tool-screen.js";
 
 export type ToolLoopIdentity = {
@@ -55,16 +56,16 @@ export type ToolLoopGenerateResult = {
     completionTokens?: number;
     reasoningTokens?: number;
   };
-  response: { messages: CoreMessage[] };
+  response: { messages: ModelMessage[] };
 };
 
 export type ToolLoopGenerate = (args: {
-  messages: CoreMessage[];
-  tools?: Record<string, unknown>;
+  messages: ModelMessage[];
+  tools?: ToolSet;
   temperature: number;
   abortSignal: AbortSignal;
   maxOutputTokens?: number;
-  providerOptions?: Record<string, unknown>;
+  providerOptions?: Record<string, Record<string, JSONValue>>;
   /**
    * Model routes only: answer from the primary model alone for the whole
    * caller deadline, with no mid-call switch to the fallback model. Brains
@@ -104,13 +105,13 @@ export type CreateToolLoopOptions = {
   maxOutputTokens?: number;
   knowledgeFirst?: KnowledgeFirstRoute;
   beforeModel?: (call: {
-    messages: CoreMessage[];
+    messages: ModelMessage[];
     toolSchemas: unknown[];
     maxOutputTokens: number | undefined;
-  }) => Promise<CoreMessage[] | void>;
+  }) => Promise<ModelMessage[] | void>;
   beforeTool?: (name: string) => Promise<void>;
   afterTool?: (name: string, value: unknown) => Promise<void>;
-  takeAdditionalMessages?: () => CoreMessage[];
+  takeAdditionalMessages?: () => ModelMessage[];
   knowledgeTool?: (name: string) => boolean;
   isAbortError?: (err: unknown) => boolean;
   fatalToolMessages?: readonly string[];
@@ -137,7 +138,7 @@ export type ToolLoopResult = {
 
 export type ToolLoop = {
   system: string;
-  tools: Record<string, unknown>;
+  tools: ToolSet;
   run: (input: ToolLoopRunInput) => Promise<ToolLoopResult>;
 };
 
@@ -162,7 +163,7 @@ export function assembleAnswerSystemPrompt(
 export function defaultIsAbortError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
   const name = "name" in err ? String((err as { name: unknown }).name) : "";
-  const msg = err instanceof Error ? err.message : String(err);
+  const msg = "message" in err && typeof err.message === "string" ? err.message : "";
   return name === "AbortError" || name === "TimeoutError" || /abort/i.test(msg);
 }
 
@@ -208,11 +209,11 @@ function withFlags(trace: unknown[], screenFlags: ScreenFlag[], budgetExhausted:
   return out;
 }
 
-function containsImage(messages: CoreMessage[]): boolean {
+export function messagesContainImages(messages: ModelMessage[]): boolean {
   return messages.some(
     (message) =>
       Array.isArray(message.content) &&
-      message.content.some((part) => part && typeof part === "object" && "type" in part && part.type === "image"),
+      message.content.some((part) => part.type === "file" && part.mediaType.startsWith("image/")),
   );
 }
 
@@ -225,10 +226,10 @@ function boundedJson(value: unknown, max: number): string {
 }
 
 function trimmedComposeMessages(
-  messages: CoreMessage[],
+  messages: ModelMessage[],
   prompt: string,
   forcedKnowledgeEvidence: unknown,
-): CoreMessage[] {
+): ModelMessage[] {
   const systemMessage = messages.find((message) => message.role === "system");
   const userMessage = messages.find((message) => message.role === "user");
   const evidence = messages.filter((message) => message.role === "tool" || message.role === "assistant");
@@ -304,15 +305,17 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       }
     };
 
-  const registered: Record<string, unknown> = {};
+  const registered: ToolSet = {};
   const toolSchemas: Array<{ name: string; description: string; parameters: unknown }> = [];
   for (const [name, spec] of Object.entries(opts.tools)) {
-    const parameters = zodSchema(spec.parameters as never).jsonSchema;
+    if (!(spec.parameters instanceof z.ZodType)) throw new TypeError(`Expected a Zod schema for ${name}`);
+    const inputSchema = zodSchema(spec.parameters);
+    const parameters = inputSchema.jsonSchema;
     toolSchemas.push({ name, description: spec.description, parameters });
     registered[name] = tool({
       description: spec.description,
-      parameters: spec.parameters as never,
-      execute: wrap(name, spec.execute),
+      inputSchema,
+      execute: (args) => wrap(name, spec.execute)(args as never),
     });
   }
   const graphNames = new Set(opts.knowledgeFirst?.graphTools ?? []);
@@ -320,7 +323,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     !opts.knowledgeFirst || opts.knowledgeFirst.allowGraphTools
       ? registered
       : Object.fromEntries(Object.entries(registered).filter(([name]) => !graphNames.has(name)));
-  const schemasFor = (stepTools: Record<string, unknown> | undefined): unknown[] => {
+  const schemasFor = (stepTools: ToolSet | undefined): unknown[] => {
     if (!stepTools) return [];
     const names = new Set(Object.keys(stepTools));
     return toolSchemas.filter((schema) => names.has(schema.name));
@@ -333,7 +336,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     const trace: unknown[] = [];
     const deadline = Date.now() + opts.budgets.answerBudgetMs;
     const reserve = composeReserveMs(opts.timeouts, opts.budgets);
-    let messages: CoreMessage[] = [
+    let messages: ModelMessage[] = [
       { role: "system", content: system },
       { role: "user", content: input.prompt },
     ];
@@ -389,27 +392,30 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         ...messages,
         {
           role: "assistant",
-          content: [{ type: "tool-call", toolCallId, toolName: route.tool, args: route.args }],
+          content: [{ type: "tool-call", toolCallId, toolName: route.tool, input: route.args }],
         },
         {
           role: "tool",
-          content: [{ type: "tool-result", toolCallId, toolName: route.tool, result: value }],
+          content: [
+            {
+              type: "tool-result",
+              toolCallId,
+              toolName: route.tool,
+              output: { type: "json", value: JSON.parse(JSON.stringify(value ?? null)) },
+            },
+          ],
         },
       ];
     }
 
-    const generate = async (
-      stepMessages: CoreMessage[],
-      stepTools: Record<string, unknown> | undefined,
-      signal: AbortSignal,
-    ) => {
+    const generate = async (stepMessages: ModelMessage[], stepTools: ToolSet | undefined, signal: AbortSignal) => {
       const boundedMessages =
         (await opts.beforeModel?.({
           messages: stepMessages,
           toolSchemas: schemasFor(stepTools),
           maxOutputTokens: opts.maxOutputTokens,
         })) ?? stepMessages;
-      const imageBearing = containsImage(boundedMessages);
+      const imageBearing = messagesContainImages(boundedMessages);
       try {
         const out = await opts.model.generate({
           messages: boundedMessages,
@@ -418,6 +424,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
           abortSignal: signal,
           maxOutputTokens: opts.maxOutputTokens,
         });
+        if (imageBearing && out.usage?.totalTokens === undefined) imageUsageUnknown = true;
         return { out, imageBearing };
       } catch (error) {
         if (imageBearing) imageUsageUnknown = true;
@@ -450,7 +457,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
           imageCallTokens += out.usage.totalTokens;
           imageUsageObserved = true;
         }
-        messages = [...messages, ...(out.response.messages as CoreMessage[])];
+        messages = [...messages, ...out.response.messages];
         if (!out.toolCalls?.length) {
           return {
             text,
@@ -507,7 +514,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         system,
       };
     }
-    const composeMessages: CoreMessage[] = [
+    const composeMessages: ModelMessage[] = [
       ...messages,
       ...(opts.takeAdditionalMessages?.() ?? []),
       { role: "user", content: opts.compose.fromEvidencePrompt },

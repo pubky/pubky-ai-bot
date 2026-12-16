@@ -52,7 +52,7 @@ const brainFor = (plan: unknown) => ({
  */
 function guardedQueryGraph(calls: string[]) {
   return {
-    parameters: z.object({ cypher: z.string(), params: z.record(z.unknown()), limit: z.number() }),
+    parameters: z.object({ cypher: z.string(), params: z.record(z.string(), z.unknown()), limit: z.number() }),
     execute: async (args: { cypher: string; params: Record<string, unknown> }) => {
       const guarded = guardRawCypher(args.cypher, args.params, {
         limitMax: 50,
@@ -102,7 +102,8 @@ function scriptedBrain(outputs: string[]) {
         samplingDefaults: { temperature: 0.6 },
       },
       generate: async (input: { messages: Array<{ content: unknown }> }) => {
-        prompts.push(String(input.messages.at(-1)?.content ?? ""));
+        const content = input.messages.at(-1)?.content;
+        prompts.push(typeof content === "string" ? content : JSON.stringify(content ?? ""));
         return { text: outputs.shift() ?? '{"summary":"From what I know."}', usage: { totalTokens: 1 } };
       },
     },
@@ -248,36 +249,31 @@ describe("Pubchi golden planner and executor runner", () => {
         brain: brainFor(answer) as never,
       });
       expect(out.ok).toBe(true);
-      if (out.ok) {
-        expect(out.plan.kind).toBe(fixture.plan_kind);
-        if (out.plan.kind === "chain") {
-          const guarded: string[] = [];
-          const executed = await executeConversationalPlan({
-            owner: TEST_OWNER,
-            nowMs: scope.window.until_ms,
-            meter: new ScoutCallMeter(),
-            plan: out.plan,
-            composedCypherEnabled: true,
-            schema: loadGoldenScoutGraph(),
-            tools: executorTools(guarded),
-          });
-          expect(executed.complete).toBe(true);
-          // The composer and the canonical guard both accepted the composed step.
-          expect(guarded).toHaveLength(1);
-          expect(guarded[0]).toContain("RETURN t.label AS label,count(*) AS count");
-          if (topTagger) {
-            expect(executed.tools).toEqual(["rank_users", "query_graph"]);
-            expect(guarded[0]).toContain("(u:User {id:$user})");
-          }
-          if (trending) {
-            const fallback = await executeTrendingFallback({
-              emergingTopics: async () => ({ topics: [] }),
-              compose: async () => executed.results[1],
-            });
-            expect(fallback.summary).toContain("most used this week");
-          }
-        }
-      }
+      if (!out.ok) throw new Error("Expected a valid plan");
+      expect(out.plan.kind).toBe(fixture.plan_kind);
+      if (out.plan.kind !== "chain") continue;
+      const guarded: string[] = [];
+      const executed = await executeConversationalPlan({
+        owner: TEST_OWNER,
+        nowMs: scope.window.until_ms,
+        meter: new ScoutCallMeter(),
+        plan: out.plan,
+        composedCypherEnabled: true,
+        schema: loadGoldenScoutGraph(),
+        tools: executorTools(guarded),
+      });
+      expect(executed.complete).toBe(true);
+      // The composer and the canonical guard both accepted the composed step.
+      expect(guarded).toHaveLength(1);
+      expect(guarded[0]).toContain("RETURN t.label AS label,count(*) AS count");
+      if (topTagger && !guarded[0].includes("(u:User {id:$user})")) throw new Error("Missing tagger filter");
+      expect(executed.tools).toEqual([topTagger ? "rank_users" : "get_emerging_topics", "query_graph"]);
+      if (!trending) continue;
+      const fallback = await executeTrendingFallback({
+        emergingTopics: async () => ({ topics: [] }),
+        compose: async () => executed.results[1],
+      });
+      expect(fallback.summary).toContain("most used this week");
     }
   });
 
@@ -512,8 +508,7 @@ describe("Pubchi golden planner and executor runner", () => {
       brain: violation.brain as never,
     });
     expect(violationResult).toMatchObject({ ok: true, calls: 2 });
-    if (violationResult.ok)
-      expect(violationResult.plan).toMatchObject({ kind: "answer", text: expect.not.stringContaining("12,345") });
+    expect(violationResult).toMatchObject({ plan: { kind: "answer", text: expect.not.stringContaining("12,345") } });
     expect(violation.prompts[1]).toContain("GRAPH_CLAIM_WITHOUT_ACTION");
 
     for (const question of ["Post this for me: hello world", "tag Alice as spam"]) {

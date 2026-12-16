@@ -196,7 +196,7 @@ function validateToolParams(plan: ConversationalPlanValue, tools: ModelPlannerTo
 
 function validationPath(parsed: {
   success: boolean;
-  error?: { issues: Array<{ path: (string | number)[] }> };
+  error?: { issues: Array<{ path: PropertyKey[] }> };
 }): ValidationPathClass | null {
   if (parsed.success) return null;
   const path = parsed.error?.issues[0]?.path ?? [];

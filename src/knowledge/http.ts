@@ -36,7 +36,7 @@ export const remoteKnowledgePayloadSchema = z
             title: z.string().min(1),
             url: z
               .string()
-              .url()
+              .refine((value) => URL.canParse(value))
               .refine((value) => value.startsWith("https://")),
             source_id: z.string().min(1),
             corpus_version: z.string().min(1),
@@ -270,7 +270,13 @@ export function createKnowledgeHandler(
 
 export function listenKnowledge(opts: KnowledgeRetrievalOptions): Server {
   assertKnowledgeEndpointConfig(true, opts.token, opts.privateHost);
-  const server = createServer(createKnowledgeHandler(opts));
+  const handle = createKnowledgeHandler(opts);
+  const server = createServer((req, res) => {
+    void handle(req, res).catch(() => {
+      if (res.headersSent) res.destroy();
+      else writeJson(res, 503, { error: "UPSTREAM_UNAVAILABLE" });
+    });
+  });
   server.listen(opts.port, opts.bind ?? "::");
   return server;
 }

@@ -5,7 +5,7 @@ export const z32Schema = z.string().regex(Z32);
 
 export const notificationSchema = z.object({
   timestamp: z.number(),
-  body: z.record(z.unknown()),
+  body: z.record(z.string(), z.unknown()),
 });
 
 export const postViewSchema = z.object({

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,65 +13,8 @@ const FIXTURE = JSON.parse(
   parameters: unknown;
 };
 
-type ZodLike = {
-  _def: {
-    typeName: string;
-    shape?: unknown;
-    checks?: Array<{ kind: string; value?: number }>;
-    values?: string[];
-    innerType?: unknown;
-  };
-};
-
-/** Same walker used to record the pre-move fixture from `src/web/tools.ts`. */
-function jsonSchema(schema: ZodLike): unknown {
-  const def = schema._def;
-  const typeName = def.typeName;
-  if (typeName === "ZodObject") {
-    const raw = def.shape;
-    const shape = (typeof raw === "function" ? (raw as () => Record<string, ZodLike>)() : raw) as Record<
-      string,
-      ZodLike
-    >;
-    const properties: Record<string, unknown> = {};
-    const required: string[] = [];
-    for (const [k, v] of Object.entries(shape)) {
-      let cur = v;
-      let optional = false;
-      while (cur._def.typeName === "ZodOptional" || cur._def.typeName === "ZodDefault") {
-        if (cur._def.typeName === "ZodOptional") optional = true;
-        cur = cur._def.innerType as ZodLike;
-      }
-      properties[k] = jsonSchema(cur);
-      if (!optional) required.push(k);
-    }
-    return { type: "object", properties, ...(required.length ? { required } : {}) };
-  }
-  if (typeName === "ZodString") {
-    const out: Record<string, unknown> = { type: "string" };
-    for (const c of def.checks ?? []) {
-      if (c.kind === "min") out.minLength = c.value;
-      if (c.kind === "max") out.maxLength = c.value;
-    }
-    return out;
-  }
-  if (typeName === "ZodNumber") {
-    const out: Record<string, unknown> = { type: "number" };
-    for (const c of def.checks ?? []) {
-      if (c.kind === "int") out.type = "integer";
-      if (c.kind === "min") out.minimum = c.value;
-      if (c.kind === "max") out.maximum = c.value;
-    }
-    return out;
-  }
-  if (typeName === "ZodEnum") {
-    return { type: "string", enum: [...(def.values ?? [])] };
-  }
-  throw new Error("unsupported " + typeName);
-}
-
-describe("search_web tool definition byte-identity vs pre-move fixture", () => {
-  it("name, description, and parameter JSON schema match the recorded pre-move catalog", () => {
+describe("search_web tool definition", () => {
+  it("matches the recorded tool catalog", () => {
     const tool = createSearchWebTool({
       cfg: {
         webProvider: "kimi",
@@ -88,7 +32,17 @@ describe("search_web tool definition byte-identity vs pre-move fixture", () => {
     expect({
       name: SEARCH_WEB_TOOL_NAME,
       description: tool.description,
-      parameters: jsonSchema(searchWebParameters),
+      parameters: z.toJSONSchema(searchWebParameters, { io: "input", target: "draft-7" }),
     }).toEqual(FIXTURE);
+  });
+
+  it("does not rewrite a URL before the exact fetch check", () => {
+    const url = " https://example.com/document";
+    expect(searchWebParameters.parse({ url }).url).toBe(url);
+  });
+
+  it("enforces the reported integer limit", () => {
+    for (const limit of [0, 1.5, 21]) expect(searchWebParameters.safeParse({ limit }).success).toBe(false);
+    for (const limit of [1, 20]) expect(searchWebParameters.safeParse({ limit }).success).toBe(true);
   });
 });

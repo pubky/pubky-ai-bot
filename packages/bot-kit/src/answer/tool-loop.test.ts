@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { CoreMessage } from "ai";
+import type { ModelMessage } from "ai";
 import type { ScreenFlag } from "../security/tool-screen.js";
 import {
   createToolLoop,
@@ -88,7 +88,8 @@ describe("createToolLoop", () => {
       calls += 1;
       seenMessages.push(messages);
       if (calls === 1) {
-        const result = await (tools?.post as { execute: (args: unknown) => Promise<unknown> }).execute({});
+        if (!tools) throw new Error("post tool required");
+        const result = await (tools.post as { execute: (args: unknown) => Promise<unknown> }).execute({});
         return {
           text: "",
           toolCalls: [{ toolName: "post", args: {} }],
@@ -391,7 +392,8 @@ describe("knowledge-first routing", () => {
       expect(tools && "search_posts_by_tag" in tools).toBe(true);
       expect(tools && "get_tag_landscape" in tools).toBe(true);
       if (step === 1) {
-        const result = await (tools?.search_posts_by_tag as { execute: (args: unknown) => Promise<unknown> }).execute(
+        if (!tools) throw new Error("search tool required");
+        const result = await (tools.search_posts_by_tag as { execute: (args: unknown) => Promise<unknown> }).execute(
           {},
         );
         return {
@@ -779,6 +781,7 @@ describe("evidence composition retry", () => {
         const result = await (tools.later as { execute: (args: unknown) => Promise<unknown> }).execute({});
         return {
           text: "",
+          usage: { totalTokens: 1 },
           toolCalls: [{ toolName: "later", args: { step: loopSteps } }],
           toolResults: [result],
           response: {
@@ -814,15 +817,15 @@ describe("evidence composition retry", () => {
       beforeModel: async ({ messages }) =>
         [
           ...messages,
-          { role: "user", content: [{ type: "image", image: "data:image/png;base64,AA==" }] },
-        ] as CoreMessage[],
+          { role: "user", content: [{ type: "file", data: new Uint8Array([0]), mediaType: "image/png" }] },
+        ] as ModelMessage[],
     });
 
     const out = await loop.run({ prompt: "How does recovery work?" });
     expect(loopSteps).toBe(9);
     expect(composeCalls).toBe(2);
     expect(out.text).toBe("composed-after-blank");
-    expect(out.tokens).toBe(9);
-    expect(out.imageCallTokens).toBe(9);
+    expect(out.tokens).toBe(18);
+    expect(out.imageCallTokens).toBe(18);
   });
 });

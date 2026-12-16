@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { Brain } from "../brain/types.js";
 import type { AllowedTool } from "./intent.js";
 import type { NlqPlannedCall } from "./types.js";
@@ -24,48 +25,8 @@ function plannerFailure(consumedTokens: number): ModelPlannerResult {
 }
 
 function schemaFor(parameters: unknown): Record<string, unknown> {
-  const schema = parameters as {
-    _def?: {
-      typeName?: string;
-      shape?: (() => Record<string, unknown>) | Record<string, unknown>;
-      innerType?: unknown;
-      values?: string[];
-      checks?: Array<{ kind?: string; value?: number }>;
-      value?: unknown;
-    };
-  };
-  const def = schema?._def;
-  if (!def?.typeName) return {};
-  if (def.typeName === "ZodOptional" || def.typeName === "ZodDefault") return schemaFor(def.innerType);
-  if (def.typeName === "ZodObject") {
-    const raw = typeof def.shape === "function" ? def.shape() : def.shape;
-    const properties: Record<string, unknown> = {};
-    const required: string[] = [];
-    for (const [key, child] of Object.entries(raw ?? {})) {
-      properties[key] = schemaFor(child);
-      const childType = (child as { _def?: { typeName?: string } })._def?.typeName;
-      if (childType !== "ZodOptional" && childType !== "ZodDefault") required.push(key);
-    }
-    return {
-      type: "object",
-      properties,
-      ...(required.length ? { required } : {}),
-    };
-  }
-  if (def.typeName === "ZodString") return { type: "string" };
-  if (def.typeName === "ZodNumber") {
-    const out: Record<string, unknown> = { type: "number" };
-    for (const check of def.checks ?? []) {
-      if (check.kind === "int") out.type = "integer";
-      if (check.kind === "min") out.minimum = check.value;
-      if (check.kind === "max") out.maximum = check.value;
-    }
-    return out;
-  }
-  if (def.typeName === "ZodBoolean") return { type: "boolean" };
-  if (def.typeName === "ZodEnum") return { type: "string", enum: def.values ?? [] };
-  if (def.typeName === "ZodLiteral") return { const: def.value };
-  return {};
+  if (!(parameters instanceof z.ZodType)) return {};
+  return z.toJSONSchema(parameters, { io: "input" });
 }
 
 function schemaType(schema: Record<string, unknown>): string {
@@ -84,14 +45,13 @@ function compatibilityMetadata(name: string, schema: Record<string, unknown>): s
 export function renderPubchiToolCatalog(tools: ModelPlannerTools): string {
   return Object.entries(tools)
     .filter(([name]) => !EXCLUDED.has(name as AllowedTool))
-    .map(
-      ([name, tool]) =>
-        `${compatibilityMetadata(name, schemaFor(tool?.parameters))} ${name}: params(${Object.entries(
-          schemaFor(tool?.parameters).properties ?? {},
-        )
-          .map(([key, value]) => `${key}:${schemaType(value as Record<string, unknown>)}`)
-          .join(",")})`,
-    )
+    .map(([name, tool]) => {
+      const schema = schemaFor(tool?.parameters);
+      const fields = Object.entries(schema.properties ?? {})
+        .map(([key, value]) => `${key}:${schemaType(value as Record<string, unknown>)}`)
+        .join(",");
+      return `${compatibilityMetadata(name, schema)} ${name}: params(${fields})`;
+    })
     .join("\n");
 }
 
@@ -108,7 +68,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function hasOnlySchemaKeys(args: Record<string, unknown>, schema: Record<string, unknown>): boolean {
   const properties = schema.properties;
   if (!isRecord(properties)) return false;
-  return Object.keys(args).every((key) => key in properties);
+  return Object.keys(args).every((key) => Object.hasOwn(properties, key));
 }
 
 export async function modelPlanPubchi(opts: {

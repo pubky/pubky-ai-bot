@@ -13,7 +13,7 @@ describe("model call hard upper bound", () => {
         role: "user" as const,
         content: [
           { type: "text" as const, text },
-          { type: "image" as const, image: new Uint8Array([1, 2, 3]), mimeType: "image/png" as const },
+          { type: "file" as const, data: new Uint8Array([1, 2, 3]), mediaType: "image/png" as const },
         ],
       },
     ];

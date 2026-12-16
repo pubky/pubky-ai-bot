@@ -20,7 +20,13 @@ export const SEARCH_WEB_TOOL_DESCRIPTION =
 export const searchWebParameters = z.object({
   mode: z.enum(["pro", "basic", "fetch"]).optional(),
   query: z.string().min(1).max(400).optional(),
-  url: z.string().url().max(512).optional(),
+  // Zod 4's URL validator trims its input. Keep the exact URL for the fetch allowlist.
+  url: z
+    .string()
+    .max(512)
+    .refine((value) => URL.canParse(value))
+    .meta({ format: "uri" })
+    .optional(),
   recency: z.enum(["day", "week", "month", "year"]).optional(),
   limit: z.number().int().positive().max(20).optional(),
 });

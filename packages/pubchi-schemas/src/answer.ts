@@ -30,6 +30,7 @@ export function isCanonicalPublicEvidenceUri(uri: string): boolean {
   const path = uri.slice("pubky://".length + 52);
   if (!isPubkyId(id) || !path.startsWith("/pub/")) return false;
   const publicPath = path.slice("/pub/".length);
+  // oxlint-disable-next-line no-control-regex -- Public URIs must exclude ASCII controls including DEL.
   if (!publicPath || /[?#%\\\s\x00-\x1F\x7F]/.test(uri)) return false;
   if (publicPath.startsWith("social/v1/")) return parsePublicSocialUri(uri) !== null;
   return publicPath.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
@@ -147,7 +148,7 @@ export const PubchiCitationSchema = z
     url: z
       .string()
       .max(512)
-      .url()
+      .refine((value) => URL.canParse(value))
       .refine((value) => value.startsWith("https://"), "citation URLs must use HTTPS"),
     source_id: z.string().max(80).optional(),
     corpus_version: z.string().max(40).optional(),

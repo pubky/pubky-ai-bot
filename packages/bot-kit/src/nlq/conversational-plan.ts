@@ -36,7 +36,9 @@ export const Ref = z
   .strict();
 
 const Scalar = z.union([z.string(), z.number(), z.boolean(), z.null()]);
-export const Value: z.ZodType<unknown> = z.lazy(() => z.union([Scalar, Ref, z.array(Value).max(50), z.record(Value)]));
+export const Value: z.ZodType<unknown> = z.lazy(() =>
+  z.union([Scalar, Ref, z.array(Value).max(50), z.record(z.string(), Value)]),
+);
 const FeedSpec = z.record(z.string(), z.unknown());
 
 export const TOOL_NAMES = [...FULL_TOOLS] as [AllowedTool, ...AllowedTool[]];
@@ -46,7 +48,7 @@ export const Template = z
   .object({
     kind: z.literal("template"),
     tool: ToolName,
-    params: z.record(Value),
+    params: z.record(z.string(), Value),
     scope: Scope,
   })
   .strict();
@@ -55,7 +57,7 @@ export const Cypher = z
   .object({
     kind: z.literal("cypher"),
     query: z.string().max(2000),
-    params: z.record(Value),
+    params: z.record(z.string(), Value),
     rationale: z.string().min(1).max(240),
     scope: Scope,
   })

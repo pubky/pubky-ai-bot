@@ -4,7 +4,7 @@ import { request as httpsRequest } from "node:https";
 import { createRequire } from "node:module";
 import { isIP } from "node:net";
 import { Worker } from "node:worker_threads";
-import type { CoreMessage } from "ai";
+import type { ModelMessage } from "ai";
 import { parseUri } from "pubky-social-specs";
 import { tryParsePostUri } from "./types.js";
 import type { Config } from "./config.js";
@@ -707,7 +707,7 @@ export class ImageContext {
     }
   }
 
-  takeMessage(): CoreMessage | null {
+  takeMessage(): ModelMessage | null {
     const fresh = this.loaded.slice(this.delivered);
     this.delivered = this.loaded.length;
     if (!fresh.length) return null;
@@ -723,7 +723,7 @@ export class ImageContext {
             type: "text" as const,
             text: `Image ${this.delivered - fresh.length + index + 1} provenance (untrusted): post=${image.provenance.postUri}; slot=${image.provenance.slot}; source=${image.source}.`,
           },
-          { type: "image" as const, image: image.bytes, mimeType: image.mimeType },
+          { type: "file" as const, data: image.bytes, mediaType: image.mimeType },
         ]),
       ],
     };
@@ -741,22 +741,13 @@ export class ImageContext {
     };
   }
 
-  visualTokensIn(messages: CoreMessage[]): number {
+  visualTokensIn(messages: ModelMessage[]): number {
     let total = 0;
     for (const message of messages) {
       if (!Array.isArray(message.content)) continue;
       for (const part of message.content) {
-        if (
-          !part ||
-          typeof part !== "object" ||
-          !("type" in part) ||
-          part.type !== "image" ||
-          !("image" in part) ||
-          !part.image ||
-          typeof part.image !== "object"
-        )
-          continue;
-        const estimate = this.estimates.get(part.image);
+        if (part.type !== "file" || !part.mediaType.startsWith("image/")) continue;
+        const estimate = typeof part.data === "object" ? this.estimates.get(part.data) : undefined;
         if (!estimate) throw new Error("unbounded image in model request");
         total += estimate;
       }

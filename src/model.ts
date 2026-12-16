@@ -1,6 +1,9 @@
+import { createOpenAI } from "@ai-sdk/openai";
+import { generateText } from "ai";
 import type { Brain, BrainId } from "./bot-kit/brain/index.js";
 import {
   createBrain,
+  createGuardedBrainFetch,
   modelRouteSnapshot,
   runWithModelFallback,
   withModelFallback,
@@ -8,7 +11,7 @@ import {
   type ModelFallbackEvent,
   type ModelRouteSnapshot,
 } from "./bot-kit/brain/index.js";
-import type { Config } from "./config.js";
+import { resolvedBrainBaseUrl, type Config } from "./config.js";
 import { metrics } from "./metrics.js";
 
 export const DEFAULT_MODEL_FALLBACK_AFTER_MS = 60_000;
@@ -124,7 +127,38 @@ export async function completeReply(cfg: Config, prompt: string): Promise<{ text
   }
 }
 
-export type JebDirectModelConfig = Pick<Config, "model" | "modelFallback" | "modelFallbackAfterMs" | "modelTimeoutMs">;
+export type JebDirectModelConfig = Pick<
+  Config,
+  | "model"
+  | "modelFallback"
+  | "modelFallbackAfterMs"
+  | "modelTimeoutMs"
+  | "modelTemperature"
+  | "modelApiKey"
+  | "modelBaseUrl"
+  | "cannedReply"
+> &
+  Partial<Pick<Config, "brain" | "brainEgressDangerous">>;
+
+/** Resolve the bot's endpoint explicitly so ambient OPENAI_BASE_URL cannot redirect drafts or weekly posts. */
+export async function generateJebText(cfg: JebDirectModelConfig, prompt: string, maxOutputTokens?: number) {
+  if (!cfg.modelApiKey) throw new Error("no model key");
+  const openai = createOpenAI({
+    apiKey: cfg.modelApiKey,
+    baseURL: resolvedBrainBaseUrl({ brain: cfg.brain ?? "moonshot", modelBaseUrl: cfg.modelBaseUrl }),
+    fetch: createGuardedBrainFetch({ dangerous: cfg.brainEgressDangerous === true }),
+  });
+  return callJebModel(cfg, ({ model, abortSignal, maxRetries }) =>
+    generateText({
+      model: openai.chat(model),
+      prompt,
+      temperature: modelTemperature(cfg),
+      maxOutputTokens,
+      abortSignal,
+      maxRetries,
+    }),
+  );
+}
 
 /**
  * For call sites that use the SDK directly (weekly, drafts): run one request

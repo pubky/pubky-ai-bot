@@ -55,7 +55,10 @@ export const PubchiConfigBrainV1Schema = z
     execution: z.enum(["synonym-hosted", "self-hosted"]),
     provider_id: z.enum(["moonshot", "openai-compatible", "ollama"]),
     model_id: z.string().trim().min(1).max(64),
-    endpoint: z.string().url().nullable(),
+    endpoint: z
+      .string()
+      .refine((value) => URL.canParse(value))
+      .nullable(),
     send_public_graph_context: z.boolean(),
     send_public_web_context: z.boolean(),
   })

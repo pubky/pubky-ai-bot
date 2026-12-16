@@ -1,6 +1,5 @@
 import { createOpenAI } from "@ai-sdk/openai";
-import { generateText } from "ai";
-import type { ToolLoopGenerateResult } from "../answer/tool-loop.js";
+import { generateText, isStepCount } from "ai";
 import { assertBrainEgressAllowed, hostnameFromBaseUrl, isAllowedBrainHost } from "./egress.js";
 import type { Brain, BrainCreateOptions } from "./types.js";
 
@@ -45,11 +44,7 @@ export function createOpenAICompatibleBrain(
   const temperature = opts.temperature ?? 1;
   const maxContextTokens = opts.maxContextTokens ?? DEFAULT_MAX_CONTEXT_TOKENS;
   const providerId = opts.providerId ?? "openai-compatible";
-  const createProvider = (providerOptions?: Record<string, unknown>) => {
-    const providerBody =
-      providerId === "moonshot" && providerOptions?.moonshot && typeof providerOptions.moonshot === "object"
-        ? (providerOptions.moonshot as Record<string, unknown>)
-        : undefined;
+  const createProvider = (providerBody?: Record<string, unknown>) => {
     const fetchImpl: BrainFetch = async (input, init) => {
       if (!providerBody || !init?.body || typeof init.body !== "string") {
         return (opts.fetchImpl ?? fetch)(input, init);
@@ -84,28 +79,49 @@ export function createOpenAICompatibleBrain(
       maxOutputTokens,
       providerOptions,
     }) => {
-      const openai = createProvider(providerOptions);
-      const providerBody =
-        providerId === "moonshot" && providerOptions?.moonshot && typeof providerOptions.moonshot === "object"
-          ? (providerOptions.moonshot as Record<string, unknown>)
-          : undefined;
+      const providerBody = providerId === "moonshot" ? providerOptions?.moonshot : undefined;
+      const openai = createProvider(providerBody);
       const thinking = providerBody?.thinking;
       const requestTemperature =
         thinking && typeof thinking === "object" && (thinking as Record<string, unknown>).type === "disabled"
           ? 0.6
           : stepTemp;
+      // Only the bot builds the leading system message. Keep any later messages
+      // subject to the SDK's default rejection of embedded system instructions.
+      const system = messages[0]?.role === "system" ? messages[0] : undefined;
       const out = await generateText({
-        model: openai(opts.model),
-        messages,
-        maxSteps: 1,
+        model: openai.chat(opts.model),
+        instructions: system,
+        messages: system ? messages.slice(1) : messages,
+        stopWhen: isStepCount(1),
         maxRetries: 0,
         temperature: requestTemperature,
         abortSignal,
-        ...(maxOutputTokens !== undefined ? { maxTokens: maxOutputTokens } : {}),
-        ...(stepTools ? { tools: stepTools } : {}),
-        ...(providerOptions ? { providerOptions } : {}),
-      } as Parameters<typeof generateText>[0]);
-      return out as ToolLoopGenerateResult;
+        maxOutputTokens,
+        tools: stepTools,
+        providerOptions,
+      });
+      // The Kit screens ordinary tool errors itself. SDK 7 returns uncaught
+      // failures (including our budget and kill switches) as content.
+      for (const part of out.content) {
+        if (part.type === "tool-call" && part.invalid) throw part.error;
+        if (part.type === "tool-error") throw part.error;
+      }
+      return {
+        text: out.text,
+        finishReason: out.finishReason,
+        toolCalls: out.toolCalls.map(({ toolName, input }) => ({ toolName, args: input })),
+        toolResults: out.toolResults,
+        usage: {
+          promptTokens: out.usage.inputTokens,
+          // Completion already includes reasoning. Pubchi sums these fields.
+          completionTokens: out.usage.outputTokens,
+          totalTokens: out.usage.totalTokens,
+        },
+        // Drop undefined SDK metadata before the next step's strict byte
+        // accounting. Only normalize generated chat messages, never user images.
+        response: { messages: JSON.parse(JSON.stringify(out.response.messages)) },
+      };
     },
   };
 }

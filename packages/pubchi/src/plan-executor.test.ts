@@ -51,7 +51,7 @@ describe("typed plan executor", () => {
           execute: async () => ({ users: [{ pubky: firstUser }] }),
         },
         query_graph: {
-          parameters: z.object({ cypher: z.string(), params: z.record(z.unknown()), limit: z.number() }),
+          parameters: z.object({ cypher: z.string(), params: z.record(z.string(), z.unknown()), limit: z.number() }),
           execute: async (args) => ({ results: [{ label: "tag", count: 3 }], args }),
         },
       },
@@ -149,7 +149,7 @@ describe("typed plan executor", () => {
           execute: async () => ({ tags: [{ label: "bitcoin" }] }),
         },
         query_graph: {
-          parameters: z.object({ cypher: z.string(), params: z.record(z.unknown()), limit: z.number() }),
+          parameters: z.object({ cypher: z.string(), params: z.record(z.string(), z.unknown()), limit: z.number() }),
           execute: async () => {
             throw new ScoutToolError("QUERY_TIMEOUT", "timed out");
           },

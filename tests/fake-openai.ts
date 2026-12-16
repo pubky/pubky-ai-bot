@@ -36,7 +36,7 @@ export function startFakeOpenAI(opts?: { handler?: FakeOpenAIHandler }): Promise
   const bodies: Record<string, unknown>[] = [];
   const hanging: Array<{ req: IncomingMessage; res: ServerResponse }> = [];
   const server = createServer((req, res) => {
-    if (req.method !== "POST") {
+    if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
       res.writeHead(404);
       res.end();
       return;
@@ -55,7 +55,8 @@ export function startFakeOpenAI(opts?: { handler?: FakeOpenAIHandler }): Promise
         // keep {}
       }
       bodies.push(body);
-      const wantsJson = (body.response_format as { type?: string } | undefined)?.type === "json_object";
+      const format = (body.response_format as { type?: string } | undefined)?.type;
+      const wantsJson = format === "json_object" || format === "json_schema";
       const defaultJson = completionJson(wantsJson ? JSON.stringify({ ok: true }) : "fake-answer");
       const decided = opts?.handler ? opts.handler(call, body) : { json: defaultJson };
       const delayMs = "delayMs" in decided ? (decided.delayMs ?? 0) : 0;

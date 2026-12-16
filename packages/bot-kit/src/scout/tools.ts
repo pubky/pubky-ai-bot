@@ -101,7 +101,9 @@ function asRows(results: unknown[]): Record<string, unknown>[] {
 }
 
 function str(v: unknown): string {
-  return typeof v === "string" ? v : v == null ? "" : String(v);
+  return typeof v === "string" || typeof v === "number" || typeof v === "boolean" || typeof v === "bigint"
+    ? String(v)
+    : "";
 }
 
 function num(v: unknown): number {
@@ -432,7 +434,8 @@ export const debateParams = z.object({
 
 export const queryGraphParams = z.object({
   cypher: z.string().min(1).max(2000),
-  params: z.record(z.unknown()).optional(),
+  // An open object avoids propertyNames, unsupported by Chat Completions.
+  params: z.looseObject({}).optional(),
 });
 
 export const rankUsersParams = z.object({

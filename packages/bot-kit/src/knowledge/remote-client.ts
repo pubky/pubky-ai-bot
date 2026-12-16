@@ -8,7 +8,7 @@ const chunkSchema = z.object({
   title: z.string().min(1),
   url: z
     .string()
-    .url()
+    .refine((value) => URL.canParse(value))
     .refine((value) => value.startsWith("https://")),
   source_id: z.string().min(1),
   corpus_version: z.string().min(1),

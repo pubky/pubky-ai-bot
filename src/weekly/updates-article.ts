@@ -1,9 +1,7 @@
-import { createOpenAI } from "@ai-sdk/openai";
-import { generateText } from "ai";
 import type { Config } from "../config.js";
 import { postAppUrl, profileAppUrl } from "../links.js";
 import { log } from "../log.js";
-import { callJebModel, modelTemperature } from "../model.js";
+import { generateJebText, type JebDirectModelConfig } from "../model.js";
 import { parsePostUri } from "../types.js";
 import { redactSecrets, scanForSecrets } from "../secret-scrub.js";
 import type { CandidatePost } from "./gather.js";
@@ -156,17 +154,7 @@ export function parseUpdatesBullets(text: string, allowedHrefs: string[]): strin
 }
 
 export async function judgeProjectRelevance(
-  cfg: Pick<
-    Config,
-    | "cannedReply"
-    | "modelApiKey"
-    | "modelBaseUrl"
-    | "model"
-    | "modelFallback"
-    | "modelFallbackAfterMs"
-    | "modelTimeoutMs"
-    | "modelTemperature"
-  >,
+  cfg: JebDirectModelConfig,
   project: TrackedProject,
   post: CandidatePost,
 ): Promise<{ relevant: boolean; tokens: number; reason: string }> {
@@ -174,16 +162,7 @@ export async function judgeProjectRelevance(
     return { relevant: true, tokens: 0, reason: "canned" };
   }
   if (!cfg.modelApiKey) return { relevant: false, tokens: 0, reason: "no model key" };
-  const openai = createOpenAI({ apiKey: cfg.modelApiKey, baseURL: cfg.modelBaseUrl });
-  const out = await callJebModel(cfg, ({ model, abortSignal, maxRetries }) =>
-    generateText({
-      model: openai(model),
-      prompt: buildRelevancePrompt(project, post),
-      temperature: modelTemperature(cfg),
-      abortSignal,
-      ...(maxRetries !== undefined ? { maxRetries } : {}),
-    }),
-  );
+  const out = await generateJebText(cfg, buildRelevancePrompt(project, post));
   const parsed = parseRelevance(out.text);
   const tokens = out.usage?.totalTokens ?? 0;
   if (!parsed) return { relevant: false, tokens, reason: "unparseable" };
@@ -191,18 +170,7 @@ export async function judgeProjectRelevance(
 }
 
 export async function writeProjectSection(
-  cfg: Pick<
-    Config,
-    | "cannedReply"
-    | "modelApiKey"
-    | "modelBaseUrl"
-    | "model"
-    | "modelFallback"
-    | "modelFallbackAfterMs"
-    | "modelTimeoutMs"
-    | "modelTemperature"
-    | "appUrl"
-  >,
+  cfg: JebDirectModelConfig & Pick<Config, "appUrl">,
   project: TrackedProject,
   posts: CandidatePost[],
 ): Promise<{ markdown: string; tokens: number }> {
@@ -229,17 +197,7 @@ export async function writeProjectSection(
     const canned = first ? `- Public mention: ${first}` : "";
     return { markdown: rewriteProjectPubkys(canned, [project], cfg.appUrl), tokens };
   }
-  if (!cfg.modelApiKey) throw new Error("no model key");
-  const openai = createOpenAI({ apiKey: cfg.modelApiKey, baseURL: cfg.modelBaseUrl });
-  const out = await callJebModel(cfg, ({ model, abortSignal, maxRetries }) =>
-    generateText({
-      model: openai(model),
-      prompt: buildUpdatesSectionPrompt(project, confirmed, cfg.appUrl),
-      temperature: modelTemperature(cfg),
-      abortSignal,
-      ...(maxRetries !== undefined ? { maxRetries } : {}),
-    }),
-  );
+  const out = await generateJebText(cfg, buildUpdatesSectionPrompt(project, confirmed, cfg.appUrl));
   tokens += out.usage?.totalTokens ?? 0;
   const markdown = rewriteProjectPubkys(parseUpdatesBullets(out.text, allowed), [project], cfg.appUrl);
   return { markdown, tokens };

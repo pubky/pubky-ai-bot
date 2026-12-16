@@ -7,6 +7,7 @@ import { asChainPost, PER_POST_CHARS } from "./context.js";
 import { log } from "./log.js";
 import {
   ImageContext,
+  type ImageContextDeps,
   activeImageDecoderWorkersForTests,
   candidatesFromPost,
   downloadImage,
@@ -247,7 +248,9 @@ describe("bounded image download and decoding", () => {
   });
 
   it("refuses production HTTP before DNS or network", async () => {
-    const lookup = vi.fn(async () => [{ address: "1.1.1.1", family: 4 as const }]);
+    const lookup = vi.fn<NonNullable<ImageContextDeps["lookup"]>>(async () => [
+      { address: "1.1.1.1", family: 4 as const },
+    ]);
     await expect(downloadImage(candidate("http://images.example/a.png"), cfg, 1024, { lookup })).rejects.toThrow(
       /scheme refused/,
     );
@@ -425,7 +428,10 @@ describe("bounded image download and decoding", () => {
     const post = { uri: POST, createdAt: 1, author: AUTHOR, name: "u", content: "", attachments: [FILE, FILE] };
     await context.addPosts([post], "mention");
     const message = context.takeMessage();
-    expect(Array.isArray(message?.content) && message.content.filter((x) => x.type === "image")).toHaveLength(1);
+    expect(
+      Array.isArray(message?.content) &&
+        message.content.filter((x) => x.type === "file" && x.mediaType.startsWith("image/")),
+    ).toHaveLength(1);
     const text = Array.isArray(message?.content)
       ? message.content
           .filter((x) => x.type === "text")
@@ -508,12 +514,15 @@ describe("bounded image download and decoding", () => {
       "mention",
     );
     const message = context.takeMessage();
-    expect(Array.isArray(message?.content) && message.content.filter((x) => x.type === "image")).toHaveLength(1);
+    expect(
+      Array.isArray(message?.content) &&
+        message.content.filter((x) => x.type === "file" && x.mediaType.startsWith("image/")),
+    ).toHaveLength(1);
   });
 
   it("asks the async reservation gate after decode and drops a refusal", async () => {
     const bytes = await readFile(fixture);
-    const reserve = vi.fn(async () => false);
+    const reserve = vi.fn<NonNullable<ImageContextDeps["reserve"]>>(async () => false);
     const context = new ImageContext(cfg, {
       fetchImpl: async () => new Response(bytes, { headers: { "content-type": "image/png" } }),
       reserve,
@@ -557,7 +566,10 @@ describe("bounded image download and decoding", () => {
     await context.addEvidence({ rows: [{ author_id: AUTHOR, post_id: "0000000000001", content: "Scout text" }] });
     expect(seen).toEqual([`pubky://${AUTHOR}/pub/pubky.app/posts/0000000000001`]);
     const message = context.takeMessage();
-    expect(Array.isArray(message?.content) && message.content.some((x) => x.type === "image")).toBe(true);
+    expect(
+      Array.isArray(message?.content) &&
+        message.content.some((x) => x.type === "file" && x.mediaType.startsWith("image/")),
+    ).toBe(true);
   });
 
   it("ignores free-text post URIs and fetches one deduplicated structured reference", async () => {
@@ -576,8 +588,8 @@ describe("bounded image download and decoding", () => {
   });
 
   it("kill switch performs zero image and Nexus fetch work", async () => {
-    const fetchImpl = vi.fn();
-    const fetchPost = vi.fn();
+    const fetchImpl = vi.fn<NonNullable<ImageContextDeps["fetchImpl"]>>();
+    const fetchPost = vi.fn<NonNullable<ImageContextDeps["fetchPost"]>>();
     const context = new ImageContext({ ...cfg, imageEnabled: false }, { fetchImpl, fetchPost });
     await context.addPosts(
       [
