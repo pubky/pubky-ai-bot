@@ -11,16 +11,24 @@
     "node": "^26.14.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && mkdir -p dist/infrastructure/database/migrations dist/infrastructure/database/pubchi-migrations dist/scout dist/bot-kit/scout && cp src/infrastructure/database/migrations/*.sql dist/infrastructure/database/migrations/ && cp src/infrastructure/database/pubchi-migrations/*.sql dist/infrastructure/database/pubchi-migrations/ && cp packages/bot-kit/src/scout/schema.golden.json dist/scout/schema.golden.json && cp packages/bot-kit/src/scout/schema.golden.json dist/bot-kit/scout/schema.golden.json",
-    "build:contract": "tsc -p tsconfig.contract.json && mkdir -p dist-contract/infrastructure/database/migrations dist-contract/infrastructure/database/pubchi-migrations && cp src/infrastructure/database/migrations/*.sql dist-contract/infrastructure/database/migrations/ && cp src/infrastructure/database/pubchi-migrations/*.sql dist-contract/infrastructure/database/pubchi-migrations/",
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-build-assets.mjs dist",
+    "build:contract": "tsc -p tsconfig.contract.json && node scripts/copy-build-assets.mjs dist-contract",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.ops.json --noEmit",
-    "test": "vitest run && node tests/docker/assert-pubchi-dockerfiles.mjs",
+    "typecheck:standalone": "tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.ops.json --noEmit",
+    "lint": "node scripts/quality.mjs lint",
+    "lint:fix": "node scripts/quality.mjs lint:fix",
+    "format": "node scripts/quality.mjs format",
+    "format:check": "node scripts/quality.mjs format:check",
+    "quality:changed": "node scripts/quality.mjs quality:changed",
+    "precommit": "lint-staged && npm run typecheck:standalone",
+    "prepare": "if [ -d .git ] && [ ! -d .git/worktrees ] && [ -z \"$CI\" ] && [ -x node_modules/.bin/husky ]; then husky; fi",
+    "test": "vitest run && npm run test:docker",
     "test:docker": "node tests/docker/assert-pubchi-dockerfiles.mjs",
     "test:jeb-restart": "node tests/docker/jeb-publisher-restart.mjs",
     "start": "node dist/main.js",
     "keygen": "tsx src/keygen.ts",
     "ingest": "tsx scripts/ingest.ts",
-    "eval": "tsx scripts/eval-retrieval.ts",
+    "eval": "npm run eval:retrieval --",
     "eval:retrieval": "tsx scripts/eval-retrieval.ts",
     "eval:answers": "tsx scripts/eval-answers.ts",
     "eval:voice": "tsx scripts/eval-voice.ts",
@@ -35,8 +43,13 @@
     "content:check": "tsx scripts/announcement.ts --check",
     "correct": "tsx scripts/correct.ts",
     "drill:killswitch": "tsx scripts/killswitch-drill.ts",
-    "build:drill": "tsc -p tsconfig.drill.json",
-    "db:migrate": "node dist/infrastructure/database/migrator.js"
+    "build:drill": "tsc -p tsconfig.drill.json"
+  },
+  "lint-staged": {
+    "*.{ts,cts,mts,js,cjs,mjs}": [
+      "oxlint --type-aware --fix --deny-warnings",
+      "oxfmt --write"
+    ]
   },
   "dependencies": {
     "@ai-sdk/openai": "1.3.24",
@@ -56,6 +69,13 @@
   "devDependencies": {
     "@types/node": "^26.6.11",
     "@types/pg": "^8.11.10",
+    "esbuild": "0.28.2",
+    "husky": "9.1.7",
+    "lint-staged": "17.7.0",
+    "oxc-parser": "0.163.0",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
+    "oxlint-tsgolint": "7.0.2009",
     "tsx": "^4.19.0",
     "typescript": "^5.7.0",
     "vitest": "^2.1.0"
@@ -66,6 +86,6 @@
     "fsevents@2.3.3": true,
     "onnxruntime-node@1.21.0": true,
     "protobufjs@7.6.6": true,
-    "sharp@0.35.4": true
+    "sharp@0.34.5": true
   }
 }

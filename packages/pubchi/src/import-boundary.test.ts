@@ -1,22 +1,52 @@
 import { readFile, readdir } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { parseSync, Visitor } from "oxc-parser";
 import { describe, expect, it } from "vitest";
 
 const packagesRoot = resolve(process.cwd(), "packages");
 // Pubchi reaches Bot Kit as `../bot-kit`, which exists only in the `src/` symlink layout. The walk
 // stays on those paths: a real path under `packages/pubchi/src` has no `../bot-kit` beside it.
 const layoutRoot = resolve(process.cwd(), "src", "pubchi");
-const importFromAppRoot = /(?:from\s+|import\s*(?:\(\s*)?)["'](?:\.\.\/\.\.\/src\/|@pubky\/)/;
+
+// Include type-only references and re-exports. The visitor also decodes escaped
+// specifiers without treating import-like text in comments and strings as code.
+function importSpecs(file: string, source: string): string[] {
+  const parsed = parseSync(file, source);
+  if (parsed.errors.length) throw new Error(`Cannot parse ${file}: ${parsed.errors[0].message}`);
+
+  const specs: string[] = [];
+  new Visitor({
+    ImportDeclaration: (node) => specs.push(node.source.value),
+    ExportAllDeclaration: (node) => specs.push(node.source.value),
+    ExportNamedDeclaration(node) {
+      if (node.source) specs.push(node.source.value);
+    },
+    TSImportType: (node) => specs.push(node.source.value),
+    TSExternalModuleReference: (node) => specs.push(node.expression.value),
+    ImportExpression({ source, start }) {
+      if (source.type === "Literal" && typeof source.value === "string") {
+        specs.push(source.value);
+      } else if (source.type === "TemplateLiteral" && source.expressions.length === 0) {
+        specs.push(source.quasis[0].value.cooked ?? source.quasis[0].value.raw);
+      } else {
+        throw new Error(`Cannot follow computed import in ${file} at offset ${start}`);
+      }
+    },
+  }).visit(parsed.program);
+  return specs;
+}
 
 async function sourceFiles(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true });
-  const files = await Promise.all(entries.map(async (entry) => {
-    const entryPath = join(directory, entry.name);
-    if (entry.isDirectory()) return sourceFiles(entryPath);
-    if (!/\.(?:c|m)?(?:j|t)sx?$/.test(entry.name) || /\.(?:test|spec)\.[^.]+$/.test(entry.name)) return [];
-    return [entryPath];
-  }));
+  const files = await Promise.all(
+    entries.map(async (entry) => {
+      const entryPath = join(directory, entry.name);
+      if (entry.isDirectory()) return sourceFiles(entryPath);
+      if (!/\.(?:c|m)?(?:j|t)sx?$/.test(entry.name) || /\.(?:test|spec)\.[^.]+$/.test(entry.name)) return [];
+      return [entryPath];
+    }),
+  );
   return files.flat();
 }
 
@@ -24,25 +54,20 @@ describe("package import boundaries", () => {
   it("keeps package source independent from the app root and package aliases", async () => {
     const violations: string[] = [];
     for (const file of await sourceFiles(packagesRoot)) {
-      const source = await readFile(file, "utf8");
-      if (importFromAppRoot.test(source)) violations.push(relative(packagesRoot, file));
+      const imports = importSpecs(file, await readFile(file, "utf8"));
+      if (imports.some((spec) => spec.startsWith("../../src/") || spec.startsWith("@pubky/"))) {
+        violations.push(relative(packagesRoot, file));
+      }
     }
 
     expect(violations).toEqual([]);
   });
 });
 
-const FORBIDDEN_PATH =
-  /\/bot-kit\/(?:src\/)?publish\/|\/bot-kit\/(?:src\/)?tags\/|homeserver(?!-read)/;
+const FORBIDDEN_PATH = /\/bot-kit\/(?:src\/)?publish\/|\/bot-kit\/(?:src\/)?tags\/|homeserver(?!-read)/;
 
 // Label validation only. Neither file takes a transport or writes a tag.
 const ALLOWED_TAG_FILES = /\/bot-kit\/(?:src\/)?tags\/(?:policy|denylist)\.ts$/;
-
-const IMPORT_SPEC = /(?:from\s+|import\s+)["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)/g;
-
-function importSpecs(src: string): string[] {
-  return [...src.matchAll(IMPORT_SPEC)].map((m) => m[1] ?? m[2] ?? "").filter(Boolean);
-}
 
 function resolveImport(spec: string, fromFile: string): string | null {
   if (!spec.startsWith(".")) return null;
@@ -66,7 +91,7 @@ function walk(roots: string[]): Set<string> {
     if (!file || seen.has(file)) continue;
     seen.add(file);
     const src = readFileSync(file, "utf8");
-    for (const spec of importSpecs(src)) {
+    for (const spec of importSpecs(file, src)) {
       const next = resolveImport(spec, file);
       if (next) stack.push(next);
     }
@@ -75,16 +100,45 @@ function walk(roots: string[]): Set<string> {
 }
 
 describe("import boundary: no publisher, no homeserver write, no PUT", () => {
-  it("walk matches static and dynamic import specifiers", () => {
-    expect(importSpecs(`import { x } from "./a.js";`)).toEqual(["./a.js"]);
-    expect(importSpecs(`import "./b.js";`)).toEqual(["./b.js"]);
-    expect(importSpecs(`const m = import("./c.js");`)).toEqual(["./c.js"]);
-    expect(importSpecs(`await import('./d.js');`)).toEqual(["./d.js"]);
+  it("follows static imports, re-exports and TypeScript references", () => {
+    const source = `
+      import { x } from "./a.js";
+      import "./b.js";
+      export * from "./c.js";
+      export { y } from /* comment */ "./d.js";
+      import type { Z } from "./e.js";
+      type T = import("./f.js").T;
+    `;
+    expect(importSpecs("example.ts", source)).toEqual(["./a.js", "./b.js", "./c.js", "./d.js", "./e.js", "./f.js"]);
+  });
+
+  it("follows literal dynamic imports, including escapes and static templates", () => {
+    const source = 'const m = import(/* comment */ "./a.js"); await import(`./b.js`); import("\\x2e/c.js");';
+    expect(importSpecs("example.ts", source)).toEqual(["./a.js", "./b.js", "./c.js"]);
+  });
+
+  it("ignores import-like text in comments and strings", () => {
+    const source = `
+      // import "./a.js";
+      /* export * from "@pubky/bot-kit"; */
+      const sample = 'import("../../src/publish.js")';
+      export { sample };
+    `;
+    expect(importSpecs("example.ts", source)).toEqual([]);
+  });
+
+  it("fails closed on syntax errors and computed imports", () => {
+    expect(() => importSpecs("broken.ts", "import {")).toThrow("Cannot parse broken.ts");
+    expect(() => importSpecs("computed.ts", "import(name)")).toThrow("Cannot follow computed import in computed.ts");
   });
 
   it("resolves a Bot Kit import from a Pubchi file to a path the forbidden pattern matches", () => {
     const from = join(layoutRoot, "process.ts");
-    for (const spec of ["../bot-kit/publish/publisher.js", "../bot-kit/publish/homeserver.js", "../bot-kit/tags/apply.js"]) {
+    for (const spec of [
+      "../bot-kit/publish/publisher.js",
+      "../bot-kit/publish/homeserver.js",
+      "../bot-kit/tags/apply.js",
+    ]) {
       const resolved = resolveImport(spec, from);
       expect(resolved, spec).not.toBeNull();
       const file = (resolved ?? "").replace(/\\/g, "/");

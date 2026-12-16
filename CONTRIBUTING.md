@@ -1,0 +1,53 @@
+# Contributing to Pubky AI Bot
+
+[Jeb](src/main.ts) publishes public replies. [Pubchi](packages/pubchi/README.md) verifies signed App requests and
+returns results for the App to use. They share [Bot Kit](packages/bot-kit/src) and run independently with
+[separate databases, migrations and credentials](docs/ops/deployment-topology.md).
+
+## Check a change
+
+From the repository root, use the Node version in [`.nvmrc`](.nvmrc). These checks need no signing key or database.
+
+```sh
+nvm use
+ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
+npm run lint
+npm run format:check
+npm run typecheck:standalone
+npm run build
+npm run test:docker
+```
+
+Oxlint and Oxfmt check the full contents of changed TypeScript and JavaScript files, including untracked files.
+Oxlint uses type information to catch unhandled promises and async callbacks in synchronous APIs.
+Vitest rules catch focused tests. The Pubchi import boundary test also walks indirect imports with the Oxc parser. After committing, use `npm run quality:changed -- origin/main`
+with an up-to-date base to check the branch.
+Use `npm run lint:fix` and `npm run format` to apply fixes. CI uses `npm run quality:changed -- <base-commit>`
+to check files changed between the base commit and `HEAD`. Keep unrelated formatting out of your PR.
+Run `npm run content:check` after editing the announcement.
+
+The standalone typecheck covers the build and operations scripts. The full `npm run typecheck` also needs
+`../jeb-contract/types.d.ts`.
+
+The Husky hook runs `npm run precommit` to fix and format staged TypeScript and JavaScript files and run the
+standalone typecheck. Automatic setup skips linked worktrees to preserve shared Git settings.
+Run that command manually if the hook is inactive.
+
+## Test the affected service
+
+Use [disposable test databases](docs/test-database.md) because tests clear data. Follow the [test setup](README.md#tests)
+for the CI suite and the [evaluation setup](docs/evaluation.md#how-to-run) for the full `npm test` run.
+For changes to Bot Kit, check both services.
+
+## Open a pull request
+
+Branch from `main` using a short name like `fix/jeb-retry`. Keep each PR focused on one change and
+use a conventional title like `fix(jeb): preserve the reply on retry`. Open a draft while work is in progress.
+
+Target `main`. In the [PR template](.github/PULL_REQUEST_TEMPLATE.md), describe the behaviour change, report what
+you tested and flag any migration, configuration or App compatibility changes. Keep credentials, signed requests and
+private content out of commits, issues and pull requests.
+
+For Node updates, check `.nvmrc`, all three Dockerfiles and the image digest in
+[`tests/docker/assert-pubchi-dockerfiles.mjs`](tests/docker/assert-pubchi-dockerfiles.mjs) together.
+Review automated dependency PRs against these pins before merging.

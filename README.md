@@ -21,13 +21,15 @@ Pubchi and a Pubky App release can follow independently.
 
 ## Build locally
 
+See [Contributing](CONTRIBUTING.md) for local checks, the pre-commit hook and pull request guidance.
+
 From the repository root, use the Node version pinned in [`.nvmrc`](.nvmrc).
 The following commands build both services and check the Dockerfiles without
 starting a bot or requiring a signing key.
 
 ```bash
 nvm use
-npm ci
+ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 npm run build
 npm run test:docker
 ```
