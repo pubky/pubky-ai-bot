@@ -74,7 +74,9 @@ export const userTagSchema = z.object({
 export const userTagsSchema = z.array(userTagSchema);
 
 export const socialUserTagsSchema = z.array(
-  userTagSchema.omit({ relationship: true }).extend({ tag_uri: z.string().nullable() })
+  userTagSchema
+    .omit({ relationship: true })
+    .extend({ tag_uri: z.string().nullable() })
     .transform(({ tag_uri, ...tag }) => ({ ...tag, relationship: tag_uri !== null })),
 );
 

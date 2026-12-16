@@ -169,9 +169,20 @@ describe("Jeb model fallback", () => {
   });
 
   it("gives the step budget the first-response window only when a fallback is active", () => {
-    expect(modelStepTimeoutMs({ model: "a", modelFallback: "b", modelFallbackAfterMs: 60_000, modelTimeoutMs: 30_000 })).toBe(90_000);
-    expect(modelStepTimeoutMs({ model: "a", modelFallback: undefined, modelFallbackAfterMs: 60_000, modelTimeoutMs: 30_000 })).toBe(30_000);
-    expect(modelStepTimeoutMs({ model: "a", modelFallback: "a", modelFallbackAfterMs: 60_000, modelTimeoutMs: 30_000 })).toBe(30_000);
+    expect(
+      modelStepTimeoutMs({ model: "a", modelFallback: "b", modelFallbackAfterMs: 60_000, modelTimeoutMs: 30_000 }),
+    ).toBe(90_000);
+    expect(
+      modelStepTimeoutMs({
+        model: "a",
+        modelFallback: undefined,
+        modelFallbackAfterMs: 60_000,
+        modelTimeoutMs: 30_000,
+      }),
+    ).toBe(30_000);
+    expect(
+      modelStepTimeoutMs({ model: "a", modelFallback: "a", modelFallbackAfterMs: 60_000, modelTimeoutMs: 30_000 }),
+    ).toBe(30_000);
   });
 
   it("reports configured routing for /healthz without any secret", () => {

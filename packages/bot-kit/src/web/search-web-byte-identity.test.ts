@@ -2,11 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import {
-  SEARCH_WEB_TOOL_NAME,
-  createSearchWebTool,
-  searchWebParameters,
-} from "@pubky/bot-kit";
+import { SEARCH_WEB_TOOL_NAME, createSearchWebTool, searchWebParameters } from "@pubky/bot-kit";
 
 const FIXTURE = JSON.parse(
   readFileSync(join(dirname(fileURLToPath(import.meta.url)), "search-web.fixture.json"), "utf8"),

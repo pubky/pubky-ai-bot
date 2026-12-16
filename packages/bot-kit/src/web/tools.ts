@@ -4,13 +4,7 @@ import type pg from "pg";
 import { log } from "../log.js";
 import { InjectionDetector } from "../security/injection-detector.js";
 import { screenToolResult } from "../security/tool-screen.js";
-import {
-  finalizeWebCall,
-  reserveWebCall,
-  webBudgetError,
-  webSwitchBlocked,
-  type WebPersonaBudget,
-} from "./budget.js";
+import { finalizeWebCall, reserveWebCall, webBudgetError, webSwitchBlocked, type WebPersonaBudget } from "./budget.js";
 import { braveWebSearch } from "./brave.js";
 import { kimiUrlFetch, kimiWebSearch } from "./kimi.js";
 import { WebToolError, webUnavailable } from "./error.js";
@@ -257,8 +251,7 @@ export function createSearchWebTool(opts: {
         }
         await record(row);
       };
-      const limit =
-        args.limit !== undefined ? Math.min(20, Math.max(1, Math.floor(args.limit))) : undefined;
+      const limit = args.limit !== undefined ? Math.min(20, Math.max(1, Math.floor(args.limit))) : undefined;
       try {
         if (provider === "brave") {
           if (mode === "fetch") return webUnavailable("UNAVAILABLE");

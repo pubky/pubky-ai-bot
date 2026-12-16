@@ -8,13 +8,15 @@ import {
 describe("model call hard upper bound", () => {
   it("dominates serialized UTF-8 bytes plus visual and bounded output", () => {
     const text = "🙂".repeat(100);
-    const messages = [{
-      role: "user" as const,
-      content: [
-        { type: "text" as const, text },
-        { type: "image" as const, image: new Uint8Array([1, 2, 3]), mimeType: "image/png" as const },
-      ],
-    }];
+    const messages = [
+      {
+        role: "user" as const,
+        content: [
+          { type: "text" as const, text },
+          { type: "image" as const, image: new Uint8Array([1, 2, 3]), mimeType: "image/png" as const },
+        ],
+      },
+    ];
     const bound = estimateModelCallHardUpperBound({
       messages,
       toolSchemas: [{ name: "x", parameters: { type: "object" } }],
@@ -23,19 +25,23 @@ describe("model call hard upper bound", () => {
     });
     expect(bound).toBeGreaterThan(
       Buffer.byteLength(JSON.stringify({ messages: withoutImages(messages), tools: [] }), "utf8") +
-      1_536 + 4_096 + MODEL_CALL_FIXED_OVERHEAD_TOKENS,
+        1_536 +
+        4_096 +
+        MODEL_CALL_FIXED_OVERHEAD_TOKENS,
     );
   });
 
   it("fails closed on cyclic request data", () => {
     const cyclic: { self?: unknown } = {};
     cyclic.self = cyclic;
-    expect(() => estimateModelCallHardUpperBound({
-      messages: [{ role: "user", content: "bounded" }],
-      toolSchemas: [cyclic],
-      visualTokens: 1,
-      maxOutputTokens: 1,
-    })).toThrow(/cycle/);
+    expect(() =>
+      estimateModelCallHardUpperBound({
+        messages: [{ role: "user", content: "bounded" }],
+        toolSchemas: [cyclic],
+        visualTokens: 1,
+        maxOutputTokens: 1,
+      }),
+    ).toThrow(/cycle/);
   });
 
   it("bounds text-only calls with zero visual tokens", () => {

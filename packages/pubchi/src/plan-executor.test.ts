@@ -6,7 +6,12 @@ import { ScoutToolError } from "../bot-kit/scout/client.js";
 import { renderExecutionWindow } from "./execution-scope.js";
 
 const scope = {
-  window: { since_ms: 1_694_000_000_000, until_ms: 1_694_604_800_000, source: "explicit" as const, label: "last 7 days" },
+  window: {
+    since_ms: 1_694_000_000_000,
+    until_ms: 1_694_604_800_000,
+    source: "explicit" as const,
+    label: "last 7 days",
+  },
   graph: { kind: "whole_graph" as const },
 };
 const firstUser = "ybndrfg8ejkmcpqxot1uwisza345h769ybndrfg8ejkmcpqxot1u";
@@ -30,7 +35,13 @@ describe("typed plan executor", () => {
       composer: {
         composeCypher(input) {
           Object.assign(captured, input);
-          return { ok: true, cypher: "MATCH (u:User {id:$user}) RETURN u.id LIMIT 10", params: input.params, limit: 10, anchors: ["user"] };
+          return {
+            ok: true,
+            cypher: "MATCH (u:User {id:$user}) RETURN u.id LIMIT 10",
+            params: input.params,
+            limit: 10,
+            anchors: ["user"],
+          };
         },
         revalidateResolvedParams() {},
       },
@@ -80,14 +91,24 @@ describe("typed plan executor", () => {
         },
         get_user_tags: {
           parameters: z.object({ pubky: z.string() }),
-          execute: async () => { throw new ScoutToolError("QUERY_TIMEOUT", "timed out"); },
+          execute: async () => {
+            throw new ScoutToolError("QUERY_TIMEOUT", "timed out");
+          },
         },
       },
       plan: {
         kind: "chain",
         steps: [
           { id: "s1", action: { kind: "template", tool: "rank_users", params: { metric: "tags_applied" }, scope } },
-          { id: "s2", action: { kind: "template", tool: "get_user_tags", params: { pubky: { from_step: "s1", path: "users[0].pubky" } }, scope } },
+          {
+            id: "s2",
+            action: {
+              kind: "template",
+              tool: "get_user_tags",
+              params: { pubky: { from_step: "s1", path: "users[0].pubky" } },
+              scope,
+            },
+          },
         ],
         scope,
       },
@@ -109,7 +130,13 @@ describe("typed plan executor", () => {
       composedCypherEnabled: true,
       schema: {},
       composer: {
-        composeCypher: () => ({ ok: true, cypher: "MATCH (u:User) RETURN u.id LIMIT 1", params: {}, limit: 1, anchors: [] }),
+        composeCypher: () => ({
+          ok: true,
+          cypher: "MATCH (u:User) RETURN u.id LIMIT 1",
+          params: {},
+          limit: 1,
+          anchors: [],
+        }),
         revalidateResolvedParams() {},
       },
       tools: {
@@ -123,15 +150,34 @@ describe("typed plan executor", () => {
         },
         query_graph: {
           parameters: z.object({ cypher: z.string(), params: z.record(z.unknown()), limit: z.number() }),
-          execute: async () => { throw new ScoutToolError("QUERY_TIMEOUT", "timed out"); },
+          execute: async () => {
+            throw new ScoutToolError("QUERY_TIMEOUT", "timed out");
+          },
         },
       },
       plan: {
         kind: "chain",
         steps: [
           { id: "s1", action: { kind: "template", tool: "rank_users", params: { metric: "tags_applied" }, scope } },
-          { id: "s2", action: { kind: "template", tool: "get_user_tags", params: { pubky: { from_step: "s1", path: "users[0].pubky" } }, scope } },
-          { id: "s3", action: { kind: "cypher", query: "MATCH (u:User) RETURN u.id LIMIT 1", params: {}, rationale: "follow-up", scope } },
+          {
+            id: "s2",
+            action: {
+              kind: "template",
+              tool: "get_user_tags",
+              params: { pubky: { from_step: "s1", path: "users[0].pubky" } },
+              scope,
+            },
+          },
+          {
+            id: "s3",
+            action: {
+              kind: "cypher",
+              query: "MATCH (u:User) RETURN u.id LIMIT 1",
+              params: {},
+              rationale: "follow-up",
+              scope,
+            },
+          },
         ],
         scope,
       },
@@ -152,14 +198,24 @@ describe("typed plan executor", () => {
         },
         get_user_tags: {
           parameters: z.object({ pubky: z.string() }),
-          execute: async () => { throw new ScoutCallBudgetError("SCOUT_CALL_CAP"); },
+          execute: async () => {
+            throw new ScoutCallBudgetError("SCOUT_CALL_CAP");
+          },
         },
       },
       plan: {
         kind: "chain",
         steps: [
           { id: "s1", action: { kind: "template", tool: "rank_users", params: { metric: "tags_applied" }, scope } },
-          { id: "s2", action: { kind: "template", tool: "get_user_tags", params: { pubky: { from_step: "s1", path: "users[0].pubky" } }, scope } },
+          {
+            id: "s2",
+            action: {
+              kind: "template",
+              tool: "get_user_tags",
+              params: { pubky: { from_step: "s1", path: "users[0].pubky" } },
+              scope,
+            },
+          },
         ],
         scope,
       },
@@ -248,7 +304,15 @@ describe("typed plan executor", () => {
         kind: "chain",
         steps: [
           { id: "s1", action: { kind: "template", tool: "rank_users", params: { metric: "tags_applied" }, scope } },
-          { id: "s2", action: { kind: "template", tool: "get_user_tags", params: { pubky: { from_step: "s1", path: "users[0].pubky" } }, scope } },
+          {
+            id: "s2",
+            action: {
+              kind: "template",
+              tool: "get_user_tags",
+              params: { pubky: { from_step: "s1", path: "users[0].pubky" } },
+              scope,
+            },
+          },
         ],
         scope,
       },
@@ -267,7 +331,9 @@ describe("typed plan executor", () => {
       tools: {
         rank_users: {
           parameters: z.object({ metric: z.string() }),
-          execute: async () => { throw new ScoutToolError("QUERY_TIMEOUT", "timed out"); },
+          execute: async () => {
+            throw new ScoutToolError("QUERY_TIMEOUT", "timed out");
+          },
         },
       },
       plan: {
@@ -301,7 +367,15 @@ describe("typed plan executor", () => {
         kind: "chain",
         steps: [
           { id: "s1", action: { kind: "template", tool: "rank_users", params: { metric: "tags_applied" }, scope } },
-          { id: "s2", action: { kind: "template", tool: "get_user_tags", params: { pubky: { from_step: "s1", path: "users[0].pubky" } }, scope } },
+          {
+            id: "s2",
+            action: {
+              kind: "template",
+              tool: "get_user_tags",
+              params: { pubky: { from_step: "s1", path: "users[0].pubky" } },
+              scope,
+            },
+          },
         ],
         scope,
       },
@@ -329,7 +403,15 @@ describe("typed plan executor", () => {
       knowledge: {
         search: async (query, k) => ({
           audience: "public",
-          chunks: [{ title: query, url: "https://docs.pubky.app/", source_id: "docs", corpus_version: "1", snippet: "Pubky docs" }],
+          chunks: [
+            {
+              title: query,
+              url: "https://docs.pubky.app/",
+              source_id: "docs",
+              corpus_version: "1",
+              snippet: "Pubky docs",
+            },
+          ],
           truncated: k === 6,
         }),
       },
@@ -340,7 +422,9 @@ describe("typed plan executor", () => {
       nowMs: scope.window.until_ms,
       meter: meter(),
       tools: {},
-      webSearch: { search: async () => ({ results: [{ title: "Pubky", url: "https://pubky.app/", snippet: "Pubky" }] }) },
+      webSearch: {
+        search: async () => ({ results: [{ title: "Pubky", url: "https://pubky.app/", snippet: "Pubky" }] }),
+      },
       plan: { kind: "web", query: "Pubky news", k: 5 },
     });
     expect(knowledge.tools).toEqual(["knowledge"]);
@@ -365,7 +449,12 @@ describe("typed plan executor", () => {
         nowMs: scope.window.until_ms,
         meter: meter(),
         tools: {},
-        knowledge: { search: async (value) => { queries.push(value); return {}; } },
+        knowledge: {
+          search: async (value) => {
+            queries.push(value);
+            return {};
+          },
+        },
         plan: { kind: "knowledge", query, k: 1 },
       });
       expect(blocked.message).toBe("I can't use your private notes in an outside search.");
@@ -376,7 +465,12 @@ describe("typed plan executor", () => {
       nowMs: scope.window.until_ms,
       meter: meter(),
       tools: {},
-      knowledge: { search: async (query) => { queries.push(query); return {}; } },
+      knowledge: {
+        search: async (query) => {
+          queries.push(query);
+          return {};
+        },
+      },
       plan: { kind: "knowledge", query: "constellation is nebula", k: 1 },
     });
     const benign = await executeConversationalPlan({
@@ -385,7 +479,12 @@ describe("typed plan executor", () => {
       nowMs: scope.window.until_ms,
       meter: meter(),
       tools: {},
-      knowledge: { search: async (query) => { queries.push(query); return {}; } },
+      knowledge: {
+        search: async (query) => {
+          queries.push(query);
+          return {};
+        },
+      },
       plan: { kind: "knowledge", query: "homeservers", k: 1 },
     });
     expect(distinctive.message).toBe("I can't use your private notes in an outside search.");
@@ -394,37 +493,53 @@ describe("typed plan executor", () => {
   });
 
   it("does not block ordinary phrase overlap but blocks distinctive shingles", async () => {
-    const runKnowledge = (ownerContext: string, query: string, userText = "") => executeConversationalPlan({
-      owner: firstUser,
-      ownerContext,
-      userText,
-      nowMs: scope.window.until_ms,
-      meter: meter(),
-      tools: {},
-      knowledge: { search: async () => ({}) },
-      plan: { kind: "knowledge", query, k: 1 },
-    });
+    const runKnowledge = (ownerContext: string, query: string, userText = "") =>
+      executeConversationalPlan({
+        owner: firstUser,
+        ownerContext,
+        userText,
+        nowMs: scope.window.until_ms,
+        meter: meter(),
+        tools: {},
+        knowledge: { search: async () => ({}) },
+        plan: { kind: "knowledge", query, k: 1 },
+      });
 
-    expect((await runKnowledge("<owner_context>\nAbout: I love bitcoin\n</owner_context>", "do you love bitcoin")).tools).toEqual(["knowledge"]);
-    expect((await runKnowledge("<owner_context>\nAbout: Ask me about skiing trips\n</owner_context>", "best skiing trips in japan")).tools).toEqual(["knowledge"]);
-    expect((await runKnowledge("<owner_context>\nAbout: This contains a secretmarker9 in a long sentence\n</owner_context>", "secretmar")).message).toBe(
-      "I can't use your private notes in an outside search.",
-    );
-    expect((await runKnowledge("<owner_context>\nAbout: öwnër markër 7x9\n</owner_context>", "owner marker 7x9")).message).toBe(
-      "I can't use your private notes in an outside search.",
-    );
+    expect(
+      (await runKnowledge("<owner_context>\nAbout: I love bitcoin\n</owner_context>", "do you love bitcoin")).tools,
+    ).toEqual(["knowledge"]);
+    expect(
+      (
+        await runKnowledge(
+          "<owner_context>\nAbout: Ask me about skiing trips\n</owner_context>",
+          "best skiing trips in japan",
+        )
+      ).tools,
+    ).toEqual(["knowledge"]);
+    expect(
+      (
+        await runKnowledge(
+          "<owner_context>\nAbout: This contains a secretmarker9 in a long sentence\n</owner_context>",
+          "secretmar",
+        )
+      ).message,
+    ).toBe("I can't use your private notes in an outside search.");
+    expect(
+      (await runKnowledge("<owner_context>\nAbout: öwnër markër 7x9\n</owner_context>", "owner marker 7x9")).message,
+    ).toBe("I can't use your private notes in an outside search.");
   });
 
   it("blocks invisible-character and token-splitting owner-context bypasses", async () => {
-    const runKnowledge = (ownerContext: string, query: string) => executeConversationalPlan({
-      owner: firstUser,
-      ownerContext,
-      nowMs: scope.window.until_ms,
-      meter: meter(),
-      tools: {},
-      knowledge: { search: async () => ({}) },
-      plan: { kind: "knowledge", query, k: 1 },
-    });
+    const runKnowledge = (ownerContext: string, query: string) =>
+      executeConversationalPlan({
+        owner: firstUser,
+        ownerContext,
+        nowMs: scope.window.until_ms,
+        meter: meter(),
+        tools: {},
+        knowledge: { search: async () => ({}) },
+        plan: { kind: "knowledge", query, k: 1 },
+      });
 
     for (const [ownerContext, query] of [
       ["<owner_context>\nAbout: secret\u00ADmarker9\n</owner_context>", "secretmarker9"],
@@ -433,23 +548,31 @@ describe("typed plan executor", () => {
       ["<owner_context>\nAbout: 7x9\n</owner_context>", "7 x 9"],
       ["<owner_context>\nAbout: TurnMarkerZQ9\n</owner_context>", "turn marker zq9"],
     ]) {
-      expect((await runKnowledge(ownerContext, query)).message).toBe("I can't use your private notes in an outside search.");
+      expect((await runKnowledge(ownerContext, query)).message).toBe(
+        "I can't use your private notes in an outside search.",
+      );
     }
   });
 
   it("does not treat short numbers or years as distinctive owner tokens", async () => {
-    const runKnowledge = (ownerContext: string, query: string) => executeConversationalPlan({
-      owner: firstUser,
-      ownerContext,
-      nowMs: scope.window.until_ms,
-      meter: meter(),
-      tools: {},
-      knowledge: { search: async () => ({}) },
-      plan: { kind: "knowledge", query, k: 1 },
-    });
+    const runKnowledge = (ownerContext: string, query: string) =>
+      executeConversationalPlan({
+        owner: firstUser,
+        ownerContext,
+        nowMs: scope.window.until_ms,
+        meter: meter(),
+        tools: {},
+        knowledge: { search: async () => ({}) },
+        plan: { kind: "knowledge", query, k: 1 },
+      });
 
-    expect((await runKnowledge("<owner_context>\nAbout: I run 5k every morning\n</owner_context>", "best 5k races in osaka")).tools).toEqual(["knowledge"]);
-    expect((await runKnowledge("<owner_context>\nAbout: I joined in 2017\n</owner_context>", "bitcoin price 2017")).tools).toEqual(["knowledge"]);
+    expect(
+      (await runKnowledge("<owner_context>\nAbout: I run 5k every morning\n</owner_context>", "best 5k races in osaka"))
+        .tools,
+    ).toEqual(["knowledge"]);
+    expect(
+      (await runKnowledge("<owner_context>\nAbout: I joined in 2017\n</owner_context>", "bitcoin price 2017")).tools,
+    ).toEqual(["knowledge"]);
     expect((await runKnowledge("<owner_context>\nAbout: marker_7x9\n</owner_context>", "7x9")).message).toBe(
       "I can't use your private notes in an outside search.",
     );
@@ -507,20 +630,19 @@ describe("typed plan executor", () => {
   });
 
   it("subtracts only user turns from the conversation window", async () => {
-    const run = (userText: string) => executeConversationalPlan({
-      owner: firstUser,
-      ownerContext: "<owner_context>\nAbout: OWNER_MARKER_7X9\n</owner_context>",
-      userText,
-      nowMs: scope.window.until_ms,
-      meter: meter(),
-      tools: {},
-      knowledge: { search: async () => ({}) },
-      plan: { kind: "knowledge", query: "OWNER_MARKER_7X9 homeservers", k: 1 },
-    });
+    const run = (userText: string) =>
+      executeConversationalPlan({
+        owner: firstUser,
+        ownerContext: "<owner_context>\nAbout: OWNER_MARKER_7X9\n</owner_context>",
+        userText,
+        nowMs: scope.window.until_ms,
+        meter: meter(),
+        tools: {},
+        knowledge: { search: async () => ({}) },
+        plan: { kind: "knowledge", query: "OWNER_MARKER_7X9 homeservers", k: 1 },
+      });
     expect((await run("What is OWNER_MARKER_7X9?")).tools).toEqual(["knowledge"]);
-    expect((await run("What is homeservers?")).message).toBe(
-      "I can't use your private notes in an outside search.",
-    );
+    expect((await run("What is homeservers?")).message).toBe("I can't use your private notes in an outside search.");
   });
 
   it("does not execute an answer after a blocked web step", async () => {

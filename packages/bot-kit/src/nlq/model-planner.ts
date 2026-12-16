@@ -12,8 +12,8 @@ type ToolDefinition = {
 export type ModelPlannerTools = Partial<Record<AllowedTool, ToolDefinition>>;
 
 export type ModelPlannerResult =
-  { ok: true; planned: NlqPlannedCall; confidence: number; consumedTokens?: number } |
-  { ok: false; consumedTokens?: number };
+  | { ok: true; planned: NlqPlannedCall; confidence: number; consumedTokens?: number }
+  | { ok: false; consumedTokens?: number };
 
 const EXCLUDED = new Set<AllowedTool>(["query_graph", "get_what_did_i_miss"]);
 
@@ -22,7 +22,6 @@ function plannerFailure(consumedTokens: number): ModelPlannerResult {
   Object.defineProperty(result, "consumedTokens", { value: consumedTokens, enumerable: false });
   return result;
 }
-
 
 function schemaFor(parameters: unknown): Record<string, unknown> {
   const schema = parameters as {
@@ -37,18 +36,15 @@ function schemaFor(parameters: unknown): Record<string, unknown> {
   };
   const def = schema?._def;
   if (!def?.typeName) return {};
-  if (def.typeName === "ZodOptional" || def.typeName === "ZodDefault")
-    return schemaFor(def.innerType);
+  if (def.typeName === "ZodOptional" || def.typeName === "ZodDefault") return schemaFor(def.innerType);
   if (def.typeName === "ZodObject") {
     const raw = typeof def.shape === "function" ? def.shape() : def.shape;
     const properties: Record<string, unknown> = {};
     const required: string[] = [];
     for (const [key, child] of Object.entries(raw ?? {})) {
       properties[key] = schemaFor(child);
-      const childType = (child as { _def?: { typeName?: string } })._def
-        ?.typeName;
-      if (childType !== "ZodOptional" && childType !== "ZodDefault")
-        required.push(key);
+      const childType = (child as { _def?: { typeName?: string } })._def?.typeName;
+      if (childType !== "ZodOptional" && childType !== "ZodDefault") required.push(key);
     }
     return {
       type: "object",
@@ -67,8 +63,7 @@ function schemaFor(parameters: unknown): Record<string, unknown> {
     return out;
   }
   if (def.typeName === "ZodBoolean") return { type: "boolean" };
-  if (def.typeName === "ZodEnum")
-    return { type: "string", enum: def.values ?? [] };
+  if (def.typeName === "ZodEnum") return { type: "string", enum: def.values ?? [] };
   if (def.typeName === "ZodLiteral") return { const: def.value };
   return {};
 }
@@ -80,8 +75,8 @@ function schemaType(schema: Record<string, unknown>): string {
 }
 
 function compatibilityMetadata(name: string, schema: Record<string, unknown>): string {
-  const firstEnum = Object.values(schema.properties ?? {}).find(
-    (value): value is Record<string, unknown> => Boolean(value && typeof value === "object" && Array.isArray((value as Record<string, unknown>).enum)),
+  const firstEnum = Object.values(schema.properties ?? {}).find((value): value is Record<string, unknown> =>
+    Boolean(value && typeof value === "object" && Array.isArray((value as Record<string, unknown>).enum)),
   );
   return JSON.stringify({ name, ...(firstEnum ? { enum: firstEnum.enum } : {}) });
 }
@@ -89,10 +84,13 @@ function compatibilityMetadata(name: string, schema: Record<string, unknown>): s
 export function renderPubchiToolCatalog(tools: ModelPlannerTools): string {
   return Object.entries(tools)
     .filter(([name]) => !EXCLUDED.has(name as AllowedTool))
-    .map(([name, tool]) =>
-      `${compatibilityMetadata(name, schemaFor(tool?.parameters))} ${name}: params(${Object.entries(schemaFor(tool?.parameters).properties ?? {})
-        .map(([key, value]) => `${key}:${schemaType(value as Record<string, unknown>)}`)
-        .join(",")})`,
+    .map(
+      ([name, tool]) =>
+        `${compatibilityMetadata(name, schemaFor(tool?.parameters))} ${name}: params(${Object.entries(
+          schemaFor(tool?.parameters).properties ?? {},
+        )
+          .map(([key, value]) => `${key}:${schemaType(value as Record<string, unknown>)}`)
+          .join(",")})`,
     )
     .join("\n");
 }
@@ -107,10 +105,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === "object" && !Array.isArray(value));
 }
 
-function hasOnlySchemaKeys(
-  args: Record<string, unknown>,
-  schema: Record<string, unknown>,
-): boolean {
+function hasOnlySchemaKeys(args: Record<string, unknown>, schema: Record<string, unknown>): boolean {
   const properties = schema.properties;
   if (!isRecord(properties)) return false;
   return Object.keys(args).every((key) => key in properties);
@@ -125,11 +120,7 @@ export async function modelPlanPubchi(opts: {
 }): Promise<ModelPlannerResult> {
   if (!opts.brain) return plannerFailure(0);
   const catalog = renderPubchiToolCatalog(opts.tools);
-  const catalogNames = new Set(
-    Object.keys(opts.tools).filter(
-      (name) => !EXCLUDED.has(name as AllowedTool),
-    ),
-  );
+  const catalogNames = new Set(Object.keys(opts.tools).filter((name) => !EXCLUDED.has(name as AllowedTool)));
   let generated: Awaited<ReturnType<Brain["generate"]>>;
   let consumedTokens = 0;
   let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -192,19 +183,12 @@ export async function modelPlanPubchi(opts: {
   }
   if (!isRecord(value)) return plannerFailure(consumedTokens);
   if (value.tool === null) return plannerFailure(consumedTokens);
-  if (typeof value.tool !== "string" || !catalogNames.has(value.tool))
-    return plannerFailure(consumedTokens);
-  if (
-    !isRecord(value.args) ||
-    typeof value.confidence !== "number" ||
-    value.confidence < 0 ||
-    value.confidence > 1
-  ) {
+  if (typeof value.tool !== "string" || !catalogNames.has(value.tool)) return plannerFailure(consumedTokens);
+  if (!isRecord(value.args) || typeof value.confidence !== "number" || value.confidence < 0 || value.confidence > 1) {
     return plannerFailure(consumedTokens);
   }
   const tool = opts.tools[value.tool as AllowedTool];
-  if (!tool || !hasOnlySchemaKeys(value.args, schemaFor(tool.parameters)))
-    return plannerFailure(consumedTokens);
+  if (!tool || !hasOnlySchemaKeys(value.args, schemaFor(tool.parameters))) return plannerFailure(consumedTokens);
   const parsed = tool.parameters.safeParse(value.args);
   if (!parsed.success || !isRecord(parsed.data)) return plannerFailure(consumedTokens);
   const result = {

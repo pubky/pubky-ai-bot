@@ -131,7 +131,10 @@ export type JebDirectModelConfig = Pick<Config, "model" | "modelFallback" | "mod
  * on JEB_MODEL with the same single fallback as createJebBrain, inside the
  * per-step budget from modelStepTimeoutMs.
  */
-export async function callJebModel<T>(cfg: JebDirectModelConfig, call: (attempt: ModelAttempt) => Promise<T>): Promise<T> {
+export async function callJebModel<T>(
+  cfg: JebDirectModelConfig,
+  call: (attempt: ModelAttempt) => Promise<T>,
+): Promise<T> {
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), modelStepTimeoutMs(cfg));
   try {

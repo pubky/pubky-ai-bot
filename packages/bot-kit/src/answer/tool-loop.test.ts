@@ -70,7 +70,9 @@ describe("createToolLoop", () => {
       timeouts: { modelTimeoutMs: 2_000 },
       budgets: { answerBudgetMs: 30_000, toolMaxSteps: 2 },
       maxOutputTokens: 4_096,
-      beforeModel: async () => { beforeCalls += 1; },
+      beforeModel: async () => {
+        beforeCalls += 1;
+      },
     });
     expect((await loop.run({ prompt: "inspect" })).text).toBe("final-compose");
     expect(modelCalls).toBe(3);
@@ -91,19 +93,32 @@ describe("createToolLoop", () => {
           text: "",
           toolCalls: [{ toolName: "post", args: {} }],
           toolResults: [result],
-          response: { messages: [{ role: "assistant", content: "" }, { role: "tool", content: JSON.stringify(result) }] },
+          response: {
+            messages: [
+              { role: "assistant", content: "" },
+              { role: "tool", content: JSON.stringify(result) },
+            ],
+          },
         };
       }
       return textResult("used-image");
     };
     const loop = createToolLoop({
       model: { generate, temperature: 1 },
-      tools: { post: { description: "post", parameters: z.object({}), execute: async () => ({ attachments: ["public-image"] }) } },
+      tools: {
+        post: {
+          description: "post",
+          parameters: z.object({}),
+          execute: async () => ({ attachments: ["public-image"] }),
+        },
+      },
       screen: passthroughScreen,
       compose,
       timeouts: { modelTimeoutMs: 2_000 },
       budgets: { answerBudgetMs: 30_000, toolMaxSteps: 3 },
-      afterTool: async () => { pending = true; },
+      afterTool: async () => {
+        pending = true;
+      },
       takeAdditionalMessages: () => {
         if (!pending) return [];
         pending = false;
@@ -216,7 +231,14 @@ function knowledgeSpec(order: string[]): ToolLoopSpec {
     parameters: z.object({ query: z.string() }),
     execute: async () => {
       order.push("search_knowledge");
-      return { chunks: [{ source_url: "https://github.com/BitcoinErrorLog/pubky-knowledge-base/blob/main/Explore/Vibes/Vibes%20Portal.md" }] };
+      return {
+        chunks: [
+          {
+            source_url:
+              "https://github.com/BitcoinErrorLog/pubky-knowledge-base/blob/main/Explore/Vibes/Vibes%20Portal.md",
+          },
+        ],
+      };
     },
   };
 }
@@ -369,12 +391,19 @@ describe("knowledge-first routing", () => {
       expect(tools && "search_posts_by_tag" in tools).toBe(true);
       expect(tools && "get_tag_landscape" in tools).toBe(true);
       if (step === 1) {
-        const result = await (tools?.search_posts_by_tag as { execute: (args: unknown) => Promise<unknown> }).execute({});
+        const result = await (tools?.search_posts_by_tag as { execute: (args: unknown) => Promise<unknown> }).execute(
+          {},
+        );
         return {
           text: "",
           toolCalls: [{ toolName: "search_posts_by_tag", args: { tag: "paykit" } }],
           toolResults: [result],
-          response: { messages: [{ role: "assistant", content: "" }, { role: "tool", content: JSON.stringify(result) }] },
+          response: {
+            messages: [
+              { role: "assistant", content: "" },
+              { role: "tool", content: JSON.stringify(result) },
+            ],
+          },
         };
       }
       return textResult("tagged");
@@ -782,10 +811,11 @@ describe("evidence composition retry", () => {
       timeouts: { modelTimeoutMs: 2_000 },
       budgets: { answerBudgetMs: 30_000, toolMaxSteps: 10 },
       knowledgeFirst: route(false, "How does recovery work?"),
-      beforeModel: async ({ messages }) => [
-        ...messages,
-        { role: "user", content: [{ type: "image", image: "data:image/png;base64,AA==" }] },
-      ] as CoreMessage[],
+      beforeModel: async ({ messages }) =>
+        [
+          ...messages,
+          { role: "user", content: [{ type: "image", image: "data:image/png;base64,AA==" }] },
+        ] as CoreMessage[],
     });
 
     const out = await loop.run({ prompt: "How does recovery work?" });

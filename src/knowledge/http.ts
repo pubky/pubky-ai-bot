@@ -34,7 +34,10 @@ export const remoteKnowledgePayloadSchema = z
         z
           .object({
             title: z.string().min(1),
-            url: z.string().url().refine((value) => value.startsWith("https://")),
+            url: z
+              .string()
+              .url()
+              .refine((value) => value.startsWith("https://")),
             source_id: z.string().min(1),
             corpus_version: z.string().min(1),
             snippet: z.string().min(1).max(240),
@@ -116,7 +119,11 @@ function readBody(req: IncomingMessage, maxBytes = 8_192): Promise<string> {
 function titleFor(chunk: RetrievalResult["chunks"][number]): string {
   if (chunk.source_url) {
     const path = new URL(chunk.source_url).pathname.split("/").filter(Boolean);
-    const leaf = path.at(-1)?.replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ").trim();
+    const leaf = path
+      .at(-1)
+      ?.replace(/\.[a-z0-9]+$/i, "")
+      .replace(/[-_]+/g, " ")
+      .trim();
     if (leaf) return leaf;
   }
   return chunk.product || chunk.component || chunk.source_id;
@@ -131,10 +138,17 @@ function snippetFor(content: string): string {
 }
 
 function isPublicChunk(chunk: RetrievalResult["chunks"][number]): boolean {
-  return PUBLIC_STATUS_SET.has(chunk.status) && chunk.confidentiality === "public" && !!chunk.source_url?.startsWith("https://");
+  return (
+    PUBLIC_STATUS_SET.has(chunk.status) &&
+    chunk.confidentiality === "public" &&
+    !!chunk.source_url?.startsWith("https://")
+  );
 }
 
-export function publicKnowledgePayloadDetails(result: RetrievalResult): { payload: RemoteKnowledgePayload; droppedByVisibility: number } {
+export function publicKnowledgePayloadDetails(result: RetrievalResult): {
+  payload: RemoteKnowledgePayload;
+  droppedByVisibility: number;
+} {
   const visible = result.chunks.filter(isPublicChunk);
   const droppedByVisibility = result.chunks.length - visible.length;
   const seen = new Set<string>();
@@ -155,25 +169,34 @@ export function publicKnowledgePayloadDetails(result: RetrievalResult): { payloa
     });
     if (chunks.length === 6) break;
   }
-  return { payload: { audience: "public", chunks, truncated: result.truncated || chunks.length < result.chunks.length }, droppedByVisibility };
+  return {
+    payload: { audience: "public", chunks, truncated: result.truncated || chunks.length < result.chunks.length },
+    droppedByVisibility,
+  };
 }
 
 export function publicKnowledgePayload(result: RetrievalResult): RemoteKnowledgePayload {
   return publicKnowledgePayloadDetails(result).payload;
 }
 export function assertKnowledgeEndpointConfig(
-  enabled: boolean, token: string | undefined, privateHost: string | undefined,
+  enabled: boolean,
+  token: string | undefined,
+  privateHost: string | undefined,
 ): void {
   if (!enabled) return;
   if (!token || Buffer.byteLength(token, "utf8") < 32) {
     throw new Error("PUBCHI_KNOWLEDGE_TOKEN must be at least 32 bytes when knowledge endpoint is enabled");
   }
   if (!privateHost || !/^[a-z0-9][a-z0-9._-]*$/i.test(privateHost)) {
-    throw new Error("JEB_KNOWLEDGE_PRIVATE_HOST must be a hostname without scheme, port or path when knowledge is enabled");
+    throw new Error(
+      "JEB_KNOWLEDGE_PRIVATE_HOST must be a hostname without scheme, port or path when knowledge is enabled",
+    );
   }
 }
 
-export function createKnowledgeHandler(opts: KnowledgeRetrievalOptions): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+export function createKnowledgeHandler(
+  opts: KnowledgeRetrievalOptions,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const now = opts.now ?? Date.now;
   const buckets = new Map<string, Bucket>();
   const retrieve =

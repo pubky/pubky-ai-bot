@@ -13,7 +13,10 @@ import { startFakeOpenAI } from "../tests/fake-openai.js";
  * step-10 move (`npx tsx scripts/capture-answer-payloads.ts`). Inputs must stay fixed.
  */
 const FIXTURES = JSON.parse(
-  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../tests/fixtures/answer-tool-loop-payloads.json"), "utf8"),
+  readFileSync(
+    join(dirname(fileURLToPath(import.meta.url)), "../tests/fixtures/answer-tool-loop-payloads.json"),
+    "utf8",
+  ),
 ) as {
   hello: Payload;
   factCheck: Payload;
@@ -45,8 +48,7 @@ const factCheck: ChainPost = {
 
 function summarize(body: Record<string, unknown>): Payload {
   const messages = (body.messages as Array<{ role: string; content: unknown }>) ?? [];
-  const tools =
-    (body.tools as Array<{ type?: string; function?: { name?: string } }>) ?? [];
+  const tools = (body.tools as Array<{ type?: string; function?: { name?: string } }>) ?? [];
   return {
     model: body.model as string,
     temperature: body.temperature as number,

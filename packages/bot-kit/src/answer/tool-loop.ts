@@ -36,10 +36,7 @@ export type ToolLoopCompose = {
   deterministicText: string;
 };
 
-export type ToolLoopScreen = (
-  value: unknown,
-  opts: { tool: string },
-) => { value: unknown; flags: ScreenFlag[] };
+export type ToolLoopScreen = (value: unknown, opts: { tool: string }) => { value: unknown; flags: ScreenFlag[] };
 
 export type ToolLoopSpec = {
   description: string;
@@ -212,9 +209,11 @@ function withFlags(trace: unknown[], screenFlags: ScreenFlag[], budgetExhausted:
 }
 
 function containsImage(messages: CoreMessage[]): boolean {
-  return messages.some((message) =>
-    Array.isArray(message.content) &&
-    message.content.some((part) => part && typeof part === "object" && "type" in part && part.type === "image"));
+  return messages.some(
+    (message) =>
+      Array.isArray(message.content) &&
+      message.content.some((part) => part && typeof part === "object" && "type" in part && part.type === "image"),
+  );
 }
 
 function boundedJson(value: unknown, max: number): string {
@@ -275,33 +274,35 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
   const fatal = new Set(opts.fatalToolMessages ?? DEFAULT_FATAL);
   const state = { screenFlags: [] as ScreenFlag[], knowledgeMs: 0, toolsMs: 0 };
 
-  const wrap = <A, R>(name: string, fn: (args: A) => Promise<R>, signal?: AbortSignal) => async (args: A): Promise<R> => {
-    const bounded = <T>(work: Promise<T>): Promise<T> => (signal ? raceAbort(signal, work) : work);
-    if (opts.beforeTool) await bounded(opts.beforeTool(name));
-    const toolStarted = Date.now();
-    const recordMs = () => {
-      const toolMs = Date.now() - toolStarted;
-      if (opts.knowledgeTool?.(name)) state.knowledgeMs += toolMs;
-      else state.toolsMs += toolMs;
+  const wrap =
+    <A, R>(name: string, fn: (args: A) => Promise<R>, signal?: AbortSignal) =>
+    async (args: A): Promise<R> => {
+      const bounded = <T>(work: Promise<T>): Promise<T> => (signal ? raceAbort(signal, work) : work);
+      if (opts.beforeTool) await bounded(opts.beforeTool(name));
+      const toolStarted = Date.now();
+      const recordMs = () => {
+        const toolMs = Date.now() - toolStarted;
+        if (opts.knowledgeTool?.(name)) state.knowledgeMs += toolMs;
+        else state.toolsMs += toolMs;
+      };
+      try {
+        const out = await bounded(fn(args));
+        recordMs();
+        const screened = opts.screen(out, { tool: name });
+        if (screened.flags.length) state.screenFlags.push(...screened.flags);
+        if (opts.afterTool) await opts.afterTool(name, screened.value);
+        return screened.value as R;
+      } catch (e) {
+        recordMs();
+        if (isAbort(e)) throw e;
+        const msg = e instanceof Error ? e.message : String(e);
+        if (fatal.has(msg)) throw e;
+        const screened = opts.screen({ error: msg }, { tool: name });
+        if (screened.flags.length) state.screenFlags.push(...screened.flags);
+        if (opts.afterTool) await opts.afterTool(name, screened.value);
+        return screened.value as R;
+      }
     };
-    try {
-      const out = await bounded(fn(args));
-      recordMs();
-      const screened = opts.screen(out, { tool: name });
-      if (screened.flags.length) state.screenFlags.push(...screened.flags);
-      if (opts.afterTool) await opts.afterTool(name, screened.value);
-      return screened.value as R;
-    } catch (e) {
-      recordMs();
-      if (isAbort(e)) throw e;
-      const msg = e instanceof Error ? e.message : String(e);
-      if (fatal.has(msg)) throw e;
-      const screened = opts.screen({ error: msg }, { tool: name });
-      if (screened.flags.length) state.screenFlags.push(...screened.flags);
-      if (opts.afterTool) await opts.afterTool(name, screened.value);
-      return screened.value as R;
-    }
-  };
 
   const registered: Record<string, unknown> = {};
   const toolSchemas: Array<{ name: string; description: string; parameters: unknown }> = [];
@@ -315,9 +316,10 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     });
   }
   const graphNames = new Set(opts.knowledgeFirst?.graphTools ?? []);
-  const modelTools = !opts.knowledgeFirst || opts.knowledgeFirst.allowGraphTools
-    ? registered
-    : Object.fromEntries(Object.entries(registered).filter(([name]) => !graphNames.has(name)));
+  const modelTools =
+    !opts.knowledgeFirst || opts.knowledgeFirst.allowGraphTools
+      ? registered
+      : Object.fromEntries(Object.entries(registered).filter(([name]) => !graphNames.has(name)));
   const schemasFor = (stepTools: Record<string, unknown> | undefined): unknown[] => {
     if (!stepTools) return [];
     const names = new Set(Object.keys(stepTools));
@@ -396,12 +398,17 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       ];
     }
 
-    const generate = async (stepMessages: CoreMessage[], stepTools: Record<string, unknown> | undefined, signal: AbortSignal) => {
-      const boundedMessages = (await opts.beforeModel?.({
-        messages: stepMessages,
-        toolSchemas: schemasFor(stepTools),
-        maxOutputTokens: opts.maxOutputTokens,
-      })) ?? stepMessages;
+    const generate = async (
+      stepMessages: CoreMessage[],
+      stepTools: Record<string, unknown> | undefined,
+      signal: AbortSignal,
+    ) => {
+      const boundedMessages =
+        (await opts.beforeModel?.({
+          messages: stepMessages,
+          toolSchemas: schemasFor(stepTools),
+          maxOutputTokens: opts.maxOutputTokens,
+        })) ?? stepMessages;
       const imageBearing = containsImage(boundedMessages);
       try {
         const out = await opts.model.generate({
@@ -509,13 +516,11 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (remaining() <= 0) break;
       const attemptsLeft = 2 - attempt;
-      const composeMs = Math.min(
-        opts.timeouts.modelTimeoutMs,
-        Math.max(1, Math.floor(remaining() / attemptsLeft)),
-      );
-      const attemptMessages = attempt === 0
-        ? composeMessages
-        : trimmedComposeMessages(messages, opts.compose.fromEvidencePrompt, forcedKnowledgeEvidence);
+      const composeMs = Math.min(opts.timeouts.modelTimeoutMs, Math.max(1, Math.floor(remaining() / attemptsLeft)));
+      const attemptMessages =
+        attempt === 0
+          ? composeMessages
+          : trimmedComposeMessages(messages, opts.compose.fromEvidencePrompt, forcedKnowledgeEvidence);
       try {
         const generated = await runWithStepTimeout(composeMs, input.abortSignal, (signal) =>
           generate(attemptMessages, undefined, signal),

@@ -106,18 +106,20 @@ function budgetsFor<T extends Tier>(tier: T) {
 }
 
 function tenantFor<T extends Tier>(tier: T) {
-  return z.object({
-    schema: z.literal("pubchi-tenant"),
-    version: zVersion1,
-    bot: zPubky,
-    owner: zPubky,
-    key_generation: z.number().int().min(1).optional(),
-    tier: z.literal(tier),
-    brain: BrainRefV1Schema,
-    budgets: budgetsFor(tier),
-    created_at: zUnix,
-    updated_at: zUnix,
-  }).strict();
+  return z
+    .object({
+      schema: z.literal("pubchi-tenant"),
+      version: zVersion1,
+      bot: zPubky,
+      owner: zPubky,
+      key_generation: z.number().int().min(1).optional(),
+      tier: z.literal(tier),
+      brain: BrainRefV1Schema,
+      budgets: budgetsFor(tier),
+      created_at: zUnix,
+      updated_at: zUnix,
+    })
+    .strict();
 }
 
 export const TenantV1Schema = z.discriminatedUnion("tier", [

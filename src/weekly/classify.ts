@@ -56,7 +56,17 @@ export function parseFeedbackClassification(text: string): FeedbackClassificatio
 }
 
 export async function classifyFeedbackPost(
-  cfg: Pick<Config, "cannedReply" | "modelApiKey" | "modelBaseUrl" | "model" | "modelFallback" | "modelFallbackAfterMs" | "modelTimeoutMs" | "modelTemperature">,
+  cfg: Pick<
+    Config,
+    | "cannedReply"
+    | "modelApiKey"
+    | "modelBaseUrl"
+    | "model"
+    | "modelFallback"
+    | "modelFallbackAfterMs"
+    | "modelTimeoutMs"
+    | "modelTemperature"
+  >,
   content: string,
 ): Promise<{ classification: FeedbackClassification | null; tokens: number }> {
   if (cfg.cannedReply !== undefined && cfg.cannedReply !== "") {

@@ -28,7 +28,10 @@ export function isNoneOutput(text: string): boolean {
 
 export function noneReason(text: string, fallback: string): string {
   const t = text.trim();
-  const lines = t.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = t
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
   if (lines.length >= 2) return lines.slice(1).join(" ").slice(0, 240);
   const rest = t.replace(/^none\b[:.\s-]*/i, "").trim();
   return rest || fallback;
@@ -41,7 +44,14 @@ export function asCompletion(out: string | DraftCompletion): DraftCompletion {
 export async function completeDraft(opts: {
   cfg?: Pick<
     Config,
-    "modelApiKey" | "modelBaseUrl" | "model" | "modelFallback" | "modelFallbackAfterMs" | "modelTimeoutMs" | "modelTemperature" | "cannedReply"
+    | "modelApiKey"
+    | "modelBaseUrl"
+    | "model"
+    | "modelFallback"
+    | "modelFallbackAfterMs"
+    | "modelTimeoutMs"
+    | "modelTemperature"
+    | "cannedReply"
   >;
   prompt: string;
   complete?: DraftCompleteFn;
@@ -96,7 +106,14 @@ export async function composeDraftProse(opts: {
   evidenceNotes: string;
   cfg?: Pick<
     Config,
-    "modelApiKey" | "modelBaseUrl" | "model" | "modelFallback" | "modelFallbackAfterMs" | "modelTimeoutMs" | "modelTemperature" | "cannedReply"
+    | "modelApiKey"
+    | "modelBaseUrl"
+    | "model"
+    | "modelFallback"
+    | "modelFallbackAfterMs"
+    | "modelTimeoutMs"
+    | "modelTemperature"
+    | "cannedReply"
   >;
   complete?: DraftCompleteFn;
   noneFallback: string;

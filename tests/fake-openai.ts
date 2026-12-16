@@ -3,9 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 export type FakeOpenAIHandler = (
   call: number,
   body: Record<string, unknown>,
-) =>
-  | { status?: number; delayMs?: number; json: Record<string, unknown> }
-  | { hang: true; delayMs?: number };
+) => { status?: number; delayMs?: number; json: Record<string, unknown> } | { hang: true; delayMs?: number };
 
 export function completionJson(content: string, extras?: { toolCalls?: unknown[] }): Record<string, unknown> {
   const message: Record<string, unknown> = {
@@ -28,9 +26,7 @@ export function completionJson(content: string, extras?: { toolCalls?: unknown[]
 }
 
 /** Test-only OpenAI-compatible stub. Never import from src/. */
-export function startFakeOpenAI(opts?: {
-  handler?: FakeOpenAIHandler;
-}): Promise<{
+export function startFakeOpenAI(opts?: { handler?: FakeOpenAIHandler }): Promise<{
   url: string;
   server: Server;
   calls: { n: number };
@@ -73,7 +69,9 @@ export function startFakeOpenAI(opts?: {
         if (status >= 400) {
           res.end(
             JSON.stringify(
-              "error" in decided.json ? decided.json : { error: { message: "fake-openai-error", type: "server_error" } },
+              "error" in decided.json
+                ? decided.json
+                : { error: { message: "fake-openai-error", type: "server_error" } },
             ),
           );
           return;

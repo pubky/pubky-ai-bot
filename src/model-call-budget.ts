@@ -38,8 +38,12 @@ export function estimateModelCallHardUpperBound(args: {
   visualTokens: number;
   maxOutputTokens: number;
 }): number {
-  if (!Number.isSafeInteger(args.visualTokens) || args.visualTokens < 0 ||
-      !Number.isSafeInteger(args.maxOutputTokens) || args.maxOutputTokens <= 0) {
+  if (
+    !Number.isSafeInteger(args.visualTokens) ||
+    args.visualTokens < 0 ||
+    !Number.isSafeInteger(args.maxOutputTokens) ||
+    args.maxOutputTokens <= 0
+  ) {
     throw new Error("invalid model call bound inputs");
   }
   const schemas = args.toolSchemas ?? [];
@@ -56,9 +60,11 @@ export function estimateModelCallHardUpperBound(args: {
 }
 
 export function messagesContainImages(messages: CoreMessage[]): boolean {
-  return messages.some((message) =>
-    Array.isArray(message.content) &&
-    message.content.some((part) => part && typeof part === "object" && "type" in part && part.type === "image"));
+  return messages.some(
+    (message) =>
+      Array.isArray(message.content) &&
+      message.content.some((part) => part && typeof part === "object" && "type" in part && part.type === "image"),
+  );
 }
 
 /** Preserve all text/tool context while removing binary image parts. */

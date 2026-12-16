@@ -40,12 +40,15 @@ const PublicEvidenceUriSchema = z
   .max(PUBLIC_EVIDENCE_URI_MAX_LENGTH)
   .refine(isCanonicalPublicEvidenceUri, "evidence URI must be a canonical public Pubky URI");
 
-const SourceUriSchema = z.string().regex(SOURCE_URI).refine((uri) => {
-  if (!uri.startsWith("pubky://")) return true;
-  const path = uri.slice("pubky://".length + 52);
-  if (path.startsWith("/pub/social/v1/")) return isCanonicalPublicEvidenceUri(uri);
-  return !path.startsWith("/priv/");
-});
+const SourceUriSchema = z
+  .string()
+  .regex(SOURCE_URI)
+  .refine((uri) => {
+    if (!uri.startsWith("pubky://")) return true;
+    const path = uri.slice("pubky://".length + 52);
+    if (path.startsWith("/pub/social/v1/")) return isCanonicalPublicEvidenceUri(uri);
+    return !path.startsWith("/priv/");
+  });
 
 const C5TargetSchema = z
   .object({
@@ -69,7 +72,12 @@ const C5LabelSchema = z
 const C5SuggestionSchema = z
   .object({
     label: C5LabelSchema,
-    rationale: z.string().refine((value) => codePointLength(value) >= 1 && codePointLength(value) <= C6_RATIONALE_MAX, "rationale must be 1-120 code points"),
+    rationale: z
+      .string()
+      .refine(
+        (value) => codePointLength(value) >= 1 && codePointLength(value) <= C6_RATIONALE_MAX,
+        "rationale must be 1-120 code points",
+      ),
     evidence: z.array(PublicEvidenceUriSchema).min(1).max(8),
     already_applied: z.boolean(),
     source: z.enum(["vocab", "open"]),
@@ -214,7 +222,8 @@ export function parsePubchiAnswerV1(input: unknown): ParseResult<PubchiAnswerV1>
   if (isC5 && isC6) return err("SCHEMA_INVALID");
   if (isC5) {
     const c5Fields = [parsed.value.section, parsed.value.target, parsed.value.tag_suggestions];
-    if (c5Fields.some((value) => value !== undefined) && c5Fields.some((value) => value === undefined)) return err("SCHEMA_INVALID");
+    if (c5Fields.some((value) => value !== undefined) && c5Fields.some((value) => value === undefined))
+      return err("SCHEMA_INVALID");
     if (parsed.value.section !== "tag_suggestions") return err("SCHEMA_INVALID");
   }
   if (isC6) {
@@ -230,7 +239,8 @@ export function parsePubchiAnswerV1(input: unknown): ParseResult<PubchiAnswerV1>
       labels.add(normalized);
       if (!suggestion.evidence.every((uri) => topEvidence.has(uri) || uri === targetUri)) return err("SCHEMA_INVALID");
     }
-    if (parsed.value.target.snapshot_sha256 === null && parsed.value.tag_suggestions.length > 0) return err("SCHEMA_INVALID");
+    if (parsed.value.target.snapshot_sha256 === null && parsed.value.tag_suggestions.length > 0)
+      return err("SCHEMA_INVALID");
   }
   if (parsed.value.section === "draft_post" && parsed.value.draft_post) {
     const topEvidence = new Set(parsed.value.evidence.map((item) => item.uri));
@@ -245,7 +255,11 @@ export function parsePubchiAnswerV1(input: unknown): ParseResult<PubchiAnswerV1>
   }
   if (parsed.value.basis !== undefined) {
     const graphKind = parsed.value.scope?.graph.kind;
-    if ((parsed.value.basis === "model" || parsed.value.basis === "knowledge" || parsed.value.basis === "web") && graphKind !== "none") return err("SCHEMA_INVALID");
+    if (
+      (parsed.value.basis === "model" || parsed.value.basis === "knowledge" || parsed.value.basis === "web") &&
+      graphKind !== "none"
+    )
+      return err("SCHEMA_INVALID");
     if (parsed.value.basis === "graph" && graphKind === "none") return err("SCHEMA_INVALID");
     if (parsed.value.basis === "model" && parsed.value.citations?.length) return err("SCHEMA_INVALID");
   }

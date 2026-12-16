@@ -113,7 +113,9 @@ describe("openai-compatible adapter", () => {
   });
 
   it("constructs the provider's real OpenAI-compatible multimodal image request", async () => {
-    const bytes = new Uint8Array(readFileSync(new URL("../../../../tests/fixtures/images/one-pixel.png", import.meta.url)));
+    const bytes = new Uint8Array(
+      readFileSync(new URL("../../../../tests/fixtures/images/one-pixel.png", import.meta.url)),
+    );
     const brain = createHostedMoonshotBrain({
       model: "kimi-k3",
       apiKey: "sk-test",
@@ -121,13 +123,15 @@ describe("openai-compatible adapter", () => {
       temperature: 1,
     });
     await brain.generate({
-      messages: [{
-        role: "user",
-        content: [
-          { type: "text", text: "Describe only relevant visual evidence." },
-          { type: "image", image: bytes, mimeType: "image/png" },
-        ],
-      }],
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Describe only relevant visual evidence." },
+            { type: "image", image: bytes, mimeType: "image/png" },
+          ],
+        },
+      ],
       temperature: 1,
       abortSignal: new AbortController().signal,
     });
@@ -162,9 +166,9 @@ describe("openai-compatible adapter", () => {
 
   it("requires base URL and API key", () => {
     expect(() => createOpenAICompatibleBrain({ model: "m", apiKey: "k" })).toThrow(/base URL/);
-    expect(() =>
-      createOpenAICompatibleBrain({ model: "m", apiKey: "", baseUrl: "http://127.0.0.1:9/v1" }),
-    ).toThrow(/API key/);
+    expect(() => createOpenAICompatibleBrain({ model: "m", apiKey: "", baseUrl: "http://127.0.0.1:9/v1" })).toThrow(
+      /API key/,
+    );
   });
 });
 
@@ -257,9 +261,7 @@ describe("ollama adapter", () => {
 
 describe("brain egress allowlist", () => {
   it("allows api.moonshot.ai and loopback", () => {
-    expect(() =>
-      createHostedMoonshotBrain({ model: "kimi-k3", apiKey: "sk-test" }),
-    ).not.toThrow();
+    expect(() => createHostedMoonshotBrain({ model: "kimi-k3", apiKey: "sk-test" })).not.toThrow();
     expect(() =>
       createOpenAICompatibleBrain({
         model: "m",
@@ -331,9 +333,9 @@ describe("brain egress allowlist", () => {
         return new Response(null, { status: 302, headers: { Location: "https://evil.example/" } });
       },
     });
-    await expect(guarded("http://127.0.0.1:9/v1/chat/completions", { headers: { Authorization: "Bearer k" } })).rejects.toThrow(
-      /redirect/,
-    );
+    await expect(
+      guarded("http://127.0.0.1:9/v1/chat/completions", { headers: { Authorization: "Bearer k" } }),
+    ).rejects.toThrow(/redirect/);
     expect(followed).toBe(false);
   });
 
