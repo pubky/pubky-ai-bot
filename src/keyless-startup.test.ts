@@ -9,6 +9,7 @@ afterEach(() => {
   process.env = env;
   vi.restoreAllMocks();
   vi.doUnmock("./signing-key.js");
+  vi.doUnmock("./jeb-main.js");
   vi.resetModules();
 });
 
@@ -31,6 +32,7 @@ it.each(keylessRoles)("starts %s without importing Jeb's signing-key loader", as
     throw new Error("unexpected signing-key import");
   });
   vi.doMock("./signing-key.js", load);
+  if (role !== "nlq") vi.doMock("./jeb-main.js", load);
   // Exercise the real role dispatch and config validation, stopping before database access.
   const stop = new Error("reached database setup");
   vi.spyOn(pg, "Pool").mockImplementation(function () {
@@ -59,3 +61,35 @@ it.each(["all", "publish", "tags"])("still requires a signing key for %s", async
   setRole(role);
   await expect(import("./main.js")).rejects.toThrow(/PUBKY_BOT_SECRET_KEY_HEX.*is required/);
 });
+
+for (const role of ["pubchi", "pubchi-migrate"]) {
+  const start = () => (role === "pubchi" ? import("./pubchi-main.js") : import("./pubchi-migrate.js"));
+
+  it(`starts the dedicated ${role} entry without a role flag or Jeb configuration`, async () => {
+    setRole(role);
+    process.argv = process.argv.slice(0, 2);
+    process.env.JEB_WRITER_EPOCH = "invalid";
+    const load = vi.fn<() => never>(() => {
+      throw new Error("unexpected Jeb startup");
+    });
+    vi.doMock("./jeb-main.js", load);
+    vi.doMock("./signing-key.js", load);
+    const stop = new Error("reached pool");
+    vi.spyOn(pg, "Pool").mockImplementation(function () {
+      throw stop;
+    });
+    await expect(start()).rejects.toBe(stop);
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it.each(["all", "publish", role === "pubchi" ? "pubchi-migrate" : "pubchi"])(
+    `${role} refuses to switch to %s before opening the database`,
+    async (other) => {
+      setRole(role);
+      process.argv[3] = other;
+      const pool = vi.spyOn(pg, "Pool");
+      await expect(start()).rejects.toThrow("Unexpected arguments for " + role);
+      expect(pool).not.toHaveBeenCalled();
+    },
+  );
+}

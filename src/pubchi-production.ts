@@ -1,4 +1,4 @@
-import type { Config } from "./config.js";
+import type { PubchiProcessConfig } from "./pubchi/process.js";
 import { assertExactAllowedOrigins, isLoopbackBind, pubchiBind } from "./pubchi/env.js";
 import { assertPubchiRuntimeDatabaseConfig, PUBCHI_RUNTIME_ROLE } from "./pubchi-database.js";
 
@@ -16,7 +16,7 @@ export const PUBCHI_DISALLOWED_ENV_NAMES = [
 ] as const;
 
 function present(env: NodeJS.ProcessEnv, name: string): boolean {
-  return env[name] !== undefined && env[name] !== "";
+  return Boolean(env[name]?.trim());
 }
 
 function requirePresent(env: NodeJS.ProcessEnv, name: string): void {
@@ -32,7 +32,9 @@ function requireHttpsUrl(env: NodeJS.ProcessEnv, name: string): void {
   }
 }
 
-export function assertPubchiProductionConfig(cfg: Config, env: NodeJS.ProcessEnv = process.env): void {
+type ProductionConfig = Pick<PubchiProcessConfig, "databaseUrl" | "nexusUrl" | "scoutUrl"> & { role: string };
+
+export function assertPubchiProductionConfig(cfg: ProductionConfig, env: NodeJS.ProcessEnv = process.env): void {
   if (cfg.role !== PUBCHI_RUNTIME_ROLE) throw new Error("Pubchi production requires --role pubchi");
   for (const name of PUBCHI_DISALLOWED_ENV_NAMES) {
     if (env[name] !== undefined) throw new Error(`Pubchi production forbids ${name}`);
@@ -55,7 +57,7 @@ export function assertPubchiProductionConfig(cfg: Config, env: NodeJS.ProcessEnv
   if (publicBind && env.PUBCHI_BIND_DANGEROUS !== "1") {
     throw new Error("public Pubchi bind requires PUBCHI_BIND_DANGEROUS=1");
   }
-  const origins = assertExactAllowedOrigins(env.PUBCHI_ALLOWED_ORIGINS);
+  const origins = assertExactAllowedOrigins(env.PUBCHI_ALLOWED_ORIGINS ?? "");
   if (publicBind && origins.length === 0) {
     throw new Error("public Pubchi bind requires PUBCHI_ALLOWED_ORIGINS");
   }

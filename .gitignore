@@ -13,6 +13,8 @@ node_modules
 jspm_packages/
 dist
 dist-contract/
+dist-pubchi/
+dist-pubchi-migrate/
 .prove-emit/
 *.tsbuildinfo
 *.tgz

@@ -28,8 +28,8 @@ function requireDatabaseUrl(env: NodeJS.ProcessEnv): string {
   return url;
 }
 
-export function assertPubchiMigrationConfig(env: NodeJS.ProcessEnv = process.env): void {
-  requireDatabaseUrl(env);
+export function assertPubchiMigrationConfig(env: NodeJS.ProcessEnv = process.env): string {
+  const databaseUrl = requireDatabaseUrl(env);
   for (const name of ALTERNATE_DATABASE_ENV_NAMES) {
     if (env[name] !== undefined) throw new Error(`Pubchi migration forbids ${name}`);
   }
@@ -42,6 +42,7 @@ export function assertPubchiMigrationConfig(env: NodeJS.ProcessEnv = process.env
   if (env.PUBCHI_BIND !== undefined || env.PUBCHI_PORT !== undefined) {
     throw new Error("Pubchi migration forbids HTTP bind configuration");
   }
+  return databaseUrl;
 }
 
 export function assertPubchiRuntimeDatabaseConfig(env: NodeJS.ProcessEnv = process.env): void {
@@ -66,10 +67,7 @@ export async function runPubchiMigrations(
     log.info({ role: PUBCHI_MIGRATOR_ROLE, mode: "migration" }, "Pubchi migrations applied");
   } catch (error) {
     thrown = error;
-    log.info(
-      { err: String(error), role: PUBCHI_MIGRATOR_ROLE, mode: "migration" },
-      "Pubchi migrations failed",
-    );
+    log.info({ err: String(error), role: PUBCHI_MIGRATOR_ROLE, mode: "migration" }, "Pubchi migrations failed");
   } finally {
     try {
       await flushLog();
@@ -85,9 +83,7 @@ export async function runPubchiMigrations(
   if (thrown !== undefined) throw thrown;
 }
 
-export async function pubchiMigrationsReady(
-  migrator: Pick<PubchiMigrator, "allMigrationsApplied">,
-): Promise<boolean> {
+export async function pubchiMigrationsReady(migrator: Pick<PubchiMigrator, "allMigrationsApplied">): Promise<boolean> {
   return migrator.allMigrationsApplied();
 }
 
@@ -115,8 +111,7 @@ function pgCodeOf(error: unknown): string | undefined {
   return undefined;
 }
 
-export const PUBCHI_RUNTIME_TABLE_EXISTS_SQL =
-  "SELECT to_regclass($1) IS NOT NULL AS present";
+export const PUBCHI_RUNTIME_TABLE_EXISTS_SQL = "SELECT to_regclass($1) IS NOT NULL AS present";
 
 type RuntimeTableProbeOk = { ok: true };
 type RuntimeTableProbeFail = {
@@ -141,7 +136,7 @@ function probeFailureMessage(probed: RuntimeTableProbeFail): string {
 }
 
 export async function probePubchiRuntimeTables(pool: {
-  query: (sql: string, values?: unknown[]) => Promise<{ rows?: Array<{ present?: boolean }> } | unknown>;
+  query: (sql: string, values?: unknown[]) => Promise<unknown>;
 }): Promise<RuntimeTableProbeOk | RuntimeTableProbeFail> {
   for (const table of PUBCHI_RUNTIME_TABLES) {
     try {
@@ -220,10 +215,9 @@ export async function pubchiRuntimeReadiness(
           }
         })();
         readinessInFlight.set(pool, fastCheck);
-        fastCheck.finally(() => {
+        return fastCheck.finally(() => {
           if (readinessInFlight.get(pool) === fastCheck) readinessInFlight.delete(pool);
         });
-        return fastCheck;
       }
       return cached.result;
     }
@@ -235,7 +229,11 @@ export async function pubchiRuntimeReadiness(
     } catch {
       const result: ReadinessResult = { config: true, database: false, migrations: false };
       if (cacheTtlMs > 0) {
-        readinessStructureCache.set(pool, { at: nowMs, result, ttlMs: Math.min(cacheTtlMs, READINESS_NEGATIVE_CACHE_MS) });
+        readinessStructureCache.set(pool, {
+          at: nowMs,
+          result,
+          ttlMs: Math.min(cacheTtlMs, READINESS_NEGATIVE_CACHE_MS),
+        });
       }
       return result;
     }
@@ -243,7 +241,11 @@ export async function pubchiRuntimeReadiness(
     if (!tables.ok) {
       const result: ReadinessResult = { config: true, database: false, migrations: false };
       if (cacheTtlMs > 0) {
-        readinessStructureCache.set(pool, { at: nowMs, result, ttlMs: Math.min(cacheTtlMs, READINESS_NEGATIVE_CACHE_MS) });
+        readinessStructureCache.set(pool, {
+          at: nowMs,
+          result,
+          ttlMs: Math.min(cacheTtlMs, READINESS_NEGATIVE_CACHE_MS),
+        });
       }
       return result;
     }
@@ -265,7 +267,11 @@ export async function pubchiRuntimeReadiness(
     } catch {
       const result: ReadinessResult = { config: true, database: true, migrations: false };
       if (cacheTtlMs > 0) {
-        readinessStructureCache.set(pool, { at: nowMs, result, ttlMs: Math.min(cacheTtlMs, READINESS_NEGATIVE_CACHE_MS) });
+        readinessStructureCache.set(pool, {
+          at: nowMs,
+          result,
+          ttlMs: Math.min(cacheTtlMs, READINESS_NEGATIVE_CACHE_MS),
+        });
       }
       return result;
     }
@@ -273,7 +279,7 @@ export async function pubchiRuntimeReadiness(
 
   if (cacheTtlMs > 0) {
     readinessInFlight.set(pool, probe);
-    probe.finally(() => {
+    return probe.finally(() => {
       if (readinessInFlight.get(pool) === probe) readinessInFlight.delete(pool);
     });
   }
