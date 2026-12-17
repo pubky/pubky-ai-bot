@@ -1,0 +1,61 @@
+import pg from "pg";
+import { afterEach, expect, it, vi } from "vitest";
+
+const argv = process.argv;
+const env = process.env;
+
+afterEach(() => {
+  process.argv = argv;
+  process.env = env;
+  vi.restoreAllMocks();
+  vi.doUnmock("./signing-key.js");
+  vi.resetModules();
+});
+
+function setRole(role: string) {
+  process.argv = [process.execPath, "main.js", "--role", role];
+  process.env = {
+    DATABASE_URL: "postgres://test@127.0.0.1:1/unused",
+    JEB_NEXUS_URL: "https://nexus.example",
+    JEB_SCOUT_URL: "https://scout.example",
+    JEB_BRAIN: "moonshot",
+    ...(role === "pubchi" ? { JEB_MODEL_API_KEY: "test-key" } : {}),
+  };
+}
+
+const keylessRoles = ["pubchi", "pubchi-migrate", "nlq"];
+
+it.each(keylessRoles)("starts %s without importing Jeb's signing-key loader", async (role) => {
+  setRole(role);
+  const load = vi.fn<() => never>(() => {
+    throw new Error("unexpected signing-key import");
+  });
+  vi.doMock("./signing-key.js", load);
+  // Exercise the real role dispatch and config validation, stopping before database access.
+  const stop = new Error("reached database setup");
+  vi.spyOn(pg, "Pool").mockImplementation(function () {
+    throw stop;
+  });
+  await expect(import("./main.js")).rejects.toBe(stop);
+  expect(load).not.toHaveBeenCalled();
+});
+
+for (const role of keylessRoles) {
+  it.each(["PUBKY_BOT_SECRET_KEY_HEX", "PUBKY_BOT_SECRET_KEY_FILE", "PUBKY_BOT_MNEMONIC"])(
+    `${role} rejects %s before opening a database connection`,
+    async (name) => {
+      setRole(role);
+      process.env[name] = "forbidden-test-value";
+      const pool = vi.spyOn(pg, "Pool");
+      await expect(import("./main.js")).rejects.toThrow(
+        role === "nlq" ? /key material must not be present/ : new RegExp(`forbids ${name}`),
+      );
+      expect(pool).not.toHaveBeenCalled();
+    },
+  );
+}
+
+it.each(["all", "publish", "tags"])("still requires a signing key for %s", async (role) => {
+  setRole(role);
+  await expect(import("./main.js")).rejects.toThrow(/PUBKY_BOT_SECRET_KEY_HEX.*is required/);
+});

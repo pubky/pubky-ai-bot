@@ -11,7 +11,7 @@
  * (or JEB_POLICY_URL, or --how-i-work <uri>) for the How I work post
  * (content/announcement.json).
  * --how-i-work without a URI fails. Copy from JEB_PROFILE_NAME /
- * JEB_PROFILE_BIO / JEB_PROFILE_STATUS. Key loading is src/keys.ts.
+ * JEB_PROFILE_BIO / JEB_PROFILE_STATUS. Key loading is in src/signing-key.ts.
  * Refuses under JEB_CONTRACT_MODE=1 and under the replies/global kill switches.
  *
  * --image-uri <uri> reuses a public file owned by the bot.
@@ -22,7 +22,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Store } from "../src/db.js";
 import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../src/homeserver.js";
-import { secretFromEnv } from "../src/keys.js";
+import { secretFromEnv } from "../src/signing-key.js";
 import {
   assertProfilePublishAllowed,
   buildBotProfile,

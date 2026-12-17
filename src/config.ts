@@ -2,7 +2,6 @@ import { z } from "zod";
 import { assertBrainEgressAllowed, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "./bot-kit/brain/index.js";
 import { writerConfigFromEnv } from "./writer-config.js";
 import { assertSigningKeyMatchesBotPk } from "./homeserver.js";
-import { secretFromEnv } from "./keys.js";
 import { log } from "./log.js";
 import { SECRET_SCRUB_RULES } from "./secret-scrub.js";
 
@@ -281,13 +280,17 @@ export function warnLowProductionLimits(cfg: Pick<Config, "dailyTokenBudget" | "
   }
 }
 
-export function configFromProcessEnv(opts?: { requireSecret: boolean; role?: Config["role"] }): Config {
-  const requireSecret = opts?.requireSecret ?? true;
-  const secretKeyHex = requireSecret ? secretFromEnv() : "00".repeat(32);
+type ConfigOptions = { role?: Config["role"] } & (
+  | { requireSecret: false }
+  | { requireSecret: true; secretKeyHex: string }
+);
+
+export function configFromProcessEnv(opts: ConfigOptions): Config {
+  const secretKeyHex = opts.requireSecret ? opts.secretKeyHex : "00".repeat(32);
   const portRaw = process.env.JEB_PORT ?? process.env.JEB_HEALTH_PORT;
   const adminPortRaw = process.env.JEB_ADMIN_PORT;
   const canned = process.env.JEB_CANNED_REPLY;
-  const role = opts?.role ?? parseRole();
+  const role = opts.role ?? parseRole();
   const { writerEpoch, nexusUrl } = writerConfigFromEnv();
   const imageCdnUrl = process.env.JEB_IMAGE_CDN_URL?.trim().replace(/\/$/, "") || `${new URL(nexusUrl).origin}/static`;
   const imageAllowedHosts = new Set(
@@ -442,7 +445,7 @@ export function configFromProcessEnv(opts?: { requireSecret: boolean; role?: Con
       return out;
     })(),
   });
-  if (requireSecret) {
+  if (opts.requireSecret) {
     assertSigningKeyMatchesBotPk(cfg.secretKeyHex, cfg.botPk);
   }
   warnLowProductionLimits(cfg);

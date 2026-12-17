@@ -16,7 +16,8 @@ import { fetchJson } from "./http.js";
 import { InjectionDetector } from "./injection-detector.js";
 import { ingestOne, maxProcessedTs } from "./ingest.js";
 import { answerMention } from "./answer.js";
-import { secretFromFile, stripKeyMaterialEnv } from "./keys.js";
+import { stripKeyMaterialEnv } from "./keys.js";
+import { secretFromEnv, secretFromFile } from "./signing-key.js";
 import { log } from "./log.js";
 import { Nexus, walkAncestors } from "./nexus.js";
 import { reasonOne } from "./reason.js";
@@ -393,7 +394,7 @@ describe("config validation privacy (F6 / F-06)", () => {
     try {
       let message = "";
       try {
-        configFromProcessEnv({ requireSecret: true });
+        configFromProcessEnv({ requireSecret: true, secretKeyHex: secretFromEnv() });
       } catch (e) {
         message = String(e);
       }

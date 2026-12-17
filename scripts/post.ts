@@ -16,7 +16,7 @@
  * Media is written before the post. v0 uses a blob and file descriptor.
  * v1 writes content-addressed bytes and attaches the public file URI.
  * Specs validation: 2000 chars (short) / 50000 (long) via createPost.
- * Key loading is src/keys.ts. Refuses under JEB_CONTRACT_MODE=1 and under
+ * Key loading is in src/signing-key.ts. Refuses under JEB_CONTRACT_MODE=1 and under
  * the replies/global kill switches (publish, --edit, and --delete). Publish
  * and --edit also refuse when the proactive switch is on. Voice linter
  * warnings are printed and do not block.
@@ -29,7 +29,7 @@ import { buildV1NewPost, prepareWrite, writePrepared, type PostWrite } from "../
 import { writerConfigFromEnv } from "../src/writer-config.js";
 import { Store } from "../src/db.js";
 import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../src/homeserver.js";
-import { secretFromEnv } from "../src/keys.js";
+import { secretFromEnv } from "../src/signing-key.js";
 import { postAppUrl } from "../src/links.js";
 import {
   assertAttachmentCount,

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configFromProcessEnv, warnLowProductionLimits } from "./config.js";
 import { publicBotPk } from "./homeserver.js";
+import { secretFromEnv } from "./signing-key.js";
 import { log } from "./log.js";
 
 const saved = { ...process.env };
@@ -320,7 +321,7 @@ describe("JEB_BOT_PK signing-key verification in configFromProcessEnv", () => {
     const secretHex = "33".repeat(32);
     const derived = publicBotPk(secretHex);
     withDbEnv({ PUBKY_BOT_SECRET_KEY_HEX: secretHex, JEB_BOT_PK: derived });
-    const cfg = configFromProcessEnv({ requireSecret: true, role: "publish" });
+    const cfg = configFromProcessEnv({ requireSecret: true, role: "publish", secretKeyHex: secretFromEnv() });
     expect(cfg.botPk).toBe(derived);
   });
 
@@ -330,7 +331,7 @@ describe("JEB_BOT_PK signing-key verification in configFromProcessEnv", () => {
     withDbEnv({ PUBKY_BOT_SECRET_KEY_HEX: secretHex, JEB_BOT_PK: wrongPk });
     let errMsg = "";
     try {
-      configFromProcessEnv({ requireSecret: true, role: "publish" });
+      configFromProcessEnv({ requireSecret: true, role: "publish", secretKeyHex: secretFromEnv() });
     } catch (e) {
       errMsg = e instanceof Error ? e.message : String(e);
     }

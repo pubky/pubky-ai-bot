@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { entropyToMnemonic } from "bip39";
 import { describe, expect, it, vi } from "vitest";
-import { secretFromEnv } from "./keys.js";
+import { secretFromEnv } from "./signing-key.js";
 import { systemPrompt } from "./compose.js";
 import { SECURITY_PROMPT_ADDENDUM } from "./extraction-guard.js";
 import { assertOutboundClean, containsPromptEcho, PROMPT_ECHO_SHINGLE, scanOutboundText } from "./outbound-gate.js";
