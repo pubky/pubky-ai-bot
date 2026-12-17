@@ -745,7 +745,8 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
                   : {}),
               },
             },
-            consumedTokens: plannerTokens,
+            // Reusing the plan makes no new model call. Its tokens already include any repair.
+            consumedTokens: 0,
           }
         : await modelPlanPubchi({
             brain: opts.brain,
