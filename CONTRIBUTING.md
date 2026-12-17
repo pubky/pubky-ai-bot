@@ -36,7 +36,8 @@ Oxlint uses type information to catch unhandled promises and async callbacks in 
 Vitest rules catch focused tests. The Pubchi import boundary test also walks indirect imports with the Oxc parser. After committing, use `npm run quality:changed -- origin/main`
 with an up-to-date base to check the branch.
 Use `npm run lint:fix` and `npm run format` to apply fixes. CI uses `npm run quality:changed -- <base-commit>`
-to check files changed between the base commit and `HEAD`. Keep unrelated formatting out of your PR.
+to check files changed since the merge base with `HEAD`. On creation or a force push, the deployment branch
+uses `origin/main` as its base. Keep unrelated formatting out of your PR.
 Run `npm run content:check` after editing the announcement.
 
 The standalone typecheck covers the build and operations scripts. The full `npm run typecheck` also needs

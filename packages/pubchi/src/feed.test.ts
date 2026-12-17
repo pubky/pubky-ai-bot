@@ -68,6 +68,22 @@ describe("runFeed", () => {
     expect(result.version).toBe(2);
   });
 
+  it.each([-1, 0.5, Number.MAX_SAFE_INTEGER + 1])("estimates usage for invalid counters (%s)", async (promptTokens) => {
+    const { brain } = countingBrain(() => JSON.stringify(v2()));
+    const original = brain.generate;
+    brain.generate = async (args) => ({ ...(await original(args)), usage: { promptTokens, completionTokens: 1 } });
+    const outcome = await runFeed({
+      tenant: testTenant(),
+      body: { question: "bitcoin", proposal_version: 2 },
+      now: TEST_NOW,
+      brain,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(outcome.usage?.estimated).toBe(true);
+    expect(outcome.usage?.promptTokens).toBeGreaterThan(1);
+    expect(outcome.settlementTokens).toBe(outcome.usage!.promptTokens + outcome.usage!.completionTokens);
+  });
+
   it("omits content for all content and preserves name/icon", async () => {
     const result = await runV2("all content", { content: undefined });
     expect(result).toMatchObject({ version: 2, feed: { name: "Bitcoin feed", icon: "bitcoin" } });
@@ -77,26 +93,29 @@ describe("runFeed", () => {
   it("marks likes unsupported with the exact capability copy", async () => {
     const result = await runV2("sort by likes", { sort: "recent" });
     expect(result.mapping.status).toBe("unsupported");
-    expect(result.mapping.unmapped).toContainEqual(expect.objectContaining({
-      reason: "likes_unavailable",
-      suggestion: "Feeds can’t filter or sort by likes because Pubky does not model likes. Closest options: Popularity (tags/reposts/replies) or Recent.",
-    }));
+    expect(result.mapping.unmapped).toContainEqual(
+      expect.objectContaining({
+        reason: "likes_unavailable",
+        suggestion:
+          "Feeds can’t filter or sort by likes because Pubky does not model likes. Closest options: Popularity (tags/reposts/replies) or Recent.",
+      }),
+    );
   });
 
   it("flags followers reach even when the model emits it", async () => {
     const result = await runV2("followers reach", { reach: "followers" });
     expect(result.mapping.status).toBe("unsupported");
-    expect(result.mapping.unmapped).toEqual(expect.arrayContaining([
-      expect.objectContaining({ reason: "followers_not_authorable" }),
-    ]));
+    expect(result.mapping.unmapped).toEqual(
+      expect.arrayContaining([expect.objectContaining({ reason: "followers_not_authorable" })]),
+    );
   });
 
   it("flags unknown content", async () => {
     const result = await runV2("unknown content", { content: "unknown" });
     expect(result.mapping.status).toBe("unsupported");
-    expect(result.mapping.unmapped).toEqual(expect.arrayContaining([
-      expect.objectContaining({ reason: "unknown_content" }),
-    ]));
+    expect(result.mapping.unmapped).toEqual(
+      expect.arrayContaining([expect.objectContaining({ reason: "unknown_content" })]),
+    );
   });
 
   it("uses an App-provided feed id only for update mode", async () => {
@@ -112,8 +131,7 @@ describe("runFeed", () => {
       now: TEST_NOW,
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result).toMatchObject({ mode: "update", target_feed_id: "feed_123" });
+    expect(out).toMatchObject({ ok: true, result: { mode: "update", target_feed_id: "feed_123" } });
   });
 
   it("keeps v1 behavior when proposal version is absent", async () => {
@@ -124,8 +142,7 @@ describe("runFeed", () => {
       now: TEST_NOW,
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.version).toBe(1);
+    expect(out).toMatchObject({ ok: true, result: { version: 1 } });
   });
 
   it("keeps v1 behavior when the V2 flag is unset", async () => {
@@ -137,8 +154,7 @@ describe("runFeed", () => {
       now: TEST_NOW,
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.version).toBe(1);
+    expect(out).toMatchObject({ ok: true, result: { version: 1 } });
   });
 
   it("does not let a wire-shaped draft bypass the V2 flag", async () => {
@@ -150,8 +166,7 @@ describe("runFeed", () => {
       now: TEST_NOW,
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.version).toBe(1);
+    expect(out).toMatchObject({ ok: true, result: { version: 1 } });
     expect(brain.calls).toBe(1);
   });
 
@@ -179,13 +194,11 @@ describe("runFeed", () => {
     });
     expect(out).toMatchObject({ ok: false, code: "FEED_SPECS_INVALID" });
     expect(brain.calls).toBe(2);
-    if (!out.ok) expect(out.settlementTokens).toBeGreaterThan(1);
+    expect(out.settlementTokens).toBeGreaterThan(1);
   });
 
   it("overwrites model-supplied created_at with server now", async () => {
-    const brain = countingBrain(() =>
-      JSON.stringify({ ...TWO_HOP_BITCOIN_FEED, created_at: 1_750_000_000 }),
-    );
+    const brain = countingBrain(() => JSON.stringify({ ...TWO_HOP_BITCOIN_FEED, created_at: 1_750_000_000 }));
     const out = await runFeed({
       tenant: testTenant(),
       body: { question: "make a two-hop bitcoin feed" },
@@ -195,8 +208,7 @@ describe("runFeed", () => {
     expect(out.ok).toBe(true);
     if (!out.ok) return;
     const parsed = parseFeedProposalV1(out.result);
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) expect(parsed.value.feed.created_at).toBe(TEST_NOW);
+    expect(parsed).toMatchObject({ ok: true, value: { feed: { created_at: TEST_NOW } } });
     expect(brain.lastMaxOutputTokens).toBe(1200);
     expect(brain.lastProviderOptions).toEqual({ moonshot: { thinking: { type: "disabled" } } });
   });
@@ -252,18 +264,20 @@ describe("runFeed", () => {
       brain,
     });
     expect(out.ok).toBe(true);
-    expect(systemPrompt).toBe([
-      "A Pubky feed is a feed of POSTS, never a list of people or profiles.",
-      "Convert the request into one JSON object with this shape:",
-      "{\"feed\":{\"tags\":string[],\"domain_tags\":string[],\"reach\":\"following\"|\"friends\"|\"all\"|\"wot\"|\"me\",\"layout\":\"columns\"|\"wide\"|\"visual\"|\"list\",\"sort\":\"recent\"|\"popularity\",\"content\":\"short\"|\"long\"|\"image\"|\"video\"|\"link\"|\"file\"|\"collection\"},\"name\":string}.",
-      "tags and domain_tags are the allowed tag filters; reach, sort, layout, and content must use only the listed enum values.",
-      "Do not emit created_at; the server sets it. reach wot means two-hop web of trust.",
-      "If asked for people tagged X, express the supported equivalent as posts tagged X and explain that in name.",
-      "Example: 'bitcoin posts from my follows' -> {\"feed\":{\"tags\":[\"bitcoin\"],\"domain_tags\":[],\"reach\":\"following\",\"layout\":\"columns\",\"sort\":\"recent\",\"content\":\"short\"},\"name\":\"Bitcoin posts from my follows\"}.",
-      "Example: 'people tagged bitcoin and synonym' -> {\"feed\":{\"tags\":[\"bitcoin\",\"synonym\"],\"domain_tags\":[],\"reach\":\"all\",\"layout\":\"columns\",\"sort\":\"recent\",\"content\":\"short\"},\"name\":\"Posts tagged bitcoin or synonym\"}.",
-      "Likes are unsupported: return exactly {\"unsupported\":\"likes\"}. Followers reach is unsupported: return exactly {\"unsupported\":\"reach\"}.",
-      "Return only JSON.",
-    ].join(" "));
+    expect(systemPrompt).toBe(
+      [
+        "A Pubky feed is a feed of POSTS, never a list of people or profiles.",
+        "Convert the request into one JSON object with this shape:",
+        '{"feed":{"tags":string[],"domain_tags":string[],"reach":"following"|"friends"|"all"|"wot"|"me","layout":"columns"|"wide"|"visual"|"list","sort":"recent"|"popularity","content":"short"|"long"|"image"|"video"|"link"|"file"|"collection"},"name":string}.',
+        "tags and domain_tags are the allowed tag filters; reach, sort, layout, and content must use only the listed enum values.",
+        "Do not emit created_at; the server sets it. reach wot means two-hop web of trust.",
+        "If asked for people tagged X, express the supported equivalent as posts tagged X and explain that in name.",
+        'Example: \'bitcoin posts from my follows\' -> {"feed":{"tags":["bitcoin"],"domain_tags":[],"reach":"following","layout":"columns","sort":"recent","content":"short"},"name":"Bitcoin posts from my follows"}.',
+        'Example: \'people tagged bitcoin and synonym\' -> {"feed":{"tags":["bitcoin","synonym"],"domain_tags":[],"reach":"all","layout":"columns","sort":"recent","content":"short"},"name":"Posts tagged bitcoin or synonym"}.',
+        'Likes are unsupported: return exactly {"unsupported":"likes"}. Followers reach is unsupported: return exactly {"unsupported":"reach"}.',
+        "Return only JSON.",
+      ].join(" "),
+    );
   });
 
   it("includes owner context in the proposal prompt", async () => {
@@ -297,15 +311,15 @@ describe("runFeed", () => {
         userPrompt = String(args.messages.find((message) => message.role === "user")?.content ?? "");
         return {
           text: JSON.stringify({
-        feed: {
-          tags: ["bitcoin", "synonym"],
-          domain_tags: [],
-          reach: "all",
-          layout: "columns",
-          sort: "recent",
-          content: "short",
-        },
-        name: "Posts tagged bitcoin or synonym",
+            feed: {
+              tags: ["bitcoin", "synonym"],
+              domain_tags: [],
+              reach: "all",
+              layout: "columns",
+              sort: "recent",
+              content: "short",
+            },
+            name: "Posts tagged bitcoin or synonym",
           }),
           response: { messages: [] },
         };
@@ -317,11 +331,10 @@ describe("runFeed", () => {
       now: TEST_NOW,
       brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.feed.feed.tags).toEqual(["bitcoin", "synonym"]);
-      expect(out.result.feed.name.toLowerCase()).toContain("posts");
-    }
+    expect(out).toMatchObject({
+      ok: true,
+      result: { feed: { feed: { tags: ["bitcoin", "synonym"] }, name: expect.stringMatching(/posts/i) } },
+    });
     expect(systemPrompt).toContain("A Pubky feed is a feed of POSTS");
     expect(userPrompt).toContain("all the people tagged bitcoin and all the people tagged synonym");
   });
@@ -331,7 +344,7 @@ describe("runFeed", () => {
     const telemetry: string[] = [];
     const brain = countingBrain(() => {
       calls += 1;
-      return calls === 1 ? "{\"feed\":{\"tags\":[]}}" : JSON.stringify(TWO_HOP_BITCOIN_FEED);
+      return calls === 1 ? '{"feed":{"tags":[]}}' : JSON.stringify(TWO_HOP_BITCOIN_FEED);
     });
     const out = await runFeed({
       tenant: testTenant(),

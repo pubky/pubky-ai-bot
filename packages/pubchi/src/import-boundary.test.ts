@@ -28,6 +28,8 @@ async function sourceFiles(directory: string): Promise<string[]> {
   return files.flat();
 }
 
+const appSource = resolve(process.cwd(), "src");
+
 function violatesPackageBoundary(file: string, spec: string): boolean {
   if (spec === schemasPackage) return !file.startsWith(join(packagesRoot, "pubchi", "src") + sep);
   if (spec.startsWith("@pubky/")) return true;
@@ -37,10 +39,36 @@ function violatesPackageBoundary(file: string, spec: string): boolean {
   // the physical packages/ layout and the legacy src/ symlink layout.
   if (file.startsWith(schemasSource + sep)) return !resolve(dirname(file), spec).startsWith(schemasSource + sep);
   if (spec.split(/[/\\]/).includes("pubchi-schemas")) return true;
-  return spec.startsWith("../../src/");
+  const target = resolve(dirname(file), spec);
+  if (target === appSource || target.startsWith(appSource + sep)) return true;
+
+  // The build also resolves packages via src/<package>. A sibling package
+  // is allowed through that layout, but a root app module is not.
+  const [pkg, folder, ...rest] = relative(packagesRoot, file).split(sep);
+  if (folder !== "src") return false;
+  const logicalFile = join(appSource, pkg, ...rest);
+  const logicalTarget = resolve(dirname(logicalFile), spec);
+  const [first] = relative(appSource, logicalTarget).split(sep);
+  return first !== ".." && first !== pkg && !existsSync(join(packagesRoot, first, "src"));
 }
 
 describe("package import boundaries", () => {
+  it("rejects paths back into app source at any package depth", () => {
+    const file = join(packagesRoot, "bot-kit", "src", "feature.ts");
+    const nested = join(packagesRoot, "pubchi", "src", "tools", "search.ts");
+    expect(violatesPackageBoundary(file, "../../../src/db.js")).toBe(true);
+    expect(violatesPackageBoundary(nested, "../../../../src/./publish.js")).toBe(true);
+    expect(violatesPackageBoundary(nested, "../../../../src")).toBe(true);
+    expect(violatesPackageBoundary(file, "../../src/publish.js")).toBe(true);
+    expect(violatesPackageBoundary(nested, "../../../src/db.js")).toBe(true);
+    expect(violatesPackageBoundary(file, "../db.js")).toBe(true);
+    expect(violatesPackageBoundary(nested, "../../publish.js")).toBe(true);
+    expect(violatesPackageBoundary(file, "@pubky/pubchi")).toBe(true);
+    expect(violatesPackageBoundary(file, "./helpers.js")).toBe(false);
+    expect(violatesPackageBoundary(file, "../../../src-other/foo.js")).toBe(false);
+    expect(violatesPackageBoundary(nested, "../../bot-kit/brain/index.js")).toBe(false);
+  });
+
   it("allows only Pubchi to import the exact schema workspace entry", () => {
     const file = join(packagesRoot, "pubchi", "src", "process.ts");
     expect(violatesPackageBoundary(file, "@pubky/pubchi-schemas")).toBe(false);

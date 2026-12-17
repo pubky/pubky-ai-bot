@@ -5,20 +5,22 @@ import {
   parseFeedProposalV2,
   type FeedDraftV2,
   type FeedProposalV1,
-  type FeedProposalV2,
+  type parseFeedProposal,
   type TenantV1,
 } from "@pubky/pubchi-schemas";
 import type { Brain } from "../bot-kit/brain/types.js";
 import type { ServiceErrorCode } from "./codes.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";
-import { estimateBrainTokens } from "./brain-usage.js";
+import { estimateBrainTokens, reportedUsageTokens } from "../bot-kit/brain/usage.js";
 import { pubchiFeedProposalV2Enabled } from "./env.js";
+
+type FeedProposal = Extract<ReturnType<typeof parseFeedProposal>, { ok: true }>["value"];
 
 export type FeedTiming = { nexus_ms?: number; nlq_ms?: number; brain_ms?: number };
 export type FeedUsage = { promptTokens: number; completionTokens: number; estimated: boolean };
 export type FeedOk = {
   ok: true;
-  result: FeedProposalV1 | FeedProposalV2;
+  result: FeedProposal;
   timings?: FeedTiming;
   settlementTokens?: number;
   usage?: FeedUsage;
@@ -72,24 +74,6 @@ const FEED_MAX_OUTPUT_TOKENS = 1200;
 const LIKES_COPY =
   "Feeds can’t filter or sort by likes because Pubky does not model likes. Closest options: Popularity (tags/reposts/replies) or Recent.";
 const BRAIN_PROVIDER_OPTIONS = { moonshot: { thinking: { type: "disabled" } } };
-
-function reportedUsageTokens(
-  usage:
-    | {
-        totalTokens?: number;
-        promptTokens?: number;
-        completionTokens?: number;
-        reasoningTokens?: number;
-      }
-    | undefined,
-): number | undefined {
-  if (!usage) return undefined;
-  const fields = [usage.promptTokens, usage.completionTokens, usage.reasoningTokens].filter(
-    (value): value is number => typeof value === "number" && Number.isFinite(value),
-  );
-  if (fields.length > 0) return fields.reduce((sum, value) => sum + value, 0);
-  return typeof usage.totalTokens === "number" && Number.isFinite(usage.totalTokens) ? usage.totalTokens : undefined;
-}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -194,17 +178,17 @@ export async function runFeed(opts: {
         generated,
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error("feed_wall_clock")), remaining)),
       ]);
-      const promptTokens =
-        timed.usage?.promptTokens ?? Math.max(1, Math.ceil((systemPrompt.length + content.length) / 4));
-      const completionTokens = timed.usage?.completionTokens ?? Math.max(1, Math.ceil(timed.text.length / 4));
+      const reported = reportedUsageTokens(timed.usage);
+      const counters = reported === undefined ? undefined : timed.usage;
+      const promptTokens = counters?.promptTokens ?? Math.max(1, Math.ceil((systemPrompt.length + content.length) / 4));
+      const completionTokens = counters?.completionTokens ?? Math.max(1, Math.ceil(timed.text.length / 4));
       usage = {
         promptTokens: usage.promptTokens + promptTokens,
         completionTokens: usage.completionTokens + completionTokens,
-        estimated:
-          usage.estimated || timed.usage?.promptTokens === undefined || timed.usage?.completionTokens === undefined,
+        estimated: usage.estimated || counters?.promptTokens === undefined || counters?.completionTokens === undefined,
       };
       consumedTokens +=
-        reportedUsageTokens(timed.usage) ??
+        reported ??
         estimateBrainTokens(
           [
             { role: "system", content: systemPrompt },
@@ -224,7 +208,7 @@ export async function runFeed(opts: {
   const parse = (
     text: string,
   ):
-    | { ok: true; result: FeedProposalV1 | FeedProposalV2 }
+    | { ok: true; result: FeedProposal }
     | { ok: false; cause: "json_parse" | "schema" | "unsupported_intent"; code?: ServiceErrorCode } => {
     let parsedJson: unknown;
     try {

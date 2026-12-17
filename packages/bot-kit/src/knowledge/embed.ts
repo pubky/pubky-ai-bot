@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -57,10 +57,14 @@ export function embedDtype(): EmbedDtype {
   throw new Error(`invalid JEB_EMBED_DTYPE ${raw}`);
 }
 
-function cacheHasLocalModel(cacheDir: string): boolean {
-  const hf = path.join(cacheDir, "models--Xenova--bge-small-en-v1.5");
-  const nested = path.join(cacheDir, "Xenova", "bge-small-en-v1.5");
-  return existsSync(hf) || existsSync(nested);
+async function cacheHasLocalModel(cacheDir: string, dtype: EmbedDtype): Promise<boolean> {
+  // Transformers.js uses the nested model ID and an ONNX file per dtype.
+  const suffix = { fp32: "", fp16: "_fp16", q8: "_quantized", q4: "_q4" }[dtype];
+  const files = ["config.json", "tokenizer.json", "tokenizer_config.json", `onnx/model${suffix}.onnx`];
+  const stats = await Promise.all(
+    files.map((file) => stat(path.join(cacheDir, LOCAL_EMBED_MODEL, file)).catch(() => undefined)),
+  );
+  return stats.every((file) => file?.isFile() && file.size > 0);
 }
 
 export function localFilesOnly(): boolean {
@@ -117,16 +121,16 @@ function configureTransformersEnv(
 
 async function loadLocalExtractor(runtime?: EmbedRuntime): Promise<Extractor> {
   if (disposing) await disposing;
-  const cacheDir = modelCacheDir(runtime);
-  const onlyLocal = localFilesOnly();
-  if (onlyLocal && !cacheHasLocalModel(cacheDir)) {
-    throw knowledgeUnavailable(`embedding model missing in ${cacheDir}; runtime must not download`);
-  }
   if (localPipeline) return localPipeline;
   if (!loading) {
     loading = (async () => {
       try {
+        const cacheDir = modelCacheDir(runtime);
+        const onlyLocal = localFilesOnly();
         const dtype = embedDtype();
+        if (onlyLocal && !(await cacheHasLocalModel(cacheDir, dtype))) {
+          throw knowledgeUnavailable(`embedding model missing in ${cacheDir}; runtime must not download`);
+        }
         const device = embedDevice();
         const threads = embedThreads();
         const mod = await import("@huggingface/transformers");
@@ -191,9 +195,7 @@ export function localEmbedder(runtime?: EmbedRuntime): Embedder {
       const extractor = await loadLocalExtractor(runtime);
       const out: number[][] = [];
       for (let offset = 0; offset < texts.length; offset += LOCAL_EMBED_BATCH_SIZE) {
-        const batch = texts
-          .slice(offset, offset + LOCAL_EMBED_BATCH_SIZE)
-          .map((text) => text.slice(0, 8000) || " ");
+        const batch = texts.slice(offset, offset + LOCAL_EMBED_BATCH_SIZE).map((text) => text.slice(0, 8000) || " ");
         const result = await extractor(batch.length === 1 ? batch[0] : batch, {
           pooling: "mean",
           normalize: true,

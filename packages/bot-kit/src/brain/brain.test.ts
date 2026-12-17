@@ -112,6 +112,40 @@ describe("openai-compatible adapter", () => {
     expect(JSON.stringify(fake.bodies.at(-1))).not.toContain("image_url");
   });
 
+  it("rejects a system-only request before contacting the provider", async () => {
+    const brain = createOpenAICompatibleBrain({ model: "m", apiKey: "test", baseUrl: fake.url });
+    const before = fake.calls.n;
+    await expect(
+      brain.generate({
+        messages: [{ role: "system", content: "instructions" }],
+        temperature: 1,
+        abortSignal: new AbortController().signal,
+      }),
+    ).rejects.toThrow(/system message requires/);
+    expect(fake.calls.n).toBe(before);
+  });
+
+  it.each([
+    { prompt_tokens: -1, completion_tokens: 3 },
+    { prompt_tokens: 1, completion_tokens: 0.5 },
+    { prompt_tokens: Number.MAX_SAFE_INTEGER + 1, completion_tokens: 1 },
+    { prompt_tokens: Number.MAX_SAFE_INTEGER, completion_tokens: 1 },
+  ])("treats malformed raw usage as unknown ($prompt_tokens, $completion_tokens)", async (usage) => {
+    const brain = createOpenAICompatibleBrain({
+      model: "m",
+      apiKey: "test",
+      baseUrl: fake.url,
+      fetchImpl: async () => Response.json({ ...completionJson("answer"), usage }),
+    });
+    const result = await brain.generate({
+      messages: [{ role: "user", content: "hello" }],
+      temperature: 1,
+      abortSignal: new AbortController().signal,
+    });
+    expect(result.text).toBe("answer");
+    expect(result.usage).toEqual({});
+  });
+
   it("constructs the provider's real OpenAI-compatible multimodal image request", async () => {
     const bytes = new Uint8Array(
       readFileSync(new URL("../../../../tests/fixtures/images/one-pixel.png", import.meta.url)),
@@ -327,6 +361,49 @@ describe("brain egress allowlist", () => {
     expect(sent.every((row) => !row.url.includes("evil.example"))).toBe(true);
     expect(sent.every((row) => row.redirect === "error")).toBe(true);
     expect(sent.some((row) => row.auth?.includes("sk-secret-key-never-leave"))).toBe(true);
+  });
+
+  it("records potential spend for a lost response but skips an already cancelled request", async () => {
+    let attempts = 0;
+    let possibleCharges = 0;
+    const guarded = createGuardedBrainFetch({
+      fetchImpl: async () => {
+        attempts += 1;
+        throw new Error("connection lost");
+      },
+      onPossibleSpend: () => {
+        possibleCharges += 1;
+      },
+    });
+    const url = "http://127.0.0.1:9/v1/chat/completions";
+    await expect(guarded(url, { signal: AbortSignal.abort() })).rejects.toThrow(/abort/i);
+    expect(attempts).toBe(0);
+    expect(possibleCharges).toBe(0);
+    await expect(guarded(url)).rejects.toThrow("connection lost");
+    expect(attempts).toBe(1);
+    expect(possibleCharges).toBe(1);
+  });
+
+  it.each([
+    ["ENOTFOUND", 0],
+    ["EAI_AGAIN", 0],
+    ["ECONNREFUSED", 0],
+    ["UND_ERR_CONNECT_TIMEOUT", 0],
+    ["ECONNRESET", 1],
+    ["ETIMEDOUT", 1],
+  ] as const)("distinguishes a failed connection from a lost response (%s)", async (code, charges) => {
+    let possibleCharges = 0;
+    const cause = Object.assign(new Error(code), { code });
+    const guarded = createGuardedBrainFetch({
+      fetchImpl: async () => {
+        throw new TypeError("fetch failed", { cause });
+      },
+      onPossibleSpend: () => {
+        possibleCharges++;
+      },
+    });
+    await expect(guarded("http://127.0.0.1:9/v1/chat/completions")).rejects.toThrow("fetch failed");
+    expect(possibleCharges).toBe(charges);
   });
 
   it("createGuardedBrainFetch errors on 302 and does not follow", async () => {

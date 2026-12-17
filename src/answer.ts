@@ -1,8 +1,5 @@
 import type pg from "pg";
-import {
-  createToolLoop,
-  type ToolLoopSpec,
-} from "./bot-kit/answer/tool-loop.js";
+import { createToolLoop, type ToolLoopSpec } from "./bot-kit/answer/tool-loop.js";
 import type { Config } from "./config.js";
 import { composeReply, PUBKY_ONLY_ADDENDUM, systemPrompt } from "./compose.js";
 import type { ChainPost } from "./context.js";
@@ -23,15 +20,12 @@ import { metrics } from "./metrics.js";
 import { createJebBrain, modelStepTimeoutMs } from "./model.js";
 import { ImageContext, type ImageContextDeps } from "./image-understanding.js";
 import { emitImageEvent } from "./image-observability.js";
-import {
-  estimateModelCallHardUpperBound,
-  messagesContainImages,
-  withoutImages,
-} from "./model-call-budget.js";
+import { estimateModelCallHardUpperBound, messagesContainImages, withoutImages } from "./model-call-budget.js";
 import {
   releaseTextTokens,
   reserveTextTokens,
   reserveVisualTokens,
+  settleTextTokens,
   settleVisualTokens,
   type TextTokenReservation,
   type TokenLedgerPersona,
@@ -127,16 +121,18 @@ export interface AnswerResult {
 
 const ZERO_PHASE: PhaseMs = { knowledge: 0, tools: 0, model: 0, compose: 0 };
 
-const COMPOSE_FROM_EVIDENCE =
-  "Compose from the evidence gathered so far; say what you could not check.";
-const DETERMINISTIC_COMPOSE =
-  "I gathered evidence, but answer composition failed or timed out. Please retry.";
+const COMPOSE_FROM_EVIDENCE = "Compose from the evidence gathered so far; say what you could not check.";
+const DETERMINISTIC_COMPOSE = "I gathered evidence, but answer composition failed or timed out. Please retry.";
 
 function abortError(): Error {
   return Object.assign(new Error("aborted"), { name: "AbortError" });
 }
 
-function asSpec(t: { description: string; parameters: unknown; execute: (args: never) => Promise<unknown> }): ToolLoopSpec {
+function asSpec(t: {
+  description: string;
+  parameters: unknown;
+  execute: (args: never) => Promise<unknown>;
+}): ToolLoopSpec {
   return { description: t.description, parameters: t.parameters, execute: t.execute };
 }
 
@@ -192,7 +188,16 @@ export async function answerMention(
     };
   }
   if (guard.action === "fixed") {
-    return { intent: "answer", content: guard.reply, sources: [], toolTrace: [], tokens: 0, violations: [], phaseMs: ZERO_PHASE, interactionPostUris: [] };
+    return {
+      intent: "answer",
+      content: guard.reply,
+      sources: [],
+      toolTrace: [],
+      tokens: 0,
+      violations: [],
+      phaseMs: ZERO_PHASE,
+      interactionPostUris: [],
+    };
   }
   const intent = classifyIntent({
     text: mention.content,
@@ -200,17 +205,30 @@ export async function answerMention(
     isSelf: mention.author === botPk,
   });
   if (intent === "ignore") {
-    return { intent, content: null, sources: [], toolTrace: [], tokens: 0, violations: [], phaseMs: ZERO_PHASE, interactionPostUris: [] };
+    return {
+      intent,
+      content: null,
+      sources: [],
+      toolTrace: [],
+      tokens: 0,
+      violations: [],
+      phaseMs: ZERO_PHASE,
+      interactionPostUris: [],
+    };
   }
   if (intent === "decline") {
-    return { intent, content: DECLINE_REPLY, sources: [], toolTrace: [], tokens: 0, violations: [], phaseMs: ZERO_PHASE, interactionPostUris: [] };
+    return {
+      intent,
+      content: DECLINE_REPLY,
+      sources: [],
+      toolTrace: [],
+      tokens: 0,
+      violations: [],
+      phaseMs: ZERO_PHASE,
+      interactionPostUris: [],
+    };
   }
-  const workflowCapability =
-    intent === "translate"
-      ? "translate"
-      : intent === "evidence_map"
-        ? "evidence_map"
-        : null;
+  const workflowCapability = intent === "translate" ? "translate" : intent === "evidence_map" ? "evidence_map" : null;
   if (persona && workflowCapability && !persona.capabilities.enabled.has(workflowCapability)) {
     return {
       intent: "decline",
@@ -254,14 +272,15 @@ export async function answerMention(
         botPk,
       }
     : undefined;
-  const tokenPersona: TokenLedgerPersona | undefined = personaIdentity && personaBudgets
-    ? {
-        identity: personaIdentity,
-        dailyTokens: personaBudgets.daily_tokens,
-        userDailyTokens: personaBudgets.per_user_daily_tokens,
-        imageDailyTokens: personaBudgets.image_tokens_daily,
-      }
-    : undefined;
+  const tokenPersona: TokenLedgerPersona | undefined =
+    personaIdentity && personaBudgets
+      ? {
+          identity: personaIdentity,
+          dailyTokens: personaBudgets.daily_tokens,
+          userDailyTokens: personaBudgets.per_user_daily_tokens,
+          imageDailyTokens: personaBudgets.image_tokens_daily,
+        }
+      : undefined;
   // Persona ceilings exist only in the Postgres ledgers; without them the call is unbounded.
   if (tokenPersona && !scout?.pool) throw new Error("token budget bound unavailable");
   const scoutCatalog = scout
@@ -271,13 +290,14 @@ export async function answerMention(
         mentionKey: scout.mentionKey,
         author: scout.author,
         storeSwitchOn: scout.storeSwitchOn,
-        persona: personaIdentity && personaBudgets
-          ? {
-              identity: personaIdentity,
-              dailyCeiling: personaBudgets.scout_calls_daily,
-              perMentionCeiling: personaBudgets.scout_calls_per_mention,
-            }
-          : undefined,
+        persona:
+          personaIdentity && personaBudgets
+            ? {
+                identity: personaIdentity,
+                dailyCeiling: personaBudgets.scout_calls_daily,
+                perMentionCeiling: personaBudgets.scout_calls_per_mention,
+              }
+            : undefined,
       })
     : null;
   const webPool = scout?.pool;
@@ -289,9 +309,10 @@ export async function answerMention(
         pool: webPool,
         mentionKey: scout?.mentionKey,
         storeSwitchOn: scout?.storeWebSwitchOn ?? (async () => false),
-        persona: personaIdentity && personaBudgets
-          ? { identity: personaIdentity, dailyCeiling: personaBudgets.web_calls_daily }
-          : undefined,
+        persona:
+          personaIdentity && personaBudgets
+            ? { identity: personaIdentity, dailyCeiling: personaBudgets.web_calls_daily }
+            : undefined,
         onEvidence: (record) => {
           webEvidence.push(record);
           if ("sources" in record) {
@@ -326,9 +347,7 @@ export async function answerMention(
           search_web: asSpec(webTool),
         }
       : {}),
-    ...(scoutCatalog
-      ? Object.fromEntries(Object.entries(scoutCatalog).map(([n, t]) => [n, asSpec(t)]))
-      : {}),
+    ...(scoutCatalog ? Object.fromEntries(Object.entries(scoutCatalog).map(([n, t]) => [n, asSpec(t)])) : {}),
   };
   const selectedNames = persona
     ? new Set(selectPersonaToolNames(intentAllowed, Object.keys(tools), persona.capabilities))
@@ -349,14 +368,15 @@ export async function answerMention(
   );
   const knowledgeRoute = routeKnowledgeQuestion(mention.content, undefined, intent);
   const knowledgeQuery = contextualKnowledgeQuery(mention, chain, botPk);
-  const knowledgeFirst = knowledgeRoute.requireKnowledge && knowledgeQuery && "search_knowledge" in selected
-    ? {
-        tool: "search_knowledge",
-        args: { query: knowledgeQuery },
-        graphTools: GRAPH_TAG_TOOLS,
-        allowGraphTools: knowledgeRoute.allowGraphTools,
-      }
-    : undefined;
+  const knowledgeFirst =
+    knowledgeRoute.requireKnowledge && knowledgeQuery && "search_knowledge" in selected
+      ? {
+          tool: "search_knowledge",
+          args: { query: knowledgeQuery },
+          graphTools: GRAPH_TAG_TOOLS,
+          allowGraphTools: knowledgeRoute.allowGraphTools,
+        }
+      : undefined;
   if (gate && (await gate.blocked())) throw new Error("generation switch on");
   if (budgetExceeded && (await budgetExceeded())) throw new Error("token budget exceeded");
   if (abortSignal?.aborted) throw abortError();
@@ -365,8 +385,7 @@ export async function answerMention(
   const imageAbortSignal = abortSignal ? AbortSignal.any([abortSignal, imageBudgetSignal]) : imageBudgetSignal;
   // Images are never sent to a provider without the authoritative Postgres
   // reservation path. Production reason calls always provide scout.pool.
-  const imagesSwitchedOff = async () =>
-    scout?.personaSwitchOn ? scout.personaSwitchOn("images") : false;
+  const imagesSwitchedOff = async () => (scout?.personaSwitchOn ? scout.personaSwitchOn("images") : false);
   const imagesEnabled =
     cfg.imageEnabled &&
     brain.capabilities.supportsImages &&
@@ -377,16 +396,20 @@ export async function answerMention(
   let modelStartedAt: number | null = null;
   let imageModelCalls = 0;
   let textReservation: TextTokenReservation | undefined;
+  let textMayBeBilled = false;
   const answerBudgetMs = cfg.answerBudgetMs ?? 180_000;
   const reservationTtlMs = Math.max(answerBudgetMs, cfg.replyDeadlineMs ?? answerBudgetMs) + 30_000;
-  const imageContext = new ImageContext({ ...cfg, imageEnabled: imagesEnabled }, {
-    ...scout?.imageDeps,
-    abortSignal: imageAbortSignal,
-    fetchPost: async (uri) => {
-      const post = await nexus.post(uri);
-      return post ? asChainPost(post) : null;
+  const imageContext = new ImageContext(
+    { ...cfg, imageEnabled: imagesEnabled },
+    {
+      ...scout?.imageDeps,
+      abortSignal: imageAbortSignal,
+      fetchPost: async (uri) => {
+        const post = await nexus.post(uri);
+        return post ? asChainPost(post) : null;
+      },
     },
-  });
+  );
   const admitImageCall = async (
     messages: Parameters<typeof withoutImages>[0],
     toolSchemas: Parameters<typeof estimateModelCallHardUpperBound>[0]["toolSchemas"],
@@ -403,7 +426,10 @@ export async function answerMention(
         maxOutputTokens,
       });
     } catch {
-      log.warn({ event: "image_call_bound_failed", mention_key: scout.mentionKey }, "dropping images from unbounded model call");
+      log.warn(
+        { event: "image_call_bound_failed", mention_key: scout.mentionKey },
+        "dropping images from unbounded model call",
+      );
       return false;
     }
     const previousEstimatedTokens = visualReservation?.estimatedTokens ?? 0;
@@ -454,7 +480,10 @@ export async function answerMention(
   };
   try {
     await imageContext.addPosts([mention], "mention");
-    await imageContext.addPosts(chain.filter((post) => post.uri !== mention.uri), "thread");
+    await imageContext.addPosts(
+      chain.filter((post) => post.uri !== mention.uri),
+      "thread",
+    );
     if (abortSignal?.aborted) throw abortError();
     const guidance = intentGuidance(intent);
     const evidenceMap = intent === "evidence_map" ? ` ${evidenceMapAddendum(mention.author)}` : "";
@@ -464,18 +493,22 @@ export async function answerMention(
         ? " search_knowledge has already run for this question. Use that evidence before any graph or tag tool."
         : " search_knowledge has already run for this question. Graph and tag tools are withheld; answer from the knowledge evidence.";
     const extra = `${evidenceMap}${intent === "translate" ? ` ${TRANSLATE_ADDENDUM}` : ""}${knowledgeRouteSentence}`;
-    const prompt = assemblePrompt(
-      botPk,
-      mention,
-      chain,
-      undefined,
-      answeredMentionUris,
-      persona?.threadIdentity,
-    );
+    const prompt = assemblePrompt(botPk, mention, chain, undefined, answeredMentionUris, persona?.threadIdentity);
     const genStarted = Date.now();
     modelStartedAt = genStarted;
     const loop = createToolLoop({
-      model: brain,
+      model: {
+        temperature: brain.temperature,
+        generate: (args) =>
+          brain.generate({
+            ...args,
+            onPossibleSpend: messagesContainImages(args.messages)
+              ? undefined
+              : () => {
+                  textMayBeBilled = true;
+                },
+          }),
+      },
       tools: selected,
       screen: (value, { tool: name }) => screenToolResult(detector, value, { tool: name, sanitize: true }),
       compose: {
@@ -590,14 +623,16 @@ export async function answerMention(
       sources,
       toolTrace: [
         ...(persona
-          ? [{
-              persona_snapshot: {
-                id: persona.snapshot.pack.id,
-                version: persona.snapshot.pack.version,
-                hash: persona.snapshot.snapshotHash,
-                namespace: personaNamespace(persona),
+          ? [
+              {
+                persona_snapshot: {
+                  id: persona.snapshot.pack.id,
+                  version: persona.snapshot.pack.version,
+                  hash: persona.snapshot.snapshotHash,
+                  namespace: personaNamespace(persona),
+                },
               },
-            }]
+            ]
           : []),
         ...result.toolTrace,
         ...(webEvidence.length > 0 ? [{ web_evidence: webEvidence }] : []),
@@ -668,11 +703,19 @@ export async function answerMention(
     }
     if (textReservation && scout?.pool) {
       try {
-        await releaseTextTokens(scout.pool, textReservation);
+        if (textMayBeBilled) {
+          await settleTextTokens(scout.pool, textReservation, {
+            phase: "text_model_error",
+            model: cfg.model,
+            totalTokens: null,
+          });
+        } else {
+          await releaseTextTokens(scout.pool, textReservation);
+        }
       } catch {
         log.error(
-          { event: "token_reservation_release_failed", mention_key: scout.mentionKey },
-          "text token reservation release failed after answer error; it expires as conservative usage",
+          { event: "token_settlement_failed", mention_key: scout.mentionKey },
+          "text token reservation cleanup failed after answer error; it expires as conservative usage",
         );
       }
     }

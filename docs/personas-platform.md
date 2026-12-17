@@ -117,11 +117,13 @@ ceilings, from the canonical ledgers. There are no aggregate counters.
   persona-image layers. Any layer refusal returns before a write, so no layer
   is partially charged. A persona answer without the ledger pool is refused.
 - **Settlement.** Text settles to reported usage (zero included) and keeps the
-  full reservation when usage is unknown. Provider errors release the text
-  reservation. Image-bearing calls settle conservatively on error or unknown
-  usage. Stale text reservations become `token_reserve_expired` and remain
-  charged; stale image reservations are refunded. Settlement and resizing use
-  the reservation's own UTC day.
+  full reservation when usage is unknown. A failed answer releases the text
+  reservation only if no text request could have incurred usage. An accepted
+  request or a lost response keeps the bound as `text_model_error`, even if
+  a later tool or compose step fails. Image-bearing calls settle conservatively
+  on error or unknown usage. Stale text reservations become `token_reserve_expired`
+  and remain charged. Stale image reservations are refunded. Settlement and
+  resizing use the reservation's own UTC day.
 - **Images.** `image_tokens_daily` counts whole image-bearing calls. When the
   image call does not fit, images are stripped and the text-only call is
   admitted separately; if that also does not fit, the answer fails with

@@ -1,4 +1,5 @@
 import type { ModelMessage } from "ai";
+import { isImagePart } from "./bot-kit/answer/tool-loop.js";
 
 /** Provider/message framing allowance beyond the serialized request fields. */
 export const MODEL_CALL_FIXED_OVERHEAD_TOKENS = 8_192;
@@ -67,7 +68,7 @@ export function withoutImages(messages: ModelMessage[]): ModelMessage[] {
     if (!Array.isArray(message.content)) return message;
     return {
       ...message,
-      content: message.content.filter((part) => !(part.type === "file" && part.mediaType.startsWith("image/"))),
+      content: message.content.filter((part) => !isImagePart(part)),
     } as ModelMessage;
   });
 }

@@ -22,12 +22,27 @@ use the [handoff plan](infra-handoff.md).
 Keep production keys out of staging. Never run two publishers for one
 identity, including a standalone test harness and a deployed service.
 
+### If signup is interrupted
+
+Run the first registration as a single boot with automatic restarts
+disabled. Jeb attempts registration once per publisher process. On resume
+it can retry sign-in without sending the invitation again. A restart reloads
+the deployment secrets, so remove `JEB_SIGNUP_TOKEN` before restarting.
+
+If you see `signup_unconfirmed`, check with the homeserver operator whether
+the account exists and verify its `_pubky` PKDNS record. Account creation
+can succeed before record publication fails. For an existing account,
+restore the record if necessary and sign in without a token. Only retry
+registration after confirming that the account is absent and the invitation
+is valid. Restore the normal restart policy after registration.
+
 ## Prepare the service
 
 1. Build `docker build --target jeb -t jeb-staging .` from a reviewed revision.
    Record the commit and image digest. The image entrypoint runs
-   `node dist/main.js`. Its default arguments are `--role all`. Restart on
-   unexpected exit and wait for the old instance to stop before replacing it.
+   `node dist/main.js`. Its default arguments are `--role all`. After
+   registration, restart on unexpected exit and wait for the old instance
+   to stop before replacing it.
 2. Prepare a dedicated PostgreSQL 16+ database with a non-superuser owner.
    [Bootstrap](../../ops/sql/bootstrap-jeb.sql) installs `vector` 0.8+ and
    `pg_trgm` with administrator privileges. Use a direct connection or
