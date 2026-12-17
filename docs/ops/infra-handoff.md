@@ -13,8 +13,9 @@ and [credential checklist](secret-reissue-checklist.md).
 
 The canonical source for all three images is [pubky/pubky-ai-bot on main](https://github.com/pubky/pubky-ai-bot/tree/main).
 Build staging from a revision that passed CI. Promote the tested images to
-production only after staging verification. Use the Node version from
-`.nvmrc`. Record the commit and each image digest with the deployment.
+production only after staging verification. Run `bash scripts/node-version.sh` at the
+repository root to read the Node version from the pinned base image.
+Record the commit and each image digest with the deployment.
 
 Verify the running repository, revision and image digests on the active host.
 Record them for rollback. A merge alone gives no evidence of what is running.

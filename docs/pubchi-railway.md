@@ -254,7 +254,8 @@ The boot gate rejects publisher key variables before listening. The image
 omits the Jeb embedding cache and `sources.yaml`.
 
 Every stage in `Dockerfile.pubchi` and `Dockerfile.pubchi-migrate` is pinned to
-the same Node 26 Bookworm slim image digest as the Jeb `Dockerfile`. The exact Node version is pinned in [`.nvmrc`](../.nvmrc).
+the same Node 26 Bookworm slim image digest as the Jeb [`Dockerfile`](../Dockerfile).
+Run `bash scripts/node-version.sh` from the repository root to see the exact version.
 
 ### Internal knowledge retrieval
 

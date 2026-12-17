@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const nodeVersion = readFileSync(join(root, ".nvmrc"), "utf8").trim();
-const NODE_IMAGE = `node:${nodeVersion}-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c`;
+const nodeMajor = readFileSync(join(root, ".nvmrc"), "utf8").trim();
+const nodeRange = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).engines.node;
 
 const PINNED_DIGEST_RE = /@sha256:[0-9a-f]{64}$/;
 
@@ -91,6 +91,21 @@ function lastOf(instructions, op) {
 
 function assert(cond, msg) {
   if (!cond) throw new Error(msg);
+}
+
+// A coordinated change to every FROM must still respect the supported runtime.
+function validateNodeImage(image) {
+  const match = /^node:(\d+)\.(\d+)\.(\d+)-bookworm-slim@sha256:[0-9a-f]{64}$/.exec(image);
+  assert(match, `Expected a pinned Node Bookworm slim image, got ${image}`);
+  const [, major, minor, patch] = match;
+  assert(major === nodeMajor, `Node major must match .nvmrc (${nodeMajor})`);
+  const minimum = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(nodeRange);
+  assert(minimum && minimum[1] === major, `Node major must match engines.node (${nodeRange})`);
+  assert(
+    Number(minor) > Number(minimum[2]) || (Number(minor) === Number(minimum[2]) && Number(patch) >= Number(minimum[3])),
+    `Node version is below engines.node (${nodeRange})`,
+  );
+  return `${major}.${minor}.${patch}`;
 }
 
 function splitStages(instructions) {
@@ -419,6 +434,8 @@ const jeb = readFileSync(join(root, "Dockerfile"), "utf8");
 const runtime = readFileSync(join(root, "Dockerfile.pubchi"), "utf8");
 const migrator = readFileSync(join(root, "Dockerfile.pubchi-migrate"), "utf8");
 
+const NODE_IMAGE = splitStages(parseDockerfile(jeb))[0]?.from.image;
+const nodeVersion = validateNodeImage(NODE_IMAGE);
 const jebExternal = assertJebDockerfile(jeb, "Dockerfile");
 const runtimeExternal = assertDedicatedDockerfile(runtime, "pubchi", "Dockerfile.pubchi");
 const migratorExternal = assertDedicatedDockerfile(migrator, "pubchi-migrate", "Dockerfile.pubchi-migrate");
@@ -429,6 +446,10 @@ assert(
   `base-image digest parity failed across Dockerfiles: ${[...uniqueBaseImages].join(", ")}`,
 );
 
+throws(() => validateNodeImage(NODE_IMAGE.replace("-bookworm-slim", "-alpine")), /pinned Node/);
+throws(() => validateNodeImage(NODE_IMAGE.replace("node:", "other/node:")), /pinned Node/);
+throws(() => validateNodeImage(NODE_IMAGE.replace(nodeVersion, "99.0.0")), /major must match/);
+throws(() => validateNodeImage(NODE_IMAGE.replace(nodeVersion, `${nodeMajor}.0.0`)), /below engines.node/);
 negativeDedicatedChecks(runtime);
 negativeJebBaseParityFails(jeb);
 negativeDedicatedRootUserFails(runtime);
