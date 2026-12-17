@@ -16,7 +16,8 @@ import { fetchJson } from "./http.js";
 import { InjectionDetector } from "./injection-detector.js";
 import { ingestOne, maxProcessedTs } from "./ingest.js";
 import { answerMention } from "./answer.js";
-import { secretFromFile, stripKeyMaterialEnv } from "./keys.js";
+import { stripKeyMaterialEnv } from "./keys.js";
+import { secretFromEnv, secretFromFile } from "./signing-key.js";
 import { log } from "./log.js";
 import { Nexus, walkAncestors } from "./nexus.js";
 import { reasonOne } from "./reason.js";
@@ -58,7 +59,11 @@ async function ready(server: Server): Promise<number> {
 
 describe("thread-cap forgery (F4 / F-03)", () => {
   it("treats an unresolvable parent as the mention root", async () => {
-    const leaf = view(USER, "0000000000001", "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/FORGED0000001");
+    const leaf = view(
+      USER,
+      "0000000000001",
+      "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/FORGED0000001",
+    );
     const { server, url } = await listen((u, res) => {
       if (u.pathname.includes("/FORGED0000001")) {
         res.writeHead(404);
@@ -177,7 +182,7 @@ describe("concurrency and timeouts (F-04)", () => {
       /* hang until client abort */
     });
     try {
-      await expect(fetchJson(new URL("/slow", url), 40)).rejects.toThrow();
+      await expect(fetchJson(new URL("/slow", url), 40)).rejects.toThrow(/abort/i);
     } finally {
       await closeServer(server);
     }
@@ -289,7 +294,12 @@ describe("admin / health surface (F2 / F-12)", () => {
   });
 
   it("health extra includes publisher_auth and never returns a stack", async () => {
-    const server = listenHealth(0, () => Date.now(), "127.0.0.1", () => ({ publisher_auth: "failed" }));
+    const server = listenHealth(
+      0,
+      () => Date.now(),
+      "127.0.0.1",
+      () => ({ publisher_auth: "failed" }),
+    );
     const port = await ready(server);
     try {
       const res = await fetch(`http://127.0.0.1:${port}/healthz`);
@@ -382,14 +392,15 @@ describe("config validation privacy (F6 / F-06)", () => {
     process.env.DATABASE_URL = "";
     process.env.PUBKY_BOT_SECRET_KEY_HEX = "aa".repeat(32);
     try {
-      expect(() => configFromProcessEnv({ requireSecret: true })).toThrow(/invalid config/);
+      let message = "";
       try {
-        configFromProcessEnv({ requireSecret: true });
+        configFromProcessEnv({ requireSecret: true, secretKeyHex: secretFromEnv() });
       } catch (e) {
-        const msg = String(e);
-        expect(msg).not.toContain("aa".repeat(32));
-        expect(msg).not.toMatch(/received/i);
+        message = String(e);
       }
+      expect(message).toMatch(/invalid config/);
+      expect(message).not.toContain("aa".repeat(32));
+      expect(message).not.toMatch(/received/i);
     } finally {
       if (prev === undefined) delete process.env.DATABASE_URL;
       else process.env.DATABASE_URL = prev;
@@ -435,7 +446,7 @@ describe("redirect rejection on configured-host fetches (F-04)", () => {
       res.end();
     });
     try {
-      await expect(fetchJson(new URL("/v0/x", url), 500)).rejects.toThrow();
+      await expect(fetchJson(new URL("/v0/x", url), 500)).rejects.toThrow(/redirect/i);
     } finally {
       await closeServer(server);
     }
@@ -458,7 +469,13 @@ describe("ingest cursor never passes unprocessed items (F-11)", () => {
     expect(ts).toBe(19);
     const all = maxProcessedTs({ items, kept: items, processed: [true, true, true], lastTs: 5, firstBootDone: true });
     expect(all).toBe(30);
-    const none = maxProcessedTs({ items, kept: items, processed: [false, false, false], lastTs: 5, firstBootDone: true });
+    const none = maxProcessedTs({
+      items,
+      kept: items,
+      processed: [false, false, false],
+      lastTs: 5,
+      firstBootDone: true,
+    });
     expect(none).toBe(9, "cursor must re-fetch from the oldest unprocessed item");
   });
 
@@ -503,7 +520,16 @@ describe("per-step token budget re-check (F-13)", () => {
       modelBaseUrl: "http://127.0.0.1:9",
     } as Config;
     await expect(
-      answerMention(cfg, new Nexus("http://127.0.0.1:9", 200), BOT, mention, [mention], undefined, undefined, async () => true),
+      answerMention(
+        cfg,
+        new Nexus("http://127.0.0.1:9", 200),
+        BOT,
+        mention,
+        [mention],
+        undefined,
+        undefined,
+        async () => true,
+      ),
     ).rejects.toThrow(/token budget exceeded/);
   });
 });
@@ -572,9 +598,9 @@ describe("ingest re-delivery and publish-request uniqueness", () => {
       [key],
     );
     expect(job.rows).toHaveLength(1);
-    expect(await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null })).toBe(
-      true,
-    );
+    expect(
+      await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null }),
+    ).toBe(true);
     await store.finishWork(Number(job.rows[0].id), "done");
     expect(await ingestOne(store, BOT, n)).toBe(true);
     const active = await store.pool.query<{ n: number }>(
@@ -609,7 +635,9 @@ describe("ingest re-delivery and publish-request uniqueness", () => {
       expect(await store.claim(key, USER, BOT)).toBe("claimed");
       expect(await store.enqueueWork(key, USER, "mention", { mentionKey: key })).toBe(true);
       // An active request from an earlier processing pass already exists.
-      expect(await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "earlier", evidenceId: null })).toBe(true);
+      expect(
+        await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "earlier", evidenceId: null }),
+      ).toBe(true);
       const queued = await store.pool.query<{ id: string; mention_key: string; author: string }>(
         "SELECT id, mention_key, author FROM work_queue WHERE mention_key = $1",
         [key],
@@ -638,10 +666,9 @@ describe("ingest re-delivery and publish-request uniqueness", () => {
       );
       expect(kept.rows).toHaveLength(1);
       expect(kept.rows[0]?.content).toBe("earlier");
-      const work = await store.pool.query<{ status: string }>(
-        "SELECT status FROM work_queue WHERE mention_key = $1",
-        [key],
-      );
+      const work = await store.pool.query<{ status: string }>("SELECT status FROM work_queue WHERE mention_key = $1", [
+        key,
+      ]);
       expect(work.rows[0]?.status).toBe("done");
     } finally {
       childSpy.mockRestore();

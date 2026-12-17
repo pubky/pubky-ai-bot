@@ -16,7 +16,7 @@
  * Media is written before the post. v0 uses a blob and file descriptor.
  * v1 writes content-addressed bytes and attaches the public file URI.
  * Specs validation: 2000 chars (short) / 50000 (long) via createPost.
- * Key loading is src/keys.ts. Refuses under JEB_CONTRACT_MODE=1 and under
+ * Key loading is in src/signing-key.ts. Refuses under JEB_CONTRACT_MODE=1 and under
  * the replies/global kill switches (publish, --edit, and --delete). Publish
  * and --edit also refuse when the proactive switch is on. Voice linter
  * warnings are printed and do not block.
@@ -29,7 +29,7 @@ import { buildV1NewPost, prepareWrite, writePrepared, type PostWrite } from "../
 import { writerConfigFromEnv } from "../src/writer-config.js";
 import { Store } from "../src/db.js";
 import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../src/homeserver.js";
-import { secretFromEnv } from "../src/keys.js";
+import { secretFromEnv } from "../src/signing-key.js";
 import { postAppUrl } from "../src/links.js";
 import {
   assertAttachmentCount,
@@ -44,7 +44,15 @@ import {
 } from "../src/post.js";
 import { assertOutboundClean } from "../src/outbound-gate.js";
 import { envSwitchOn } from "../src/switches.js";
-import { MAX_ATTACHMENT_BYTES, assertUploadBytesClean, describeMedia, ownMediaReference, planMediaUpload, putMedia, type MediaUpload } from "../src/upload.js";
+import {
+  MAX_ATTACHMENT_BYTES,
+  assertUploadBytesClean,
+  describeMedia,
+  ownMediaReference,
+  planMediaUpload,
+  putMedia,
+  type MediaUpload,
+} from "../src/upload.js";
 import { lintVoice } from "../src/voice.js";
 
 const dryRun = process.argv.includes("--dry-run");
@@ -187,7 +195,12 @@ async function main(): Promise<void> {
     // Text/unknown payloads are secret-scanned before any PUT under the bot
     // key (recognized binary image types are exempt).
     assertUploadBytesClean(bytes);
-    uploads.push(planMediaUpload(epoch, botPk, bytes, path.basename(attachPath), { maxBytes: MAX_ATTACHMENT_BYTES, label: "attachment" }));
+    uploads.push(
+      planMediaUpload(epoch, botPk, bytes, path.basename(attachPath), {
+        maxBytes: MAX_ATTACHMENT_BYTES,
+        label: "attachment",
+      }),
+    );
   }
   const kept = keptRaw.map((k) => ownMediaReference(k, botPk));
   let attachments = [...kept, ...uploads.map((u) => u.fileUrl)];
@@ -225,7 +238,7 @@ async function main(): Promise<void> {
     ...writerConfig,
     expectedBotPk: configuredBotPk,
   });
-  if (await getWriterEpoch(transport) !== epoch) throw new Error("writer epoch changed before publish");
+  if ((await getWriterEpoch(transport)) !== epoch) throw new Error("writer epoch changed before publish");
   let expectedHead: string | undefined;
   if (epoch === "v1" && editId) {
     const current = await transport.postHead?.(editId);
@@ -234,7 +247,8 @@ async function main(): Promise<void> {
     const at = `pubky://${botPk}${current.path}`;
     const head = decodeObject(at, current.body ?? new TextEncoder().encode(JSON.stringify(current.json)), "post");
     if (kindOption === undefined) {
-      if (head.kind !== "article" && head.kind !== "note") throw new Error(`cannot edit ${head.kind} as text without --kind`);
+      if (head.kind !== "article" && head.kind !== "note")
+        throw new Error(`cannot edit ${head.kind} as text without --kind`);
       kind = head.kind === "article" ? "long" : "short";
       content = contentFromFile(raw, kind);
       assertOutboundClean(content);

@@ -148,6 +148,10 @@ Image understanding is enabled by default for public images attached to or embed
 
 ### Jeb signing key
 
+Only `all`, `publish` and `tags` load [Jeb's signing-key reader](src/signing-key.ts) through the shared CLI.
+The post and profile scripts use it directly. Keep signing credentials out of Pubchi, its migrator and NLQ.
+The current Docker images still contain the shared build.
+
 - **`PUBKY_BOT_SECRET_KEY_HEX` is preferred** — 32-byte hex.
 - `PUBKY_BOT_SECRET_KEY_FILE` — path to a mode-`0600` file containing the same hex. Used when HEX is unset.
 - `PUBKY_BOT_MNEMONIC` — last resort. Jeb takes the **first 32 bytes of the BIP39 seed** (non-standard; not BIP32 / SLIP-10). Prefer HEX.

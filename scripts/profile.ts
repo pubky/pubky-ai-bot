@@ -11,7 +11,7 @@
  * (or JEB_POLICY_URL, or --how-i-work <uri>) for the How I work post
  * (content/announcement.json).
  * --how-i-work without a URI fails. Copy from JEB_PROFILE_NAME /
- * JEB_PROFILE_BIO / JEB_PROFILE_STATUS. Key loading is src/keys.ts.
+ * JEB_PROFILE_BIO / JEB_PROFILE_STATUS. Key loading is in src/signing-key.ts.
  * Refuses under JEB_CONTRACT_MODE=1 and under the replies/global kill switches.
  *
  * --image-uri <uri> reuses a public file owned by the bot.
@@ -22,7 +22,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Store } from "../src/db.js";
 import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../src/homeserver.js";
-import { secretFromEnv } from "../src/keys.js";
+import { secretFromEnv } from "../src/signing-key.js";
 import {
   assertProfilePublishAllowed,
   buildBotProfile,
@@ -31,7 +31,14 @@ import {
   writeV1BotProfile,
 } from "../src/profile.js";
 import { loadRuntimePersona } from "../src/personas/runtime.js";
-import { assertUploadBytesClean, describeMedia, ownMediaReference, planMediaUpload, putMedia, type MediaUpload } from "../src/upload.js";
+import {
+  assertUploadBytesClean,
+  describeMedia,
+  ownMediaReference,
+  planMediaUpload,
+  putMedia,
+  type MediaUpload,
+} from "../src/upload.js";
 import { writerConfigFromEnv } from "../src/writer-config.js";
 import { assertOutboundClean } from "../src/outbound-gate.js";
 import { envSwitchOn } from "../src/switches.js";
@@ -90,7 +97,10 @@ async function main(): Promise<void> {
     // Text/unknown payloads are secret-scanned before any PUT under the bot
     // key (recognized binary image types are exempt).
     assertUploadBytesClean(bytes);
-    avatar = planMediaUpload(epoch, botPk, bytes, path.basename(imagePath), { maxBytes: MAX_AVATAR_BYTES, label: "avatar" });
+    avatar = planMediaUpload(epoch, botPk, bytes, path.basename(imagePath), {
+      maxBytes: MAX_AVATAR_BYTES,
+      label: "avatar",
+    });
   }
 
   const profile = buildBotProfile(
@@ -134,7 +144,7 @@ async function main(): Promise<void> {
     ...writerConfig,
     expectedBotPk: configuredBotPk,
   });
-  if (await getWriterEpoch(transport) !== epoch) throw new Error("writer epoch changed before publishing profile");
+  if ((await getWriterEpoch(transport)) !== epoch) throw new Error("writer epoch changed before publishing profile");
   if (epoch === "v1") {
     await writeV1BotProfile(transport, profile, avatar);
   } else {

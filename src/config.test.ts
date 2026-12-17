@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { configFromProcessEnv, warnLowProductionLimits } from "./config.js";
 import { publicBotPk } from "./homeserver.js";
+import { secretFromEnv } from "./signing-key.js";
 import { log } from "./log.js";
 
 const saved = { ...process.env };
@@ -230,8 +231,13 @@ describe("image understanding config", () => {
       JEB_IMAGE_TIMEOUT_MS: "250",
     });
     const parsed = configFromProcessEnv({ requireSecret: false, role: "reason" });
-    expect([parsed.imageMaxCount, parsed.imageMaxBytes, parsed.imageTotalMaxBytes, parsed.imageMaxEstimatedTokens, parsed.imageTimeoutMs])
-      .toEqual([1, 1024, 2048, 4096, 250]);
+    expect([
+      parsed.imageMaxCount,
+      parsed.imageMaxBytes,
+      parsed.imageTotalMaxBytes,
+      parsed.imageMaxEstimatedTokens,
+      parsed.imageTimeoutMs,
+    ]).toEqual([1, 1024, 2048, 4096, 250]);
   });
 });
 
@@ -279,9 +285,7 @@ describe("JEB_BRAIN selection and egress", () => {
       JEB_BRAIN: "moonshot",
       JEB_MODEL_BASE_URL: "https://api.openai.com/v1",
     });
-    expect(() => configFromProcessEnv({ requireSecret: false, role: "reason" })).toThrow(
-      /brain egress refused/,
-    );
+    expect(() => configFromProcessEnv({ requireSecret: false, role: "reason" })).toThrow(/brain egress refused/);
   });
 
   it("allows a non-allowlisted host when JEB_BRAIN_EGRESS_DANGEROUS=1", () => {
@@ -317,7 +321,7 @@ describe("JEB_BOT_PK signing-key verification in configFromProcessEnv", () => {
     const secretHex = "33".repeat(32);
     const derived = publicBotPk(secretHex);
     withDbEnv({ PUBKY_BOT_SECRET_KEY_HEX: secretHex, JEB_BOT_PK: derived });
-    const cfg = configFromProcessEnv({ requireSecret: true, role: "publish" });
+    const cfg = configFromProcessEnv({ requireSecret: true, role: "publish", secretKeyHex: secretFromEnv() });
     expect(cfg.botPk).toBe(derived);
   });
 
@@ -327,7 +331,7 @@ describe("JEB_BOT_PK signing-key verification in configFromProcessEnv", () => {
     withDbEnv({ PUBKY_BOT_SECRET_KEY_HEX: secretHex, JEB_BOT_PK: wrongPk });
     let errMsg = "";
     try {
-      configFromProcessEnv({ requireSecret: true, role: "publish" });
+      configFromProcessEnv({ requireSecret: true, role: "publish", secretKeyHex: secretFromEnv() });
     } catch (e) {
       errMsg = e instanceof Error ? e.message : String(e);
     }

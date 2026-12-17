@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import yaml from "yaml";
+import * as keyPolicy from "./bot-kit/security/keys.js";
 import {
   assertNoPublisherForbiddenEnv,
   INGEST_ALLOWLIST,
@@ -11,6 +12,12 @@ import {
   reasonChildEnv,
   stripKeyMaterialEnv,
 } from "./keys.js";
+
+it("keeps Jeb signing-key loaders out of the shared process guards", () => {
+  expect(keyPolicy.assertNoKeyMaterial).toBeTypeOf("function");
+  expect(keyPolicy).not.toHaveProperty("secretFromEnv");
+  expect(keyPolicy).not.toHaveProperty("secretFromFile");
+});
 
 const fullEnv: NodeJS.ProcessEnv = {
   PATH: "/usr/bin",
@@ -273,7 +280,9 @@ describe("allowlist coverage drift guard", () => {
     expect(publish.AWS_SECRET_ACCESS_KEY).toBeUndefined();
     expect(publish.NODE_OPTIONS).toBeUndefined();
 
-    expect(() => assertNoPublisherForbiddenEnv({ JEB_GITHUB_TOKEN: "test-github-token-forbidden" })).toThrow(/JEB_GITHUB_TOKEN/);
+    expect(() => assertNoPublisherForbiddenEnv({ JEB_GITHUB_TOKEN: "test-github-token-forbidden" })).toThrow(
+      /JEB_GITHUB_TOKEN/,
+    );
     expect(() => assertNoPublisherForbiddenEnv({ JEB_GITHUB_TOKEN: "" })).toThrow(/JEB_GITHUB_TOKEN/);
     expect(() => assertNoPublisherForbiddenEnv({ GITHUB_TOKEN: "test-gh-token" })).toThrow(/GITHUB_TOKEN/);
     expect(() => assertNoPublisherForbiddenEnv({ GITHUB_TOKEN: "" })).toThrow(/GITHUB_TOKEN/);
@@ -292,9 +301,7 @@ describe("allowlist coverage drift guard", () => {
     };
     for (const svc of ["ingest", "reason", "publish", "pubchi", "pubchi-migrate"]) {
       const env = compose.services?.[svc]?.environment;
-      const keys = Array.isArray(env)
-        ? env.map((entry) => String(entry).split("=")[0])
-        : Object.keys(env ?? {});
+      const keys = Array.isArray(env) ? env.map((entry) => String(entry).split("=")[0]) : Object.keys(env ?? {});
       expect(keys, `docker-compose service ${svc}`).not.toContain("JEB_GITHUB_TOKEN");
       expect(keys, `docker-compose service ${svc}`).not.toContain("GITHUB_TOKEN");
       expect(keys, `docker-compose service ${svc}`).not.toContain("GH_TOKEN");

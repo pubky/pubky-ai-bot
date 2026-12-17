@@ -29,6 +29,7 @@ async function sourceFiles(directory: string): Promise<string[]> {
 }
 
 const appSource = resolve(process.cwd(), "src");
+const kitSource = join(packagesRoot, "bot-kit", "src") + sep;
 
 function violatesPackageBoundary(file: string, spec: string): boolean {
   if (spec === schemasPackage) return !file.startsWith(join(packagesRoot, "pubchi", "src") + sep);
@@ -42,8 +43,11 @@ function violatesPackageBoundary(file: string, spec: string): boolean {
   const target = resolve(dirname(file), spec);
   if (target === appSource || target.startsWith(appSource + sep)) return true;
 
-  // The build also resolves packages via src/<package>. A sibling package
-  // is allowed through that layout, but a root app module is not.
+  // Bot Kit cannot reach back into an application through either the physical
+  // packages/ tree or a sibling link under src/.
+  if (file.startsWith(kitSource)) return !target.startsWith(kitSource);
+
+  // Pubchi still imports Bot Kit through the src/<package> symlink layout.
   const [pkg, folder, ...rest] = relative(packagesRoot, file).split(sep);
   if (folder !== "src") return false;
   const logicalFile = join(appSource, pkg, ...rest);
@@ -64,8 +68,11 @@ describe("package import boundaries", () => {
     expect(violatesPackageBoundary(file, "../db.js")).toBe(true);
     expect(violatesPackageBoundary(nested, "../../publish.js")).toBe(true);
     expect(violatesPackageBoundary(file, "@pubky/pubchi")).toBe(true);
+    expect(violatesPackageBoundary(file, "../pubchi/process.js")).toBe(true);
+    expect(violatesPackageBoundary(file, "../../pubchi/src/process.js")).toBe(true);
+    expect(violatesPackageBoundary(file, "../../../src/signing-key.js")).toBe(true);
     expect(violatesPackageBoundary(file, "./helpers.js")).toBe(false);
-    expect(violatesPackageBoundary(file, "../../../src-other/foo.js")).toBe(false);
+    expect(violatesPackageBoundary(nested, "../../../../src-other/foo.js")).toBe(false);
     expect(violatesPackageBoundary(nested, "../../bot-kit/brain/index.js")).toBe(false);
   });
 

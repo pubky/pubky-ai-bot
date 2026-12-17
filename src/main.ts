@@ -71,7 +71,10 @@ if (role === "publish") {
   assertNoPublisherForbiddenEnv();
 }
 const requireSecret = role === "all" || role === "publish" || role === "tags";
-const cfg = configFromProcessEnv({ requireSecret, role });
+// Importing the shared configuration must never load Jeb's signing-key reader.
+const cfg = requireSecret
+  ? configFromProcessEnv({ role, requireSecret, secretKeyHex: (await import("./signing-key.js")).secretFromEnv() })
+  : configFromProcessEnv({ role, requireSecret });
 
 if (cfg.scrubDisabledRules.size > 0) {
   log.warn(
