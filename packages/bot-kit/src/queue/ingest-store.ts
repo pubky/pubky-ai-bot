@@ -1,13 +1,8 @@
 import { PUBKY_POST_ID_FUTURE_SLACK_MS, timestampMsFromPostId } from "../crockford.js";
 import { tryParsePostUri } from "../types.js";
 
-/** pg.Pool / PoolClient compatible query surface — Kit does not import `pg`. */
-export type Queryable = {
-  query: (
-    queryText: string,
-    values?: unknown[],
-  ) => Promise<{ rows: Record<string, unknown>[]; rowCount: number | null }>;
-};
+import type { Queryable } from "./queryable.js";
+export type { Queryable } from "./queryable.js";
 
 export type MentionStatus = "processing" | "published" | "failed" | "skipped";
 
@@ -42,7 +37,12 @@ export interface IngestStore {
   listMaintenanceWindows?(botId: string, nexusUrl: string): Promise<MaintenanceWindow[]>;
   recordMaintenanceSkip?(mentionKey: string, author: string, botId: string, sourceUri?: string): Promise<void>;
   get(mentionKey: string): Promise<HandledMentionRow | null>;
-  claim(mentionKey: string, author: string, botId: string, sourceUri?: string): Promise<"claimed" | "exists" | "historical">;
+  claim(
+    mentionKey: string,
+    author: string,
+    botId: string,
+    sourceUri?: string,
+  ): Promise<"claimed" | "exists" | "historical">;
   hasActiveWork(mentionKey: string, staleMs: number): Promise<boolean>;
   hasActivePublish(mentionKey: string): Promise<boolean>;
   enqueueWork(mentionKey: string, author: string, kind: string, payload: unknown): Promise<boolean>;
@@ -61,10 +61,10 @@ export async function getCursor(db: Queryable, botId: string, nexusUrl: string):
 
 /** Read-only cursor lookup that never inserts a row on miss (used by fail-closed verification). */
 export async function readCursor(db: Queryable, botId: string, nexusUrl: string): Promise<CursorState> {
-  const r = await db.query(
-    `SELECT last_ts, first_boot_done FROM cursor_state WHERE bot_id = $1 AND nexus_url = $2`,
-    [botId, nexusUrl],
-  );
+  const r = await db.query(`SELECT last_ts, first_boot_done FROM cursor_state WHERE bot_id = $1 AND nexus_url = $2`, [
+    botId,
+    nexusUrl,
+  ]);
   const row = r.rows[0] as { last_ts: string | number; first_boot_done: boolean } | undefined;
   if (!row) return { lastTs: 0, firstBootDone: false };
   return { lastTs: Number(row.last_ts), firstBootDone: row.first_boot_done === true };
@@ -112,7 +112,12 @@ export async function insertMaintenanceWindow(
   startedAtMs: number,
   endedAtMs: number,
 ): Promise<void> {
-  if (!Number.isSafeInteger(startedAtMs) || !Number.isSafeInteger(endedAtMs) || startedAtMs < 0 || endedAtMs < startedAtMs) {
+  if (
+    !Number.isSafeInteger(startedAtMs) ||
+    !Number.isSafeInteger(endedAtMs) ||
+    startedAtMs < 0 ||
+    endedAtMs < startedAtMs
+  ) {
     throw new Error(`invalid maintenance window [${startedAtMs}, ${endedAtMs}]`);
   }
   await db.query(
@@ -166,10 +171,7 @@ export async function claim(
     [mentionKey, author, botId, sourceUri ?? null, earliestCreation],
   );
   if (r.rowCount === 1) return "claimed";
-  const existing = await db.query(
-    "SELECT bot_id FROM handled_mentions WHERE mention_key = $1",
-    [mentionKey],
-  );
+  const existing = await db.query("SELECT bot_id FROM handled_mentions WHERE mention_key = $1", [mentionKey]);
   const existingBot = existing.rows[0]?.bot_id;
   return typeof existingBot === "string" && existingBot !== botId ? "historical" : "exists";
 }

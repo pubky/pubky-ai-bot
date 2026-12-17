@@ -1,5 +1,5 @@
 import { log } from "../log.js";
-import type { ToolLoopGenerate } from "../answer/tool-loop.js";
+import type { ToolLoopGenerate } from "./types.js";
 import type { Brain } from "./types.js";
 
 /**
