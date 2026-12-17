@@ -6,17 +6,30 @@ returns results for the App to use. They share [Bot Kit](packages/bot-kit/src) a
 
 ## Check a change
 
-From the repository root, use the Node version in [`.nvmrc`](.nvmrc). These checks need no signing key or database.
+From the repository root, install the exact Node version used by CI. These checks need no signing key or database.
 
 ```sh
-nvm use
+nvm install "$(bash scripts/node-version.sh)"
 ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
+npm run typecheck:standalone
+npm run check:workspaces
 npm run lint
 npm run format:check
-npm run typecheck:standalone
 npm run build
 npm run test:docker
 ```
+
+Use the root lockfile for all installs. The [Pubchi schemas](packages/pubchi-schemas/README.md)
+are the first npm workspace. Import `@pubky/pubchi-schemas` through its package entry.
+The build, type checks, Vitest, `npm run drafts` and `npm run pubchi` build the workspace first.
+Run `npm run build:schemas` before using a standalone `tsx` consumer after a fresh
+install or after editing the schemas.
+
+`npm run check:workspaces` checks production imports against each package's own
+dependencies and compares shared version pins across the root and the listed
+workspaces. It also type-checks a standalone consumer with strict declaration
+checks and runs it in Node against the compiled package and the App fixture.
+Neither check needs a database.
 
 Oxlint and Oxfmt check the full contents of changed TypeScript and JavaScript files, including untracked files.
 Oxlint uses type information to catch unhandled promises and async callbacks in synchronous APIs.
@@ -49,6 +62,8 @@ Target `main`. In the [PR template](.github/PULL_REQUEST_TEMPLATE.md), describe 
 you tested and flag any migration, configuration or App compatibility changes. Keep credentials, signed requests and
 private content out of commits, issues and pull requests.
 
-For Node updates, check `.nvmrc`, all three Dockerfiles and the image digest in
-[`tests/docker/assert-pubchi-dockerfiles.mjs`](tests/docker/assert-pubchi-dockerfiles.mjs) together.
-Review automated dependency PRs against these pins before merging.
+Dependabot updates the Node tag and digest in all three Dockerfiles together. The first `FROM` in
+[`Dockerfile`](Dockerfile) supplies the exact version to CI and the App smoke test.
+For a minor, patch or digest update, review the image changes and run `npm run test:docker`.
+Keep [`.nvmrc`](.nvmrc) on the supported major. Raise the minimum in `package.json` and
+`package-lock.json` when an older runtime must be excluded. Major upgrades require a separate review.

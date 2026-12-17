@@ -7,14 +7,14 @@ import {
   type AskTarget,
   type PubchiAnswerV1,
   type TenantV1,
-} from "../pubchi-schemas/index.js";
+  canonicalJson,
+} from "@pubky/pubchi-schemas";
 import { normalizeForMatching } from "../bot-kit/security/injection-detector.js";
 import { MAX_OPEN_TAGS, preferExistingTags } from "../bot-kit/tags/policy.js";
 import { type PostView, type UserDetails } from "../bot-kit/types.js";
 import type { Brain } from "../bot-kit/brain/types.js";
 import { generationTokens } from "../bot-kit/brain/usage.js";
 import { canonicalNexusPostUri, type Nexus } from "../bot-kit/nexus/nexus.js";
-import { canonicalJson } from "../pubchi-schemas/canonical.js";
 import { evaluateC5Candidate, taintField, type TaintedField } from "./tags-policy.js";
 import { log } from "../bot-kit/log.js";
 import type { PublicHomeserverReader } from "./homeserver-read.js";

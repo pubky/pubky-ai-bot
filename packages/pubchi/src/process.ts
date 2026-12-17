@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { PHASE0_BRAIN } from "../pubchi-schemas/index.js";
+import { PHASE0_BRAIN } from "@pubky/pubchi-schemas";
 import { assertNoKeyMaterial } from "../bot-kit/security/keys.js";
 import { modelRouteSnapshot } from "../bot-kit/brain/fallback.js";
 import type { Brain, BrainId } from "../bot-kit/brain/types.js";
@@ -82,9 +82,11 @@ export function createLoggedPubchiWebSearch(
 
 /** Interval tick: a DB blip must not become an unhandled rejection. */
 export function sweepExpiredNoncesSafe(pool: Pick<pg.Pool, "query">): Promise<void> {
-  return sweepExpiredNonces(pool).then(() => undefined).catch((err) => {
-    log.debug({ err }, "nonce sweep failed");
-  });
+  return sweepExpiredNonces(pool)
+    .then(() => undefined)
+    .catch((err) => {
+      log.debug({ err }, "nonce sweep failed");
+    });
 }
 
 export type PubchiProcessConfig = {
@@ -125,8 +127,7 @@ export async function runPubchiProcess(opts: {
   brain?: Brain;
 }): Promise<() => Promise<void>> {
   assertNoKeyMaterial();
-  const configuredPubchiWebProvider =
-    process.env.PUBCHI_WEB_PROVIDER?.trim().toLowerCase() || "off";
+  const configuredPubchiWebProvider = process.env.PUBCHI_WEB_PROVIDER?.trim().toLowerCase() || "off";
   const braveApiKey = opts.cfg.braveApiKey ?? process.env.JEB_BRAVE_API_KEY;
   assertPubchiExternalConfig({
     knowledgeEnabled: pubchiKnowledgeEnabled(),
@@ -158,13 +159,16 @@ export async function runPubchiProcess(opts: {
   const budget = postgresTokenBudget(opts.pool, { dailyCeiling, perRequestCap });
   const scoutBudget = postgresC5ScoutBudget(opts.pool);
   const composedQueryBudget = postgresComposedQueryBudget(opts.pool);
-  const knowledge = pubchiKnowledgeEnabled() && process.env.PUBCHI_KNOWLEDGE_URL && process.env.PUBCHI_KNOWLEDGE_TOKEN
-    ? createRemoteKnowledgeClient({
-        baseUrl: process.env.PUBCHI_KNOWLEDGE_URL,
-        token: process.env.PUBCHI_KNOWLEDGE_TOKEN,
-      })
-    : undefined;
-  const knowledgeBudget = postgresPubchiKnowledgeBudget(opts.pool, { ownerDailyCap: parsePubchiKnowledgePerOwnerDay() });
+  const knowledge =
+    pubchiKnowledgeEnabled() && process.env.PUBCHI_KNOWLEDGE_URL && process.env.PUBCHI_KNOWLEDGE_TOKEN
+      ? createRemoteKnowledgeClient({
+          baseUrl: process.env.PUBCHI_KNOWLEDGE_URL,
+          token: process.env.PUBCHI_KNOWLEDGE_TOKEN,
+        })
+      : undefined;
+  const knowledgeBudget = postgresPubchiKnowledgeBudget(opts.pool, {
+    ownerDailyCap: parsePubchiKnowledgePerOwnerDay(),
+  });
   const webBudget = postgresPubchiWebBudget(opts.pool, {
     ownerDailyCap: parsePubchiWebPerOwnerDay(),
     globalDailyCap: parsePubchiWebGlobalDay(),
@@ -195,11 +199,12 @@ export async function runPubchiProcess(opts: {
     });
   }
   const webSearchForOwner = pubchiWebEnabled()
-    ? (owner: string) => createLoggedPubchiWebSearch({
-        providerConfig: assertWebSearchConfig(webProviderConfig),
-        owner,
-        budget: webBudget,
-      })
+    ? (owner: string) =>
+        createLoggedPubchiWebSearch({
+          providerConfig: assertWebSearchConfig(webProviderConfig),
+          owner,
+          budget: webBudget,
+        })
     : undefined;
   const bucket = memoryTokenBucket({
     ratePerSec: parseBucketRatePerSec(process.env.PUBCHI_BUCKET_RATE_PER_SEC),

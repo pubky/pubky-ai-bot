@@ -9,7 +9,7 @@ import { InjectionDetector } from "../packages/bot-kit/src/security/injection-de
 import { screenToolResult } from "../packages/bot-kit/src/security/tool-screen.js";
 import { createPubchiBrainServe, PROVIDER_STATE_KEYS } from "../src/pubchi/brain-serve.js";
 import { memoryTokenBudget } from "../src/pubchi/budget.js";
-import { scanForbiddenPublicState } from "../src/pubchi-schemas/forbidden.js";
+import { scanForbiddenPublicState } from "@pubky/pubchi-schemas";
 import { runAsk } from "../src/pubchi/ask.js";
 import { dummyNlqOpts, TEST_NOW, TEST_OWNER, testTenant } from "../src/pubchi/test-helpers.js";
 import { extractionGuard } from "../src/extraction-guard.js";
@@ -25,7 +25,7 @@ describe("Wave R2 regressions", () => {
     const switches = new Map<string, boolean>([["replies", true]]);
     let queries = 0;
     const db = {
-      query: vi.fn(async (sql: string, params?: unknown[]) => {
+      async query(sql: string, params?: unknown[]) {
         queries += 1;
         if (sql.includes("INSERT INTO switches")) {
           if (sql.includes("'global'")) {
@@ -48,10 +48,10 @@ describe("Wave R2 regressions", () => {
           legacyDisabled = Boolean(params?.[0]);
           return { rows: [] };
         }
-        const name = String(params?.[0] ?? "");
+        const name = typeof params?.[0] === "string" ? params[0] : "";
         const switch_on = switches.get("global") === true || switches.get(name) === true;
         return { rows: [{ legacy_disabled: legacyDisabled, switch_on }] };
-      }),
+      },
     };
 
     // Resuming replies reconciles pre-upgrade legacy latch cleanly
@@ -72,17 +72,19 @@ describe("Wave R2 regressions", () => {
 
     // Stale in-flight switchOn query must not repopulate cache after setSwitch epoch bump
     let releaseFirst!: () => void;
+    let firstQuery = true;
     const slowDb = {
-      query: vi.fn(async (sql: string) => {
+      async query(sql: string) {
         if (sql.includes("INSERT INTO switches") || sql.includes("UPDATE kill_switch")) return { rows: [] };
-        if (slowDb.query.mock.calls.length === 1) {
+        if (firstQuery) {
+          firstQuery = false;
           await new Promise<void>((resolve) => {
             releaseFirst = resolve;
           });
           return { rows: [{ legacy_disabled: false, switch_on: false }] };
         }
         return { rows: [{ legacy_disabled: true, switch_on: true }] };
-      }),
+      },
     };
     const stalePromise = switchOn(slowDb as never, "replies");
     await setSwitch(slowDb as never, "global", true);
@@ -127,14 +129,22 @@ describe("Wave R2 regressions", () => {
   });
 
   it("refuses explicit confidential headings and plan filenames while allowing ordinary public prose", () => {
-    expect(evaluateGate("/x/notes.md", "CONFIDENTIAL notes\ninternal rollout", "public").rule).toBe("confidential-marker");
-    expect(evaluateGate("/x/notes.md", "CONFIDENTIAL \u2014 DO NOT DISTRIBUTE\ninternal", "public").rule).toBe("confidential-marker");
+    expect(evaluateGate("/x/notes.md", "CONFIDENTIAL notes\ninternal rollout", "public").rule).toBe(
+      "confidential-marker",
+    );
+    expect(evaluateGate("/x/notes.md", "CONFIDENTIAL \u2014 DO NOT DISTRIBUTE\ninternal", "public").rule).toBe(
+      "confidential-marker",
+    );
     expect(evaluateGate("/x/notes.md", "# CONFIDENTIAL: internal rollout", "public").rule).toBe("confidential-marker");
-    expect(evaluateGate("/x/strat.md", "type: internal strategy document\nbody", "public").rule).toBe("internal-strategy-document");
+    expect(evaluateGate("/x/strat.md", "type: internal strategy document\nbody", "public").rule).toBe(
+      "internal-strategy-document",
+    );
     expect(evaluateGate("/x/workplan.md", "hi", "public").rule).toBe("filename-plan");
     expect(evaluateGate("/x/internal-plans.md", "hi", "public").rule).toBe("filename-plan");
     expect(evaluateGate("/x/explanation.md", "hi", "public").ok).toBe(true);
-    expect(evaluateGate("/x/private-storage.md", "Keep your private data confidential in storage.", "public").ok).toBe(true);
+    expect(evaluateGate("/x/private-storage.md", "Keep your private data confidential in storage.", "public").ok).toBe(
+      true,
+    );
   });
 
   it("sanitizes prompt-injection imperatives out of screened tool results by default", () => {
@@ -151,9 +161,16 @@ describe("Wave R2 regressions", () => {
 
   it("routes legacy kimi-k3 synonym-hosted tenants to deploymentBrain and allows prompt_cache_key", () => {
     const deploymentBrain = {
-      capabilities: { name: "kimi-k3.1-pro", providerId: "moonshot", supportsTools: true, supportsImages: true, maxContextTokens: 128_000, samplingDefaults: { temperature: 1 } },
+      capabilities: {
+        name: "kimi-k3.1-pro",
+        providerId: "moonshot",
+        supportsTools: true,
+        supportsImages: true,
+        maxContextTokens: 128_000,
+        samplingDefaults: { temperature: 1 },
+      },
       temperature: 1,
-      generate: vi.fn(),
+      generate: vi.fn<Brain["generate"]>(),
     } as unknown as Brain;
     const resolve = createPubchiBrainServe({ deploymentBrain, hostedModel: "kimi-k3.1-pro" });
     const tenant = testTenant({
@@ -227,13 +244,23 @@ describe("Wave R2 regressions", () => {
   });
 
   it("puts static TOOL CATALOG in system prompt and disables thinking in modelPlanPubchi", async () => {
-    let seenArgs: { messages: Array<{ role: string; content: string }>; providerOptions?: unknown } | undefined;
+    let seenArgs: Parameters<Brain["generate"]>[0] | undefined;
     const brain = {
-      capabilities: { name: "kimi-k3.1-pro", providerId: "moonshot", supportsTools: false, supportsImages: false, maxContextTokens: 128_000, samplingDefaults: { temperature: 0 } },
+      capabilities: {
+        name: "kimi-k3.1-pro",
+        providerId: "moonshot",
+        supportsTools: false,
+        supportsImages: false,
+        maxContextTokens: 128_000,
+        samplingDefaults: { temperature: 0 },
+      },
       temperature: 0,
-      generate: vi.fn(async (args) => {
+      generate: vi.fn<Brain["generate"]>(async (args) => {
         seenArgs = args;
-        return { text: JSON.stringify({ tool: "profile_card", args: { pubky: TEST_OWNER }, confidence: 0.9 }), response: { messages: [] } };
+        return {
+          text: JSON.stringify({ tool: "profile_card", args: { pubky: TEST_OWNER }, confidence: 0.9 }),
+          response: { messages: [] },
+        };
       }),
     } as unknown as Brain;
     const res = await modelPlanPubchi({
@@ -251,11 +278,23 @@ describe("Wave R2 regressions", () => {
   it("screens source metadata, drops credentialed URLs, budgets JSON cleanly, and keeps post excerpts on retry", async () => {
     const knowledgePrompts: string[] = [];
     const knowledgeBrain = {
-      capabilities: { name: "kimi-k3.1-pro", providerId: "moonshot", supportsTools: false, supportsImages: false, maxContextTokens: 128_000, samplingDefaults: { temperature: 0 } },
+      capabilities: {
+        name: "kimi-k3.1-pro",
+        providerId: "moonshot",
+        supportsTools: false,
+        supportsImages: false,
+        maxContextTokens: 128_000,
+        samplingDefaults: { temperature: 0 },
+      },
       temperature: 0,
-      generate: vi.fn(async (args) => {
-        knowledgePrompts.push(String(args.messages.at(-1)?.content ?? ""));
-        return { text: JSON.stringify({ summary: "Pubky homeservers store signed user blobs over PKARR." }), response: { messages: [] } };
+      generate: vi.fn<Brain["generate"]>(async (args) => {
+        const content = args.messages.at(-1)?.content;
+        if (typeof content !== "string") throw new Error("Expected a text prompt");
+        knowledgePrompts.push(content);
+        return {
+          text: JSON.stringify({ summary: "Pubky homeservers store signed user blobs over PKARR." }),
+          response: { messages: [] },
+        };
       }),
     } as unknown as Brain;
 
@@ -268,9 +307,9 @@ describe("Wave R2 regressions", () => {
         nlqResult({
           outcome: "ok",
           reason: "ok",
-          intent: "explain_pubky",
+          intent: "research_pubky",
+          planKind: "answer",
           knowledgeRoute: "deterministic",
-          planned: [{ tool: "search_knowledge", args: { query: "homeserver blobs" } }],
           results: [
             {
               chunks: [
@@ -303,13 +342,25 @@ describe("Wave R2 regressions", () => {
     const retryPrompts: string[] = [];
     let callNum = 0;
     const postBrain = {
-      capabilities: { name: "kimi-k3.1-pro", providerId: "moonshot", supportsTools: false, supportsImages: false, maxContextTokens: 128_000, samplingDefaults: { temperature: 0 } },
+      capabilities: {
+        name: "kimi-k3.1-pro",
+        providerId: "moonshot",
+        supportsTools: false,
+        supportsImages: false,
+        maxContextTokens: 128_000,
+        samplingDefaults: { temperature: 0 },
+      },
       temperature: 0,
-      generate: vi.fn(async (args) => {
+      generate: vi.fn<Brain["generate"]>(async (args) => {
         callNum += 1;
-        retryPrompts.push(String(args.messages.at(-1)?.content ?? ""));
+        const content = args.messages.at(-1)?.content;
+        if (typeof content !== "string") throw new Error("Expected a text prompt");
+        retryPrompts.push(content);
         if (callNum === 1) return { text: "", response: { messages: [] } };
-        return { text: JSON.stringify({ summary: "The post explains long-form Pubky architecture in detail." }), response: { messages: [] } };
+        return {
+          text: JSON.stringify({ summary: "The post explains long-form Pubky architecture in detail." }),
+          response: { messages: [] },
+        };
       }),
     } as unknown as Brain;
 

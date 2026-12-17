@@ -3,9 +3,10 @@ import {
   canonicalJson,
   parsePubchiBotV1,
   parsePubchiConfigV1,
+  PHASE0_BUDGETS,
   sha256Hex,
   type BrainRefV1,
-} from "../pubchi-schemas/index.js";
+} from "@pubky/pubchi-schemas";
 import { startFakeOpenAI } from "../../tests/fake-openai.js";
 import { createBrain } from "../bot-kit/brain/create.js";
 import { createPubchiBrainServe, providerStateKeysIn } from "./brain-serve.js";
@@ -63,7 +64,16 @@ function pubchiState(brain: BrainRefV1) {
     bot: TEST_BOT,
     owner: TEST_OWNER,
     updated_at: TEST_NOW,
-    formats: [{ id: "weekly-missed-summary", mode: "suggest-only", enabled: true, max_per_day: 1, allowed_outputs: ["draft"], policy_version: 1 }],
+    formats: [
+      {
+        id: "weekly-missed-summary",
+        mode: "suggest-only",
+        enabled: true,
+        max_per_day: 1,
+        allowed_outputs: ["draft"],
+        policy_version: 1,
+      },
+    ],
   };
   const feed = {
     schema: "pubchi-feed-definition",
@@ -137,17 +147,7 @@ describe("brain swap hash equality", () => {
       owner: TEST_OWNER,
       tier: "read-only" as const,
       brain: moonshotRef,
-      budgets: {
-        per_request_input_tokens: 8_000,
-        per_request_output_tokens: 2_000,
-        per_request_wall_clock_ms: 30_000,
-        per_owner_hourly_tokens: 50_000,
-        per_owner_utc_day_tokens: 200_000,
-        per_tenant_scout_queries: 20,
-        per_tenant_scout_rows: 200,
-        per_tenant_web_calls: 0,
-        proactive_suggestions_per_day: 0,
-      },
+      budgets: { ...PHASE0_BUDGETS },
       created_at: TEST_NOW - 1,
       updated_at: TEST_NOW,
     };

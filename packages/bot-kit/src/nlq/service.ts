@@ -10,9 +10,22 @@ import type { ScoutToolsConfig } from "../scout/scout-config.js";
 import { TENANT_BOUND_PARAMS, type IntentRegexTables } from "./intent.js";
 import type { AllowedTool } from "./intent.js";
 import { parseNlqDailyQueries } from "./env.js";
-import { isPubchiOwnerProfileQuestion, isPubchiOwnerTagsQuestion, loadPlannerSchema, normalizePubchiCourtesyPrefix, parseRankingWindow, planNlq, scopeForTool } from "./planner.js";
+import {
+  isPubchiOwnerProfileQuestion,
+  isPubchiOwnerTagsQuestion,
+  loadPlannerSchema,
+  normalizePubchiCourtesyPrefix,
+  parseRankingWindow,
+  planNlq,
+  scopeForTool,
+} from "./planner.js";
 import { modelPlanPubchi, type ModelPlannerTools } from "./model-planner.js";
-import { deterministicFeedPlan, INVALID_PLAN_COPY, PLANNER_TIMEOUT_COPY, planConversational } from "./conversational-planner.js";
+import {
+  deterministicFeedPlan,
+  INVALID_PLAN_COPY,
+  PLANNER_TIMEOUT_COPY,
+  planConversational,
+} from "./conversational-planner.js";
 import type { ConversationalPlan, ExecutionPlanScope } from "./conversational-plan.js";
 import type { ExecutionScope, PlanExecution, PlanExecutorPort, PlanExecutorTool } from "./plan-port.js";
 import { ScoutCallMeter } from "../scout/budget.js";
@@ -58,7 +71,9 @@ type ToolWithSchema = {
 };
 
 function isPublicToolError(value: unknown): value is { error: string; message: string } {
-  return Boolean(value && typeof value === "object" && "error" in value && typeof (value as { error: unknown }).error === "string");
+  return Boolean(
+    value && typeof value === "object" && "error" in value && typeof (value as { error: unknown }).error === "string",
+  );
 }
 
 function collectSources(value: unknown): string[] {
@@ -192,15 +207,22 @@ function previousUserQuestion(conversationWindow: string | undefined): string | 
 }
 
 function isRelativeFollowup(question: string): boolean {
-  const normalized = question.trim().replace(/[?!.,;:]+$/g, "").trim();
-  return /^(?:and\s+)?(?:what|how)\s+about\b/i.test(normalized)
-    || /^same\s+(?:for|but)\b/i.test(normalized)
-    || /^what\s+about\b/i.test(normalized)
-    || /^(?:and\s+for|now\s+(?:for|show))\b/i.test(normalized)
-    || /^(?:and\s+)?(?:(?:this|last)\s+(?:week|month|year)|in\s+my\s+network|(?:in\s+the\s+)?whole\s+graph)$/i.test(normalized)
-    || /^(?:last|this)\s+\d+\s+days?$/i.test(normalized)
-    || /^and\s+the\s+top\s+\d+\s*$/i.test(normalized)
-    || /^(?:and\s+)?(?:#[-\w]+|(?:tag|user)\s+[-\w]+)$/i.test(normalized);
+  const normalized = question
+    .trim()
+    .replace(/[?!.,;:]+$/g, "")
+    .trim();
+  return (
+    /^(?:and\s+)?(?:what|how)\s+about\b/i.test(normalized) ||
+    /^same\s+(?:for|but)\b/i.test(normalized) ||
+    /^what\s+about\b/i.test(normalized) ||
+    /^(?:and\s+for|now\s+(?:for|show))\b/i.test(normalized) ||
+    /^(?:and\s+)?(?:(?:this|last)\s+(?:week|month|year)|in\s+my\s+network|(?:in\s+the\s+)?whole\s+graph)$/i.test(
+      normalized,
+    ) ||
+    /^(?:last|this)\s+\d+\s+days?$/i.test(normalized) ||
+    /^and\s+the\s+top\s+\d+\s*$/i.test(normalized) ||
+    /^(?:and\s+)?(?:#[-\w]+|(?:tag|user)\s+[-\w]+)$/i.test(normalized)
+  );
 }
 
 function hasExplicitFollowupWindow(question: string): boolean {
@@ -212,17 +234,26 @@ function followupWindow(question: string, nowMs: number): { since: number; until
 }
 
 function followupTopic(question: string): string | undefined {
-  return question.match(/#([a-zA-Z0-9_-]{1,20})/)?.[1]
-    ?? question.match(/\b(?:tag|user)\s+([a-zA-Z0-9_-]{2,52})\b/i)?.[1];
+  return (
+    question.match(/#([a-zA-Z0-9_-]{1,20})/)?.[1] ?? question.match(/\b(?:tag|user)\s+([a-zA-Z0-9_-]{2,52})\b/i)?.[1]
+  );
 }
 
 function deterministicKnowledgePlan(question: string, knowledge?: RemoteKnowledgeClient): ConversationalPlan | null {
   if (!knowledge) return null;
   const normalized = normalizePubchiCourtesyPrefix(question);
-  if (!/^(?:what|who|how|why|explain|tell me about|describe)\b[\s\S]*\b(?:pubky|homeserver|pkarr|nexus|pubchi|paykit|bitkit|pubky\s+ring|synonym|censorship|keys?|recovery\s+phrase|self-custod)\b/i.test(normalized)) {
+  if (
+    !/^(?:what|who|how|why|explain|tell me about|describe)\b[\s\S]*\b(?:pubky|homeserver|pkarr|nexus|pubchi|paykit|bitkit|pubky\s+ring|synonym|censorship|keys?|recovery\s+phrase|self-custod)\b/i.test(
+      normalized,
+    )
+  ) {
     return null;
   }
-  if (/\bhow\s+many\b|\b(?:number|count)\s+of\b|\b(?:users?|followers?|tags?|posts?)\s+(?:count|number)\b/i.test(normalized)) {
+  if (
+    /\bhow\s+many\b|\b(?:number|count)\s+of\b|\b(?:users?|followers?|tags?|posts?)\s+(?:count|number)\b/i.test(
+      normalized,
+    )
+  ) {
     return null;
   }
   return { kind: "knowledge", query: normalized, k: 6 };
@@ -244,10 +275,7 @@ function deterministicWebPlan(question: string, tables: IntentRegexTables): Conv
   return { kind: "web", query: normalized, k: 5 };
 }
 
-async function deterministicFollowup(
-  req: NlqRequest,
-  opts: NlqServiceOptions,
-): Promise<ConversationalPlan | null> {
+async function deterministicFollowup(req: NlqRequest, opts: NlqServiceOptions): Promise<ConversationalPlan | null> {
   const question = normalizePubchiCourtesyPrefix(req.question);
   if (req.pubchiMode !== true || !isRelativeFollowup(question)) return null;
   const previous = previousUserQuestion(req.conversationWindow);
@@ -263,12 +291,13 @@ async function deterministicFollowup(
   const params = { ...previousCall.args };
   const window = followupWindow(question, nowMs);
   if (previousCall.tool === "get_what_did_i_miss") {
-    const bounds = window === "all_time"
-      ? { since: 0, until: nowMs }
-      : window ?? {
-          since: typeof params.since === "number" ? params.since : nowMs - 24 * 60 * 60 * 1000,
-          until: typeof params.until === "number" ? params.until : nowMs,
-        };
+    const bounds =
+      window === "all_time"
+        ? { since: 0, until: nowMs }
+        : (window ?? {
+            since: typeof params.since === "number" ? params.since : nowMs - 24 * 60 * 60 * 1000,
+            until: typeof params.until === "number" ? params.until : nowMs,
+          });
     params.owner = req.asker;
     params.since = bounds.since;
     params.until = bounds.until;
@@ -277,47 +306,59 @@ async function deterministicFollowup(
   }
   if (window) {
     if (previousCall.tool !== "get_what_did_i_miss") {
-      params.time_range = window === "all_time"
-        ? { since: 0, until: nowMs }
-        : window;
+      params.time_range = window === "all_time" ? { since: 0, until: nowMs } : window;
     }
   }
-  const existingWindow = typeof params.time_range === "object" && params.time_range
-    ? params.time_range as Record<string, unknown>
-    : undefined;
-  const existingSince = previousCall.tool === "get_what_did_i_miss"
-    ? Number(params.since)
-    : typeof existingWindow?.since === "number" ? existingWindow.since : nowMs - 30 * 24 * 60 * 60 * 1000;
-  const existingUntil = previousCall.tool === "get_what_did_i_miss"
-    ? Number(params.until)
-    : typeof existingWindow?.until === "number" ? existingWindow.until : nowMs;
+  const existingWindow =
+    typeof params.time_range === "object" && params.time_range
+      ? (params.time_range as Record<string, unknown>)
+      : undefined;
+  const existingSince =
+    previousCall.tool === "get_what_did_i_miss"
+      ? Number(params.since)
+      : typeof existingWindow?.since === "number"
+        ? existingWindow.since
+        : nowMs - 30 * 24 * 60 * 60 * 1000;
+  const existingUntil =
+    previousCall.tool === "get_what_did_i_miss"
+      ? Number(params.until)
+      : typeof existingWindow?.until === "number"
+        ? existingWindow.until
+        : nowMs;
   const existingDays = Math.max(1, Math.round((existingUntil - existingSince) / (24 * 60 * 60 * 1000)));
   const scope: ExecutionPlanScope = {
     window: {
-      since_ms: window === "all_time" ? 0 : window?.since ?? existingSince,
-      until_ms: window === "all_time" ? nowMs : window?.until ?? existingUntil,
-      source: window ? "explicit" as const : existingWindow ? "explicit" as const : "default" as const,
-      label: window === "all_time"
-        ? "all time"
-        : window
-          ? (/last\s+month/i.test(question) ? "last month" : /year/i.test(question) ? "last year" : formatDayWindow((window.until - window.since) / (24 * 60 * 60 * 1000)))
-          : existingWindow
-            ? formatDayWindow(existingDays)
-            : formatDayWindow(30),
+      since_ms: window === "all_time" ? 0 : (window?.since ?? existingSince),
+      until_ms: window === "all_time" ? nowMs : (window?.until ?? existingUntil),
+      source: window ? ("explicit" as const) : existingWindow ? ("explicit" as const) : ("default" as const),
+      label:
+        window === "all_time"
+          ? "all time"
+          : window
+            ? /last\s+month/i.test(question)
+              ? "last month"
+              : /year/i.test(question)
+                ? "last year"
+                : formatDayWindow((window.until - window.since) / (24 * 60 * 60 * 1000))
+            : existingWindow
+              ? formatDayWindow(existingDays)
+              : formatDayWindow(30),
     },
-    graph: previousCall.tool === "get_what_did_i_miss"
-      ? { kind: "owner_network" as const, ...(req.asker ? { hops: 1 as const } : {}) }
-      : { kind: "whole_graph" as const },
+    graph:
+      previousCall.tool === "get_what_did_i_miss"
+        ? { kind: "owner_network" as const, ...(req.asker ? { hops: 1 as const } : {}) }
+        : { kind: "whole_graph" as const },
   };
   if (previousCall.tool === "get_what_did_i_miss") {
     scope.window.source = window ? "explicit" : "default";
     scope.window.since_ms = Number(params.since);
     scope.window.until_ms = Number(params.until);
-    scope.window.label = window === "all_time"
-      ? "all time"
-      : window
-        ? formatDayWindow((Number(params.until) - Number(params.since)) / (24 * 60 * 60 * 1000))
-        : missedWindowLabel(Number(params.since), Number(params.until));
+    scope.window.label =
+      window === "all_time"
+        ? "all time"
+        : window
+          ? formatDayWindow((Number(params.until) - Number(params.since)) / (24 * 60 * 60 * 1000))
+          : missedWindowLabel(Number(params.since), Number(params.until));
   }
   const graphDelta = /\bwhole\s+graph\b/i.test(question)
     ? { kind: "whole_graph" as const }
@@ -422,10 +463,12 @@ async function dispatchPlan(input: {
     });
   }
   log.info({ event: "nlq_route", route_source: "planner", tool: execution.tools[0] ?? null }, "nlq route");
-  const planned: NlqPlannedCall[] = (execution.executed ?? execution.tools.map((tool) => ({ tool, args: {} }))).map((call) => ({
-    tool: call.tool as AllowedTool,
-    args: call.args,
-  }));
+  const planned: NlqPlannedCall[] = (execution.executed ?? execution.tools.map((tool) => ({ tool, args: {} }))).map(
+    (call) => ({
+      tool: call.tool as AllowedTool,
+      args: call.args,
+    }),
+  );
   const base = {
     intent: "research_pubky" as const,
     planned,
@@ -516,14 +559,19 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
   }
 
   const client = opts.client;
-  const deterministicFeed = req.pubchiMode === true ? deterministicFeedPlan(normalizePubchiCourtesyPrefix(question)) : null;
+  const deterministicFeed =
+    req.pubchiMode === true ? deterministicFeedPlan(normalizePubchiCourtesyPrefix(question)) : null;
   const deterministicKnowledge = req.pubchiMode === true ? deterministicKnowledgePlan(question, opts.knowledge) : null;
-  const deterministicWeb = req.pubchiMode === true && opts.webSearch
-    ? deterministicWebPlan(question, opts.tables)
-    : null;
+  const deterministicWeb =
+    req.pubchiMode === true && opts.webSearch ? deterministicWebPlan(question, opts.tables) : null;
   let plan;
   if (deterministicFeed || deterministicKnowledge || deterministicWeb) {
-    plan = { ok: false as const, kind: "unsupported" as const, reason: "deterministic conversational route", intent: "research_pubky" as const };
+    plan = {
+      ok: false as const,
+      kind: "unsupported" as const,
+      reason: "deterministic conversational route",
+      intent: "research_pubky" as const,
+    };
   } else {
     try {
       plan = await planNlq(
@@ -575,9 +623,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
   });
   const nexus =
     opts.nexus ??
-    (opts.cfg.nexusUrl
-      ? new Nexus(opts.cfg.nexusUrl, undefined, req.pubchiMode ? "v1" : "v0")
-      : undefined);
+    (opts.cfg.nexusUrl ? new Nexus(opts.cfg.nexusUrl, undefined, req.pubchiMode ? "v1" : "v0") : undefined);
   const rest = nexus ? nexusTools(nexus) : undefined;
   let modelFallback = false;
   let plannerTokens = 0;
@@ -586,7 +632,8 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
   let planKind: NlqResult["planKind"];
   let plannerSource: NlqResult["plannerSource"];
   let executionReq = req;
-  const conversationalDeterministicPlan = deterministicFeed ?? deterministicPlan ?? deterministicWeb ?? deterministicKnowledge;
+  const conversationalDeterministicPlan =
+    deterministicFeed ?? deterministicPlan ?? deterministicWeb ?? deterministicKnowledge;
   if (conversationalDeterministicPlan || (req.pubchiMode === true && !plan.ok && plan.kind === "unsupported")) {
     const followup = conversationalDeterministicPlan;
     if (followup?.kind === "template" && followup.scope.graph.kind === "whole_graph") {
@@ -594,25 +641,34 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
     }
     const planner = followup
       ? { ok: true as const, plan: followup, calls: 0, tokens: 0, outcomes: [] }
-      : process.env.PUBCHI_PLANNER_ENABLED === "1" &&
-        (opts.plannerCohort?.(req.asker ?? "") ?? true)
+      : process.env.PUBCHI_PLANNER_ENABLED === "1" && (opts.plannerCohort?.(req.asker ?? "") ?? true)
         ? await planConversational({
-          brain: opts.brain,
-          question,
-          owner: req.asker,
-          ownerContext: req.ownerContext,
-          ownerScoped: isPubchiOwnerTagsQuestion(question) || isPubchiOwnerProfileQuestion(question),
-          conversationWindow: req.conversationWindow,
-          nowMs: req.now_ms ?? Date.now(),
-          tools: { ...scout, ...(rest ?? {}) } as ModelPlannerTools,
-          screenQuestion: opts.screenQuestion,
-          abortSignal: opts.plannerAbortSignal,
-        })
+            brain: opts.brain,
+            question,
+            owner: req.asker,
+            ownerContext: req.ownerContext,
+            ownerScoped: isPubchiOwnerTagsQuestion(question) || isPubchiOwnerProfileQuestion(question),
+            conversationWindow: req.conversationWindow,
+            nowMs: req.now_ms ?? Date.now(),
+            tools: { ...scout, ...rest } as ModelPlannerTools,
+            screenQuestion: opts.screenQuestion,
+            abortSignal: opts.plannerAbortSignal,
+          })
         : undefined;
     if (deterministicPlan) {
       plannerSource = "followup_deterministic";
       log.info(
-        { event: "planner_outcome", run_id: req.run_id ?? null, source: plannerSource, plan_kind: "template", calls: 0, tokens: 0, tokens_prompt: 0, tokens_completion: 0, estimated: false },
+        {
+          event: "planner_outcome",
+          run_id: req.run_id ?? null,
+          source: plannerSource,
+          plan_kind: "template",
+          calls: 0,
+          tokens: 0,
+          tokens_prompt: 0,
+          tokens_completion: 0,
+          estimated: false,
+        },
         "planner outcome",
       );
     }
@@ -656,7 +712,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
       const dispatched = await dispatchPlan({
         plan: planner.plan,
         executor: opts.planExecutor,
-        tools: { ...scout, ...(rest ?? {}) } as unknown as Record<string, PlanExecutorTool>,
+        tools: { ...scout, ...rest } as unknown as Record<string, PlanExecutorTool>,
         owner: req.asker ?? "",
         meter,
         nowMs: req.now_ms ?? Date.now(),
@@ -665,34 +721,40 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
         knowledge: opts.knowledge,
         webSearch: opts.webSearch,
         knowledgeBudget: opts.knowledgeBudget,
-        knowledgeRoute: planner.plan.kind === "knowledge" || (planner.plan.kind === "chain" && planner.plan.steps.some((step) => step.action.kind === "knowledge"))
-          ? deterministicKnowledge ? "deterministic" : "planner"
-          : undefined,
+        knowledgeRoute:
+          planner.plan.kind === "knowledge" ||
+          (planner.plan.kind === "chain" && planner.plan.steps.some((step) => step.action.kind === "knowledge"))
+            ? deterministicKnowledge
+              ? "deterministic"
+              : "planner"
+            : undefined,
       });
       return plannerSource ? { ...dispatched, plannerSource } : dispatched;
     }
     if (planner?.ok && planner.plan.kind === "template") planKind = "template";
-    const model = planner?.ok && planner.plan.kind === "template"
-      ? {
-          ok: true as const,
-          planned: {
-            tool: planner.plan.tool,
-            args: {
-              ...planner.plan.params,
-              ...(planner.plan.scope.graph.kind === "owner_network"
-                ? { graph_scope: { pubky: executionReq.asker, hops: planner.plan.scope.graph.hops } }
-                : {}),
+    const model =
+      planner?.ok && planner.plan.kind === "template"
+        ? {
+            ok: true as const,
+            planned: {
+              tool: planner.plan.tool,
+              args: {
+                ...planner.plan.params,
+                ...(planner.plan.scope.graph.kind === "owner_network"
+                  ? { graph_scope: { pubky: executionReq.asker, hops: planner.plan.scope.graph.hops } }
+                  : {}),
+              },
             },
-          },
-          consumedTokens: plannerTokens,
-        }
-      : await modelPlanPubchi({
-          brain: opts.brain,
-          question,
-          tools: { ...scout, ...(rest ?? {}) } as ModelPlannerTools,
-          screenQuestion: opts.screenQuestion,
-          abortSignal: opts.plannerAbortSignal,
-        });
+            // Reusing the plan makes no new model call. Its tokens already include any repair.
+            consumedTokens: 0,
+          }
+        : await modelPlanPubchi({
+            brain: opts.brain,
+            question,
+            tools: { ...scout, ...rest } as ModelPlannerTools,
+            screenQuestion: opts.screenQuestion,
+            abortSignal: opts.plannerAbortSignal,
+          });
     plannerTokens += model.consumedTokens ?? 0;
     if (!model.ok) {
       log.info({ event: "nlq_route", route_source: "none", tool: null }, "nlq route");

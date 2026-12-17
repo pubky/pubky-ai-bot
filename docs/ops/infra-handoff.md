@@ -13,8 +13,9 @@ and [credential checklist](secret-reissue-checklist.md).
 
 The canonical source for all three images is [pubky/pubky-ai-bot on main](https://github.com/pubky/pubky-ai-bot/tree/main).
 Build staging from a revision that passed CI. Promote the tested images to
-production only after staging verification. Use the Node version from
-`.nvmrc`. Record the commit and each image digest with the deployment.
+production only after staging verification. Run `bash scripts/node-version.sh` at the
+repository root to read the Node version from the pinned base image.
+Record the commit and each image digest with the deployment.
 
 Verify the running repository, revision and image digests on the active host.
 Record them for rollback. A merge alone gives no evidence of what is running.
@@ -357,7 +358,8 @@ inside the private network. Record every `SKIP`. Exit 0 can include skipped
 checks. If optional [name checks](env-manifest.md) require variables for
 disabled features, check names manually and record the omission.
 
-Use `npx tsx scripts/ops/pubchi-probe.ts` with the signed request inputs
+From the root of the installed checkout, run `npm run build:schemas` before
+using `npx tsx scripts/ops/pubchi-probe.ts` with the signed request inputs
 listed in the script. Set `PROBE_C5_URI` and
 `PROBE_IMAGE_ONLY_URI` to public, indexed Social v1 posts of the form
 `pubky://<owner>/pub/social/v1/posts/<post-id>`. Use the versionless post

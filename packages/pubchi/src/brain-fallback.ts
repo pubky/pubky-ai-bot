@@ -1,7 +1,7 @@
 import { withModelFallback, type WithModelFallbackOptions } from "../bot-kit/brain/fallback.js";
 import { createBrain } from "../bot-kit/brain/create.js";
 import type { Brain, BrainId } from "../bot-kit/brain/types.js";
-import { PHASE0_BUDGETS } from "../pubchi-schemas/index.js";
+import { PHASE0_BUDGETS } from "@pubky/pubchi-schemas";
 
 /**
  * Same-provider model used once when the pinned hosted brain is overloaded,

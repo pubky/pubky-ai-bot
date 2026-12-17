@@ -1,9 +1,10 @@
-# Docker Hub OCI index digest for node:26.14.0-bookworm-slim, resolved 2026-12-02.
-FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS build
+# The first FROM supplies the exact Node version for CI and local setup.
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS build
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json tsconfig.drill.json ./
+COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
 RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 COPY packages ./packages
 COPY src ./src
@@ -20,7 +21,7 @@ RUN npm run build \
   && npx tsx scripts/warm-embeddings.ts \
   && npm prune --omit=dev
 
-FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS runtime
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS runtime
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
@@ -29,6 +30,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
   && chown -R jeb:jeb /app
 USER jeb
 COPY --from=build --chown=jeb:jeb /app/node_modules ./node_modules
+COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
+COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
 COPY --from=build --chown=jeb:jeb /app/dist ./dist
 COPY --from=build --chown=jeb:jeb /app/package.json ./
 COPY --from=build --chown=jeb:jeb /app/sources.yaml ./sources.yaml
@@ -39,7 +42,7 @@ ENV JEB_MODEL_CACHE=/app/.cache/jeb-models
 ENV JEB_EMBED_DTYPE=q8
 ENV JEB_MODEL_LOCAL_ONLY=1
 
-FROM node:26.14.0-bookworm-slim@sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c AS pubchi
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS pubchi
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
@@ -48,6 +51,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
   && chown -R jeb:jeb /app
 USER jeb
 COPY --from=build --chown=jeb:jeb /app/node_modules ./node_modules
+COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
+COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
 COPY --from=build --chown=jeb:jeb /app/dist ./dist
 COPY --from=build --chown=jeb:jeb /app/package.json ./
 COPY --from=build --chown=jeb:jeb /app/personas ./personas

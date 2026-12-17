@@ -64,11 +64,21 @@ fi
 echo .git > "$tmp/app/.dockerignore"
 cp tests/docker/pubchi-app-request.ts "$tmp/probe/"
 cp packages/pubchi-schemas/fixtures/valid/config__app-cross-repo.json "$tmp/probe/config.json"
-cp .nvmrc "$tmp/probe/node-version"
+node_version=$(bash scripts/node-version.sh)
+printf '%s\n' "$node_version" > "$tmp/probe/node-version"
 cp package-lock.json "$tmp/probe/backend-lock.json"
 
 docker build -q -t "$runtime" -f Dockerfile.pubchi .
 docker build -q -t "$migrate" -f Dockerfile.pubchi-migrate .
+# Exercise the pruned workspace link in both images, even if migrations never load schemas.
+for image in "$runtime" "$migrate"; do
+  docker run --rm -i --network none --entrypoint node "$image" --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { parsePubchiConfigV1 } from "@pubky/pubchi-schemas";
+    const result = parsePubchiConfigV1(JSON.parse(readFileSync(0, "utf8")));
+    if (!result.ok) throw new Error(result.code);
+  ' < "$tmp/probe/config.json"
+done
 # Build the actual App signer and parser on Linux using its lockfile and the backend's pinned bundler.
 node_image=$(awk '$1 == "FROM" {print $2; exit}' Dockerfile.pubchi)
 docker buildx build --load --progress=plain --build-context "nodebase=docker-image://$node_image" --build-context "probe=$tmp/probe" \
@@ -157,6 +167,6 @@ docker run -d --name "$api" --network "container:$testnet" \
   -e PUBCHI_ALLOWED_ORIGINS=https://app.test -e PUBCHI_AUDIENCE_ORIGINS=https://pubchi.test \
   -e PUBCHI_REQUIRE_DEVICE_SIGNER=1 -e PUBCHI_PORT=3015 "$runtime" >/dev/null
 runtime_node=$(docker exec "$api" node --version)
-expect_equal "Pubchi runtime Node version" "v$(cat .nvmrc)" "$runtime_node"
+expect_equal "Pubchi runtime Node version" "v$node_version" "$runtime_node"
 wait_for "the Pubchi health endpoint" docker exec "$api" node -e "fetch('http://127.0.0.1:3015/healthz').then(r => process.exit(r.ok ? 0 : 1))"
 docker run --rm --network "container:$testnet" "$client"

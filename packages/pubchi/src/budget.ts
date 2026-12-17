@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { randomUUID } from "node:crypto";
-import type { TenantV1 } from "../pubchi-schemas/index.js";
+import type { TenantV1 } from "@pubky/pubchi-schemas";
 import { ownerBudgetKey } from "./env.js";
 
 export type BudgetCheck = { ok: true } | { ok: false; code: "BUDGET_EXCEEDED" };
@@ -50,10 +50,7 @@ function withLock<T>(tail: { p: Promise<unknown> }, fn: () => T | Promise<T>): P
   return run;
 }
 
-function pruneTerminalReservations(
-  terminalReservations: Map<string, BudgetReservation>,
-  utcDay: string,
-): void {
+function pruneTerminalReservations(terminalReservations: Map<string, BudgetReservation>, utcDay: string): void {
   const yesterday = new Date(`${utcDay}T00:00:00.000Z`);
   yesterday.setUTCDate(yesterday.getUTCDate() - 1);
   const cutoff = yesterday.toISOString().slice(0, 10);
@@ -62,10 +59,7 @@ function pruneTerminalReservations(
   }
 }
 
-function pruneDailySpend(
-  spendByDay: Map<string, number>,
-  utcDay: string,
-): void {
+function pruneDailySpend(spendByDay: Map<string, number>, utcDay: string): void {
   const cutoff = new Date(`${utcDay}T00:00:00.000Z`);
   cutoff.setUTCDate(cutoff.getUTCDate() - 2);
   const cutoffDay = cutoff.toISOString().slice(0, 10);
@@ -133,13 +127,14 @@ export function memoryTokenBudget(opts: {
         const signerKey = signer ? signerBudgetKey(tenant.owner, signer) : undefined;
         const signerDayKey = signerKey ? dayKey(signerKey, day) : undefined;
         const used = spentByDay.get(ownerDayKey) ?? 0;
-        const signerUsed = signerDayKey ? signerSpentByDay.get(signerDayKey) ?? 0 : 0;
+        const signerUsed = signerDayKey ? (signerSpentByDay.get(signerDayKey) ?? 0) : 0;
         const signerCeiling = opts.signerDailyCeiling ?? opts.dailyCeiling;
-        if (add <= 0) return {
-          ok: true as const,
-          reservation: { id: randomUUID(), key, signerKey, tokens: 0, owner: tenant.owner, utcDay: day },
-        };
-        if (used + add > opts.dailyCeiling || signerKey && signerUsed + add > signerCeiling) {
+        if (add <= 0)
+          return {
+            ok: true as const,
+            reservation: { id: randomUUID(), key, signerKey, tokens: 0, owner: tenant.owner, utcDay: day },
+          };
+        if (used + add > opts.dailyCeiling || (signerKey && signerUsed + add > signerCeiling)) {
           return { ok: false as const, code: "BUDGET_EXCEEDED" as const };
         }
         spentByDay.set(ownerDayKey, used + add);
@@ -148,7 +143,10 @@ export function memoryTokenBudget(opts: {
           signerSpentByDay.set(signerDayKey, signerUsed + add);
           signerSpent.set(signerKey, signerUsed + add);
         }
-        return { ok: true as const, reservation: { id: randomUUID(), key, signerKey, tokens: add, owner: tenant.owner, utcDay: day } };
+        return {
+          ok: true as const,
+          reservation: { id: randomUUID(), key, signerKey, tokens: add, owner: tenant.owner, utcDay: day },
+        };
       });
     },
     settle(reservation) {
@@ -174,11 +172,18 @@ export function memoryTokenBudget(opts: {
         const previous = resizedReservations.get(reservation.id);
         if (previous) return previous;
         const next = Math.max(0, Math.min(reservation.tokens, Math.floor(tokens)));
-        const ownerSpent = Math.max(0, (spentByDay.get(dayKey(reservation.key, reservation.utcDay)) ?? 0) - (reservation.tokens - next));
+        const ownerSpent = Math.max(
+          0,
+          (spentByDay.get(dayKey(reservation.key, reservation.utcDay)) ?? 0) - (reservation.tokens - next),
+        );
         spentByDay.set(dayKey(reservation.key, reservation.utcDay), ownerSpent);
         exposeCurrentDay(reservation.key, reservation.utcDay, ownerSpent);
         if (reservation.signerKey) {
-          const signerSpentAmount = Math.max(0, (signerSpentByDay.get(dayKey(reservation.signerKey, reservation.utcDay)) ?? 0) - (reservation.tokens - next));
+          const signerSpentAmount = Math.max(
+            0,
+            (signerSpentByDay.get(dayKey(reservation.signerKey, reservation.utcDay)) ?? 0) -
+              (reservation.tokens - next),
+          );
           signerSpentByDay.set(dayKey(reservation.signerKey, reservation.utcDay), signerSpentAmount);
           signerSpent.set(reservation.signerKey, signerSpentAmount);
         }
@@ -200,12 +205,20 @@ export function memoryTokenBudget(opts: {
           resizedReservations.delete(reservation.id);
           resized.delete(reservation.id);
           if (resizedReservation.tokens > 0) {
-            const ownerSpent = Math.max(0, (spentByDay.get(dayKey(resizedReservation.key, resizedReservation.utcDay)) ?? 0) - resizedReservation.tokens);
+            const ownerSpent = Math.max(
+              0,
+              (spentByDay.get(dayKey(resizedReservation.key, resizedReservation.utcDay)) ?? 0) -
+                resizedReservation.tokens,
+            );
             spentByDay.set(dayKey(resizedReservation.key, resizedReservation.utcDay), ownerSpent);
             exposeCurrentDay(resizedReservation.key, resizedReservation.utcDay, ownerSpent);
           }
           if (resizedReservation.signerKey && resizedReservation.tokens > 0) {
-            const signerSpentAmount = Math.max(0, (signerSpentByDay.get(dayKey(resizedReservation.signerKey, resizedReservation.utcDay)) ?? 0) - resizedReservation.tokens);
+            const signerSpentAmount = Math.max(
+              0,
+              (signerSpentByDay.get(dayKey(resizedReservation.signerKey, resizedReservation.utcDay)) ?? 0) -
+                resizedReservation.tokens,
+            );
             signerSpentByDay.set(dayKey(resizedReservation.signerKey, resizedReservation.utcDay), signerSpentAmount);
             signerSpent.set(resizedReservation.signerKey, signerSpentAmount);
           }
@@ -213,12 +226,18 @@ export function memoryTokenBudget(opts: {
           return;
         }
         if (reservation.tokens > 0) {
-          const ownerSpent = Math.max(0, (spentByDay.get(dayKey(reservation.key, reservation.utcDay)) ?? 0) - reservation.tokens);
+          const ownerSpent = Math.max(
+            0,
+            (spentByDay.get(dayKey(reservation.key, reservation.utcDay)) ?? 0) - reservation.tokens,
+          );
           spentByDay.set(dayKey(reservation.key, reservation.utcDay), ownerSpent);
           exposeCurrentDay(reservation.key, reservation.utcDay, ownerSpent);
         }
         if (reservation.signerKey && reservation.tokens > 0) {
-          const signerSpentAmount = Math.max(0, (signerSpentByDay.get(dayKey(reservation.signerKey, reservation.utcDay)) ?? 0) - reservation.tokens);
+          const signerSpentAmount = Math.max(
+            0,
+            (signerSpentByDay.get(dayKey(reservation.signerKey, reservation.utcDay)) ?? 0) - reservation.tokens,
+          );
           signerSpentByDay.set(dayKey(reservation.signerKey, reservation.utcDay), signerSpentAmount);
           signerSpent.set(reservation.signerKey, signerSpentAmount);
         }
@@ -263,7 +282,17 @@ export function postgresTokenBudget(
       const signerKey = signer ? signerBudgetKey(tenant.owner, signer) : undefined;
       if (add <= 0) {
         const day = await pool.query<{ utc_day: string }>(`SELECT ${UTC_DAY_SQL}::text AS utc_day`);
-        return { ok: true, reservation: { id: randomUUID(), key, signerKey, tokens: 0, owner: tenant.owner, utcDay: day.rows[0].utc_day } };
+        return {
+          ok: true,
+          reservation: {
+            id: randomUUID(),
+            key,
+            signerKey,
+            tokens: 0,
+            owner: tenant.owner,
+            utcDay: day.rows[0].utc_day,
+          },
+        };
       }
       const client = signerKey && pool.connect ? await pool.connect() : undefined;
       const db = client ?? pool;
@@ -308,7 +337,17 @@ export function postgresTokenBudget(
           }
         }
         if (client) await client.query("COMMIT");
-        return { ok: true, reservation: { id: randomUUID(), key, signerKey, tokens: add, owner: tenant.owner, utcDay: r.rows[0].utc_day } };
+        return {
+          ok: true,
+          reservation: {
+            id: randomUUID(),
+            key,
+            signerKey,
+            tokens: add,
+            owner: tenant.owner,
+            utcDay: r.rows[0].utc_day,
+          },
+        };
       } catch (error) {
         if (client) {
           await client.query("ROLLBACK");
