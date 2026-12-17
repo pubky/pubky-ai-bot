@@ -48,7 +48,7 @@ export function personaIngestGate(personaId: string): (store: IngestStore) => Pr
   return async (store) => (store instanceof Store ? store.personaSwitchOn(personaId, "ingest") : true);
 }
 
-export async function runIngest(cfg: Config): Promise<() => Promise<void>> {
+export async function runIngest(cfg: Config, aggregateReadiness = false): Promise<() => Promise<void>> {
   const persona = loadRuntimePersona(cfg);
   return kitRunIngest(
     {
@@ -58,7 +58,7 @@ export async function runIngest(cfg: Config): Promise<() => Promise<void>> {
     {
       createStore: (url) => new Store(url),
       createNexus: (url, timeoutMs) => new Nexus(url, timeoutMs),
-      listenHealth,
+      listenHealth: (port, lastPoll, host, extra) => listenHealth(port, lastPoll, host, extra, aggregateReadiness),
       closeServer,
       envSwitchOn,
       personaIngestBlocked: personaIngestGate(persona.snapshot.pack.id),

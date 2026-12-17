@@ -39,7 +39,7 @@ export type IngestDeps = {
     port: number,
     lastPoll: () => number | null,
     host?: string,
-    extra?: () => Record<string, unknown> | Promise<Record<string, unknown>>,
+    extra?: (readiness?: boolean) => Record<string, unknown> | Promise<Record<string, unknown>>,
   ) => Server;
   closeServer: (server: Server | null) => Promise<void>;
   envSwitchOn: (name: "consumption") => boolean;
@@ -136,6 +136,7 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastPollAt: number | null = null;
+  let paused = false;
   let progress: ScanProgress | undefined;
   let furthestBatch: ScanProgress | undefined;
   let pollInFlight: Promise<void> | null = null;
@@ -143,9 +144,13 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
     cfg.port && Number.isFinite(cfg.port)
       ? deps.listenHealth(
           cfg.port,
-          () => lastPollAt,
+          () => (stopped ? null : lastPollAt),
           cfg.bind,
-          () => ({ role: "ingest" }),
+          async (readiness) => ({
+            role: "ingest",
+            paused,
+            ...(readiness ? { database: await store.ping() } : {}),
+          }),
         )
       : null;
 
@@ -154,11 +159,16 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
     timer = setTimeout(pollOnce, ms);
   };
 
-  const ingestBlocked = async (): Promise<boolean> =>
-    cfg.disabledEnv ||
-    deps.envSwitchOn("consumption") ||
-    (await store.switchOn("consumption")) ||
-    (deps.personaIngestBlocked ? await deps.personaIngestBlocked(store) : false);
+  const ingestBlocked = async (): Promise<boolean> => {
+    paused =
+      cfg.disabledEnv ||
+      deps.envSwitchOn("consumption") ||
+      (await store.switchOn("consumption")) ||
+      (deps.personaIngestBlocked ? await deps.personaIngestBlocked(store) : false);
+    // A short pause must still require a successful poll after resume.
+    if (paused) lastPollAt = null;
+    return paused;
+  };
 
   const pollOnce = (): void => {
     if (stopped) return;

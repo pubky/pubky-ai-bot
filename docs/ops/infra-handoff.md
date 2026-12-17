@@ -58,7 +58,7 @@ the target service. See [the App integration](https://github.com/pubky/pubky-app
 | P5 | Private DNS name for Jeb's `8091` knowledge endpoint (`JEB_KNOWLEDGE_PRIVATE_HOST`) | `SpontaneousOverthrow` | Name resolves only inside the target private network |
 | P6 | Public hostname and TLS for the Pubchi API. Keep Jeb health checks private | `SpontaneousOverthrow`, `BitcoinErrorLog` | TLS certificates issued and origins configured as in [§5](#5-dns-and-domains) |
 | P7 | Arrange encrypted transfer of production backups for Stages B and C | `BitcoinErrorLog` produces and `SpontaneousOverthrow` receives | Transfer method agreed. Verify checksums at each restore |
-| P8 | Monitoring and alerting for `/healthz`, Jeb `lastPollAgeMs`, and Pubchi `model_routing` / 5xx rates | `SpontaneousOverthrow` | Alert routes live for both services |
+| P8 | Alert on [Jeb readiness](jeb-staging.md#check-readiness) and Pubchi `/healthz`, `model_routing` and 5xx rates | `SpontaneousOverthrow` | Alert routes live for both services |
 
 ## 3. Artefacts provided in this repository
 
@@ -368,6 +368,7 @@ address without an edit filename. Select an image-only post for the latter.
 | Proof | How | Pass |
 |---|---|---|
 | Pubchi health | `GET /healthz` | HTTP 200; `ok`, `config`, `database`, `migrations` all `true`; `role: "pubchi"`, `mode: "runtime"`; `model_routing.primary` = `kimi-k3.1-pro`, `fallback` = `kimi-k3`, `fallbackAfterMs` = `15000` |
+| Jeb readiness | `GET /readyz` on `JEB_PORT` under `--role all` | HTTP 200 during normal operation. Expect HTTP 503 during the paused rehearsal. |
 | Jeb health | `GET /healthz` on all three Jeb processes (`JEB_PORT` ingest, `JEB_PORT+1` reason, `JEB_PORT+2` publish) via `scripts/ops/preflight-handoff.sh` | All three return HTTP 200, `ok: true`, and their distinct `role` (`"ingest"`, `"reason"`, `"publish"`); ingest `lastPollAgeMs` at most `JEB_MAX_POLL_AGE_MS` (default 30,000); publish returns `publisher_auth: "ok"`, `writer_epoch: "confirmed"`, and `held_publishes: 0`. Missing any URL, mismatched `role`, or unhealthy field fails preflight (no silent skips) |
 | Normal ask (knowledge) | `pubchi-probe.ts` case `normal-ask` ("In one sentence, what is Pubky?") | HTTP 200, non-empty `summary`, `citations` contains at least 1 `kind: "knowledge"` entry |
 | C5 tag suggestions | `pubchi-probe.ts` case `c5-tags` with `PROBE_C5_URI` | HTTP 200, `section: "tag_suggestions"`, `tag_suggestions` is a non-empty top-level array |
@@ -423,7 +424,7 @@ Count the seven-day rollback window from the actual cutover.
 6. **Secret store isolation:** Can the production `PUBKY_BOT_SECRET_KEY_HEX`
    secret be readable only by the Jeb workload identity?
 7. **Monitoring and on-call:** Health probes, log retention, and who receives
-   alerts when `lastPollAgeMs` grows or `/healthz` degrades.
+   alerts when Jeb's `/readyz` or Pubchi's `/healthz` fails.
 8. **Nexus and Scout routing:** Keep public HTTPS endpoints
    (`https://nexus.pubky.app`, `https://nexus-scout.pubky.app`) or route via
    internal endpoints?

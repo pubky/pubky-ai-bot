@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { Store } from "./db.js";
 import type { Config } from "./config.js";
 import { metrics } from "./metrics.js";
+import { createReadiness, type HealthDetails } from "./readiness.js";
 import type { SwitchName } from "./switches.js";
 import {
   csrfOk,
@@ -20,16 +21,26 @@ export function listenHealth(
   port: number,
   lastPoll: () => number | null,
   host = "127.0.0.1",
-  extra: () => Record<string, unknown> | Promise<Record<string, unknown>> = () => ({}),
+  extra: HealthDetails = () => ({}),
+  aggregateReadiness = false,
 ): Server {
-  const server = createServer(async (req, res) => {
+  const readiness = createReadiness(lastPoll, extra, aggregateReadiness);
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = req.url ?? "/";
+      if (req.method === "GET" && url.split("?", 1)[0] === "/readyz") {
+        const address = server.address();
+        const report = address && typeof address !== "string" ? await readiness(address) : { ok: false, roles: {} };
+        res.writeHead(report.ok ? 200 : 503, { "content-type": "application/json", "cache-control": "no-store" });
+        res.end(JSON.stringify(report));
+        return;
+      }
       if (url.startsWith("/healthz")) {
         const ts = lastPoll();
         const lastPollAgeMs = ts === null ? null : Date.now() - ts;
+        const details = await extra();
         res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true, lastPollAgeMs, ...(await extra()) }));
+        res.end(JSON.stringify({ ok: true, lastPollAgeMs, ...details }));
         return;
       }
       if (url.startsWith("/metrics")) {
@@ -41,9 +52,12 @@ export function listenHealth(
       res.writeHead(404);
       res.end();
     } catch {
-      res.writeHead(500);
+      if (!res.headersSent) res.writeHead(500);
       res.end();
     }
+  };
+  const server = createServer((req, res) => {
+    void handle(req, res);
   });
   server.listen(port, host);
   return server;
@@ -64,7 +78,18 @@ function adminCredential(req: IncomingMessage, expected: string): boolean {
   return tokenOk(cookies[ADMIN_COOKIE], expected);
 }
 
-const SWITCH_ALLOWED = new Set(["consumption", "generation", "replies", "scout", "web", "proactive", "weekly", "weekly_schedule", "collections", "global"]);
+const SWITCH_ALLOWED = new Set([
+  "consumption",
+  "generation",
+  "replies",
+  "scout",
+  "web",
+  "proactive",
+  "weekly",
+  "weekly_schedule",
+  "collections",
+  "global",
+]);
 
 async function handleSwitchPost(req: IncomingMessage, res: ServerResponse, store: Store, name: string): Promise<void> {
   if (!SWITCH_ALLOWED.has(name)) {
@@ -98,7 +123,7 @@ export function listenAdmin(
   if (!ADMIN_LOOPBACK_HOSTS.has(host)) {
     throw new Error(`listenAdmin refuses non-loopback host: ${host}`);
   }
-  const server = createServer(async (req, res) => {
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       if (!token) {
         res.writeHead(404);
@@ -153,9 +178,12 @@ export function listenAdmin(
       }
       await handleSwitchPost(req, res, store, m[1]);
     } catch {
-      res.writeHead(500);
+      if (!res.headersSent) res.writeHead(500);
       res.end();
     }
+  };
+  const server = createServer((req, res) => {
+    void handle(req, res);
   });
   server.listen(port, host);
   return server;

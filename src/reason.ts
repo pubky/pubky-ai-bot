@@ -218,13 +218,17 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
   const bind = cfg.bind;
   const canary = new ScoutWriteCanary(cfg, store.pool, () => store.setSwitch("scout", true));
   let canaryTimer: ReturnType<typeof setInterval> | null = null;
+  let lastPollAt: number | null = null;
+  let paused = false;
+  let stopping = false;
   const health =
     cfg.port && Number.isFinite(cfg.port)
       ? listenHealth(
           cfg.port + 1,
-          () => Date.now(),
+          () => (stopping ? null : lastPollAt),
           bind,
-          async () => {
+          async (readiness) => {
+            if (readiness) return { role: "reason", paused, database: await store.ping() };
             const staleWeeklyQueued = await countStaleWeeklyQueued(
               store.pool,
               startOfZonedDay(new Date(), cfg.weeklyTz),
@@ -232,6 +236,7 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
             const lastSkippedWeekly = await lastSkippedWeeklyBySeries(store.pool).catch(() => ({}));
             return {
               role: "reason",
+              paused,
               scoutCanary: canary.snapshot(),
               staleWeeklyQueued,
               lastSkippedWeekly,
@@ -313,9 +318,14 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
       }
     },
     shouldClaim: async () => !(await claimBlocked()),
+    onTickSuccess: (claimPaused) => {
+      lastPollAt = Date.now();
+      paused = claimPaused;
+    },
     personaId: persona.snapshot.pack.id,
   });
   return async () => {
+    stopping = true;
     visualReaper.stop();
     stopWeekly();
     if (canaryTimer) clearInterval(canaryTimer);

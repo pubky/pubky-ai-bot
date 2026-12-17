@@ -79,11 +79,53 @@ is valid. Restore the normal restart policy after registration.
 
 ## Check readiness
 
+### Routine alerting
+
+With the default `--role all` command, monitor one private endpoint on
+`JEB_PORT`. To inspect a response manually, use a host with curl in the same
+network namespace as Jeb. The staging template uses port 8080.
+
+```bash
+curl -isS --max-time 3 http://127.0.0.1:8080/readyz
+```
+
+Use the HTTP status alone for alerts. Allow for startup and planned pauses.
+HTTP 200 means all three workers are ready. A failed check returns HTTP 503
+with a short reason per worker. A missing response also means Jeb is
+unavailable. Use `/healthz` on the base port for liveness. **Do not restart
+Jeb on a readiness failure**. A restart cannot clear a switch or reconcile
+a held reply.
+
+```json
+{"ok":false,"roles":{"ingest":"ready","reason":"ready","publish":"writer_epoch"}}
+```
+
+- Each worker checks its database and must have completed a polling cycle
+  in the last 30 seconds. Idle cycles count. `JEB_MAX_POLL_AGE_MS` changes
+  the ingest threshold only. Allow 1 second for each local database probe
+  and 1.5 seconds for each sibling request. The probes run concurrently.
+- `starting` means there is no usable poll yet. `stale` means the last poll
+  is outside the allowed window. `database` indicates a failed query and
+  `unavailable` includes timeouts and unexpected worker responses.
+- `paused` is expected when intake, generation or replies are suspended.
+  The default proactive, collections and weekly pauses do not block replies.
+- `publish` also needs a signed-in session, a confirmed Social writer epoch
+  and zero held requests. Inspect `/healthz` on the publish port for
+  `publisher_auth`, `writer_epoch` or `held_publishes` failures. The probe
+  uses the worker's current session and epoch state without signing in,
+  calling the model or posting a reply. The publisher normally checks the
+  writer epoch every 30 seconds while idle.
+
+Standalone roles check only their own readiness. Use the three private
+`/healthz` endpoints for diagnostics and keep the staging mention test.
+
+### Deployment preflight
+
 Run [preflight](../../scripts/ops/preflight-handoff.sh) from a checkout of
 the deployed commit with Bash, curl, jq and psql. Set `JEB_DATABASE_URL` to
 the staging database connection through your secret store. Use the actual
 private addresses if the probes run outside the service network namespace.
-For `JEB_PORT=8080` on the same host or in the same network namespace:
+This example assumes `JEB_PORT=8080` in the same network namespace.
 
 ```bash
 JEB_HEALTHZ_URL=http://127.0.0.1:8080/healthz \
@@ -135,6 +177,8 @@ COMMIT;
 ```
 
 1. Pause only the database `replies` switch using the operator controls.
+   Expect `/readyz` to return HTTP 503 with `publish` set to `paused` once
+   the worker observes the switch.
    If using the [loopback admin endpoint](../../README.md#jeb-signing-key),
    enable it explicitly and send `POST /admin/switch/replies` with
    `{"on":true}` and admin authentication.
@@ -143,7 +187,8 @@ COMMIT;
    no public answer. Restart against the same database while paused.
    Confirm the switch remains on, the request remains pending and there
    are still zero replies.
-3. Restore the initial switch value. Wait for publication, then restart
+3. Restore the initial switch value. Check that `/readyz` returns HTTP 200.
+   Wait for publication, then restart
    once more. Confirm exactly one answer from this bot under the original
    parent on Nexus and the same reply URI after the restart. With the
    author’s post URI set as the psql variable `parent_uri`, expect one row

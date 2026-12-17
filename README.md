@@ -158,7 +158,7 @@ The current Docker images still contain the shared build.
 
 `npm run keygen -- --out <path>` writes that hex file with mode `0600` and `fsync`. Then set `PUBKY_BOT_SECRET_KEY_FILE` to the same path.
 
-Kill switches: Postgres `switches` plus `JEB_SWITCH_*` / `JEB_DISABLED`. Admin: `POST /admin/switch/{name}` on `JEB_ADMIN_PORT` (loopback), `Authorization: Bearer $ADMIN_TOKEN` (404 if unset). `/healthz` and `/metrics` bind `127.0.0.1` by default (`JEB_BIND` override). `npm run drill:killswitch` runs the production kill-switch drill against a live stack (per-switch time-to-effect/recover within 60 s); see `docs/killswitch-drill.md`.
+Kill switches: Postgres `switches` plus `JEB_SWITCH_*` / `JEB_DISABLED`. Admin: `POST /admin/switch/{name}` on `JEB_ADMIN_PORT` (loopback), `Authorization: Bearer $ADMIN_TOKEN` (404 if unset). `/readyz`, `/healthz` and `/metrics` bind `127.0.0.1` by default (`JEB_BIND` override). `npm run drill:killswitch` runs the production kill-switch drill against a live stack (per-switch time-to-effect/recover within 60 s); see `docs/killswitch-drill.md`.
 
 ## How Jeb tags
 
@@ -333,6 +333,8 @@ POSTGRES_PASSWORD=x PUBCHI_POSTGRES_PASSWORD=x JEB_BOT_PK=x \
 ```
 
 ## Deployment and handoff
+
+For `--role all`, set `JEB_PORT` and monitor [`GET /readyz`](docs/ops/jeb-staging.md#check-readiness) on that private port. HTTP 200 means all three workers are ready. HTTP 503 includes deliberate pauses, so use `/healthz` on the same port for liveness.
 
 For a standalone staging deployment, follow the [Jeb staging guide](docs/ops/jeb-staging.md).
 

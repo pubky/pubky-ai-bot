@@ -30,6 +30,8 @@ export type ReasonLoopOptions = {
   beforeTick?: () => Promise<void>;
   afterReap?: (reaped: ReapResult, staleMentions: string[]) => Promise<void>;
   shouldClaim?: () => Promise<boolean>;
+  /** Reports completed polling ticks, including idle, paused and at-capacity ticks. */
+  onTickSuccess?: (paused: boolean) => void;
   personaId?: string;
 };
 
@@ -97,9 +99,7 @@ export async function runReasonLoop(opts: ReasonLoopOptions): Promise<() => Prom
         }
         if (stopped) return;
         const allowClaim = opts.shouldClaim ? await opts.shouldClaim() : true;
-        if (!allowClaim) {
-          /* paused */
-        } else if (sem.inFlight < sem.max) {
+        if (allowClaim && sem.inFlight < sem.max) {
           const job = await opts.store.claimWork(opts.personaId);
           if (job && !stopped) {
             didWork = true;
@@ -120,6 +120,7 @@ export async function runReasonLoop(opts: ReasonLoopOptions): Promise<() => Prom
             void p;
           }
         }
+        if (!stopped) opts.onTickSuccess?.(!allowClaim);
       } catch {
         /* keep looping */
       } finally {
