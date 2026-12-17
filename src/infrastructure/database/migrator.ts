@@ -71,10 +71,10 @@ export class DatabaseMigrator {
           : sql.includes("-- migrate:persona-backfill")
             ? "persona-backfill"
             : sql.includes("-- migrate:persona-indexes")
-            ? "persona-indexes"
-            : sql.includes("-- migrate:persona-contract")
-              ? "persona-contract"
-              : "transactional";
+              ? "persona-indexes"
+              : sql.includes("-- migrate:persona-contract")
+                ? "persona-contract"
+                : "transactional";
         migrations.push({ id, filename, sql, mode });
       }
       return migrations;
@@ -82,7 +82,10 @@ export class DatabaseMigrator {
     return this.migrationsCache;
   }
 
-  async runMigrations(botPk = process.env.JEB_BOT_PK): Promise<void> {
+  async runMigrations(
+    botPk = process.env.JEB_BOT_PK,
+    checkPublisher?: (lock: pg.PoolClient) => Promise<void>,
+  ): Promise<void> {
     const lock = await this.pool.connect();
     try {
       // A blocking pg_advisory_lock() query retains a transaction snapshot
@@ -91,15 +94,26 @@ export class DatabaseMigrator {
       // statements so waiters never retain a snapshot.
       const lockDeadline = Date.now() + 300_000;
       for (;;) {
-        const result = await lock.query<{ acquired: boolean }>(
-          "SELECT pg_try_advisory_lock($1) AS acquired",
-          [JEB_MIGRATION_LOCK],
-        );
+        const result = await lock.query<{ acquired: boolean }>("SELECT pg_try_advisory_lock($1) AS acquired", [
+          JEB_MIGRATION_LOCK,
+        ]);
         if (result.rows[0]?.acquired) break;
         if (Date.now() >= lockDeadline) throw new Error("timed out waiting for Jeb migration advisory lock");
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       try {
+        // Check under the lock so two first boots with different keys cannot
+        // both observe an empty database. Migration 110 creates the registry.
+        if (checkPublisher) {
+          const { rows } = await lock.query<{ registry: boolean; ledger: boolean }>(
+            "SELECT to_regclass('public.personas') IS NOT NULL AS registry, to_regclass('public.migrations') IS NOT NULL AS ledger",
+          );
+          if (rows[0]?.registry) {
+            await checkPublisher(lock);
+          } else if (rows[0]?.ledger && (await lock.query("SELECT 1 FROM public.migrations WHERE id = 110")).rowCount) {
+            throw new Error("Jeb database is missing its registered publisher identity");
+          }
+        }
         await this.runMigrationsLocked(botPk?.trim());
       } finally {
         await lock.query("SELECT pg_advisory_unlock($1)", [JEB_MIGRATION_LOCK]);
@@ -118,7 +132,9 @@ export class DatabaseMigrator {
         AND to_regclass('public.handled_mentions') IS NULL
     `);
     if (legacy.rows.length) {
-      throw new Error("Legacy mentions schema detected. Use a separate Jeb database and preserve the original database.");
+      throw new Error(
+        "Legacy mentions schema detected. Use a separate Jeb database and preserve the original database.",
+      );
     }
     await this.createMigrationsTable();
     const applied = await this.appliedFilenames();
@@ -217,10 +233,10 @@ export class DatabaseMigrator {
   }
 
   private async recordAppliedMigration(migration: Migration): Promise<void> {
-    await this.pool.query(
-      "INSERT INTO public.migrations (id, filename) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING",
-      [migration.id, migration.filename],
-    );
+    await this.pool.query("INSERT INTO public.migrations (id, filename) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", [
+      migration.id,
+      migration.filename,
+    ]);
   }
 
   private async runPersonaExpand(): Promise<void> {
@@ -247,15 +263,11 @@ export class DatabaseMigrator {
         await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS persona_manifest_hash TEXT`);
         await client.query(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS target_bot_pk TEXT`);
         await client.query(`ALTER TABLE ${table} ALTER COLUMN persona_id SET DEFAULT 'jeb'`);
-        await client.query(
-          `ALTER TABLE ${table} ALTER COLUMN persona_version SET DEFAULT persona_default_version()`,
-        );
+        await client.query(`ALTER TABLE ${table} ALTER COLUMN persona_version SET DEFAULT persona_default_version()`);
         await client.query(
           `ALTER TABLE ${table} ALTER COLUMN persona_manifest_hash SET DEFAULT persona_default_manifest_hash()`,
         );
-        await client.query(
-          `ALTER TABLE ${table} ALTER COLUMN target_bot_pk SET DEFAULT persona_default_bot_pk()`,
-        );
+        await client.query(`ALTER TABLE ${table} ALTER COLUMN target_bot_pk SET DEFAULT persona_default_bot_pk()`);
 
         const versionConstraint = `${table}_persona_version_fk`;
         const identityConstraint = `${table}_persona_identity_fk`;

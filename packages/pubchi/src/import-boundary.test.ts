@@ -1,5 +1,5 @@
 import { readFile, readdir } from "node:fs/promises";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { parseSync, Visitor } from "oxc-parser";
 import { describe, expect, it } from "vitest";
@@ -50,12 +50,46 @@ async function sourceFiles(directory: string): Promise<string[]> {
   return files.flat();
 }
 
+const appSource = resolve(process.cwd(), "src");
+
+function violatesPackageBoundary(file: string, spec: string): boolean {
+  if (spec.startsWith("@pubky/")) return true;
+  if (!spec.startsWith(".")) return false;
+  const target = resolve(dirname(file), spec);
+  if (target === appSource || target.startsWith(appSource + sep)) return true;
+
+  // The build also resolves packages via src/<package>. A sibling package
+  // is allowed through that layout, but a root app module is not.
+  const [pkg, folder, ...rest] = relative(packagesRoot, file).split(sep);
+  if (folder !== "src") return false;
+  const logicalFile = join(appSource, pkg, ...rest);
+  const logicalTarget = resolve(dirname(logicalFile), spec);
+  const [first] = relative(appSource, logicalTarget).split(sep);
+  return first !== ".." && first !== pkg && !existsSync(join(packagesRoot, first, "src"));
+}
+
 describe("package import boundaries", () => {
+  it("rejects paths back into app source at any package depth", () => {
+    const file = join(packagesRoot, "bot-kit", "src", "feature.ts");
+    const nested = join(packagesRoot, "pubchi", "src", "tools", "search.ts");
+    expect(violatesPackageBoundary(file, "../../../src/db.js")).toBe(true);
+    expect(violatesPackageBoundary(nested, "../../../../src/./publish.js")).toBe(true);
+    expect(violatesPackageBoundary(nested, "../../../../src")).toBe(true);
+    expect(violatesPackageBoundary(file, "../../src/publish.js")).toBe(true);
+    expect(violatesPackageBoundary(nested, "../../../src/db.js")).toBe(true);
+    expect(violatesPackageBoundary(file, "../db.js")).toBe(true);
+    expect(violatesPackageBoundary(nested, "../../publish.js")).toBe(true);
+    expect(violatesPackageBoundary(file, "@pubky/pubchi")).toBe(true);
+    expect(violatesPackageBoundary(file, "./helpers.js")).toBe(false);
+    expect(violatesPackageBoundary(file, "../../../src-other/foo.js")).toBe(false);
+    expect(violatesPackageBoundary(nested, "../../bot-kit/brain/index.js")).toBe(false);
+  });
+
   it("keeps package source independent from the app root and package aliases", async () => {
     const violations: string[] = [];
     for (const file of await sourceFiles(packagesRoot)) {
       const imports = importSpecs(file, await readFile(file, "utf8"));
-      if (imports.some((spec) => spec.startsWith("../../src/") || spec.startsWith("@pubky/"))) {
+      if (imports.some((spec) => violatesPackageBoundary(file, spec))) {
         violations.push(relative(packagesRoot, file));
       }
     }

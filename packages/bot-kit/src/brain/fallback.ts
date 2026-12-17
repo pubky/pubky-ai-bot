@@ -276,9 +276,10 @@ async function runRoute<T>(
     log.info({ model: primary, role: "primary" }, "model answered");
     return out;
   } catch (error) {
-    const classified = !callerSignal.aborted && fallback
-      ? classifyFallbackError(error, { primaryTimedOut: timeoutSignal?.aborted === true })
-      : null;
+    const classified =
+      !callerSignal.aborted && fallback
+        ? classifyFallbackError(error, { primaryTimedOut: timeoutSignal?.aborted === true })
+        : null;
     if (!classified || !fallback) {
       emit({ kind: "failed", model: primary, role: "primary" });
       throw fallback && !callerSignal.aborted && refusesRetry(error) ? settle(error) : error;
@@ -324,18 +325,36 @@ export type WithModelFallbackOptions = Omit<ModelRoute, "primary" | "fallback">;
  * non-retryable errors (4xx other than 408/429) pass through untouched.
  */
 export function withModelFallback(primary: Brain, fallback: Brain | null, opts: WithModelFallbackOptions = {}): Brain {
-  const route: ModelRoute = { ...opts, primary: primary.capabilities.name, fallback: fallback?.capabilities.name ?? null };
+  const route: ModelRoute = {
+    ...opts,
+    primary: primary.capabilities.name,
+    fallback: fallback?.capabilities.name ?? null,
+  };
   describe(route);
   if (!fallback) {
     const generate: ToolLoopGenerate = (args) => runRoute(route, args.abortSignal, () => primary.generate(args));
     return { ...primary, generate };
   }
   const primaryOnlyRoute: ModelRoute = { ...route, fallback: null };
-  const generate: ToolLoopGenerate = (args) =>
-    args.primaryOnly
-      ? runRoute(primaryOnlyRoute, args.abortSignal, () => primary.generate(args))
-      : runRoute(route, args.abortSignal, (attempt) =>
-          (attempt.role === "primary" ? primary : fallback).generate({ ...args, abortSignal: attempt.abortSignal }),
-        );
+  const generate: ToolLoopGenerate = (args) => {
+    if (args.primaryOnly) return runRoute(primaryOnlyRoute, args.abortSignal, () => primary.generate(args));
+    let primaryMayHaveSpent = false;
+    return runRoute(route, args.abortSignal, async ({ role, abortSignal }) => {
+      if (role === "primary") {
+        return primary.generate({
+          ...args,
+          abortSignal,
+          onPossibleSpend: () => {
+            primaryMayHaveSpent = true;
+            args.onPossibleSpend?.();
+          },
+        });
+      }
+      const result = await fallback.generate({ ...args, abortSignal });
+      // A successful fallback reports only its own usage. After a lost
+      // primary response, the combined total is still unknown.
+      return primaryMayHaveSpent ? { ...result, usage: {}, fallbackUsage: result.usage ?? {} } : result;
+    });
+  };
   return { ...primary, generate };
 }

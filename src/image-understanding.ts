@@ -7,6 +7,7 @@ import { Worker } from "node:worker_threads";
 import type { ModelMessage } from "ai";
 import { parseUri } from "pubky-social-specs";
 import { tryParsePostUri } from "./types.js";
+import { isImagePart } from "./bot-kit/answer/tool-loop.js";
 import type { Config } from "./config.js";
 import { parseArticleBody, type ChainPost } from "./bot-kit/context/context.js";
 import { detectImageContentType, type ImageContentType } from "./upload.js";
@@ -746,8 +747,11 @@ export class ImageContext {
     for (const message of messages) {
       if (!Array.isArray(message.content)) continue;
       for (const part of message.content) {
-        if (part.type !== "file" || !part.mediaType.startsWith("image/")) continue;
-        const estimate = typeof part.data === "object" ? this.estimates.get(part.data) : undefined;
+        if (!isImagePart(part)) continue;
+        const data = part.type === "image" ? part.image : part.data;
+        const bytes =
+          data !== null && typeof data === "object" && "type" in data && data.type === "data" ? data.data : data;
+        const estimate = bytes !== null && typeof bytes === "object" ? this.estimates.get(bytes) : undefined;
         if (!estimate) throw new Error("unbounded image in model request");
         total += estimate;
       }

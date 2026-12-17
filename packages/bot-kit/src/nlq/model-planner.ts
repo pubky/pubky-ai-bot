@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Brain } from "../brain/types.js";
+import { generationTokens } from "../brain/usage.js";
 import type { AllowedTool } from "./intent.js";
 import type { NlqPlannedCall } from "./types.js";
 
@@ -91,23 +92,24 @@ export async function modelPlanPubchi(opts: {
     opts.abortSignal.addEventListener("abort", abort, { once: true });
   }
   try {
+    const messages = [
+      {
+        role: "system" as const,
+        content: [
+          'Return exactly JSON: {"tool":"<catalog name>","args":{},"confidence":0..1} or {"tool":null}. Choose exactly one catalog tool that answers the question from graph data. Never choose query_graph. Unknown or unsupported questions return {"tool":null}.',
+          "TOOL CATALOG",
+          catalog,
+        ].join("\n"),
+      },
+      {
+        role: "user" as const,
+        content: JSON.stringify({
+          question: opts.screenQuestion?.(opts.question) ?? opts.question,
+        }),
+      },
+    ];
     const generation = opts.brain.generate({
-      messages: [
-        {
-          role: "system",
-          content: [
-            'Return exactly JSON: {"tool":"<catalog name>","args":{},"confidence":0..1} or {"tool":null}. Choose exactly one catalog tool that answers the question from graph data. Never choose query_graph. Unknown or unsupported questions return {"tool":null}.',
-            "TOOL CATALOG",
-            catalog,
-          ].join("\n"),
-        },
-        {
-          role: "user",
-          content: JSON.stringify({
-            question: opts.screenQuestion?.(opts.question) ?? opts.question,
-          }),
-        },
-      ],
+      messages,
       temperature: opts.brain.temperature,
       abortSignal: controller.signal,
       maxOutputTokens: 200,
@@ -126,7 +128,7 @@ export async function modelPlanPubchi(opts: {
         })
       : undefined;
     generated = await Promise.race([generation, deadline, ...(aborted ? [aborted] : [])]);
-    consumedTokens = generated.usage?.totalTokens ?? 0;
+    consumedTokens = generationTokens(messages, generated);
   } catch {
     return plannerFailure(consumedTokens);
   } finally {

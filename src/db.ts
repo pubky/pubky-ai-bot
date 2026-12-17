@@ -92,11 +92,7 @@ import {
   type CollectionQueue,
   type PublishStore,
 } from "./bot-kit/publish/publish-store.js";
-import {
-  insertWebQuery as insertWebQuerySql,
-  type WebQueryInsert,
-  type WebStore,
-} from "./bot-kit/web/web-store.js";
+import { insertWebQuery as insertWebQuerySql, type WebQueryInsert, type WebStore } from "./bot-kit/web/web-store.js";
 import {
   listArtifactTags as listArtifactTagsSql,
   markSelfTagsDone as markSelfTagsDoneSql,
@@ -114,26 +110,40 @@ export const JEB_PROACTIVE_CAP_LOCK = 2016090401;
 
 export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, PublishStore, WebStore, TagStore {
   readonly pool: pg.Pool;
+  private verifiedPublisherPk?: string;
 
-  constructor(url: string) {
+  constructor(
+    url: string,
+    private readonly operatorBotPk?: string,
+  ) {
     this.pool = new pg.Pool({ connectionString: url, max: 8 });
   }
 
-  async migrate(botPk?: string): Promise<void> {
+  async migrate(botPk = this.operatorBotPk): Promise<void> {
     if (process.env.JEB_SKIP_MIGRATIONS === "1") return;
     const migrator = new DatabaseMigrator(this.pool);
-    await migrator.runMigrations(botPk);
+    await migrator.runMigrations(botPk, botPk ? (lock) => this.checkPublisherIdentity(lock, botPk) : undefined);
     await this.pool.query(`ALTER TABLE handled_mentions ADD COLUMN IF NOT EXISTS bot_id TEXT`);
   }
 
-  async assertPublisherIdentity(botPk: string): Promise<void> {
-    const identity = await this.pool.query<{ bot_pk: string }>("SELECT bot_pk FROM personas WHERE id = 'jeb'");
+  assertPublisherIdentity(botPk: string): Promise<void> {
+    return this.checkPublisherIdentity(this.pool, botPk);
+  }
+
+  private async checkPublisherIdentity(db: Queryable, botPk: string): Promise<void> {
+    const identity = await db.query<{ bot_pk: string }>("SELECT bot_pk FROM public.personas WHERE id = 'jeb'");
     const registered = identity.rows[0]?.bot_pk;
     if (!registered) throw new Error("Jeb database is missing its registered publisher identity");
-    if (registered === botPk) return;
+    if (registered === botPk) {
+      // Already queued tags retain their original owner even when disabling
+      // the persona turns off the database default for new approvals.
+      this.verifiedPublisherPk = botPk;
+      return;
+    }
     // Stage B3 runs a throwaway signer against a restored copy. Only the
     // two process-level stops survive admin switch changes until restart.
-    if (process.env.JEB_DISABLED === "1" && process.env.JEB_SWITCH_GLOBAL === "1") return;
+    // An operator's revoke command actually signs a DELETE, even while paused.
+    if (!this.operatorBotPk && process.env.JEB_DISABLED === "1" && process.env.JEB_SWITCH_GLOBAL === "1") return;
     throw new Error("Jeb database belongs to a different bot. Check the signing key and DATABASE_URL.");
   }
 
@@ -253,9 +263,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
       "SELECT bot_id, status FROM handled_mentions WHERE mention_key = $1",
       [mentionKey],
     );
-    return existing.rows[0]?.bot_id && existing.rows[0].bot_id !== botId
-      ? "historical"
-      : "published";
+    return existing.rows[0]?.bot_id && existing.rows[0].bot_id !== botId ? "historical" : "published";
   }
 
   /**
@@ -295,12 +303,14 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
           [mentionKey],
         );
         // A row without an identity stays published, and the publisher would drop its replacement.
-        throw new Error(existing.rows[0]?.bot_id
-          ? "refusing to replace a mention handled by a historical Jeb identity"
-          : "refusing to replace a mention without a recorded Jeb identity");
+        throw new Error(
+          existing.rows[0]?.bot_id
+            ? "refusing to replace a mention handled by a historical Jeb identity"
+            : "refusing to replace a mention without a recorded Jeb identity",
+        );
       }
       const payload = { mentionKey, replace_post_id: work.replacePostId, persona: work.persona };
-      if (!await enqueueWorkSql(client, mentionKey, author, work.kind, payload)) {
+      if (!(await enqueueWorkSql(client, mentionKey, author, work.kind, payload))) {
         // A claimed worker already has a copy of the old payload. Editing it
         // in place would let that worker publish without the replacement ID.
         // A queued job starts a fresh deadline and retry budget. Recovery
@@ -342,12 +352,20 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     }
   }
 
-  async withCollectionUpdate<T>(mentionKey: string, run: (queue: CollectionQueue, client: Queryable) => Promise<T>): Promise<T> {
-    return this.withLockedTransaction(mentionKey, (client) => run({
-      getPublishRequestPostId: (key) => getPublishRequestPostIdSql(client, key),
-      supersedePublishForReplace: (key) => supersedePublishForReplaceSql(client, key),
-      insertPublishRequest: (row) => insertPublishRequestSql(client, row),
-    }, client));
+  async withCollectionUpdate<T>(
+    mentionKey: string,
+    run: (queue: CollectionQueue, client: Queryable) => Promise<T>,
+  ): Promise<T> {
+    return this.withLockedTransaction(mentionKey, (client) =>
+      run(
+        {
+          getPublishRequestPostId: (key) => getPublishRequestPostIdSql(client, key),
+          supersedePublishForReplace: (key) => supersedePublishForReplaceSql(client, key),
+          insertPublishRequest: (row) => insertPublishRequestSql(client, row),
+        },
+        client,
+      ),
+    );
   }
 
   async withThreadAdmission<T>(rootUri: string, run: (client: pg.PoolClient) => Promise<T>): Promise<T> {
@@ -374,7 +392,12 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return getHandledMention(this.ingestDb(), mentionKey);
   }
 
-  async mark(mentionKey: string, status: MentionStatus, extra?: MarkExtra, db: IngestQueryable = this.ingestDb()): Promise<void> {
+  async mark(
+    mentionKey: string,
+    status: MentionStatus,
+    extra?: MarkExtra,
+    db: IngestQueryable = this.ingestDb(),
+  ): Promise<void> {
     await markMentionSql(db, mentionKey, status, extra);
   }
 
@@ -419,13 +442,15 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   /** Mentions past the reply deadline with no active publish request yet. */
-  async listOverdueUnpublished(deadlineMs: number): Promise<Array<{
-    mention_key: string;
-    source_uri: string | null;
-    author: string;
-    work_id: number;
-    replace_post_id: string | null;
-  }>> {
+  async listOverdueUnpublished(deadlineMs: number): Promise<
+    Array<{
+      mention_key: string;
+      source_uri: string | null;
+      author: string;
+      work_id: number;
+      replace_post_id: string | null;
+    }>
+  > {
     const r = await this.pool.query<{
       mention_key: string;
       source_uri: string | null;
@@ -459,7 +484,12 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     }));
   }
 
-  async publishedInThread(botId: string, rootUri: string, exceptKey?: string, db: Queryable = this.pool): Promise<number> {
+  async publishedInThread(
+    botId: string,
+    rootUri: string,
+    exceptKey?: string,
+    db: Queryable = this.pool,
+  ): Promise<number> {
     const r = await db.query(
       `SELECT COUNT(*)::int AS n FROM handled_mentions
        WHERE bot_id = $1 AND root_uri = $2 AND status IN ('published', 'processing')
@@ -488,7 +518,12 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return r.rows[0]?.updated_at ?? null;
   }
 
-  async publishedByAuthorInThread(author: string, rootUri: string, exceptKey?: string, db: Queryable = this.pool): Promise<number> {
+  async publishedByAuthorInThread(
+    author: string,
+    rootUri: string,
+    exceptKey?: string,
+    db: Queryable = this.pool,
+  ): Promise<number> {
     const r = await db.query(
       `SELECT COUNT(*)::int AS n FROM handled_mentions
        WHERE author = $1 AND root_uri = $2 AND status IN ('published', 'processing')
@@ -504,10 +539,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   async isUserOptedOut(pubky: string): Promise<boolean> {
-    const r = await this.pool.query(
-      `SELECT 1 FROM user_optouts WHERE pubky = $1 AND opted_in_at IS NULL`,
-      [pubky],
-    );
+    const r = await this.pool.query(`SELECT 1 FROM user_optouts WHERE pubky = $1 AND opted_in_at IS NULL`, [pubky]);
     return (r.rowCount ?? 0) > 0;
   }
 
@@ -522,10 +554,9 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   async setUserOptIn(pubky: string): Promise<void> {
-    await this.pool.query(
-      `UPDATE user_optouts SET opted_in_at = now() WHERE pubky = $1 AND opted_in_at IS NULL`,
-      [pubky],
-    );
+    await this.pool.query(`UPDATE user_optouts SET opted_in_at = now() WHERE pubky = $1 AND opted_in_at IS NULL`, [
+      pubky,
+    ]);
   }
 
   async countActiveOptouts(): Promise<number> {
@@ -535,7 +566,9 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return Number(r.rows[0]?.n ?? 0);
   }
 
-  async listUserOptouts(): Promise<Array<{ pubky: string; opted_out_at: Date; opted_in_at: Date | null; reason: string | null }>> {
+  async listUserOptouts(): Promise<
+    Array<{ pubky: string; opted_out_at: Date; opted_in_at: Date | null; reason: string | null }>
+  > {
     const r = await this.pool.query<{
       pubky: string;
       opted_out_at: Date;
@@ -824,14 +857,18 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
             await markWeeklyPublished(client, article.mentionKey, article.uri);
           }
         }
-        await recordPublishedStandalone(this, {
-          uri: article.uri,
-          postId: article.postId,
-          kind: article.kind,
-          content: article.content,
-          selfTags: article.categories,
-          publishRequestId: id,
-        }, client);
+        await recordPublishedStandalone(
+          this,
+          {
+            uri: article.uri,
+            postId: article.postId,
+            kind: article.kind,
+            content: article.content,
+            selfTags: article.categories,
+            publishRequestId: id,
+          },
+          client,
+        );
       }
       await client.query("COMMIT");
       return won;
@@ -845,10 +882,10 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
 
   async mergeEvidencePhaseMs(evidenceId: number | null, patch: Record<string, number>): Promise<void> {
     if (evidenceId === null) return;
-    await this.pool.query(
-      `UPDATE evidence SET phase_ms = COALESCE(phase_ms, '{}'::jsonb) || $2::jsonb WHERE id = $1`,
-      [evidenceId, JSON.stringify(patch)],
-    );
+    await this.pool.query(`UPDATE evidence SET phase_ms = COALESCE(phase_ms, '{}'::jsonb) || $2::jsonb WHERE id = $1`, [
+      evidenceId,
+      JSON.stringify(patch),
+    ]);
   }
 
   /**
@@ -903,7 +940,10 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
    * retries on the next tick — re-PUT of a tag is idempotent by spec (the tag
    * id is a hash of uri+label).
    */
-  async claimPendingTags(botPk: string, maxAttempts: number): Promise<{
+  async claimPendingTags(
+    botPk: string,
+    maxAttempts: number,
+  ): Promise<{
     id: number;
     mention_key: string;
     reply_uri: string;
@@ -933,7 +973,11 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return insertArtifactTagSql(this.ingestDb(), row);
   }
 
-  async claimPendingArtifactTag(botPk: string, maxAttempts: number, staleMs = 120_000): Promise<{
+  async claimPendingArtifactTag(
+    botPk: string,
+    maxAttempts: number,
+    staleMs = 120_000,
+  ): Promise<{
     id: number;
     post_uri: string;
     label: string;
@@ -981,7 +1025,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   async getArtifactTag(postUri: string, label: string) {
-    return getArtifactTagSql(this.ingestDb(), postUri, label);
+    return getArtifactTagSql(this.ingestDb(), postUri, label, this.verifiedPublisherPk ?? this.operatorBotPk);
   }
 
   async markArtifactTagRevoked(id: number): Promise<void> {
@@ -990,24 +1034,32 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
 
   /** Serialize PUT and DELETE across processes, including CLI writers. Use the
    * same connection for all state changes; revoking survives a network error. */
-  async withArtifactTag<T>(postUri: string, label: string, run: (tag: LockedArtifactTag | null) => Promise<T>): Promise<T> {
+  async withArtifactTag<T>(
+    postUri: string,
+    label: string,
+    run: (tag: LockedArtifactTag | null) => Promise<T>,
+  ): Promise<T> {
     const key = postIdentityKey(postUri);
     const client = await this.pool.connect();
     let unlocked = false;
     try {
       await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [key]);
       try {
-        const row = await getArtifactTagSql(client, postUri, label);
-        return await run(row && {
-          ...row,
-          switchOn: (name) => switchOnSql(client, name, { cacheTtlMs: 0 }),
-          personaSwitchOn: (personaId, stage) => personaSwitchOnSql(client, personaId, stage),
-          markPublished: (uri, token) => markArtifactTagDoneSql(client, row.id, uri, token),
-          beginRevocation: async () => {
-            await client.query("UPDATE artifact_tags SET status = 'revoking', updated_at = now() WHERE id = $1", [row.id]);
+        const row = await getArtifactTagSql(client, postUri, label, this.verifiedPublisherPk ?? this.operatorBotPk);
+        return await run(
+          row && {
+            ...row,
+            switchOn: (name) => switchOnSql(client, name, { cacheTtlMs: 0 }),
+            personaSwitchOn: (personaId, stage) => personaSwitchOnSql(client, personaId, stage),
+            markPublished: (uri, token) => markArtifactTagDoneSql(client, row.id, uri, token),
+            beginRevocation: async () => {
+              await client.query("UPDATE artifact_tags SET status = 'revoking', updated_at = now() WHERE id = $1", [
+                row.id,
+              ]);
+            },
+            finishRevocation: () => markArtifactTagRevokedSql(client, row.id),
           },
-          finishRevocation: () => markArtifactTagRevokedSql(client, row.id),
-        });
+        );
       } finally {
         await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [key]);
         unlocked = true;
@@ -1492,23 +1544,28 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   /** Hold the rule row until commit so a concurrent publication cannot be cleared by this batch. */
   async takePendingCollectionItems(key: string, client: Queryable): Promise<string[]> {
     const r = await client.query<{ pending_items: string[] }>(
-      "SELECT pending_items FROM collection_rules WHERE collection_key = $1 FOR UPDATE", [key],
+      "SELECT pending_items FROM collection_rules WHERE collection_key = $1 FOR UPDATE",
+      [key],
     );
     const pending = r.rows[0]?.pending_items ?? [];
-    if (pending.length) await client.query("UPDATE collection_rules SET pending_items = '{}' WHERE collection_key = $1", [key]);
+    if (pending.length)
+      await client.query("UPDATE collection_rules SET pending_items = '{}' WHERE collection_key = $1", [key]);
     return pending;
   }
 
-  async upsertPublished(row: {
-    uri: string;
-    postId: string;
-    kind: "short" | "long";
-    content: string;
-    selfTags: string[];
-    series: string | null;
-    publishRequestId: number;
-    collectionKeys: string[];
-  }, db: Queryable = this.pool): Promise<void> {
+  async upsertPublished(
+    row: {
+      uri: string;
+      postId: string;
+      kind: "short" | "long";
+      content: string;
+      selfTags: string[];
+      series: string | null;
+      publishRequestId: number;
+      collectionKeys: string[];
+    },
+    db: Queryable = this.pool,
+  ): Promise<void> {
     // The published article and its outstanding additions survive a crash together.
     // Like collection_items, the pending list keeps at most the newest SDK limit.
     await db.query(
@@ -1537,16 +1594,24 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
          SELECT collection_key FROM collection_rules WHERE collection_key = ANY($8::text[])
          ORDER BY collection_key FOR UPDATE
        ) AND NOT $1 = ANY(pending_items)`,
-      [row.uri, row.postId, row.kind, row.content, row.selfTags, row.series, row.publishRequestId, row.collectionKeys, collectionItemLimit()],
+      [
+        row.uri,
+        row.postId,
+        row.kind,
+        row.content,
+        row.selfTags,
+        row.series,
+        row.publishRequestId,
+        row.collectionKeys,
+        collectionItemLimit(),
+      ],
     );
   }
 
-  async listPublished(db: Queryable = this.pool): Promise<
-    Array<{ uri: string; kind: "short" | "long"; self_tags: string[]; series: string | null }>
-  > {
-    const r = await db.query(
-      `SELECT uri, kind, self_tags, series FROM published ORDER BY published_at, uri`,
-    );
+  async listPublished(
+    db: Queryable = this.pool,
+  ): Promise<Array<{ uri: string; kind: "short" | "long"; self_tags: string[]; series: string | null }>> {
+    const r = await db.query(`SELECT uri, kind, self_tags, series FROM published ORDER BY published_at, uri`);
     return r.rows.map((row) => ({
       uri: String(row.uri),
       kind: row.kind === "long" ? "long" : "short",
