@@ -6,7 +6,13 @@ import { awaitWithGrace } from "./shutdown.js";
 import type { CursorState, IngestStore, MaintenanceWindow } from "./queue/ingest-store.js";
 import { isInMaintenanceWindow, type NotificationPageClient } from "./maintenance.js";
 
-export type { IngestStore, CursorState, MaintenanceWindow, MentionStatus, HandledMentionRow } from "./queue/ingest-store.js";
+export type {
+  IngestStore,
+  CursorState,
+  MaintenanceWindow,
+  MentionStatus,
+  HandledMentionRow,
+} from "./queue/ingest-store.js";
 
 export type IngestConfig = {
   botPk?: string;
@@ -33,7 +39,7 @@ export type IngestDeps = {
     port: number,
     lastPoll: () => number | null,
     host?: string,
-    extra?: () => Record<string, unknown> | Promise<Record<string, unknown>>,
+    extra?: (readiness?: boolean) => Record<string, unknown> | Promise<Record<string, unknown>>,
   ) => Server;
   closeServer: (server: Server | null) => Promise<void>;
   envSwitchOn: (name: "consumption") => boolean;
@@ -46,7 +52,8 @@ export type IngestDeps = {
 const PAGE_SIZE = 100;
 const MAX_PAGES = 20;
 // Only report known error codes. Raw transport and database errors can contain private data.
-const NOTIFICATION_ERROR = /^notifications_(?:invalid_entry_at_\d{1,3}|invalid_response_not_array|http_\d{3}|page_boundary_changed|invalid_range|page_overflow)$/;
+const NOTIFICATION_ERROR =
+  /^notifications_(?:invalid_entry_at_\d{1,3}|invalid_response_not_array|http_\d{3}|page_boundary_changed|invalid_range|page_overflow)$/;
 
 type ScanProgress = {
   lastTs: number;
@@ -91,7 +98,11 @@ async function readIngestBatch(
     const fresh = boundary ? batch.slice(1) : batch;
     for (const item of fresh) {
       const { timestamp } = item;
-      if (!Number.isSafeInteger(timestamp) || timestamp < cursor.lastTs || (boundary && timestamp > boundary.timestamp)) {
+      if (
+        !Number.isSafeInteger(timestamp) ||
+        timestamp < cursor.lastTs ||
+        (boundary && timestamp > boundary.timestamp)
+      ) {
         throw new Error("notifications_invalid_range");
       }
       skip = timestamp === boundary?.timestamp ? skip + 1 : 0;
@@ -104,7 +115,8 @@ async function readIngestBatch(
     if (batch.length < PAGE_SIZE || eligible.length < fresh.length) return { items, kept };
   }
   return {
-    items, kept,
+    items,
+    kept,
     next: {
       lastTs: cursor.lastTs,
       newestTs: progress?.newestTs ?? items[0].timestamp,
@@ -124,12 +136,22 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let lastPollAt: number | null = null;
+  let paused = false;
   let progress: ScanProgress | undefined;
   let furthestBatch: ScanProgress | undefined;
   let pollInFlight: Promise<void> | null = null;
   const health =
     cfg.port && Number.isFinite(cfg.port)
-      ? deps.listenHealth(cfg.port, () => lastPollAt, cfg.bind, () => ({ role: "ingest" }))
+      ? deps.listenHealth(
+          cfg.port,
+          () => (stopped ? null : lastPollAt),
+          cfg.bind,
+          async (readiness) => ({
+            role: "ingest",
+            paused,
+            ...(readiness ? { database: await store.ping() } : {}),
+          }),
+        )
       : null;
 
   const schedule = (ms: number) => {
@@ -137,11 +159,16 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
     timer = setTimeout(pollOnce, ms);
   };
 
-  const ingestBlocked = async (): Promise<boolean> =>
-    cfg.disabledEnv ||
-    deps.envSwitchOn("consumption") ||
-    (await store.switchOn("consumption")) ||
-    (deps.personaIngestBlocked ? await deps.personaIngestBlocked(store) : false);
+  const ingestBlocked = async (): Promise<boolean> => {
+    paused =
+      cfg.disabledEnv ||
+      deps.envSwitchOn("consumption") ||
+      (await store.switchOn("consumption")) ||
+      (deps.personaIngestBlocked ? await deps.personaIngestBlocked(store) : false);
+    // A short pause must still require a successful poll after resume.
+    if (paused) lastPollAt = null;
+    return paused;
+  };
 
   const pollOnce = (): void => {
     if (stopped) return;

@@ -161,8 +161,8 @@ export const REASON_ALLOWLIST = [
   "JEB_SWITCH_WEEKLY_SCHEDULE",
 ] as const;
 
-/** Ingest role: shared vars only (no model key, no admin token, no Scout/web). */
-export const INGEST_ALLOWLIST = SHARED_ALLOWLIST;
+/** Ingest also uses the preflight freshness threshold for readiness. */
+export const INGEST_ALLOWLIST = [...SHARED_ALLOWLIST, "JEB_MAX_POLL_AGE_MS"] as const;
 
 /**
  * Publish role: shared vars plus signing key material, homeserver/publish queue
@@ -238,7 +238,7 @@ export function reasonChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * Minimal environment for the ingest child process: shared allowlist only.
+ * Minimal environment for the ingest child process.
  * No model key, no admin token, no key material, no signup token.
  * JEB_DB_URL_INGEST replaces DATABASE_URL when set (per-role PG users).
  */

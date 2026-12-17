@@ -62,7 +62,8 @@ before migrating the empty database. Follow the
 
 | Name | Purpose | Secret | Default / prod template | On migration |
 |---|---|---|---|---|
-| `JEB_BIND` | Bind address for `/healthz` and `/metrics` across `ingest`/`reason`/`publish` | no | `127.0.0.1` default; `0.0.0.0` in prod template | **re-derive** to platform health probe model |
+| `JEB_BIND` | Bind address for `/readyz`, `/healthz` and `/metrics` across `ingest`/`reason`/`publish` | no | `127.0.0.1` default; `0.0.0.0` in prod template | **re-derive** to platform health probe model |
+| `JEB_MAX_POLL_AGE_MS` | Maximum age of a successful ingest poll for readiness and handoff preflight | no | `30000` | Set the same positive integer for both if overriding the default |
 | `JEB_PORT`, `JEB_HEALTH_PORT` | Base health/metrics port (`JEB_PORT` wins; `JEB_HEALTH_PORT` is fallback alias). **Jeb ignores `PORT`.** `--role all` binds `JEB_PORT` (ingest), `+1` (reason), `+2` (publish) | no | `8080` in prod/staging templates (code default unset) | **re-derive** explicitly |
 | `JEB_ADMIN_PORT` | Optional HTTP admin listener port on `publish`. **No code default; unset disables the listener.** When set, `listenAdmin` unconditionally binds `127.0.0.1` regardless of `JEB_BIND` | no | Unset | Optional; leave unset unless loopback HTTP admin is needed |
 | `ADMIN_TOKEN` | Bearer token for `POST /admin/switch/{name}` on the loopback admin listener | **yes** | Unset | **re-issue** only when enabling `JEB_ADMIN_PORT` |

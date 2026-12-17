@@ -8,20 +8,11 @@ import { log, withMention } from "./log.js";
 import { metrics } from "./metrics.js";
 import { emitImageEvent } from "./image-observability.js";
 import { answerMention } from "./answer.js";
-import {
-  classifyAnswerFailure,
-  inferFallbackContext,
-  isAbortError,
-  queueFallbackReply,
-} from "./fallback.js";
+import { classifyAnswerFailure, inferFallbackContext, isAbortError, queueFallbackReply } from "./fallback.js";
 import { delay, jebModelRouting } from "./model.js";
 import { isModelFailureSettled } from "./bot-kit/brain/index.js";
 import { Nexus, walkAncestors } from "./nexus.js";
-import {
-  composeReplyTags,
-  enqueueAnsweredArtifactTags,
-  interactionTargetUris,
-} from "./tags-propose.js";
+import { composeReplyTags, enqueueAnsweredArtifactTags, interactionTargetUris } from "./tags-propose.js";
 import {
   affordableAnswerBudget,
   authorBlocked,
@@ -46,18 +37,9 @@ import { skipEmbeddingWarmup, warmLocalEmbeddings } from "./knowledge/embed.js";
 import { policyLimitsFromEnv, policySummary } from "./policy-summary.js";
 import { decideQuotaNotice, quotaNoticeSentence } from "./quota-notice.js";
 import { parsePostUri, postIdentityKey, samePost } from "./types.js";
-import {
-  cleanStaleVisualReservations,
-  settleTextTokens,
-  settleVisualTokens,
-} from "./visual-token-reservation.js";
+import { cleanStaleVisualReservations, settleTextTokens, settleVisualTokens } from "./visual-token-reservation.js";
 import { ScoutWriteCanary } from "./scout/canary.js";
-import {
-  runReasonLoop,
-  type WorkItem,
-  type WorkOutcome,
-  type WorkStore,
-} from "./bot-kit/queue/reason-loop.js";
+import { runReasonLoop, type WorkItem, type WorkOutcome, type WorkStore } from "./bot-kit/queue/reason-loop.js";
 import { persistFeedbackFromMention, startWeeklyLoop } from "./weekly/index.js";
 import { countStaleWeeklyQueued, lastSkippedWeeklyBySeries, listTrackedProjectsSafe } from "./weekly/store.js";
 import { JEB_PUBKY } from "./weekly/types.js";
@@ -98,10 +80,7 @@ export function replacePostIdFromWorkPayload(payload: unknown): string | null {
   return /^[A-Z0-9]{13}$/.test(id) ? id : null;
 }
 
-export function assertWorkPersonaSnapshot(
-  payload: unknown,
-  persona: RuntimePersona,
-): void {
+export function assertWorkPersonaSnapshot(payload: unknown, persona: RuntimePersona): void {
   if (!payload || typeof payload !== "object" || !("persona" in payload)) {
     throw new PersonaSnapshotError("queued work is missing a persona snapshot");
   }
@@ -116,10 +95,7 @@ export function assertWorkPersonaSnapshot(
  * Every reply the reason worker queues must name the persona that produced
  * it; the model path records one, canned and deterministic replies do not.
  */
-export function withPersonaSnapshotTrace(
-  trace: unknown[],
-  snapshot: PersonaWorkSnapshot | undefined,
-): unknown[] {
+export function withPersonaSnapshotTrace(trace: unknown[], snapshot: PersonaWorkSnapshot | undefined): unknown[] {
   if (!snapshot) return trace;
   const recorded = trace.some((item) => item !== null && typeof item === "object" && "persona_snapshot" in item);
   return recorded ? trace : [...personaSnapshotTrace(snapshot), ...trace];
@@ -175,7 +151,9 @@ export function createVisualReservationReaper(
         log.warn({ event: "image_reservation_reaper_failed" }, "image reservation reaper failed");
       }
     },
-    stop: () => { stopped = true; },
+    stop: () => {
+      stopped = true;
+    },
   };
 }
 
@@ -240,22 +218,32 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
   const bind = cfg.bind;
   const canary = new ScoutWriteCanary(cfg, store.pool, () => store.setSwitch("scout", true));
   let canaryTimer: ReturnType<typeof setInterval> | null = null;
+  let lastPollAt: number | null = null;
+  let paused = false;
+  let stopping = false;
   const health =
     cfg.port && Number.isFinite(cfg.port)
-      ? listenHealth(cfg.port + 1, () => Date.now(), bind, async () => {
-          const staleWeeklyQueued = await countStaleWeeklyQueued(
-            store.pool,
-            startOfZonedDay(new Date(), cfg.weeklyTz),
-          ).catch(() => 0);
-          const lastSkippedWeekly = await lastSkippedWeeklyBySeries(store.pool).catch(() => ({}));
-          return {
-            role: "reason",
-            scoutCanary: canary.snapshot(),
-            staleWeeklyQueued,
-            lastSkippedWeekly,
-            modelRouting: jebModelRouting(cfg),
-          };
-        })
+      ? listenHealth(
+          cfg.port + 1,
+          () => (stopping ? null : lastPollAt),
+          bind,
+          async (readiness) => {
+            if (readiness) return { role: "reason", paused, database: await store.ping() };
+            const staleWeeklyQueued = await countStaleWeeklyQueued(
+              store.pool,
+              startOfZonedDay(new Date(), cfg.weeklyTz),
+            ).catch(() => 0);
+            const lastSkippedWeekly = await lastSkippedWeeklyBySeries(store.pool).catch(() => ({}));
+            return {
+              role: "reason",
+              paused,
+              scoutCanary: canary.snapshot(),
+              staleWeeklyQueued,
+              lastSkippedWeekly,
+              modelRouting: jebModelRouting(cfg),
+            };
+          },
+        )
       : null;
   const admin =
     cfg.adminPort && Number.isFinite(cfg.adminPort)
@@ -263,16 +251,10 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
       : null;
 
   const generationBlocked = async () =>
-    cfg.disabledEnv ||
-    envSwitchOn("generation") ||
-    envSwitchOn("global") ||
-    (await store.switchOn("generation"));
+    cfg.disabledEnv || envSwitchOn("generation") || envSwitchOn("global") || (await store.switchOn("generation"));
   const claimBlocked = createPersonaStageGates(store, persona.snapshot.pack.id).generationBlocked(generationBlocked);
 
-  if (
-    !skipEmbeddingWarmup() &&
-    (process.env.JEB_EMBED_PROVIDER ?? "local").trim() !== "openai-compatible"
-  ) {
+  if (!skipEmbeddingWarmup() && (process.env.JEB_EMBED_PROVIDER ?? "local").trim() !== "openai-compatible") {
     try {
       const embedMs = await warmLocalEmbeddings();
       log.info({ embed_ms: embedMs }, `embeddings ready in ${embedMs} ms`);
@@ -291,9 +273,7 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
   }
 
   const stopWeekly =
-    cfg.weeklyEnabled && process.env.JEB_CONTRACT_MODE !== "1"
-      ? startWeeklyLoop(cfg, store, nexus)
-      : () => {};
+    cfg.weeklyEnabled && process.env.JEB_CONTRACT_MODE !== "1" ? startWeeklyLoop(cfg, store, nexus) : () => {};
 
   // R-01: reap before claiming — a crash between claimWork and finishWork
   // must not wedge the mention. Requeue stale claims up to the retry cap,
@@ -302,7 +282,17 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
     store,
     handle: async (job) => {
       if (await rejectInvalidPersonaWorkSnapshot(store, job, persona)) return { status: "fail" };
-      const outcome = await reasonOne(cfg, store, nexus, detector, botPk, job, generationBlocked, answerAborts, persona);
+      const outcome = await reasonOne(
+        cfg,
+        store,
+        nexus,
+        detector,
+        botPk,
+        job,
+        generationBlocked,
+        answerAborts,
+        persona,
+      );
       return outcome ?? { status: "complete" };
     },
     workStaleMs: cfg.workStaleMs,
@@ -328,9 +318,14 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
       }
     },
     shouldClaim: async () => !(await claimBlocked()),
+    onTickSuccess: (claimPaused) => {
+      lastPollAt = Date.now();
+      paused = claimPaused;
+    },
     personaId: persona.snapshot.pack.id,
   });
   return async () => {
+    stopping = true;
     visualReaper.stop();
     stopWeekly();
     if (canaryTimer) clearInterval(canaryTimer);
@@ -393,20 +388,13 @@ export async function reasonOne(
   const answerBlocked = gates.generationBlocked(generationBlocked);
   if (persona) {
     assertWorkPersonaSnapshot(job.payload, persona);
-    const persisted = [
-      job.persona_id,
-      job.persona_version,
-      job.persona_manifest_hash,
-      job.target_bot_pk,
-    ];
+    const persisted = [job.persona_id, job.persona_version, job.persona_manifest_hash, job.target_bot_pk];
     if (
       persisted.some((value) => value !== undefined) &&
-      (
-        job.persona_id !== persona.snapshot.pack.id ||
+      (job.persona_id !== persona.snapshot.pack.id ||
         job.persona_version !== persona.snapshot.pack.version ||
         job.persona_manifest_hash !== persona.snapshot.snapshotHash ||
-        job.target_bot_pk !== botPk
-      )
+        job.target_bot_pk !== botPk)
     ) {
       throw new Error("persisted work persona snapshot does not match the loaded registry");
     }
@@ -515,8 +503,7 @@ export async function reasonOne(
       mentioned: view.relationships?.mentioned,
       parentUri: view.relationships?.replied,
     });
-    const optReq =
-      ownBody && addressedForOptout ? classifyOptoutRequest(view.details.content) : null;
+    const optReq = ownBody && addressedForOptout ? classifyOptoutRequest(view.details.content) : null;
     const alreadyOut = await store.isUserOptedOut(author);
     if (optReq === "opt_out") {
       await store.setUserOptOut(author, view.details.content.slice(0, 500));
@@ -594,12 +581,7 @@ export async function reasonOne(
       chainPosts.push({ ...raw, content: inj.sanitized });
     }
     const ordered = ancestorsNewestFirst(chainPosts);
-    const answeredMentionUris = await previouslyAnsweredMentions(
-      store,
-      chainPosts,
-      job.mention_key,
-      botPk,
-    );
+    const answeredMentionUris = await previouslyAnsweredMentions(store, chainPosts, job.mention_key, botPk);
     await store.setDebugAncestors(ordered.map((p) => ({ uri: p.uri, createdAt: p.createdAt })));
     let root = postIdentityKey(chainViews[chainViews.length - 1]?.details.uri ?? job.mention_key);
     if (walked.unresolvedParent) {
@@ -657,7 +639,7 @@ export async function reasonOne(
         blocklisted: false,
         optedOut: false,
       });
-      if (denied || !budget) return { decision: denied ?? "budget" as const, quotaRule: null };
+      if (denied || !budget) return { decision: denied ?? ("budget" as const), quotaRule: null };
       const rateStore = {
         rateCountLastHour: (pk: string) => store.rateCountLastHour(pk, client),
         recordRateEvent: (pk: string) => store.recordRateEvent(pk, client),
@@ -680,9 +662,7 @@ export async function reasonOne(
       return;
     }
     const oldestHourly = quotaRule === "user_hourly_cap" ? await store.oldestPublishedByAuthorLastHour(author) : null;
-    const quotaPrefix = quotaRule
-      ? quotaNoticeSentence(quotaRule, { now: new Date(), oldestHourly })
-      : undefined;
+    const quotaPrefix = quotaRule ? quotaNoticeSentence(quotaRule, { now: new Date(), oldestHourly }) : undefined;
     const policyMs = Date.now() - policyStarted;
 
     await delay(cfg.modelDelayMs);
@@ -724,8 +704,7 @@ export async function reasonOne(
           personaSwitchOn: gates.stageOn,
         },
         // F-13: re-checked before every tool-loop model step, not just once.
-        () =>
-          budgetExceeded(store, { global: cfg.dailyTokenBudget, user: cfg.userDailyTokenBudget }, author),
+        () => budgetExceeded(store, { global: cfg.dailyTokenBudget, user: cfg.userDailyTokenBudget }, author),
         ac.signal,
         quotaPrefix,
         answeredMentionUris,
@@ -873,9 +852,7 @@ export async function reasonOne(
       // before either tagging path. The publisher checks again before signing.
       const reasonScan = scanOutboundText(out.content);
       const tagsEnabled =
-        reasonScan.clean &&
-        (!persona || persona.capabilities.enabled.has("tags")) &&
-        !(await gates.stageOn("tags"));
+        reasonScan.clean && (!persona || persona.capabilities.enabled.has("tags")) && !(await gates.stageOn("tags"));
       const categories = tagsEnabled
         ? await composeReplyTags({
             cfg,
@@ -948,17 +925,16 @@ export async function reasonOne(
             target = { ...raw, content: screened.sanitized };
           }
           const targetPersonTokens = [...personTokens, target.author, target.name];
-          const labels =
-            samePost(targetUri, job.mention_key)
-              ? categories
-              : await composeReplyTags({
-                  cfg,
-                  nexus,
-                  intent: out.intent,
-                  postContent: target.content,
-                  content: out.content,
-                  personTokens: targetPersonTokens,
-                });
+          const labels = samePost(targetUri, job.mention_key)
+            ? categories
+            : await composeReplyTags({
+                cfg,
+                nexus,
+                intent: out.intent,
+                postContent: target.content,
+                content: out.content,
+                personTokens: targetPersonTokens,
+              });
           await enqueueAnsweredArtifactTags(store, {
             targetUri: target.uri,
             sourceMentionUri: job.mention_key,

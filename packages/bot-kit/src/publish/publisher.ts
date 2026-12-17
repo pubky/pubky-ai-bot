@@ -924,9 +924,14 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
   let epochPaused = false;
   let nextEpochProbeAt = 0;
   let hardPaused = false;
+  let repliesPaused = false;
+  let lastTickAt: number | null = null;
   const refreshHardPause = async (): Promise<boolean> => {
     hardPaused = await hardPauseActive(store, cfg, hooks.envSwitchOn);
-    if (hardPaused) nextEpochProbeAt = 0;
+    if (hardPaused) {
+      nextEpochProbeAt = 0;
+      lastTickAt = null;
+    }
     return hardPaused;
   };
   // Share the one-shot invitation across resumes. An unconfirmed signup may
@@ -970,10 +975,11 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     cfg.port && Number.isFinite(cfg.port)
       ? deps.listenHealth(
           cfg.port + 2,
-          () => Date.now(),
+          () => (stopped ? null : lastTickAt),
           cfg.bind,
           async () => ({
             role: "publish",
+            paused: hardPaused || repliesPaused,
             publisher_auth: authFailed ? "failed" : transport ? "ok" : hardPaused ? "paused" : "checking",
             writer_epoch: hardPaused || epochPaused ? "paused" : nextEpochProbeAt ? "confirmed" : "checking",
             // Held requests wait for an operator and get no fallback reply. Null means the count failed.
@@ -1041,6 +1047,8 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
 
           const fleetRepliesPaused = await repliesBlocked(store, cfg, hooks.envSwitchOn);
           const personaRepliesPaused = await personaStageBlocked(hooks, "replies");
+          repliesPaused = fleetRepliesPaused || personaRepliesPaused;
+          if (repliesPaused) lastTickAt = null;
           const proactivePaused = await proactiveBlocked(store, cfg, hooks.envSwitchOn);
           const weeklyPaused = await weeklyBlocked(store, cfg, hooks.envSwitchOn);
           const collectionsPaused = await collectionsBlocked(store, cfg, hooks.envSwitchOn);
@@ -1162,12 +1170,14 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
               }
             }
           }
+          if (!repliesPaused && !authFailed) lastTickAt = Date.now();
         }
       } catch (error) {
         if (error instanceof WriterEpochUnavailable) {
           if (!epochPaused)
             log.warn({ err: error.message }, "writer epoch unavailable; pausing publish and tag queues");
           epochPaused = true;
+          lastTickAt = null;
           nextEpochProbeAt = 0;
           if (error.sessionAuthRequired && transport && !stopped && !(await refreshHardPause())) {
             await renewSession(transport);

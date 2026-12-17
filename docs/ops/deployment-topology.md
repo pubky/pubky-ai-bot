@@ -44,9 +44,9 @@ Cloud Run).
 
 | Service / child | Port variable | Default | Bind variable / host | Endpoints |
 |---|---|---|---|---|
-| Jeb `ingest` child | `JEB_PORT` (fallback `JEB_HEALTH_PORT`); **ignores `PORT`** | unset (disabled) | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `role: "ingest"`, `lastPollAgeMs`), `GET /metrics` |
-| Jeb `reason` child | `JEB_PORT + 1` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `role: "reason"`, `lastPollAgeMs`), `GET /metrics` |
-| Jeb `publish` child (health) | `JEB_PORT + 2` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /healthz` (`ok`, `role: "publish"`, `lastPollAgeMs`, `publisher_auth: "ok"\|"failed"\|"paused"\|"checking"`, `writer_epoch: "confirmed"\|"checking"\|"paused"`, `held_publishes`), `GET /metrics` |
+| Jeb `ingest` child | `JEB_PORT` (fallback `JEB_HEALTH_PORT`); **ignores `PORT`** | unset (disabled) | `JEB_BIND` (default `127.0.0.1`) | `GET /readyz`, `GET /healthz` (`ok`, `role: "ingest"`, `lastPollAgeMs`), `GET /metrics` |
+| Jeb `reason` child | `JEB_PORT + 1` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /readyz`, `GET /healthz` (`ok`, `role: "reason"`, `lastPollAgeMs`), `GET /metrics` |
+| Jeb `publish` child (health) | `JEB_PORT + 2` | unset | `JEB_BIND` (default `127.0.0.1`) | `GET /readyz`, `GET /healthz` (`ok`, `role: "publish"`, `lastPollAgeMs`, `publisher_auth: "ok"\|"failed"\|"paused"\|"checking"`, `writer_epoch: "confirmed"\|"checking"\|"paused"`, `held_publishes`), `GET /metrics` |
 | Jeb `publish` child (knowledge) | `JEB_KNOWLEDGE_PORT` | `8091` | `JEB_KNOWLEDGE_BIND` (default `::`) | `POST /internal/knowledge/retrieve` (private network only; checks `Host` == `JEB_KNOWLEDGE_PRIVATE_HOST` + bearer token) |
 | Jeb `publish` child (admin, optional) | `JEB_ADMIN_PORT` | **none** (disabled when unset) | Always **`127.0.0.1`** (`listenAdmin` refuses non-loopback hosts regardless of `JEB_BIND`) | `POST /admin/switch/{name}` (`Authorization: Bearer $ADMIN_TOKEN`) |
 | Pubchi runtime | `PUBCHI_PORT`, falling back to `PORT` | `3015` | `PUBCHI_BIND` (default `127.0.0.1`; non-loopback requires `PUBCHI_BIND_DANGEROUS=1`) | `GET /healthz`, `POST /v1/query`, `POST /v1/feed` |
@@ -54,7 +54,10 @@ Cloud Run).
 Key operational consequences:
 
 1. Under `--role all` with `JEB_PORT=8080`, Jeb uses **three private health
-   ports** (`8080`, `8081`, `8082`). Enabling `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`
+   ports** (`8080`, `8081`, `8082`). For routine monitoring,
+   [`GET /readyz`](jeb-staging.md#check-readiness) on `8080` checks all
+   three. The other two listeners must be reachable inside the container.
+   Enabling `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`
    adds a fourth port (`8091` by default) for Pubchi.
 2. Jeb never reads `PORT`. Always set `JEB_PORT` explicitly when health probes
    are required.

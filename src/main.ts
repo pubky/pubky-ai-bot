@@ -42,7 +42,10 @@ async function runAll(cfg: Config): Promise<0 | 1> {
   const self = fileURLToPath(import.meta.url);
   return superviseRoles((watch) => {
     const spawnRole = (role: "ingest" | "reason" | "publish", env: NodeJS.ProcessEnv) => {
-      const child = spawn(process.execPath, [self, "--role", role], {
+      // Only supervised roles share a host and consecutive health ports.
+      const args = [self, "--role", role];
+      if (role === "ingest") args.push("--aggregate-readiness");
+      const child = spawn(process.execPath, args, {
         env: { ...env, JEB_BOT_PK: botPk, JEB_SKIP_MIGRATIONS: "1" },
         stdio: "inherit",
       });
@@ -287,7 +290,7 @@ if (role === PUBCHI_MIGRATOR_ROLE) {
   process.exit(await runAll(cfg));
 } else {
   let stop: () => Promise<void>;
-  if (role === "ingest") stop = await runIngest(cfg);
+  if (role === "ingest") stop = await runIngest(cfg, argFlag("--aggregate-readiness"));
   else if (role === "reason") stop = await runReason(cfg);
   else stop = await runPublish(cfg);
 
