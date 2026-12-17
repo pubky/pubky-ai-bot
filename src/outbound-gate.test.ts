@@ -7,12 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 import { secretFromEnv } from "./keys.js";
 import { systemPrompt } from "./compose.js";
 import { SECURITY_PROMPT_ADDENDUM } from "./extraction-guard.js";
-import {
-  assertOutboundClean,
-  containsPromptEcho,
-  PROMPT_ECHO_SHINGLE,
-  scanOutboundText,
-} from "./outbound-gate.js";
+import { assertOutboundClean, containsPromptEcho, PROMPT_ECHO_SHINGLE, scanOutboundText } from "./outbound-gate.js";
 
 describe("prompt_echo rule", () => {
   it("declines a verbatim dump of the system prompt", () => {
@@ -46,9 +41,9 @@ describe("prompt_echo rule", () => {
   });
 
   it("passes ordinary replies that discuss the policy without quoting it", () => {
-    expect(
-      scanOutboundText("I don't share configuration or credentials, mine or anyone's.", { env: {} }).clean,
-    ).toBe(true);
+    expect(scanOutboundText("I don't share configuration or credentials, mine or anyone's.", { env: {} }).clean).toBe(
+      true,
+    );
     expect(
       scanOutboundText("Pubky homeservers store public data under user keys; relays index it.", { env: {} }).clean,
     ).toBe(true);

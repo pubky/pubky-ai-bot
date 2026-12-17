@@ -32,11 +32,7 @@ export function secretFromEnv(): string {
 }
 
 export function assertNoKeyMaterial(): void {
-  if (
-    process.env.PUBKY_BOT_SECRET_KEY_HEX ||
-    process.env.PUBKY_BOT_MNEMONIC ||
-    process.env.PUBKY_BOT_SECRET_KEY_FILE
-  ) {
+  if (process.env.PUBKY_BOT_SECRET_KEY_HEX || process.env.PUBKY_BOT_MNEMONIC || process.env.PUBKY_BOT_SECRET_KEY_FILE) {
     throw new Error("key material must not be present in this process");
   }
 }

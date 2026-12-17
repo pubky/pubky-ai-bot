@@ -230,8 +230,13 @@ describe("image understanding config", () => {
       JEB_IMAGE_TIMEOUT_MS: "250",
     });
     const parsed = configFromProcessEnv({ requireSecret: false, role: "reason" });
-    expect([parsed.imageMaxCount, parsed.imageMaxBytes, parsed.imageTotalMaxBytes, parsed.imageMaxEstimatedTokens, parsed.imageTimeoutMs])
-      .toEqual([1, 1024, 2048, 4096, 250]);
+    expect([
+      parsed.imageMaxCount,
+      parsed.imageMaxBytes,
+      parsed.imageTotalMaxBytes,
+      parsed.imageMaxEstimatedTokens,
+      parsed.imageTimeoutMs,
+    ]).toEqual([1, 1024, 2048, 4096, 250]);
   });
 });
 
@@ -279,9 +284,7 @@ describe("JEB_BRAIN selection and egress", () => {
       JEB_BRAIN: "moonshot",
       JEB_MODEL_BASE_URL: "https://api.openai.com/v1",
     });
-    expect(() => configFromProcessEnv({ requireSecret: false, role: "reason" })).toThrow(
-      /brain egress refused/,
-    );
+    expect(() => configFromProcessEnv({ requireSecret: false, role: "reason" })).toThrow(/brain egress refused/);
   });
 
   it("allows a non-allowlisted host when JEB_BRAIN_EGRESS_DANGEROUS=1", () => {
