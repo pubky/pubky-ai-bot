@@ -56,14 +56,14 @@ export async function runIngest(cfg: Config): Promise<() => Promise<void>> {
       personaSnapshot: personaWorkSnapshot(persona),
     },
     {
-    createStore: (url) => new Store(url),
-    createNexus: (url, timeoutMs) => new Nexus(url, timeoutMs),
-    listenHealth,
-    closeServer,
-    envSwitchOn,
-    personaIngestBlocked: personaIngestGate(persona.snapshot.pack.id),
-    assertNoKeyMaterial,
-    incrementMentions: (status) => metrics.incrementMentions(status),
+      createStore: (url) => new Store(url),
+      createNexus: (url, timeoutMs) => new Nexus(url, timeoutMs),
+      listenHealth,
+      closeServer,
+      envSwitchOn,
+      personaIngestBlocked: personaIngestGate(persona.snapshot.pack.id),
+      assertNoKeyMaterial,
+      incrementMentions: (status) => metrics.incrementMentions(status),
     },
   );
 }

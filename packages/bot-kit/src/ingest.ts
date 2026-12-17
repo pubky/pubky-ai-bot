@@ -6,7 +6,13 @@ import { awaitWithGrace } from "./shutdown.js";
 import type { CursorState, IngestStore, MaintenanceWindow } from "./queue/ingest-store.js";
 import { isInMaintenanceWindow, type NotificationPageClient } from "./maintenance.js";
 
-export type { IngestStore, CursorState, MaintenanceWindow, MentionStatus, HandledMentionRow } from "./queue/ingest-store.js";
+export type {
+  IngestStore,
+  CursorState,
+  MaintenanceWindow,
+  MentionStatus,
+  HandledMentionRow,
+} from "./queue/ingest-store.js";
 
 export type IngestConfig = {
   botPk?: string;
@@ -46,7 +52,8 @@ export type IngestDeps = {
 const PAGE_SIZE = 100;
 const MAX_PAGES = 20;
 // Only report known error codes. Raw transport and database errors can contain private data.
-const NOTIFICATION_ERROR = /^notifications_(?:invalid_entry_at_\d{1,3}|invalid_response_not_array|http_\d{3}|page_boundary_changed|invalid_range|page_overflow)$/;
+const NOTIFICATION_ERROR =
+  /^notifications_(?:invalid_entry_at_\d{1,3}|invalid_response_not_array|http_\d{3}|page_boundary_changed|invalid_range|page_overflow)$/;
 
 type ScanProgress = {
   lastTs: number;
@@ -91,7 +98,11 @@ async function readIngestBatch(
     const fresh = boundary ? batch.slice(1) : batch;
     for (const item of fresh) {
       const { timestamp } = item;
-      if (!Number.isSafeInteger(timestamp) || timestamp < cursor.lastTs || (boundary && timestamp > boundary.timestamp)) {
+      if (
+        !Number.isSafeInteger(timestamp) ||
+        timestamp < cursor.lastTs ||
+        (boundary && timestamp > boundary.timestamp)
+      ) {
         throw new Error("notifications_invalid_range");
       }
       skip = timestamp === boundary?.timestamp ? skip + 1 : 0;
@@ -104,7 +115,8 @@ async function readIngestBatch(
     if (batch.length < PAGE_SIZE || eligible.length < fresh.length) return { items, kept };
   }
   return {
-    items, kept,
+    items,
+    kept,
     next: {
       lastTs: cursor.lastTs,
       newestTs: progress?.newestTs ?? items[0].timestamp,
@@ -129,7 +141,12 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
   let pollInFlight: Promise<void> | null = null;
   const health =
     cfg.port && Number.isFinite(cfg.port)
-      ? deps.listenHealth(cfg.port, () => lastPollAt, cfg.bind, () => ({ role: "ingest" }))
+      ? deps.listenHealth(
+          cfg.port,
+          () => lastPollAt,
+          cfg.bind,
+          () => ({ role: "ingest" }),
+        )
       : null;
 
   const schedule = (ms: number) => {
