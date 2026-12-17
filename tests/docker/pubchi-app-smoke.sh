@@ -70,6 +70,15 @@ cp package-lock.json "$tmp/probe/backend-lock.json"
 
 docker build -q -t "$runtime" -f Dockerfile.pubchi .
 docker build -q -t "$migrate" -f Dockerfile.pubchi-migrate .
+# Exercise the pruned workspace link in both images, even if migrations never load schemas.
+for image in "$runtime" "$migrate"; do
+  docker run --rm -i --network none --entrypoint node "$image" --input-type=module -e '
+    import { readFileSync } from "node:fs";
+    import { parsePubchiConfigV1 } from "@pubky/pubchi-schemas";
+    const result = parsePubchiConfigV1(JSON.parse(readFileSync(0, "utf8")));
+    if (!result.ok) throw new Error(result.code);
+  ' < "$tmp/probe/config.json"
+done
 # Build the actual App signer and parser on Linux using its lockfile and the backend's pinned bundler.
 node_image=$(awk '$1 == "FROM" {print $2; exit}' Dockerfile.pubchi)
 docker buildx build --load --progress=plain --build-context "nodebase=docker-image://$node_image" --build-context "probe=$tmp/probe" \

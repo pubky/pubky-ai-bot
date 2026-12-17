@@ -7,7 +7,7 @@ import {
   type FeedProposalV1,
   type parseFeedProposal,
   type TenantV1,
-} from "../pubchi-schemas/index.js";
+} from "@pubky/pubchi-schemas";
 import type { Brain } from "../bot-kit/brain/types.js";
 import type { ServiceErrorCode } from "./codes.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";

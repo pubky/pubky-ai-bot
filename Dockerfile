@@ -4,6 +4,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json tsconfig.drill.json ./
+COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
 RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 COPY packages ./packages
 COPY src ./src
@@ -29,6 +30,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
   && chown -R jeb:jeb /app
 USER jeb
 COPY --from=build --chown=jeb:jeb /app/node_modules ./node_modules
+COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
+COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
 COPY --from=build --chown=jeb:jeb /app/dist ./dist
 COPY --from=build --chown=jeb:jeb /app/package.json ./
 COPY --from=build --chown=jeb:jeb /app/sources.yaml ./sources.yaml
@@ -48,6 +51,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
   && chown -R jeb:jeb /app
 USER jeb
 COPY --from=build --chown=jeb:jeb /app/node_modules ./node_modules
+COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
+COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
 COPY --from=build --chown=jeb:jeb /app/dist ./dist
 COPY --from=build --chown=jeb:jeb /app/package.json ./
 COPY --from=build --chown=jeb:jeb /app/personas ./personas

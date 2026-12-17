@@ -503,7 +503,7 @@ The code default is `200000`.
 
 ```bash
 npm run build
-PUBCHI_AUDIENCE_ORIGINS=https://pubchi.example PUBCHI_V1_SUNSET=2026-10-09T00:00:00Z PUBCHI_DELEGATION_CAP_AT=2026-09-09T18:00:00Z npx vitest run src/pubchi src/pubchi-schemas src/pubchi-query.test.ts src/pubchi-production.test.ts packages/bot-kit/src/nlq
+PUBCHI_AUDIENCE_ORIGINS=https://pubchi.example PUBCHI_V1_SUNSET=2026-10-09T00:00:00Z PUBCHI_DELEGATION_CAP_AT=2026-09-09T18:00:00Z npx vitest run src/pubchi packages/pubchi-schemas/src src/pubchi-query.test.ts src/pubchi-production.test.ts packages/bot-kit/src/nlq
 ```
 
 Vitest needs a disposable PostgreSQL server with pgvector for the

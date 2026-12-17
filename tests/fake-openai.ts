@@ -61,7 +61,7 @@ export function startFakeOpenAI(opts?: { handler?: FakeOpenAIHandler }): Promise
       const decided = opts?.handler ? opts.handler(call, body) : { json: defaultJson };
       const delayMs = "delayMs" in decided ? (decided.delayMs ?? 0) : 0;
       const send = () => {
-        if ("hang" in decided && decided.hang) {
+        if ("hang" in decided) {
           hanging.push({ req, res });
           return;
         }

@@ -32,11 +32,10 @@ restore procedure.
 ## What the images contain
 
 Both files pin every stage to the same verified Node digest as `Dockerfile`.
-Build context copies `package.json`, `package-lock.json`, `tsconfig.json`,
-`tsconfig.build.json`, `packages/bot-kit`, `packages/pubchi`,
-`packages/pubchi-schemas`, and `src`. After copy, the build replaces the
-`src/bot-kit`, `src/pubchi`, and `src/pubchi-schemas` host symlinks with real
-trees from `packages/*/src` so `tsc` does not depend on symlink resolution.
+The build copies the root manifests and `packages/pubchi-schemas/package.json`
+before `npm ci`. It then copies the sources and replaces the `src/bot-kit`
+and `src/pubchi` symlinks with their source trees. TypeScript builds the
+schema workspace before the application.
 
 `npm run build` still compiles `src/main.ts`. That file statically imports the
 Jeb ingest/reason/publish/knowledge graph, so omitting those `src/` modules
@@ -44,9 +43,11 @@ would fail the typecheck even though the container default command never
 starts those roles. The build omits the `packages/jeb` stub, `sources.yaml`,
 embedding warmup, kill-switch drill compile and `/app/.cache/jeb-models`.
 
-Runtime stages run as uid `10001` (`jeb`), copy production `node_modules` +
-`dist` + `package.json` only, set `NODE_ENV=production`, and do not set or
-copy credentials.
+Runtime stages run as uid `10001` (`jeb`) with `NODE_ENV=production`. They
+include production dependencies, the compiled application and its manifest.
+The schema manifest and compiled output stay under `/app/packages/pubchi-schemas`
+so npm's workspace link in `node_modules` resolves after pruning. The images
+contain no deployment credentials.
 
 Static check (no Docker daemon):
 

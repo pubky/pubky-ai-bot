@@ -12,7 +12,7 @@ import {
   verifySignedRequestObjectV1,
   type NonceStore,
   type TenantV1,
-} from "../pubchi-schemas/index.js";
+} from "@pubky/pubchi-schemas";
 import { log } from "../bot-kit/log.js";
 import {
   assertPubchiBindAllowed,
@@ -61,7 +61,11 @@ import type { PublicHomeserverReader } from "./homeserver-read.js";
 
 type Reservation = Extract<Awaited<ReturnType<TokenBudget["reserve"]>>, { ok: true }>["reservation"];
 
-async function finalizeBudget(budget: TokenBudget, reservation: Reservation, tokens: number | undefined): Promise<void> {
+async function finalizeBudget(
+  budget: TokenBudget,
+  reservation: Reservation,
+  tokens: number | undefined,
+): Promise<void> {
   let settlement = reservation;
   try {
     if (tokens !== undefined && tokens < settlement.tokens) {
@@ -81,20 +85,17 @@ async function finalizeBudget(budget: TokenBudget, reservation: Reservation, tok
       await budget.refund(settlement);
     } catch (refundError) {
       log.warn(
-        { event: "budget_settle_failed", error_class: refundError instanceof Error ? refundError.name : typeof refundError },
+        {
+          event: "budget_settle_failed",
+          error_class: refundError instanceof Error ? refundError.name : typeof refundError,
+        },
         "pubchi budget refund failed",
       );
     }
   }
 }
 
-export {
-  assertPubchiBindAllowed,
-  isLoopbackBind,
-  parsePubchiPort,
-  pubchiBind,
-  pubchiHttpBase,
-} from "./env.js";
+export { assertPubchiBindAllowed, isLoopbackBind, parsePubchiPort, pubchiBind, pubchiHttpBase } from "./env.js";
 
 export type PubchiStage = "verify" | "tenant" | "query" | "feed" | "upstream";
 export type PubchiMode = "runtime";
@@ -184,7 +185,7 @@ function finishTiming(
     "pubchi request timing",
   );
   if (result.status < 200 || result.status >= 300) return result;
-  return { ...result, headers: { ...(result.headers ?? {}), "Server-Timing": serverTiming(completeStages) } };
+  return { ...result, headers: { ...result.headers, "Server-Timing": serverTiming(completeStages) } };
 }
 
 function readBody(req: IncomingMessage, maxBytes: number): Promise<string> {
@@ -212,15 +213,10 @@ function requestOrigin(req: IncomingMessage): string | undefined {
 }
 
 function mergeHeaders(cors: Record<string, string> | null, extra?: Record<string, string>): Record<string, string> {
-  return { ...(cors ?? {}), ...(extra ?? {}) };
+  return { ...cors, ...extra };
 }
 
-function writeJson(
-  res: ServerResponse,
-  status: number,
-  body: unknown,
-  extra?: Record<string, string>,
-): void {
+function writeJson(res: ServerResponse, status: number, body: unknown, extra?: Record<string, string>): void {
   res.writeHead(status, { "content-type": "application/json", ...extra });
   res.end(JSON.stringify(body));
 }
@@ -303,7 +299,9 @@ function payloadParts(raw: unknown): { request: unknown; body: unknown; bodyPres
 }
 
 function bodyContainsClientDraft(body: unknown): boolean {
-  return Boolean(body && typeof body === "object" && !Array.isArray(body) && Object.prototype.hasOwnProperty.call(body, "draft"));
+  return Boolean(
+    body && typeof body === "object" && !Array.isArray(body) && Object.prototype.hasOwnProperty.call(body, "draft"),
+  );
 }
 
 function isVerifyTypeError(err: unknown): boolean {
@@ -334,7 +332,13 @@ export async function handlePubchiRequest(
   const isFeed = method === "POST" && pathname === "/v1/feed";
   if (!isQuery && !isFeed) {
     const requestRunId = runId();
-    logNon2xx({ code: "PATH_FORBIDDEN", stage: "verify", status: httpStatusFor("PATH_FORBIDDEN"), cause: "unknown_path", run_id: requestRunId });
+    logNon2xx({
+      code: "PATH_FORBIDDEN",
+      stage: "verify",
+      status: httpStatusFor("PATH_FORBIDDEN"),
+      cause: "unknown_path",
+      run_id: requestRunId,
+    });
     return fail("PATH_FORBIDDEN", "verify", "unknown_path");
   }
 
@@ -348,7 +352,10 @@ export async function handlePubchiRequest(
     if (handlerTimings) Object.assign(stages, handlerTimings);
     if (result.status < 200 || result.status >= 300) {
       logNon2xx({
-        code: result.body && typeof result.body === "object" && "error" in result.body ? String((result.body as { error: unknown }).error) : "REQUEST_FAILED",
+        code:
+          result.body && typeof result.body === "object" && "error" in result.body
+            ? String((result.body as { error: unknown }).error)
+            : "REQUEST_FAILED",
         stage: result.stage ?? "verify",
         status: result.status,
         cause: result.cause,
@@ -402,7 +409,8 @@ export async function handlePubchiRequest(
     });
   } catch (e) {
     stages.signature_verify = Math.round(performance.now() - verifyStarted);
-    if (isVerifyTypeError(e)) return finish(fail("SCHEMA_INVALID", "verify", e instanceof Error ? e.name : "verify_type"));
+    if (isVerifyTypeError(e))
+      return finish(fail("SCHEMA_INVALID", "verify", e instanceof Error ? e.name : "verify_type"));
     throw e;
   }
   stages.signature_verify = Math.round(performance.now() - verifyStarted);
@@ -451,10 +459,12 @@ export async function handlePubchiRequest(
   stages.tenant_resolve = Math.round(performance.now() - tenantStarted);
   if (!enrolled.ok) {
     if (enrolled.code === "UPSTREAM_UNAVAILABLE") {
-      return finish(fail("UPSTREAM_UNAVAILABLE", "upstream", enrolled.cause ?? enrolled.code, {
-        upstream_host: enrolled.upstream_host,
-        upstream_status: enrolled.upstream_status,
-      }));
+      return finish(
+        fail("UPSTREAM_UNAVAILABLE", "upstream", enrolled.cause ?? enrolled.code, {
+          upstream_host: enrolled.upstream_host,
+          upstream_status: enrolled.upstream_status,
+        }),
+      );
     }
     if (request.signer) return finish(fail("UNAUTHORIZED", "tenant", `enrollment:${enrolled.code}`));
     return finish(fail(enrolled.code, "tenant", enrolled.cause ?? enrolled.code));
@@ -481,10 +491,12 @@ export async function handlePubchiRequest(
     stages.delegation_resolve = Math.round(performance.now() - delegationStarted);
     if (!delegation.ok) {
       if (delegation.code === "UPSTREAM_UNAVAILABLE") {
-        return finish(fail("UPSTREAM_UNAVAILABLE", "upstream", delegation.cause ?? delegation.code, {
-          upstream_host: delegation.upstream_host,
-          upstream_status: delegation.upstream_status,
-        }));
+        return finish(
+          fail("UPSTREAM_UNAVAILABLE", "upstream", delegation.cause ?? delegation.code, {
+            upstream_host: delegation.upstream_host,
+            upstream_status: delegation.upstream_status,
+          }),
+        );
       }
       return finish(fail("UNAUTHORIZED", "verify", `delegation:${delegation.code}`));
     }
@@ -509,7 +521,8 @@ export async function handlePubchiRequest(
     first = await opts.nonceForAsker(request.asker).consume(request.bot, request.nonce, request.expires_at);
   } catch (e) {
     stages.nonce_consume = Math.round(performance.now() - nonceStarted);
-    if (isVerifyTypeError(e)) return finish(fail("SCHEMA_INVALID", "verify", e instanceof Error ? e.name : "nonce_type"));
+    if (isVerifyTypeError(e))
+      return finish(fail("SCHEMA_INVALID", "verify", e instanceof Error ? e.name : "nonce_type"));
     throw e;
   }
   stages.nonce_consume = Math.round(performance.now() - nonceStarted);
@@ -558,9 +571,7 @@ export async function handlePubchiRequest(
         plannerCohort: opts.plannerCohort,
         composerCohort: opts.composerCohort,
         ownerContext: version === 2 && "context" in request ? request.context : undefined,
-        ownerContextRejection: version === 2
-          ? ownerContextRejectionV2(parts.request) ?? undefined
-          : undefined,
+        ownerContextRejection: version === 2 ? (ownerContextRejectionV2(parts.request) ?? undefined) : undefined,
         budgetReserved: reserved.reservation.tokens,
         feedSwitchOn: opts.feedSwitchOn,
         knowledge: opts.knowledge,
@@ -592,7 +603,8 @@ export async function handlePubchiRequest(
     await finalizeBudget(opts.budget, reserved.reservation, 0);
     throw e;
   }
-  const settledTokens = "settlementTokens" in outcome && outcome.settlementTokens !== undefined ? outcome.settlementTokens : 0;
+  const settledTokens =
+    "settlementTokens" in outcome && outcome.settlementTokens !== undefined ? outcome.settlementTokens : 0;
   if (isFeed) {
     log.info(
       {
@@ -609,25 +621,38 @@ export async function handlePubchiRequest(
     );
   }
   if (!outcome.ok) {
-    const consumedTokens = "settlementTokens" in outcome && outcome.settlementTokens !== undefined ? outcome.settlementTokens : 0;
+    const consumedTokens =
+      "settlementTokens" in outcome && outcome.settlementTokens !== undefined ? outcome.settlementTokens : 0;
     if (consumedTokens > 0) {
       if (consumedTokens > reserved.reservation.tokens) {
-        log.warn({ event: "budget_usage_over_reservation", usage: consumedTokens, reserved: reserved.reservation.tokens }, "pubchi budget usage over reservation");
+        log.warn(
+          { event: "budget_usage_over_reservation", usage: consumedTokens, reserved: reserved.reservation.tokens },
+          "pubchi budget usage over reservation",
+        );
       }
       await finalizeBudget(opts.budget, reserved.reservation, consumedTokens);
     } else {
       await finalizeBudget(opts.budget, reserved.reservation, 0);
     }
-    const stage: PubchiStage =
-      "stage" in outcome && outcome.stage ? outcome.stage : isQuery ? "query" : "feed";
+    const stage: PubchiStage = "stage" in outcome && outcome.stage ? outcome.stage : isQuery ? "query" : "feed";
     const cause = "cause" in outcome && typeof outcome.cause === "string" ? outcome.cause : outcome.code;
     const hostMatch = / ([a-z0-9._-]+(?::\d+)?)$/i.exec(cause);
     stages.handler = Math.round(performance.now() - handlerStarted);
-    return finish(fail(outcome.code, stage, cause, hostMatch ? { upstream_host: hostMatch[1] } : undefined), outcome.timings);
+    return finish(
+      fail(outcome.code, stage, cause, hostMatch ? { upstream_host: hostMatch[1] } : undefined),
+      outcome.timings,
+    );
   }
   if ("settlementTokens" in outcome && outcome.settlementTokens !== undefined) {
     if (outcome.settlementTokens > reserved.reservation.tokens) {
-      log.warn({ event: "budget_usage_over_reservation", usage: outcome.settlementTokens, reserved: reserved.reservation.tokens }, "pubchi budget usage over reservation");
+      log.warn(
+        {
+          event: "budget_usage_over_reservation",
+          usage: outcome.settlementTokens,
+          reserved: reserved.reservation.tokens,
+        },
+        "pubchi budget usage over reservation",
+      );
     }
     await finalizeBudget(opts.budget, reserved.reservation, outcome.settlementTokens);
   } else {
@@ -663,7 +688,7 @@ export function listenPubchi(
       ipBurst: parsePreauthIpBurst(process.env.PUBCHI_PREAUTH_IP_BURST),
     });
 
-  const server = createServer(async (req, res) => {
+  async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const cors = corsHeadersForOrigin(requestOrigin(req), allowedOrigins);
     try {
       if ((req.method ?? "GET").toUpperCase() === "OPTIONS") {
@@ -693,13 +718,21 @@ export function listenPubchi(
         writeError(res, "REQUEST_MALFORMED", mergeHeaders(cors));
         return;
       }
-      const out = await handlePubchiRequest(method, url.pathname, raw, { ...opts, audienceOrigins, v1Sunset, delegationCapAt });
+      const out = await handlePubchiRequest(method, url.pathname, raw, {
+        ...opts,
+        audienceOrigins,
+        v1Sunset,
+        delegationCapAt,
+      });
       writeJson(res, out.status, out.body, mergeHeaders(cors, out.headers));
     } catch (e) {
       const cause = e instanceof Error ? e.name : "handler";
       logNon2xx({ code: "UPSTREAM_UNAVAILABLE", stage: "upstream", status: 503, cause });
       writeError(res, "UPSTREAM_UNAVAILABLE", mergeHeaders(cors));
     }
+  }
+  const server = createServer((req, res) => {
+    void handle(req, res).catch(() => res.destroy());
   });
   server.requestTimeout = timeoutMs;
   server.headersTimeout = PUBCHI_HEADERS_TIMEOUT_MS;

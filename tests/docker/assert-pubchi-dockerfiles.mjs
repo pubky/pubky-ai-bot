@@ -174,6 +174,9 @@ function assertJebDockerfile(text, label) {
 
   const stageUser = new Map();
   for (const stage of stages) {
+    if (stage.from.alias === "runtime" || stage.from.alias === "pubchi") {
+      assertSchemaRuntime(stage, `${label} (${stage.from.alias})`);
+    }
     const inherited = stageUser.get(stage.from.image.toLowerCase()) ?? null;
     const explicit = lastOf(stage.instructions, "USER")?.rest ?? null;
     const effective = explicit ?? inherited;
@@ -241,10 +244,10 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
     (i) =>
       i.op === "RUN" &&
       i.rest.includes("cp -a packages/bot-kit/src src/bot-kit") &&
-      i.rest.includes("cp -a packages/pubchi/src src/pubchi") &&
-      i.rest.includes("cp -a packages/pubchi-schemas/src src/pubchi-schemas"),
+      i.rest.includes("cp -a packages/pubchi/src src/pubchi"),
   );
-  assert(materialize, `${label}: must materialize package sources into src/ (no build-time symlink reliance)`);
+  assert(materialize, `${label}: must materialize bot-kit and pubchi sources into src/`);
+  assertSchemaRuntime(finalStage, label);
   assertNoCredentialEnv(instructions, label);
   assert(!text.includes("warm-embeddings"), `${label}: must not warm Jeb embeddings`);
   assert(!text.includes("sources.yaml"), `${label}: must not include sources.yaml`);
@@ -255,6 +258,12 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
 }
 
 function assertBuildAssets(instructions, label) {
+  const manifest = "packages/pubchi-schemas/package.json";
+  const ci = instructions.findIndex((i) => i.op === "RUN" && /\bnpm\s+ci\b/.test(i.rest));
+  const workspace = instructions.findIndex((i) => i.op === "COPY" && i.rest === `${manifest} ./${manifest}`);
+  assert(workspace >= 0 && workspace < ci, `${label}: must COPY ${manifest} before npm ci`);
+  assert(!instructions.some((i) => i.rest.includes("src/pubchi-schemas")), `${label}: obsolete src/pubchi-schemas`);
+
   const helper = "scripts/copy-build-assets.mjs";
   const copy = instructions.findIndex((i) => {
     if (i.op !== "COPY" || !copySources(i).includes(helper)) return false;
@@ -263,6 +272,21 @@ function assertBuildAssets(instructions, label) {
   });
   const build = instructions.findIndex((i) => i.op === "RUN" && /\bnpm\s+run\s+build(?:\s|$)/.test(i.rest));
   assert(copy >= 0 && copy < build, `${label}: must COPY ${helper} before npm run build`);
+  const schemas = instructions.findIndex(
+    (i) => i.op === "COPY" && copySources(i).some((s) => s === "packages" || s === "packages/pubchi-schemas"),
+  );
+  assert(ci < schemas && schemas < build, `${label}: must COPY schema sources between npm ci and npm run build`);
+}
+
+function assertSchemaRuntime(stage, label) {
+  // npm links the package in node_modules back to its original location under /app.
+  for (const path of ["node_modules", "packages/pubchi-schemas/package.json", "packages/pubchi-schemas/dist"]) {
+    const copied = stage.instructions.some(
+      (i) =>
+        i.op === "COPY" && i.rest.split(/\s+/).includes("--from=build") && i.rest.endsWith(` /app/${path} ./${path}`),
+    );
+    assert(copied, `${label}: must COPY ${path} from build to its runtime location`);
+  }
 }
 
 function assertSkipsOnnxCuda(instructions, label) {
@@ -301,6 +325,21 @@ function negativeDedicatedChecks(validRuntime) {
   check(missingHelper, assetDiagnostic);
   check(validRuntime.replace(copy, "COPY scripts/copy-build-assets.mjs ./wrong.mjs"), assetDiagnostic);
   check(missingHelper.replace("\n\nFROM ", "\n" + copy + "\n\nFROM "), assetDiagnostic);
+
+  const manifest = "COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json";
+  const lateManifest = validRuntime.replace(manifest, "").replace("npm ci", `npm ci\n${manifest}`);
+  check(lateManifest, /package\.json before npm ci/);
+  const sources = "COPY packages/pubchi-schemas ./packages/pubchi-schemas";
+  check(validRuntime.replace(sources, "").replace(manifest, `${manifest}\n${sources}`), /COPY schema sources between/);
+  check(
+    validRuntime.replace(sources, `${sources}\nRUN cp -a packages/pubchi-schemas/src src/pubchi-schemas`),
+    /obsolete/,
+  );
+  check(validRuntime.replace("./packages/pubchi-schemas/dist", "./wrong"), /dist from build/);
+  check(
+    validRuntime.replace("/app/packages/pubchi-schemas/package.json", "/app/package.json"),
+    /package\.json from build/,
+  );
 }
 
 function negativeJebBaseParityFails(validJeb) {

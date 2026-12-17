@@ -1,6 +1,9 @@
 import { z } from "zod";
-import { ConversationalPlan, type ConversationalPlan as ConversationalPlanValue } from "../bot-kit/nlq/conversational-plan.js";
-import { FeedDraftV2Schema } from "../pubchi-schemas/feed.js";
+import {
+  ConversationalPlan,
+  type ConversationalPlan as ConversationalPlanValue,
+} from "../bot-kit/nlq/conversational-plan.js";
+import { FeedDraftV2Schema } from "@pubky/pubchi-schemas";
 
 export type PubchiPlanParseResult =
   | { success: true; data: ConversationalPlanValue }

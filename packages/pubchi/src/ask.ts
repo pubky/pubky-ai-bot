@@ -9,7 +9,8 @@ import {
   type PubchiCitation,
   parseAskBody,
   type TenantV1,
-} from "../pubchi-schemas/index.js";
+  isPubkyId,
+} from "@pubky/pubchi-schemas";
 import type { Brain } from "../bot-kit/brain/types.js";
 import type { NlqRequest, NlqResult } from "../bot-kit/nlq/types.js";
 import type { NlqServiceOptions } from "../bot-kit/nlq/service.js";
@@ -23,7 +24,6 @@ import {
   parseRankingScope,
   extractPostUri,
 } from "../bot-kit/nlq/planner.js";
-import { isPubkyId } from "../pubchi-schemas/pubky.js";
 import { appCompatibleBasis, pubchiComposedCypherEnabled, scoutMentionKey } from "./env.js";
 import { screenAskUntrusted, screenUntrusted } from "./screen.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";

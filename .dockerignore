@@ -1,7 +1,9 @@
-node_modules
+**/node_modules
 .git
 **/.idea
-dist
+**/dist
+**/*.tsbuildinfo
+packages/pubchi-schemas/src/*.js
 .env
 .env.*
 !.env.example

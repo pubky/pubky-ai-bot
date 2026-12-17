@@ -2,7 +2,7 @@ import { Pubky, type Address, type PublicStorage } from "@synonymdev/pubky";
 import { decodeObject, limits, parseUri, ValidationError } from "pubky-social-specs";
 import { readResponseBodyCapped } from "../bot-kit/knowledge/bounded-body.js";
 import { storageHttpStatus } from "../bot-kit/storage-error.js";
-import { parsePubchiTarget, type AskTarget } from "../pubchi-schemas/index.js";
+import { parsePubchiTarget, type AskTarget } from "@pubky/pubchi-schemas";
 
 export type PublicTargetSnapshot =
   | { kind: "post"; content: string; postKind: string }

@@ -2,6 +2,7 @@
  * Signed acceptance asks against a Pubchi origin (staging or production).
  *
  * Usage:
+ *   npm run build:schemas
  *   PROBE_API=https://pubchi.example \
  *   PROBE_IDENTITY_FILE=/path/to/identity.txt \
  *   PROBE_C5_URI=pubky://<pk>/pub/social/v1/posts/<id> \
@@ -31,7 +32,7 @@ import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Keypair, Pubky } from "@synonymdev/pubky";
 import * as bip39 from "bip39";
-import { bodySha256, botUri, isPubchiPostUri, signRequestObjectV2 } from "../../packages/pubchi-schemas/src/index.js";
+import { bodySha256, botUri, isPubchiPostUri, signRequestObjectV2 } from "@pubky/pubchi-schemas";
 
 export const DEFAULT_PROBE_CASES = [
   "normal-ask",
@@ -152,11 +153,7 @@ export function evaluateProbeCase(
   const errorCode = extractErrorCode(payload);
 
   const hasCitationKind = (kind: "knowledge" | "web"): boolean =>
-    Boolean(
-      citations?.some(
-        (c) => c && typeof c === "object" && (c as Record<string, unknown>).kind === kind,
-      ),
-    );
+    Boolean(citations?.some((c) => c && typeof c === "object" && (c as Record<string, unknown>).kind === kind));
 
   let failureReason: string | undefined;
   let inconclusive = false;
@@ -191,7 +188,8 @@ export function evaluateProbeCase(
         } else if (!routingCheck) {
           inconclusive = true;
           routingStatus = "inconclusive";
-          failureReason = "inconclusive: missing c6-draft routing evidence (before/after /healthz model_routing unavailable)";
+          failureReason =
+            "inconclusive: missing c6-draft routing evidence (before/after /healthz model_routing unavailable)";
         } else if (
           routingCheck.fallbackDelta < 0 ||
           (routingCheck.primaryDelta !== undefined && routingCheck.primaryDelta < 0) ||
@@ -344,7 +342,10 @@ export async function fetchHealthRouting(api: string): Promise<RoutingSnapshot |
     });
     if (!res.ok) return null;
     const body = (await res.json()) as Record<string, unknown>;
-    const mr = body.model_routing && typeof body.model_routing === "object" ? (body.model_routing as Record<string, unknown>) : null;
+    const mr =
+      body.model_routing && typeof body.model_routing === "object"
+        ? (body.model_routing as Record<string, unknown>)
+        : null;
     if (
       !mr ||
       typeof mr.primary !== "string" ||
@@ -457,7 +458,9 @@ async function main(): Promise<void> {
         status: null,
         pass: allowSkip,
         skipped: `${spec.requires} unset`,
-        ...(allowSkip ? {} : { failure_reason: `${spec.requires} unset (set PROBE_ALLOW_SKIP=1 to allow skipped cases)` }),
+        ...(allowSkip
+          ? {}
+          : { failure_reason: `${spec.requires} unset (set PROBE_ALLOW_SKIP=1 to allow skipped cases)` }),
         latency_ms: null,
         run_id: null,
         error_code: null,
@@ -496,8 +499,7 @@ async function main(): Promise<void> {
   if (!report.pass) process.exit(2);
 }
 
-const isDirectRun =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isDirectRun = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectRun) {
   main().catch((error: unknown) => {

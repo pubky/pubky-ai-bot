@@ -11,7 +11,7 @@ import {
   signRequestObjectV1,
   type Phase0Purpose,
   type TenantV1,
-} from "../pubchi-schemas/index.js";
+} from "@pubky/pubchi-schemas";
 import type { Brain, NlqRequest, NlqResult, NlqServiceOptions } from "../bot-kit/index.js";
 import { nlqResult } from "../bot-kit/index.js";
 import type { TenantResolver } from "./tenant.js";
@@ -123,7 +123,8 @@ export function countingBrain(impl: () => Promise<string> | string): {
     generate: async (args) => {
       state.calls += 1;
       state.lastMaxOutputTokens = args.maxOutputTokens;
-      state.lastPrompt = String(args.messages.at(-1)?.content ?? "");
+      const content = args.messages.at(-1)?.content ?? "";
+      state.lastPrompt = typeof content === "string" ? content : JSON.stringify(content);
       state.lastProviderOptions = args.providerOptions;
       const text = await impl();
       return { text, response: { messages: [] } };

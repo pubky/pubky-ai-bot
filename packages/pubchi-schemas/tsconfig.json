@@ -5,12 +5,16 @@
     "moduleResolution": "Node16",
     "rootDir": "src",
     "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
     "strict": true,
     "skipLibCheck": true,
-    "declaration": false,
+    "types": ["node"],
+    "composite": true,
+    "declaration": true,
+    "noEmitOnError": true,
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.test.ts"]
+  "exclude": ["src/**/*.test.ts", "src/vectors.ts"]
 }

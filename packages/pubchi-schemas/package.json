@@ -4,8 +4,21 @@
   "private": true,
   "type": "module",
   "description": "Versioned Zod contracts for Pubchi tenant, request, feed, and result objects.",
-  "main": "./src/index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@synonymdev/pubky": "0.20.0",
+    "bip39": "3.1.2",
+    "pubky-social-specs": "1.0.0",
+    "zod": "4.6.7"
   }
 }

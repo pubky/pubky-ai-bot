@@ -248,10 +248,10 @@ Never roll back to the Jeb `--role all` service as a substitute.
 
 Proof of keylessness is an environment inspection of the Railway service
 variable names plus the boot gate's explicit rejection list. The dedicated
-image contains the compiled `dist/` bundle needed to start `src/main.ts` plus
-shared read-only Bot Kit / Pubchi / schema sources; it is started with the
-fixed Pubchi entrypoint, and the boot gate rejects publisher key variables
-before listening. It does not bake Jeb embedding cache or `sources.yaml`.
+image contains the shared application build and the compiled
+`@pubky/pubchi-schemas` workspace. It starts `dist/main.js --role pubchi`.
+The boot gate rejects publisher key variables before listening. The image
+omits the Jeb embedding cache and `sources.yaml`.
 
 Every stage in `Dockerfile.pubchi` and `Dockerfile.pubchi-migrate` is pinned to
 the same Node 26 Bookworm slim image digest as the Jeb [`Dockerfile`](../Dockerfile).
