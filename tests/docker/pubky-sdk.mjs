@@ -1,11 +1,10 @@
-// Run on stdin from the packaged service's working directory, on the disposable testnet only.
+// Run on stdin from the compiled Jeb build stage, on the disposable testnet only.
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { Client, Keypair, Pubky, PublicKey } from "@synonymdev/pubky";
 import { SessionTransport } from "./dist/bot-kit/publish/homeserver.js";
 import { classifyAuthFailure, isNotRegistered } from "./dist/bot-kit/security/auth-error.js";
-import { createPublicHomeserverReader } from "./dist/pubchi/homeserver-read.js";
 
 const timeout = setTimeout(() => {
   console.error("Timed out testing the packaged Pubky SDK");
@@ -83,16 +82,8 @@ try {
     assert.equal(indexReads, before + 1);
   }
 
-  const reader = createPublicHomeserverReader({ publicStorage: sdk.publicStorage });
-  globalThis.fetch = (input, init) =>
-    new URL(input.url ?? input).pathname.endsWith(profile)
-      ? originalFetch(origin + "/status/503")
-      : originalFetch(input, init);
-  await assert.rejects(reader.getJson("pubky://" + botPk + profile), {
-    name: "RequestError",
-    data: { reason: "Http", statusCode: 503 },
-  });
-  console.log("PASS: SDK PKARR lookup, grant refresh, writer recovery and Pubchi storage errors");
+  // The packaged reader uses this same registered account without a session.
+  console.log(botPk);
 } finally {
   globalThis.fetch = originalFetch;
   fixture.closeAllConnections();

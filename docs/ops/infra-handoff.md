@@ -36,8 +36,8 @@ and App integration to `infin1t3`. All dates are UTC.
 | Component | Build | Must move together with |
 |---|---|---|
 | Jeb (`--role all`: ingest, reason, publish children; weekly job; private knowledge endpoint on `8091`) | `Dockerfile` | Its PostgreSQL database (`vector >= 0.8` + `pg_trgm`), because `handled_mentions`, `publish_requests`, `work_queue`, `cursor_state`, `user_optouts`, and `published` preserve idempotency and user preferences |
-| Pubchi runtime (`--role pubchi`) | `Dockerfile.pubchi` | Private network reach to Jeb's `8091` knowledge endpoint, plus its own dedicated PostgreSQL database (no extensions required) |
-| Pubchi migrator (`--role pubchi-migrate`, one-shot) | `Dockerfile.pubchi-migrate` | The Pubchi database, run once before the runtime starts |
+| Pubchi runtime (`node dist/pubchi-main.js`) | `Dockerfile.pubchi` | Private network reach to Jeb's `8091` knowledge endpoint, plus its own dedicated PostgreSQL database (no extensions required) |
+| Pubchi migrator (`node dist/pubchi-migrate.js`, one-shot) | `Dockerfile.pubchi-migrate` | The Pubchi database, run once before the runtime starts |
 | Staging twins (`jeb-staging`, `pubchi-staging`, `pubchi-staging-migrate`, staging databases) | Same three Dockerfiles | Moves first; staging acceptance gates production |
 | Production publisher identity (`PUBKY_BOT_SECRET_KEY_HEX`, public `JEB_BOT_PK`) | Secret store entry | Jeb parent and publish child only. See [§6](#6-publisher-key-custody) |
 

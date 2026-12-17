@@ -6,11 +6,12 @@ Docker build target: new services cannot use the legacy `railway.toml` target
 field, and IaC does not expose `--target`. The dedicated image starts only:
 
 ```text
-node dist/main.js --role pubchi
+node dist/pubchi-main.js
 ```
 
-It never uses `--role all`, and it must not share Jeb's publisher service or
-its environment.
+Remove any `dist/main.js` start command override on both services before
+deploying. Keep the runtime and migrator separate from Jeb's publisher and
+its credentials.
 
 ## Create the service
 
@@ -128,7 +129,7 @@ Deploy the separate migration service first with IaC `dockerfilePath`
 reference only). Its command is exactly:
 
 ```text
-node dist/main.js --role pubchi-migrate
+node dist/pubchi-migrate.js
 ```
 
 This explicit mode uses only `DATABASE_URL`, applies the checked-in
@@ -140,7 +141,7 @@ runtime actually reads. It logs
 without starting HTTP. The public service command remains exactly:
 
 ```text
-node dist/main.js --role pubchi
+node dist/pubchi-main.js
 ```
 
 Before listening, the public runtime checks that the required tables exist and
@@ -246,12 +247,9 @@ same database if migrations are missing. Roll back the public image only if
 its entire migration manifest matches the ledger, including the row count.
 Never roll back to the Jeb `--role all` service as a substitute.
 
-Proof of keylessness is an environment inspection of the Railway service
-variable names plus the boot gate's explicit rejection list. The dedicated
-image contains the shared application build and the compiled
-`@pubky/pubchi-schemas` workspace. It starts `dist/main.js --role pubchi`.
-The boot gate rejects publisher key variables before listening. The image
-omits the Jeb embedding cache and `sources.yaml`.
+Check the variable names on both services. Both images reject publisher key
+variables at startup and exclude Jeb's signing-key loader, publisher and
+embedding cache. The runtime uses the compiled `@pubky/pubchi-schemas` workspace.
 
 Every stage in `Dockerfile.pubchi` and `Dockerfile.pubchi-migrate` is pinned to
 the same Node 26 Bookworm slim image digest as the Jeb [`Dockerfile`](../Dockerfile).

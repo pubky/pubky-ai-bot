@@ -5,5 +5,5 @@
 dockerfilePath = "Dockerfile.pubchi-migrate"
 
 [deploy]
-startCommand = "node dist/main.js --role pubchi-migrate"
+startCommand = "node dist/pubchi-migrate.js"
 restartPolicyType = "NEVER"

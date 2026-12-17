@@ -1,35 +1,31 @@
-# Pubchi migrator image. Railway new services cannot set Docker --target; point
-# dockerfilePath at this file. Pin matches the Jeb Dockerfile.
+# One-shot Pubchi database migration. No HTTP service.
 FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS build
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
-  && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json tsconfig.json tsconfig.build.json ./
+COPY package.json package-lock.json tsconfig.json tsconfig.pubchi-migrate.json ./
 COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
 RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
-COPY packages/bot-kit ./packages/bot-kit
-COPY packages/pubchi ./packages/pubchi
 COPY packages/pubchi-schemas ./packages/pubchi-schemas
-COPY src ./src
+COPY packages/bot-kit/src/log.ts ./src/bot-kit/log.ts
+COPY src/pubchi-migrate.ts src/pubchi-cli.ts src/pubchi-database.ts src/log.ts ./src/
+COPY src/infrastructure/database/pubchi-migrator.ts ./src/infrastructure/database/
+COPY src/infrastructure/database/pubchi-migrations ./src/infrastructure/database/pubchi-migrations
 COPY scripts/copy-build-assets.mjs ./scripts/copy-build-assets.mjs
-RUN rm -rf src/bot-kit src/pubchi \
-  && cp -a packages/bot-kit/src src/bot-kit \
-  && cp -a packages/pubchi/src src/pubchi
-RUN npm run build \
-  && npm prune --omit=dev
+RUN npm run build:pubchi-migrate \
+  && npm pkg delete scripts devDependencies dependencies.@huggingface/transformers dependencies.sharp dependencies.yaml dependencies.@prometheus-io/client \
+       dependencies.ai dependencies.@ai-sdk/openai dependencies.pubky-app-specs \
+  && npm pkg set main=dist/pubchi-migrate.js "scripts.start=node dist/pubchi-migrate.js" \
+  && npm prune --omit=dev --offline
 
 FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
-  && useradd --system --uid 10001 --home /app jeb \
-  && chown -R jeb:jeb /app
-USER jeb
-COPY --from=build --chown=jeb:jeb /app/node_modules ./node_modules
-COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
-COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
-COPY --from=build --chown=jeb:jeb /app/dist ./dist
-COPY --from=build --chown=jeb:jeb /app/package.json ./
+  && useradd --system --uid 10001 --home /app pubchi
+USER pubchi
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
+COPY --from=build /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
+COPY --from=build /app/dist-pubchi-migrate ./dist
+COPY --from=build /app/package.json ./
 ENV NODE_ENV=production
-ENTRYPOINT ["node", "dist/main.js"]
-CMD ["--role", "pubchi-migrate"]
+ENTRYPOINT ["node", "dist/pubchi-migrate.js"]

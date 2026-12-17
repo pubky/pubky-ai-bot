@@ -11,7 +11,7 @@
 --     -f ops/sql/bootstrap-pubchi-init.sql
 --
 -- Next steps:
---   1. Run the one-shot migrator (`node dist/main.js --role pubchi-migrate`)
+--   1. Run the one-shot migrator (`node dist/pubchi-migrate.js`)
 --      with DATABASE_URL connecting as migrator_role.
 --   2. Run ops/sql/bootstrap-pubchi-grants.sql against pubchi_db as
 --      migrator_role (or admin) to grant least-privilege runtime access.

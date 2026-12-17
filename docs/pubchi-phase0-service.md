@@ -2,9 +2,9 @@
 
 Read-only hosted Pubchi. Two trust domains only: **Gateway/API** and **Reason/NLQ**. No scheduler, no publisher, no session broker, no bot key.
 
-Run `npm run pubchi` from source or `node dist/main.js --role pubchi` after building.
+Run `npm run pubchi` from source or `node dist/pubchi-main.js` after building.
 Follow the [database startup order](pubchi-docker.md#database-startup-order)
-first. Only `--role pubchi-migrate` applies Pubchi migrations. The runtime checks
+first. Only the migrator (`npm run pubchi-migrate`) applies Pubchi migrations. The runtime checks
 the ledger and required tables before listening.
 
 ## Staging vs production

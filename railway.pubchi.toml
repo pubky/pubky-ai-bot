@@ -5,7 +5,7 @@
 dockerfilePath = "Dockerfile.pubchi"
 
 [deploy]
-startCommand = "node dist/main.js --role pubchi"
+startCommand = "node dist/pubchi-main.js"
 healthcheckPath = "/healthz"
 healthcheckTimeout = 30
 restartPolicyType = "ON_FAILURE"
