@@ -64,7 +64,8 @@ fi
 echo .git > "$tmp/app/.dockerignore"
 cp tests/docker/pubchi-app-request.ts "$tmp/probe/"
 cp packages/pubchi-schemas/fixtures/valid/config__app-cross-repo.json "$tmp/probe/config.json"
-cp .nvmrc "$tmp/probe/node-version"
+node_version=$(bash scripts/node-version.sh)
+printf '%s\n' "$node_version" > "$tmp/probe/node-version"
 cp package-lock.json "$tmp/probe/backend-lock.json"
 
 docker build -q -t "$runtime" -f Dockerfile.pubchi .
@@ -157,6 +158,6 @@ docker run -d --name "$api" --network "container:$testnet" \
   -e PUBCHI_ALLOWED_ORIGINS=https://app.test -e PUBCHI_AUDIENCE_ORIGINS=https://pubchi.test \
   -e PUBCHI_REQUIRE_DEVICE_SIGNER=1 -e PUBCHI_PORT=3015 "$runtime" >/dev/null
 runtime_node=$(docker exec "$api" node --version)
-expect_equal "Pubchi runtime Node version" "v$(cat .nvmrc)" "$runtime_node"
+expect_equal "Pubchi runtime Node version" "v$node_version" "$runtime_node"
 wait_for "the Pubchi health endpoint" docker exec "$api" node -e "fetch('http://127.0.0.1:3015/healthz').then(r => process.exit(r.ok ? 0 : 1))"
 docker run --rm --network "container:$testnet" "$client"

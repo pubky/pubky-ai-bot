@@ -6,10 +6,10 @@ returns results for the App to use. They share [Bot Kit](packages/bot-kit/src) a
 
 ## Check a change
 
-From the repository root, use the Node version in [`.nvmrc`](.nvmrc). These checks need no signing key or database.
+From the repository root, install the exact Node version used by CI. These checks need no signing key or database.
 
 ```sh
-nvm use
+nvm install "$(bash scripts/node-version.sh)"
 ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 npm run lint
 npm run format:check
@@ -49,6 +49,8 @@ Target `main`. In the [PR template](.github/PULL_REQUEST_TEMPLATE.md), describe 
 you tested and flag any migration, configuration or App compatibility changes. Keep credentials, signed requests and
 private content out of commits, issues and pull requests.
 
-For Node updates, check `.nvmrc`, all three Dockerfiles and the image digest in
-[`tests/docker/assert-pubchi-dockerfiles.mjs`](tests/docker/assert-pubchi-dockerfiles.mjs) together.
-Review automated dependency PRs against these pins before merging.
+Dependabot updates the Node tag and digest in all three Dockerfiles together. The first `FROM` in
+[`Dockerfile`](Dockerfile) supplies the exact version to CI and the App smoke test.
+For a minor, patch or digest update, review the image changes and run `npm run test:docker`.
+Keep [`.nvmrc`](.nvmrc) on the supported major. Raise the minimum in `package.json` and
+`package-lock.json` when an older runtime must be excluded. Major upgrades require a separate review.
