@@ -23,12 +23,12 @@ Pubchi and a Pubky App release can follow independently.
 
 See [Contributing](CONTRIBUTING.md) for local checks, the pre-commit hook and pull request guidance.
 
-From the repository root, use the Node version pinned in [`.nvmrc`](.nvmrc).
+From the repository root, install the exact Node version used by CI and the [Docker images](Dockerfile).
 The following commands build both services and check the Dockerfiles without
 starting a bot or requiring a signing key.
 
 ```bash
-nvm use
+nvm install "$(bash scripts/node-version.sh)"
 ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 npm run build
 npm run test:docker
@@ -300,9 +300,12 @@ The adapter starts `--role ingest|reason|publish` child processes from `dist/mai
 
 ## Docker
 
-Jeb, Pubchi, and the Pubchi migrator use the Node 26 LTS release in [`.nvmrc`](.nvmrc).
-Run `nvm use` for local development. CI reads the same file. All three
-Dockerfiles pin the corresponding Debian Bookworm slim image by digest and
+Jeb, Pubchi and the Pubchi migrator share the Node 26 LTS image pinned by
+version and digest in the first `FROM` of [Dockerfile](Dockerfile).
+CI and the App smoke test read that version with `bash scripts/node-version.sh`.
+[`.nvmrc`](.nvmrc) selects the Node 26 major. If your installed version is older
+than the minimum in `package.json`, run `nvm install "$(bash scripts/node-version.sh)"` first.
+All three Dockerfiles use Debian Bookworm slim and
 set `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` during `npm ci` for `linux/amd64`
 builds. Run `npm run test:docker` to check the pins and build settings.
 

@@ -7,13 +7,16 @@ updates:
     cooldown:
       default-days: 7
 
-  # Keep .nvmrc, all three Dockerfiles and the image digest check in sync.
+  # Update every Node stage together. A new major needs an explicit runtime migration.
   - package-ecosystem: docker
     directory: /
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    ignore:
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
     groups:
       base-images:
         patterns: ["*"]
