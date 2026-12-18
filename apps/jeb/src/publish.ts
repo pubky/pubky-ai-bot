@@ -22,7 +22,6 @@ import {
 import { appendPublishedToCollections, reconcileCollections, retryPendingCollections } from "./collections-maintain.js";
 import { JEB_PUBKY } from "./weekly/types.js";
 import { listTrackedProjectsSafe } from "./weekly/store.js";
-import { assertKnowledgeEndpointConfig, listenKnowledge } from "./knowledge/http.js";
 import { loadRuntimePersona, matchesPersonaSnapshot, type RuntimePersona } from "./personas/runtime.js";
 
 export {
@@ -235,12 +234,7 @@ export function createRunPublishHooks(getStore: () => Store | null, persona?: Ru
 }
 
 export async function runPublish(cfg: Config, opts?: { transport?: Transport }): Promise<() => Promise<void>> {
-  const knowledgeEnabled = process.env.JEB_KNOWLEDGE_ENDPOINT_ENABLED === "1";
-  const token = process.env.PUBCHI_KNOWLEDGE_TOKEN?.trim() ?? "";
-  const privateHost = process.env.JEB_KNOWLEDGE_PRIVATE_HOST?.trim() ?? "";
-  assertKnowledgeEndpointConfig(knowledgeEnabled, token, privateHost);
   let loopStore: Store | null = null;
-  let knowledgeServer: import("node:http").Server | null = null;
   const persona = loadRuntimePersona(cfg);
   const hooks = createRunPublishHooks(() => loopStore, persona);
   const stop = await engineRunPublish(cfg, {
@@ -254,15 +248,6 @@ export async function runPublish(cfg: Config, opts?: { transport?: Transport }):
       loopStore = store as Store;
       await loopStore.assertPublisherIdentity(botPk);
       await reconcileCollections(loopStore);
-      if (knowledgeEnabled) {
-        knowledgeServer = listenKnowledge({
-          pool: loopStore.pool,
-          token,
-          privateHost,
-          bind: process.env.JEB_KNOWLEDGE_BIND?.trim() || "::",
-          port: Number(process.env.JEB_KNOWLEDGE_PORT ?? "8091"),
-        });
-      }
     },
   });
   // A collection may remain held across restarts. Retry only outstanding additions
@@ -282,10 +267,6 @@ export async function runPublish(cfg: Config, opts?: { transport?: Transport }):
   return async () => {
     clearInterval(retryTimer);
     await retrying;
-    if (knowledgeServer) {
-      await new Promise<void>((resolve) => knowledgeServer!.close(() => resolve()));
-      knowledgeServer = null;
-    }
     await stop();
   };
 }

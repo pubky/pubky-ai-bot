@@ -16,7 +16,14 @@ assert.ok(readdirSync("apps/jeb/dist/infrastructure/database/migrations").some((
 assert.ok(readdirSync(".cache/jeb-models").length > 0);
 assert.ok(readdirSync("personas").length > 0);
 assert.ok(existsSync("sources.yaml"));
-for (const path of ["apps/pubchi", "packages/pubchi-schemas", "apps/jeb/src", "packages/bot-kit/src", "src"]) {
+for (const path of [
+  "apps/knowledge",
+  "apps/pubchi",
+  "packages/pubchi-schemas",
+  "apps/jeb/src",
+  "packages/bot-kit/src",
+  "src",
+]) {
   assert.ok(!existsSync(path), `Unexpected ${path} in Jeb image`);
 }
 

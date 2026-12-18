@@ -3,6 +3,7 @@ FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/jeb/package.json ./apps/jeb/package.json
+COPY apps/knowledge/package.json ./apps/knowledge/package.json
 COPY apps/pubchi/package.json ./apps/pubchi/package.json
 COPY packages/bot-kit/package.json ./packages/bot-kit/package.json
 COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
@@ -14,7 +15,7 @@ COPY scripts/copy-build-assets.mjs ./scripts/copy-build-assets.mjs
 RUN npm run build:pubchi-migrate \
   && npm pkg set --json 'workspaces=["apps/pubchi","packages/bot-kit","packages/pubchi-schemas"]' \
   && npm pkg delete --workspace @pubky/bot-kit --workspace @pubky/pubchi --include-workspace-root \
-       scripts devDependencies dependencies.@pubky/jeb \
+       scripts devDependencies dependencies.@pubky/jeb dependencies.@pubky/knowledge \
        dependencies.@huggingface/transformers dependencies.sharp dependencies.yaml dependencies.@prometheus-io/client \
        dependencies.ai dependencies.@ai-sdk/openai dependencies.pubky-app-specs \
   && npm pkg delete --workspace @pubky/pubchi exports types \

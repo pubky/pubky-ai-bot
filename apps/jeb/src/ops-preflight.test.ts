@@ -65,6 +65,20 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
   let responses: Record<string, MockResponse>;
   let tmpDir: string;
 
+  const jebNames = [
+    "DATABASE_URL",
+    "PUBKY_BOT_SECRET_KEY_HEX",
+    "JEB_BOT_PK",
+    "JEB_MODEL_API_KEY",
+    "JEB_MODEL",
+    "JEB_MODEL_BASE_URL",
+    "JEB_HOMESERVER",
+    "JEB_NEXUS_URL",
+    "JEB_SCOUT_URL",
+    "JEB_PORT",
+  ];
+  const knowledgeNames = ["DATABASE_URL", "JEB_KNOWLEDGE_PRIVATE_HOST", "PUBCHI_KNOWLEDGE_TOKEN"];
+
   const healthyDefaults = (): Record<string, MockResponse> => ({
     "/ingest/healthz": { status: 200, body: { ok: true, role: "ingest", lastPollAgeMs: 1200 } },
     "/reason/healthz": { status: 200, body: { ok: true, role: "reason", lastPollAgeMs: 5 } },
@@ -255,25 +269,7 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
 
   it("never passes with no Jeb health URLs even when another section passes", async () => {
     const cleanNamesFile = join(tmpDir, "jeb-env-clean.txt");
-    writeFileSync(
-      cleanNamesFile,
-      [
-        "DATABASE_URL",
-        "PUBKY_BOT_SECRET_KEY_HEX",
-        "JEB_BOT_PK",
-        "JEB_MODEL_API_KEY",
-        "JEB_MODEL",
-        "JEB_MODEL_BASE_URL",
-        "JEB_HOMESERVER",
-        "JEB_NEXUS_URL",
-        "JEB_SCOUT_URL",
-        "JEB_PORT",
-        "ADMIN_TOKEN",
-        "JEB_KNOWLEDGE_ENDPOINT_ENABLED",
-        "JEB_KNOWLEDGE_PRIVATE_HOST",
-        "PUBCHI_KNOWLEDGE_TOKEN",
-      ].join("\n") + "\n",
-    );
+    writeFileSync(cleanNamesFile, [...jebNames, "ADMIN_TOKEN"].join("\n") + "\n");
     const res = await runPreflight({ JEB_ENV_NAMES_FILE: cleanNamesFile });
     expect(res.code).toBe(1);
     expect(res.stdout).toContain("FAIL  jeb ingest /healthz (JEB_HEALTHZ_URL unset)");
@@ -308,29 +304,10 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
     expect(res.stdout).toContain("FAIL  pubchi database (not_true)");
   });
 
-  it("rejects JEB_GITHUB_TOKEN when checking Jeb runtime env names", async () => {
+  it.each(["JEB_GITHUB_TOKEN", "PUBCHI_KNOWLEDGE_TOKEN"])("rejects %s in Jeb runtime env names", async (name) => {
     responses = healthyDefaults();
     const namesFile = join(tmpDir, "jeb-env.txt");
-    writeFileSync(
-      namesFile,
-      [
-        "DATABASE_URL",
-        "PUBKY_BOT_SECRET_KEY_HEX",
-        "JEB_BOT_PK",
-        "JEB_MODEL_API_KEY",
-        "JEB_MODEL",
-        "JEB_MODEL_BASE_URL",
-        "JEB_HOMESERVER",
-        "JEB_NEXUS_URL",
-        "JEB_SCOUT_URL",
-        "JEB_PORT",
-        "ADMIN_TOKEN",
-        "JEB_KNOWLEDGE_ENDPOINT_ENABLED",
-        "JEB_KNOWLEDGE_PRIVATE_HOST",
-        "PUBCHI_KNOWLEDGE_TOKEN",
-        "JEB_GITHUB_TOKEN",
-      ].join("\n") + "\n",
-    );
+    writeFileSync(namesFile, [...jebNames, "ADMIN_TOKEN", name].join("\n") + "\n");
     const res = await runPreflight({
       JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
       JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
@@ -338,7 +315,41 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
       JEB_ENV_NAMES_FILE: namesFile,
     });
     expect(res.code).toBe(1);
-    expect(res.stdout).toContain("FAIL  jeb must not set JEB_GITHUB_TOKEN");
+    expect(res.stdout).toContain(`FAIL  jeb must not set ${name}`);
+  });
+
+  it("accepts separate Jeb and knowledge inventories with default bind address and port", async () => {
+    responses = healthyDefaults();
+    const jeb = join(tmpDir, "jeb-joint-env.txt");
+    const knowledge = join(tmpDir, "knowledge-env.txt");
+    writeFileSync(jeb, [...jebNames, "ADMIN_TOKEN"].join("\n") + "\n");
+    writeFileSync(knowledge, knowledgeNames.join("\n") + "\n");
+    const result = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+      JEB_ENV_NAMES_FILE: jeb,
+      KNOWLEDGE_ENV_NAMES_FILE: knowledge,
+    });
+    expect(result.code, result.stdout + result.stderr).toBe(0);
+    expect(result.stdout).toContain("PASS  jeb does not set PUBCHI_KNOWLEDGE_TOKEN");
+    expect(result.stdout).toContain("PASS  knowledge has PUBCHI_KNOWLEDGE_TOKEN");
+  });
+
+  it("checks all required knowledge names and rejects Jeb secrets", async () => {
+    responses = healthyDefaults();
+    const knowledge = join(tmpDir, "knowledge-invalid-env.txt");
+    writeFileSync(knowledge, "JEB_KNOWLEDGE_BIND\nJEB_KNOWLEDGE_PORT\nPUBKY_BOT_SECRET_KEY_HEX\nJEB_MODEL_API_KEY\n");
+    const result = await runPreflight({
+      JEB_HEALTHZ_URL: `${baseUrl}/ingest/healthz`,
+      JEB_REASON_HEALTHZ_URL: `${baseUrl}/reason/healthz`,
+      JEB_PUBLISH_HEALTHZ_URL: `${baseUrl}/publish/healthz`,
+      KNOWLEDGE_ENV_NAMES_FILE: knowledge,
+    });
+    expect(result.code).toBe(1);
+    for (const name of knowledgeNames) expect(result.stdout).toContain(`FAIL  knowledge missing ${name}`);
+    expect(result.stdout).toContain("FAIL  knowledge must not set PUBKY_BOT_SECRET_KEY_HEX");
+    expect(result.stdout).toContain("FAIL  knowledge must not set JEB_MODEL_API_KEY");
   });
 
   it("--db-only requires explicit database inputs and rejects unknown flags", async () => {
@@ -374,6 +385,7 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
     "PUBCHI_MIGRATOR_DATABASE_URL",
     "PUBCHI_ENV_NAMES_FILE",
     "PUBCHI_MIGRATOR_ENV_NAMES_FILE",
+    "KNOWLEDGE_ENV_NAMES_FILE",
     "KNOWLEDGE_PROBE_URL",
     "KNOWLEDGE_PRIVATE_HOST",
     "PUBCHI_KNOWLEDGE_TOKEN",
@@ -416,20 +428,7 @@ esac
       { mode: 0o700 },
     );
     const inventory = join(tmpDir, "standalone-names");
-    const names = [
-      "DATABASE_URL",
-      "PUBKY_BOT_SECRET_KEY_HEX",
-      "JEB_BOT_PK",
-      "JEB_MODEL_API_KEY",
-      "JEB_MODEL",
-      "JEB_MODEL_BASE_URL",
-      "JEB_HOMESERVER",
-      "JEB_NEXUS_URL",
-      "JEB_SCOUT_URL",
-      "JEB_PORT",
-      "JEB_WRITER_EPOCH",
-      "JEB_KNOWLEDGE_ENDPOINT_ENABLED",
-    ];
+    const names = [...jebNames, "JEB_WRITER_EPOCH"];
     writeFileSync(inventory, names.join("\n") + "\n");
     const env = {
       PATH: `${bin}:${process.env.PATH}`,
@@ -444,7 +443,7 @@ esac
     expect(standalone.stdout).toContain("PASS  jeb migrations head");
     const joint = await runPreflight(env);
     expect(joint.code).toBe(1);
-    expect(joint.stdout).toContain("FAIL  jeb missing PUBCHI_KNOWLEDGE_TOKEN");
+    expect(joint.stdout).toContain("FAIL  jeb missing ADMIN_TOKEN");
     const missing = await runPreflight({ ...env, JEB_DATABASE_URL: undefined }, ["--jeb-only"]);
     expect(missing.code).not.toBe(0);
     expect(missing.stderr).toContain("JEB_DATABASE_URL");

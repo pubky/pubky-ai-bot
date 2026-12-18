@@ -9,7 +9,7 @@ import { emptyMetrics, ingestSource } from "../../apps/jeb/src/knowledge/ingest.
 import { extraTsquery } from "../../apps/jeb/src/knowledge/query.js";
 import { retrieveKnowledge } from "../../apps/jeb/src/knowledge/retrieve.js";
 import { KnowledgeStore } from "../../apps/jeb/src/knowledge/store.js";
-import { JEB_RETRIEVAL_CONFIG } from "../../apps/jeb/src/knowledge/retrieval-config.js";
+import { PUBKY_RETRIEVAL_CONFIG } from "@pubky/bot-kit/knowledge/pubky-retrieval";
 import { KnowledgeStore as KitKnowledgeStore } from "@pubky/bot-kit/knowledge/store";
 import { extraTsquery as preMoveExtraTsquery } from "./pre-move/query.js";
 import type { SourceEntry } from "../../apps/jeb/src/knowledge/types.js";
@@ -223,9 +223,9 @@ describe("knowledge retriever byte-identity vs pre-move", () => {
     expect(competingUrl).toBeTruthy();
     const escapedUrl = competingUrl!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const mismatched = new KitKnowledgeStore(pool, {
-      ...JEB_RETRIEVAL_CONFIG,
+      ...PUBKY_RETRIEVAL_CONFIG,
       pathBoosts: [
-        ...JEB_RETRIEVAL_CONFIG.pathBoosts,
+        ...PUBKY_RETRIEVAL_CONFIG.pathBoosts,
         { url: new RegExp(`^${escapedUrl}$`, "i"), queryAll: [/\bhomeserver\b/, /\bdatabase\b/], factor: 1000 },
       ],
     });

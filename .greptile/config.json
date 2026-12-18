@@ -4,7 +4,7 @@
   "triggerOnUpdates": false,
   "ignorePatterns": "dist/**\ndist-contract/**\nnode_modules/**\ncoverage/**",
   "excludeAuthors": ["dependabot[bot]"],
-  "instructions": "Jeb publishes public replies. Pubchi verifies App-signed requests and returns results to the App. Both use Bot Kit and deploy independently. Check shared changes against both callers. Verify each finding against the changed code and describe the failing scenario. See README.md and docs/ops/deployment-topology.md.",
+  "instructions": "Jeb publishes public replies. Pubchi verifies App-signed requests and returns results to the App. Knowledge serves the public corpus to Pubchi over private HTTP. Check shared Bot Kit changes against all three independent deployments. Verify each finding against the changed code and describe the failing scenario. See README.md and docs/ops/deployment-topology.md.",
   "rules": [
     {
       "id": "jeb-publisher-recovery",
@@ -14,7 +14,7 @@
     },
     {
       "id": "service-credentials",
-      "rule": "Keep Jeb signing material out of the ingest and reason children and Pubchi. Flag credentials or private request data exposed through logs. Pubchi must remain free of user sessions and homeserver writes.",
+      "rule": "Keep Jeb signing material out of the ingest and reason children, Pubchi and Knowledge. Flag credentials or private request data exposed through logs. Pubchi must remain free of user sessions and homeserver writes.",
       "scope": [
         "src/main.ts",
         "apps/jeb/src/jeb-main.ts",
@@ -23,6 +23,7 @@
         "apps/jeb/src/keys.ts",
         "apps/jeb/src/role-supervisor.ts",
         "apps/pubchi/src/**",
+        "apps/knowledge/src/**",
         "packages/bot-kit/src/**"
       ],
       "severity": "high"
@@ -35,8 +36,8 @@
     },
     {
       "id": "database-isolation",
-      "rule": "Check that each service uses its own database, grants and migration history. Flag changes that would make one service depend on the other service's database or invalidate an existing installation.",
-      "scope": ["apps/jeb/src/infrastructure/database/**", "apps/pubchi/src/infrastructure/database/**", "apps/pubchi/src/pubchi-database.ts", "ops/sql/**", "docker-compose.yml"],
+      "rule": "Keep Jeb and Pubchi databases, grants and migration history separate. Knowledge uses a dedicated read-only login on Jeb’s database and must never run migrations or receive signing credentials.",
+      "scope": ["apps/knowledge/src/**", "apps/jeb/src/infrastructure/database/**", "apps/pubchi/src/infrastructure/database/**", "apps/pubchi/src/pubchi-database.ts", "ops/sql/**", "docker-compose.yml"],
       "severity": "high"
     }
   ]

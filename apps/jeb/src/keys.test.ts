@@ -266,6 +266,7 @@ describe("allowlist coverage drift guard", () => {
     const publish = publishChildEnv({
       ...fullEnv,
       JEB_KNOWLEDGE_ENDPOINT_ENABLED: "1",
+      JEB_EMBED_API_KEY: "private",
       JEB_KNOWLEDGE_PRIVATE_HOST: "jeb.internal",
       PUBCHI_KNOWLEDGE_TOKEN: "k".repeat(32),
       JEB_PROACTIVE_MAX_PER_DAY: "2",
@@ -273,8 +274,10 @@ describe("allowlist coverage drift guard", () => {
     expect(publish.PUBKY_BOT_SECRET_KEY_HEX).toBe(fullEnv.PUBKY_BOT_SECRET_KEY_HEX);
     expect(publish.ADMIN_TOKEN).toBe(fullEnv.ADMIN_TOKEN);
     expect(publish.JEB_ADMIN_PORT).toBe(fullEnv.JEB_ADMIN_PORT);
-    expect(publish.JEB_KNOWLEDGE_ENDPOINT_ENABLED).toBe("1");
-    expect(publish.PUBCHI_KNOWLEDGE_TOKEN).toBe("k".repeat(32));
+    expect(publish.JEB_KNOWLEDGE_ENDPOINT_ENABLED).toBeUndefined();
+    expect(publish.JEB_KNOWLEDGE_PRIVATE_HOST).toBeUndefined();
+    expect(publish.PUBCHI_KNOWLEDGE_TOKEN).toBeUndefined();
+    expect(publish.JEB_EMBED_API_KEY).toBeUndefined();
     expect(publish.JEB_PROACTIVE_MAX_PER_DAY).toBe("2");
     expect(publish.JEB_GITHUB_TOKEN).toBeUndefined();
     expect(publish.GITHUB_TOKEN).toBeUndefined();
@@ -299,11 +302,28 @@ describe("allowlist coverage drift guard", () => {
     expect(main).not.toMatch(/spawnRole\("publish",\s*\{\s*\.\.\.process\.env\s*\}\)/);
   });
 
+  it("isolates the optional Knowledge reader and its credentials from Jeb in Compose", () => {
+    const { services } = yaml.parse(readFileSync(new URL("../../../docker-compose.yml", import.meta.url), "utf8")) as {
+      services: Record<string, { environment: Record<string, unknown>; profiles?: string[]; ports?: unknown }>;
+    };
+    for (const role of ["ingest", "reason", "publish"]) {
+      expect(services[role].environment).not.toHaveProperty("PUBCHI_KNOWLEDGE_TOKEN");
+      expect(services[role].environment).not.toHaveProperty("JEB_KNOWLEDGE_ENDPOINT_ENABLED");
+    }
+    const reader = services.knowledge;
+    expect(reader.profiles).toContain("knowledge");
+    expect(reader.ports).toBeUndefined();
+    expect(reader.environment.DATABASE_URL).toBe("${KNOWLEDGE_DATABASE_URL:-}");
+    expect(reader.environment.PUBCHI_KNOWLEDGE_TOKEN).toBe(services.pubchi.environment.PUBCHI_KNOWLEDGE_TOKEN);
+    expect(services.pubchi.environment.PUBCHI_KNOWLEDGE_URL).toBe("http://knowledge:8091/internal/knowledge/retrieve");
+    for (const name of [...FORBIDDEN, "JEB_MODEL_API_KEY"]) expect(reader.environment).not.toHaveProperty(name);
+  });
+
   it("keeps JEB_GITHUB_TOKEN out of docker-compose publisher/runtime services and Jeb prod/staging templates", () => {
     const compose = yaml.parse(readFileSync(new URL("../../../docker-compose.yml", import.meta.url), "utf8")) as {
       services?: Record<string, { environment?: Record<string, unknown> | string[] }>;
     };
-    for (const svc of ["ingest", "reason", "publish", "pubchi", "pubchi-migrate"]) {
+    for (const svc of ["ingest", "reason", "publish", "knowledge", "pubchi", "pubchi-migrate"]) {
       const env = compose.services?.[svc]?.environment;
       const keys = Array.isArray(env) ? env.map((entry) => String(entry).split("=")[0]) : Object.keys(env ?? {});
       expect(keys, `docker-compose service ${svc}`).not.toContain("JEB_GITHUB_TOKEN");
@@ -317,6 +337,7 @@ describe("allowlist coverage drift guard", () => {
       "../../../ops/env/pubchi.prod.env.example",
       "../../../ops/env/pubchi.staging.env.example",
       "../../../ops/env/pubchi-migrate.env.example",
+      "../../../ops/env/knowledge.env.example",
     ]) {
       const text = readFileSync(new URL(rel, import.meta.url), "utf8");
       const parsed: NodeJS.ProcessEnv = {};

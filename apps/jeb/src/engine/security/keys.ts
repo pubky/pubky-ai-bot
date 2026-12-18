@@ -162,7 +162,7 @@ export const INGEST_ALLOWLIST = [...SHARED_ALLOWLIST, "JEB_MAX_POLL_AGE_MS"] as 
 /**
  * Publish role: shared vars plus signing key material, homeserver/publish queue
  * controls, loopback admin listener, collections/proactive approval cap, secret-
- * scrubber valve, and the private knowledge HTTP retrieval endpoint + embedder.
+ * scrubber valve. Only the separate Knowledge service serves HTTP retrieval.
  * Strictly excludes JEB_GITHUB_TOKEN, GITHUB_TOKEN, GH_TOKEN, JEB_MODEL_API_KEY,
  * JEB_BRAVE_API_KEY, JEB_NLQ_TOKEN, per-role DB URLs, and unrelated parent env.
  */
@@ -184,18 +184,6 @@ export const PUBLISH_ALLOWLIST = [
   "JEB_COLLECTION_MAX_ITEMS",
   "JEB_PROACTIVE_MAX_PER_DAY",
   "JEB_SCRUB_DISABLED_RULES",
-  "JEB_KNOWLEDGE_ENDPOINT_ENABLED",
-  "JEB_KNOWLEDGE_BIND",
-  "JEB_KNOWLEDGE_PORT",
-  "JEB_KNOWLEDGE_PRIVATE_HOST",
-  "PUBCHI_KNOWLEDGE_TOKEN",
-  "JEB_MODEL_CACHE",
-  "JEB_MODEL_LOCAL_ONLY",
-  "JEB_EMBED_PROVIDER",
-  "JEB_EMBED_DTYPE",
-  "JEB_EMBED_MODEL",
-  "JEB_EMBED_API_KEY",
-  "JEB_EMBED_BASE_URL",
 ] as const;
 
 /** Vars strictly forbidden in the publisher process environment. */
@@ -245,8 +233,8 @@ export function ingestChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 }
 
 /**
- * Minimal environment for the publish child process: signing/publish/admin/
- * knowledge vars only. Strictly excludes JEB_GITHUB_TOKEN, GITHUB_TOKEN,
+ * Minimal environment for the publish child process: signing, publish and admin
+ * variables only. Strictly excludes JEB_GITHUB_TOKEN, GITHUB_TOKEN,
  * GH_TOKEN, answer-model API keys, Brave keys, and unrelated parent secrets.
  */
 export function publishChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

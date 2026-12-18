@@ -60,7 +60,7 @@ is valid. Restore the normal restart policy after registration.
    the correct database or signing configuration. Never rewrite the stored
    identity to get past this check. The fully paused rehearsal in
    [Stage B3](infra-handoff.md) is the only exception.
-4. Set `JEB_KNOWLEDGE_ENDPOINT_ENABLED=0`. Omit the private knowledge host,
+4. Omit the private Knowledge service host,
    shared Pubchi token and unused admin settings. Jeb still searches its own
    database. Keep scheduled posts off with `JEB_WEEKLY_ENABLED=0`.
 5. For a new database, run the image once with arguments
