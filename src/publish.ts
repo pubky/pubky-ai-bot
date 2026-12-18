@@ -24,7 +24,6 @@ import {
   runPublish as engineRunPublish,
   tagOne as engineTagOne,
   type PublishHooks,
-  type PublishStore,
 } from "./engine/publish/publisher.js";
 import { appendPublishedToCollections, reconcileCollections, retryPendingCollections } from "./collections-maintain.js";
 import { JEB_PUBKY } from "./weekly/types.js";
@@ -185,7 +184,7 @@ export async function publishOne(
     collection_id?: string | null;
     approved_by?: string | null;
     categories?: string[];
-    persona_snapshot?: unknown | null;
+    persona_snapshot?: unknown;
   },
   hooks?: PublishHooks,
 ): Promise<void> {

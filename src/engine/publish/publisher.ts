@@ -82,8 +82,7 @@ export type OutboundScanHit = { rule: string };
 export type OutboundScanResult = { clean: boolean; hits: OutboundScanHit[] };
 
 /**
- * Consumer-supplied write-path hooks. Tag vocabulary and the outbound gate
- * stay with the bot (Jeb); Kit never imports those lists or prompt-echo.
+ * Jeb supplies the tag vocabulary, outbound checks and metrics at startup.
  */
 export type PublishHooks = {
   envSwitchOn: (name: "replies" | "global" | "proactive" | "weekly" | "collections") => boolean;
@@ -127,7 +126,7 @@ export type PublishHooks = {
 
 export type TagOneOptions = {
   stopping?: () => boolean;
-  /** Injected category vocabulary; Kit does not import a bot's tag list. */
+  /** Categories available to this publisher. */
   tagVocabulary: readonly string[];
 };
 

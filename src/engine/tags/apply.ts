@@ -153,13 +153,9 @@ export async function deleteArtifactTag(
  * - `artifact`: operator `approvedBy` required unless Jeb already replied to
  *   the target (`botRepliedTo`); then `approved_by` is the auto sentinel.
  *   Enqueue via `enqueuePostTag`; PUT via `putArtifactTag` when a transport is
- *   present and replies+proactive are off. A successful artifact PUT does
- *   **not** finalize the row: the kit path never claims, so
- *   `markArtifactTagDone` is a no-op while status is `queued`. Finalization is
- *   left to the claiming publisher tick (Jeb converges via the next
- *   `applyArtifactTagOne`). Non-Jeb consumers that drive `applyTags` with a
- *   transport and no publisher loop will see the tag live and the row still
- *   `queued`.
+ *   present and replies+proactive are off. This inline path never claims the
+ *   row. After a successful PUT, the row stays `queued` until the publisher
+ *   claims it and finalizes it in `applyArtifactTagOne`.
  */
 export async function applyTags(input: ApplyTagsInput, deps: ApplyTagsDeps): Promise<ApplyTagsResult> {
   parsePostUri(input.targetUri);

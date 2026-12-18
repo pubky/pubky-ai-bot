@@ -90,7 +90,7 @@ class FakeTransport implements Transport {
   }
 
   async reauth(): Promise<void> {}
-  async deleteJson(): Promise<void> {}
+  async deleteJson(_path: string): Promise<void> {}
 }
 
 const cfg = {
@@ -109,13 +109,13 @@ describe("publisher hard pause during authentication", () => {
     const polls: number[] = [];
     const store = {
       migrate: async () => {}, close: async () => {}, switchOn: async () => false,
-      reclaimUnstartedStalePublishes: vi.fn(async () => 0),
-      reclaimUnstartedStaleArtifactTags: vi.fn(async () => 0),
-      failExhaustedPublishes: vi.fn(async () => 0),
-      failExhaustedArtifactTags: vi.fn(async () => 0),
+      reclaimUnstartedStalePublishes: vi.fn<Store["reclaimUnstartedStalePublishes"]>(async () => 0),
+      reclaimUnstartedStaleArtifactTags: vi.fn<Store["reclaimUnstartedStaleArtifactTags"]>(async () => 0),
+      failExhaustedPublishes: vi.fn<PublishStore["failExhaustedPublishes"]>(async () => 0),
+      failExhaustedArtifactTags: vi.fn<PublishStore["failExhaustedArtifactTags"]>(async () => 0),
       claimPublish: async () => { polls.push(Date.now()); return null; },
       claimPendingTags: vi.fn<PublishStore["claimPendingTags"]>().mockResolvedValue(null),
-      markTagsDone: vi.fn(),
+      markTagsDone: vi.fn<PublishStore["markTagsDone"]>(),
       claimPendingArtifactTag: async () => null,
     };
     const stop = await runPublishLoop({
@@ -146,79 +146,75 @@ describe("publisher hard pause during authentication", () => {
     }
   });
 
-  it.each(["disabled", "global env", "global DB", "kill switch", "before signup"])(
+  const pauseModes = ["disabled", "global env", "global DB", "kill switch", "before signup"] as const;
+
+  async function startPausedPublisher(mode: typeof pauseModes[number]) {
+    vi.useFakeTimers();
+    let paused = mode !== "before signup";
+    const hooks = createRunPublishHooks(() => null);
+    hooks.envSwitchOn = (name) => paused && mode === "global env" && name === "global";
+    const loopCfg = {
+      databaseUrl: url, disabledEnv: mode === "disabled", maxPublishAttempts: 5, port: 1,
+      nexusUrl: "http://localhost", writerEpoch: "v0" as const, secretKeyHex: "55".repeat(32),
+      homeserverPk: "homeserver", signupToken: "unused",
+    };
+    const store = {
+      migrate: async () => {}, close: async () => {}, countHeldPublishes: async () => 0,
+      killSwitchOn: async () => paused && mode === "kill switch",
+      globalSwitchOn: async () => paused && (mode === "global DB" || mode === "before signup"),
+      switchOn: async () => false,
+      reclaimUnstartedStalePublishes: vi.fn<Store["reclaimUnstartedStalePublishes"]>(async () => 0),
+      reclaimUnstartedStaleArtifactTags: vi.fn<Store["reclaimUnstartedStaleArtifactTags"]>(async () => 0),
+      failExhaustedPublishes: async () => 0,
+      failExhaustedArtifactTags: async () => 0,
+      claimPublish: vi.fn<PublishStore["claimPublish"]>(async () => null),
+      claimPendingTags: async () => null,
+      claimPendingArtifactTag: async () => null,
+    };
+    const home: Transport = new FakeTransport();
+    home.botPk = publicBotPk(loopCfg.secretKeyHex);
+    const writerEpoch = vi.fn<NonNullable<Transport["writerEpoch"]>>().mockResolvedValue("v0");
+    home.writerEpoch = writerEpoch;
+    const open = vi.spyOn(homeserver, "openTransport").mockResolvedValue(home);
+    const signup = vi.fn<homeserver.SigninSigner["signup"]>().mockResolvedValue(undefined);
+    if (mode === "before signup") {
+      open.mockImplementationOnce(async (opts) => {
+        const signin = async () => { paused = true; throw new Error("not registered"); };
+        await homeserver.signinOrSignup({ signin, signup }, opts, home.botPk, (pk) => pk);
+        return home;
+      });
+    }
+    let health!: () => Record<string, unknown> | Promise<Record<string, unknown>>;
+    const stop = await runPublishLoop(loopCfg, {
+      createStore: () => store as unknown as PublishStore, hooks,
+      listenHealth: (_port, _lastPoll, _host, extra) => { health = extra!; return createServer(); },
+      listenAdmin: () => { throw new Error("unexpected admin listener"); },
+      closeServer: async () => {},
+    });
+    return {
+      stop, open, home, signup, writerEpoch, store, health,
+      pause: () => { paused = true; },
+      resume: () => { paused = false; loopCfg.disabledEnv = false; },
+    };
+  }
+
+  it.each(pauseModes)(
     "defers authentication under %s and opens one session after resume",
     async (mode) => {
-      vi.useFakeTimers();
-      let paused = mode !== "before signup";
-      const hooks = createRunPublishHooks(() => null);
-      hooks.envSwitchOn = (name) => paused && mode === "global env" && name === "global";
-      const loopCfg = {
-        databaseUrl: url, disabledEnv: mode === "disabled", maxPublishAttempts: 5, port: 1,
-        nexusUrl: "http://localhost", writerEpoch: "v0" as const, secretKeyHex: "55".repeat(32),
-        homeserverPk: "homeserver", signupToken: "unused",
-      };
-      const store = {
-        migrate: async () => {}, close: async () => {}, countHeldPublishes: async () => 0,
-        killSwitchOn: async () => paused && mode === "kill switch",
-        globalSwitchOn: async () => paused && (mode === "global DB" || mode === "before signup"),
-        switchOn: async () => false,
-        reclaimUnstartedStalePublishes: vi.fn(async () => 0),
-        reclaimUnstartedStaleArtifactTags: vi.fn(async () => 0),
-        failExhaustedPublishes: async () => 0,
-        failExhaustedArtifactTags: async () => 0,
-        claimPublish: vi.fn(async () => null),
-        claimPendingTags: async () => null,
-        claimPendingArtifactTag: async () => null,
-      };
-      const home: Transport = new FakeTransport();
-      home.botPk = publicBotPk(loopCfg.secretKeyHex);
-      home.writerEpoch = vi.fn(async () => "v0" as const);
-      const open = vi.spyOn(homeserver, "openTransport").mockResolvedValue(home);
-      const signup = vi.fn(async () => ({} as never));
-      if (mode === "before signup") {
-        open.mockImplementationOnce(async (opts) => {
-          const signin = async () => { paused = true; throw new Error("not registered"); };
-          await homeserver.signinOrSignup({ signin, signup }, opts, home.botPk, (pk) => pk);
-          return home;
-        });
-      }
-      let health!: () => Record<string, unknown> | Promise<Record<string, unknown>>;
-      const stop = await runPublishLoop(loopCfg, {
-        createStore: () => store as unknown as PublishStore, hooks,
-        listenHealth: (_port, _lastPoll, _host, extra) => { health = extra!; return createServer(); },
-        listenAdmin: () => { throw new Error("unexpected admin listener"); },
-        closeServer: async () => {},
-      });
+      const { stop, open, signup, writerEpoch, store, health, resume } = await startPausedPublisher(mode);
       try {
         await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS * 2);
         expect(open).toHaveBeenCalledTimes(mode === "before signup" ? 1 : 0);
         expect(signup).not.toHaveBeenCalled();
-        expect(home.writerEpoch).not.toHaveBeenCalled();
+        expect(writerEpoch).not.toHaveBeenCalled();
         expect(store.claimPublish).not.toHaveBeenCalled();
         expect(store.reclaimUnstartedStalePublishes).toHaveBeenCalled();
         expect(store.reclaimUnstartedStaleArtifactTags).toHaveBeenCalled();
         expect(await health()).toMatchObject({ publisher_auth: "paused", writer_epoch: "paused", held_publishes: 0 });
-        paused = false;
-        loopCfg.disabledEnv = false;
-        if (mode === "global DB") {
-          // Re-engage the pause while the deferred sign-in is in flight.
-          let openingHealth: Record<string, unknown> | undefined;
-          open.mockImplementationOnce(async () => {
-            openingHealth = await health();
-            paused = true;
-            return home;
-          });
-          await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS);
-          expect(openingHealth).toMatchObject({ publisher_auth: "checking", writer_epoch: "checking" });
-          expect(home.writerEpoch).not.toHaveBeenCalled();
-          expect(store.claimPublish).not.toHaveBeenCalled();
-          expect(await health()).toMatchObject({ publisher_auth: "ok", writer_epoch: "paused" });
-          paused = false;
-        }
+        resume();
         await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS * 2);
         expect(open).toHaveBeenCalledTimes(mode === "before signup" ? 2 : 1);
-        expect(home.writerEpoch).toHaveBeenCalledTimes(1);
+        expect(writerEpoch).toHaveBeenCalledTimes(1);
         expect(store.claimPublish).toHaveBeenCalledTimes(2);
         expect(await health()).toMatchObject({ publisher_auth: "ok", writer_epoch: "confirmed" });
       } finally {
@@ -227,18 +223,45 @@ describe("publisher hard pause during authentication", () => {
     },
   );
 
-  it.each(["startup", "resume"])("handles a failed first sign-in on %s", async (phase) => {
+  it("rechecks the global DB pause when deferred sign-in finishes", async () => {
+    const { stop, open, home, writerEpoch, store, health, pause, resume } = await startPausedPublisher("global DB");
+    try {
+      await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS * 2);
+      let openingHealth: Record<string, unknown> | undefined;
+      open.mockImplementationOnce(async () => {
+        openingHealth = await health();
+        pause();
+        return home;
+      });
+      resume();
+      await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS);
+      expect(openingHealth).toMatchObject({ publisher_auth: "checking", writer_epoch: "checking" });
+      expect(writerEpoch).not.toHaveBeenCalled();
+      expect(store.claimPublish).not.toHaveBeenCalled();
+      expect(await health()).toMatchObject({ publisher_auth: "ok", writer_epoch: "paused" });
+      resume();
+      await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS * 2);
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(writerEpoch).toHaveBeenCalledTimes(1);
+      expect(store.claimPublish).toHaveBeenCalledTimes(2);
+      expect(await health()).toMatchObject({ publisher_auth: "ok", writer_epoch: "confirmed" });
+    } finally {
+      await stop();
+    }
+  });
+
+  function failedFirstSignIn(phase: "startup" | "resume") {
     vi.useFakeTimers();
     const exit = vi.spyOn(process, "exit").mockImplementation(() => { throw new Error("publisher exited"); });
     const error = vi.spyOn(log, "error").mockImplementation(() => {});
     const hooks = createRunPublishHooks(() => null);
-    hooks.incrementAuthFailed = vi.fn();
+    hooks.incrementAuthFailed = vi.fn<typeof hooks.incrementAuthFailed>();
     let paused = phase === "resume";
     const store = {
       migrate: async () => {}, close: async () => {}, countHeldPublishes: async () => 0,
       globalSwitchOn: async () => paused, switchOn: async () => false,
       failExhaustedPublishes: async () => 0, failExhaustedArtifactTags: async () => 0,
-      claimPublish: vi.fn(async () => null), claimPendingTags: async () => null,
+      claimPublish: vi.fn<PublishStore["claimPublish"]>(async () => null), claimPendingTags: async () => null,
       claimPendingArtifactTag: async () => null,
     };
     const home = new FakeTransport();
@@ -256,17 +279,25 @@ describe("publisher hard pause during authentication", () => {
       listenAdmin: () => { throw new Error("unexpected admin listener"); },
       closeServer: async () => {},
     });
-    if (phase === "startup") {
-      await expect(start()).rejects.toThrow("publisher exited");
-      expect(exit).toHaveBeenCalledWith(1);
-      return;
-    }
+    return {
+      start, exit, open, error, renew, hooks, store, health: () => health(),
+      setPaused: (value: boolean) => { paused = value; },
+    };
+  }
 
+  it("handles a failed first sign-in on startup", async () => {
+    const { start, exit } = failedFirstSignIn("startup");
+    await expect(start()).rejects.toThrow("publisher exited");
+    expect(exit).toHaveBeenCalledWith(1);
+  });
+
+  it("handles a failed first sign-in on resume", async () => {
+    const { start, exit, open, error, renew, hooks, store, health, setPaused } = failedFirstSignIn("resume");
     const stop = await start();
     try {
       await vi.advanceTimersByTimeAsync(0);
       expect(open).not.toHaveBeenCalled();
-      paused = false;
+      setPaused(false);
       await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS);
       expect(exit).not.toHaveBeenCalled();
       expect(await health()).toMatchObject({ publisher_auth: "failed" });
@@ -277,11 +308,11 @@ describe("publisher hard pause during authentication", () => {
       expect(hooks.incrementAuthFailed).toHaveBeenCalledTimes(1);
       expect(error).toHaveBeenCalledTimes(1);
       expect(error).toHaveBeenCalledWith({ reason: "transient" }, expect.any(String));
-      paused = true;
+      setPaused(true);
       await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS);
       expect(open).toHaveBeenCalledTimes(2);
       expect(store.claimPublish).not.toHaveBeenCalled();
-      paused = false;
+      setPaused(false);
       await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS);
       expect(open).toHaveBeenCalledTimes(3);
       expect(renew).not.toHaveBeenCalled();
@@ -320,11 +351,12 @@ describe("publisher hard pause during authentication", () => {
     let paused = false;
     const hooks = createRunPublishHooks(() => null);
     hooks.envSwitchOn = (name) => paused && name === mode;
+    const markPublishDone = vi.fn<PublishStore["markPublishDone"]>().mockResolvedValue(true);
     const store = {
       get: async () => ({ status: "claimed" }),
       switchOn: async () => false,
       reserveWriteTarget: async (_id: number, _attempt: number, target: WriteTarget) => target,
-      markPublishDone: vi.fn(async () => true),
+      markPublishDone,
       mergeEvidencePhaseMs: async () => {},
     } as unknown as PublishStore;
     const home = new FakeTransport();
@@ -340,17 +372,13 @@ describe("publisher hard pause during authentication", () => {
     const attempt = enginePublishOne(store, home, cfg, {
       id: 1, mention_key: parent, parent_uri: parent, content: "hello", attempts: 1, fail_first_attempt: false,
     }, hooks);
-    if (mode === "global") {
-      await expect(attempt).rejects.toBeInstanceOf(PublishBlockedError);
-      expect(renew).not.toHaveBeenCalled();
-      expect(read).not.toHaveBeenCalled();
-      expect(store.markPublishDone).not.toHaveBeenCalled();
-    } else {
-      await attempt;
-      expect(renew).toHaveBeenCalledTimes(1);
-      expect(read).toHaveBeenCalledTimes(1);
-      expect(store.markPublishDone).toHaveBeenCalledTimes(1);
-    }
+    const [result] = await Promise.allSettled([attempt]);
+    const blocked = { status: "rejected", reason: expect.any(PublishBlockedError) };
+    expect(result).toMatchObject(mode === "global" ? blocked : { status: "fulfilled" });
+    const expectedCalls = mode === "global" ? 0 : 1;
+    expect(renew).toHaveBeenCalledTimes(expectedCalls);
+    expect(read).toHaveBeenCalledTimes(expectedCalls);
+    expect(markPublishDone).toHaveBeenCalledTimes(expectedCalls);
     expect(put).toHaveBeenCalledTimes(1);
   });
 });
@@ -731,10 +759,11 @@ describe("publisher waits for a confirmed writer epoch", () => {
       if (!ready) throw new Error("sign-in failed");
     });
     let health!: () => Record<string, unknown> | Promise<Record<string, unknown>>;
-    home.writerEpoch = vi.fn(async () => {
+    const writerEpoch = vi.fn<NonNullable<Transport["writerEpoch"]>>(async () => {
       if (!ready) throw outage === "session" ? { data: { statusCode: 401 } } : new Error("Nexus unavailable");
       return "v0" as const;
     });
+    home.writerEpoch = writerEpoch;
     let stop: (() => Promise<void>) | undefined;
     try {
       stop = await runPublishLoop({ databaseUrl: url, disabledEnv: false, maxPublishAttempts: 1, nexusUrl: "http://localhost", writerEpoch: "v0", port: 1 }, {
@@ -743,7 +772,7 @@ describe("publisher waits for a confirmed writer epoch", () => {
         listenAdmin: () => { throw new Error("unexpected admin listener"); }, closeServer: async () => {},
       });
       await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS * 3);
-      expect(home.writerEpoch).toHaveBeenCalledTimes(outage === "session" ? 1 : 4);
+      expect(writerEpoch).toHaveBeenCalledTimes(outage === "session" ? 1 : 4);
       expect(reauth).toHaveBeenCalledTimes(outage === "session" ? 4 : 0);
       expect(await health()).toMatchObject({ publisher_auth: outage === "session" ? "failed" : "ok", writer_epoch: "paused" });
       expect(warning.mock.calls.filter(([, message]) => String(message).includes("writer epoch unavailable"))).toHaveLength(1);
@@ -774,13 +803,16 @@ describe("publisher waits for a confirmed writer epoch", () => {
       await observer.claim(key, "author", transport.botPk);
       await observer.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
       const put = vi.spyOn(transport, "putJson");
+      const lostResponse = new Error("lost response");
+      let firstError: unknown;
       if (phase === "final verification") {
         const first = (await observer.claimPublish(JEB_PUBKY, 1))!;
-        put.mockRejectedValueOnce(new Error("lost response"));
-        await expect(publishOne(observer, transport, cfg, first)).rejects.toThrow("lost response");
+        put.mockRejectedValueOnce(lostResponse);
+        firstError = await publishOne(observer, transport, cfg, first).catch((error: unknown) => error);
         await observer.pool.query("UPDATE publish_requests SET updated_at=now()-interval '5 minutes' WHERE id=$1", [first.id]);
       }
-      const forbidden = vi.fn().mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }));
+      expect(firstError).toEqual(phase === "final verification" ? lostResponse : undefined);
+      const forbidden = vi.fn<Transport["getJson"]>().mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }));
       const get = transport.getJson.bind(transport);
       transport.getJson = (path) => {
         if (phase === "final verification" || transport.posts.length > 0) return forbidden(path);
@@ -801,7 +833,7 @@ describe("publisher waits for a confirmed writer epoch", () => {
       } finally { await stop(); }
       expect(forbidden).toHaveBeenCalledTimes(2);
       expect(put).toHaveBeenCalledTimes(1);
-      if (phase === "first PUT readback") expect(transport.posts).toHaveLength(1);
+      expect(transport.posts).toHaveLength(phase === "first PUT readback" ? 1 : 0);
       expect(await observer.hasActivePublish(key)).toBe(true);
     } finally {
       await observer.pool.query("DELETE FROM publish_requests WHERE mention_key=$1", [key]);
@@ -863,11 +895,7 @@ describe("publisher waits for a confirmed writer epoch", () => {
         },
       });
       try { await vi.waitFor(() => expect(reached).toBe(true), { timeout: 3_000, interval: 5 }); } finally { await stop(); }
-      if (pause === "preflight") {
-        expect(claim).not.toHaveBeenCalled();
-        expect(claimSelf).not.toHaveBeenCalled();
-        expect(claimArtifact).not.toHaveBeenCalled();
-      }
+      return { claim, claimSelf, claimArtifact };
     };
     try {
       await observer.migrate();
@@ -881,7 +909,12 @@ describe("publisher waits for a confirmed writer epoch", () => {
       await cycle("post");
       const prepared = await snapshot();
       expect(prepared).toMatchObject({ attempts: 0, status: "retry", write_target: { epoch: "v0" } });
-      for (let i = 0; i < 3; i++) await cycle("preflight");
+      for (let i = 0; i < 3; i++) {
+        const { claim, claimSelf, claimArtifact } = await cycle("preflight");
+        expect(claim).not.toHaveBeenCalled();
+        expect(claimSelf).not.toHaveBeenCalled();
+        expect(claimArtifact).not.toHaveBeenCalled();
+      }
       expect(await snapshot()).toEqual(prepared);
       expect(home.posts).toHaveLength(0);
       expect(home.tagPuts).toHaveLength(0);
@@ -1166,7 +1199,8 @@ class ContentCaptureTransport implements Transport {
     this.files.set(path, json);
     if (path.includes("/tags/")) return;
     this.lastPath = path;
-    this.contents.push(String((json as { content?: unknown }).content ?? ""));
+    const content = (json as { content?: unknown }).content;
+    this.contents.push(typeof content === "string" ? content : "");
   }
   async putBytes(): Promise<void> {}
   async getJson(path: string): Promise<unknown> {
@@ -1185,7 +1219,7 @@ describe("rejected tag logging", () => {
     vi.unstubAllEnvs();
   });
 
-  it.each(["reply", "artifact"])("keeps the rejected %s label out of warnings", async (kind) => {
+  function rejectedTag() {
     const label = "test-signup-token";
     const uri = "pubky://cccccccccccccccccccccccccccccccccccccccccccccccccccc/pub/pubky.app/posts/00000000000S1";
     const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
@@ -1196,19 +1230,27 @@ describe("rejected tag logging", () => {
       // The artifact path checks policy first. Rotate the test token between
       // that check and the independent final check at the signing boundary.
       switchOn: async () => { vi.stubEnv("JEB_SIGNUP_TOKEN", label); return false; },
-      markTagsDone: vi.fn(), markArtifactTagFailed: vi.fn(),
+      markTagsDone: vi.fn<PublishStore["markTagsDone"]>(), markArtifactTagFailed: vi.fn<PublishStore["markArtifactTagFailed"]>(),
     };
-    if (kind === "reply") {
-      await engineTagOne(store as unknown as PublishStore, home, cfg,
-        { id: 1, mention_key: uri, reply_uri: uri, categories: [label] }, { tagVocabulary: [] }, hooks);
-      expect(store.markTagsDone).toHaveBeenCalledWith(1, []);
-      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "secret-scrubber" }), expect.any(String));
-    } else {
-      await engineApplyArtifactTagOne(store as unknown as PublishStore, home, cfg,
-        { id: 1, post_uri: uri, label, approved_by: "op" }, hooks);
-      expect(store.markArtifactTagFailed).toHaveBeenCalled();
-      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ rules: ["signup_token"] }), expect.any(String));
-    }
+    return { store, home, label, uri, hooks, warn };
+  }
+
+  it("keeps the rejected reply label out of warnings", async () => {
+    const { store, home, label, uri, hooks, warn } = rejectedTag();
+    await engineTagOne(store as unknown as PublishStore, home, cfg,
+      { id: 1, mention_key: uri, reply_uri: uri, categories: [label] }, { tagVocabulary: [] }, hooks);
+    expect(store.markTagsDone).toHaveBeenCalledWith(1, []);
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "secret-scrubber" }), expect.any(String));
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(label);
+    expect(home.puts).toBe(0);
+  });
+
+  it("keeps the rejected artifact label out of warnings", async () => {
+    const { store, home, label, uri, hooks, warn } = rejectedTag();
+    await engineApplyArtifactTagOne(store as unknown as PublishStore, home, cfg,
+      { id: 1, post_uri: uri, label, approved_by: "op" }, hooks);
+    expect(store.markArtifactTagFailed).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.objectContaining({ rules: ["signup_token"] }), expect.any(String));
     expect(JSON.stringify(warn.mock.calls)).not.toContain(label);
     expect(home.puts).toBe(0);
   });
@@ -1535,7 +1577,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     const row = (await store.claimPublish(JEB_PUBKY, 5))!;
     const t = new FakeTransport();
     const hooks = createRunPublishHooks(() => store);
-    hooks.putReplyTags = vi.fn(async () => ["signed"]);
+    hooks.putReplyTags = vi.fn<typeof hooks.putReplyTags>().mockResolvedValue(["signed"]);
     try {
       await store.pool.query(
         `INSERT INTO weekly_legacy_recoveries
@@ -1567,7 +1609,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     const t = new FakeTransport();
     const hooks = createRunPublishHooks(() => store);
     const draft = vi.spyOn(store, "markLinkedDraftPublished");
-    const record = vi.fn();
+    const record = vi.fn<NonNullable<typeof hooks.onStandalonePublished>>();
     hooks.onStandalonePublished = record;
     t.putJson = async (path, json) => {
       await FakeTransport.prototype.putJson.call(t, path, json);
@@ -1619,21 +1661,15 @@ describe("standalone posts, collections, and artifact tags", () => {
       const t = new FakeTransport();
       const first = await store.claimPublish(JEB_PUBKY, 5);
       expect(first).not.toBeNull();
-      if (first!.standalone) {
-        await expect(publishOne(store, t, cfg, first!)).rejects.toThrow(/proactive switch on/);
-        await store.markPublishRetry(first!.id, "proactive switch on", first!.attempts);
-        const replyRow = await store.claimPublish(JEB_PUBKY, 5);
-        expect(replyRow).not.toBeNull();
-        expect(replyRow!.standalone).toBe(false);
-        await publishOne(store, t, cfg, replyRow!);
-        expect(t.puts).toBe(1);
-      } else {
-        await publishOne(store, t, cfg, first!);
-        expect(t.puts).toBe(1);
-        const stand = await store.claimPublish(JEB_PUBKY, 5);
-        expect(stand?.standalone).toBe(true);
-        await expect(publishOne(store, t, cfg, stand!)).rejects.toThrow(/proactive switch on/);
-      }
+      const second = await store.claimPublish(JEB_PUBKY, 5);
+      expect(second).not.toBeNull();
+      const [reply, standalone] = first!.standalone ? [second!, first!] : [first!, second!];
+      expect(reply.standalone).toBe(false);
+      expect(standalone.standalone).toBe(true);
+      await publishOne(store, t, cfg, reply);
+      expect(t.puts).toBe(1);
+      await expect(publishOne(store, t, cfg, standalone)).rejects.toThrow(/proactive switch on/);
+      expect(t.puts).toBe(1);
       expect(await store.claimPendingArtifactTag("y".repeat(52), 3)).toBeNull();
       const tagRow = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
       expect(tagRow).not.toBeNull();
@@ -2138,7 +2174,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     expect((await store.getArtifactTag(foreign, "debate"))?.status).toBe("revoked");
   });
 
-  it.each(["worker", "inline"] as const)("rechecks the signing switch after the %s writer finishes its epoch lookup", async (writer) => {
+  async function checkSwitchDuringEpochLookup(write: (t: FakeTransport) => Promise<void>) {
     await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
     const t = Object.assign(new FakeTransport(), {
       writerEpoch: async () => {
@@ -2147,19 +2183,27 @@ describe("standalone posts, collections, and artifact tags", () => {
       },
     });
     try {
-      if (writer === "worker") {
-        await enqueuePostTag(store, { postUri: foreign, label: "debate", approvedBy: "op" });
-        const row = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
-        await expect(applyArtifactTagOne(store, t, cfg, row!)).rejects.toThrow(TagsBlockedError);
-      } else {
-        const result = await applyTags({ mode: "artifact", targetUri: foreign, labels: ["debate"], approvedBy: "op" }, { store, transport: t });
-        expect(result.uris).toEqual([]);
-      }
+      await write(t);
       expect(t.puts).toBe(0);
     } finally {
       await store.setSwitch("proactive", false);
       await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
     }
+  }
+
+  it("rechecks the signing switch after the worker writer finishes its epoch lookup", async () => {
+    await checkSwitchDuringEpochLookup(async (t) => {
+      await enqueuePostTag(store, { postUri: foreign, label: "debate", approvedBy: "op" });
+      const row = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
+      await expect(applyArtifactTagOne(store, t, cfg, row!)).rejects.toThrow(TagsBlockedError);
+    });
+  });
+
+  it("rechecks the signing switch after the inline writer finishes its epoch lookup", async () => {
+    await checkSwitchDuringEpochLookup(async (t) => {
+      const result = await applyTags({ mode: "artifact", targetUri: foreign, labels: ["debate"], approvedBy: "op" }, { store, transport: t });
+      expect(result.uris).toEqual([]);
+    });
   });
 
   it("retains a failed DELETE for operator retry and blocks reapproval until it succeeds", async () => {
@@ -2167,7 +2211,7 @@ describe("standalone posts, collections, and artifact tags", () => {
     const opts = { postUri: foreign, label: "debate", approvedBy: "op" };
     await enqueuePostTag(store, opts);
     const t = new FakeTransport();
-    const del = vi.fn().mockRejectedValueOnce(new Error("homeserver delete failed")).mockResolvedValue(undefined);
+    const del = vi.fn<Transport["deleteJson"]>().mockRejectedValueOnce(new Error("homeserver delete failed")).mockResolvedValue(undefined);
     t.deleteJson = del;
     await expect(revokePostTag(store, t, opts)).rejects.toThrow("homeserver delete failed");
     expect((await store.getArtifactTag(foreign, "debate"))?.status).toBe("revoking");
@@ -2237,10 +2281,10 @@ describe("standalone posts, collections, and artifact tags", () => {
       const results = await Promise.all(labels.map((label, i) =>
         enqueuePostTag(store, { postUri: i % 2 === 0 ? v0 : v1, label, approvedBy: "op" })));
       expect(results.filter(r => r.inserted)).toHaveLength(4);
-      // Inline Bot Kit writes must respect a refused approval too.
+      // Inline tag writes must respect a refused approval too.
       expect((await applyTags({ mode: "artifact", targetUri: v1, labels: ["nine"], approvedBy: "op" },
         { store, transport: t })).uris).toEqual([]);
-      const del = vi.fn().mockResolvedValue(undefined);
+      const del = vi.fn<Transport["deleteJson"]>().mockResolvedValue(undefined);
       t.deleteJson = del;
       await revokePostTag(store, t, { postUri: v0, ...opts });
       expect(del).toHaveBeenCalledWith(path);

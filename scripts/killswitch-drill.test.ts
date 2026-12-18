@@ -327,11 +327,10 @@ describe("PublishRefusalProbe", () => {
     const queries: string[] = [];
     const clock = new FakeClock(0);
     const db: Querier = {
-      query: (text, params) => {
+      query: (text) => {
         queries.push(text);
         if (text.startsWith("SELECT status, attempts, last_error")) return Promise.resolve({ rows: [row] });
         if (text.includes("INSERT INTO publish_requests")) return Promise.resolve({ rows: [{ id: 1 }] });
-        void params;
         return Promise.resolve({ rows: [] });
       },
     };
@@ -718,11 +717,9 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
          WHERE p.mention_key = $1 ORDER BY p.id`,
         [key],
       );
-      expect(remaining.rows.map((r) => r.status)).toEqual(status === "held" ? ["held", "failed"] : ["failed"]);
-      if (status === "held") {
-        expect(remaining.rows[0].proof).not.toBeNull();
-        expect(remaining.rows[0].bot_id).toBe("drill");
-      }
+      const held = { status: "held", proof: expect.anything(), bot_id: "drill" };
+      const other = { status: "failed" };
+      expect(remaining.rows).toMatchObject(status === "held" ? [held, other] : [other]);
     } finally {
       await client.query("ROLLBACK");
       client.release();
@@ -833,10 +830,8 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
           expect(await probe.recovered()).toBe(true);
           expect(writes).toBe(1);
           expect([...files.keys()][0]).toMatch(/^\/pub\/social\/v1\/posts\//);
-          if (name === "weekly") {
-            const origin = await store.pool.query("SELECT status, week_key FROM weekly_posts WHERE mention_key = $1", [key]);
-            expect(origin.rows).toEqual([{ status: "published", week_key: "0000-W00" }]);
-          }
+          const origin = await store.pool.query("SELECT status, week_key FROM weekly_posts WHERE mention_key = $1", [key]);
+          expect(origin.rows).toEqual(name === "weekly" ? [{ status: "published", week_key: "0000-W00" }] : []);
         });
         expect(await store.get(key!)).toBeNull();
         for (const table of ["publish_requests", "evidence", "weekly_posts"]) {

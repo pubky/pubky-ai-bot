@@ -32,7 +32,7 @@ export type ArtifactTagListRow = {
 export type TagEventKind = "suggested" | "applied";
 
 /**
- * Kit emits `suggested` (persisted on `evidence.categories`) and names
+ * Jeb emits `suggested` (persisted on `evidence.categories`) and names
  * `applied` for the type. Applied self-tags persist via `markSelfTagsDone`
  * (`publish_requests.tag_uris`, same column as publisher `tagOne`);
  * artifact applies persist on `artifact_tags`. `recordTagEvent` rejects
@@ -76,7 +76,7 @@ export async function listArtifactTags(db: Queryable): Promise<ArtifactTagListRo
     post_uri: String(row.post_uri),
     label: String(row.label),
     status: String(row.status),
-    tag_uri: row.tag_uri === null ? null : String(row.tag_uri),
+    tag_uri: typeof row.tag_uri === "string" ? row.tag_uri : null,
     approved_by: String(row.approved_by),
   }));
 }

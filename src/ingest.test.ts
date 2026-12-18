@@ -29,10 +29,10 @@ async function poll(
   get: IngestStore["get"] = async () => null,
 ) {
   vi.useFakeTimers();
-  const setCursor = vi.fn(async (_bot: string, _url: string, lastTs: number, firstBootDone: boolean) => {
+  const setCursor = vi.fn<IngestStore["setCursor"]>(async (_bot, _url, lastTs, firstBootDone) => {
     cursor = { lastTs, firstBootDone };
   });
-  const enqueueWork = vi.fn(async (_key: string) => true);
+  const enqueueWork = vi.fn<IngestStore["enqueueWork"]>().mockResolvedValue(true);
   const store: IngestStore = {
     migrate: async () => undefined,
     close: async () => undefined,
@@ -126,7 +126,7 @@ describe("ingest notification pagination", () => {
 
   it("does not refresh health or immediately repoll if paused while processing a page", async () => {
     let paused = false;
-    const gate = vi.fn(async () => paused);
+    const gate = vi.fn<IngestStore["switchOn"]>(async () => paused);
     const result = await poll(async () => {
       paused = true;
       return [mention(Date.now())];

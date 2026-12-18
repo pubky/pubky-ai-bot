@@ -6,7 +6,7 @@ import { isTokenCount } from "../../bot-kit/brain/usage.js";
 import type { ScreenFlag } from "../../bot-kit/security/tool-screen.js";
 
 export type ToolLoopIdentity = {
-  /** System prompt body. Kit does not bake a bot name. */
+  /** System prompt body supplied by Jeb. */
   systemPrompt: string;
   /** §2.3 role label; used by the caller’s thread assembler, not the loop. */
   assistantRoleLabel?: string;

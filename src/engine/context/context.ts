@@ -17,7 +17,7 @@ export interface ChainPost {
   kind?: string;
 }
 
-/** Jeb-specific thread labels and intro line; Kit does not bake a bot name. */
+/** Thread labels and intro line supplied by Jeb. */
 export interface ThreadPromptIdentity {
   assistantRoleLabel: string;
   introLine: (botPk: string) => string;

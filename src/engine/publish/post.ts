@@ -72,8 +72,7 @@ export function collectionMentionKey(title: string): string {
 }
 
 /** Compatibility helper; collection queueing uses a monotonic spec id. */
-export function collectionPostId(title: string): string {
-  void title;
+export function collectionPostId(_title: string): string {
   return allocateUniquePostId();
 }
 

@@ -28,9 +28,8 @@ export type MarkExtra = {
 };
 
 /**
- * Queue subset the reason loop uses: claim/reap/complete/fail/skip of
- * work_queue and handled_mentions. Jeb's Store implements this; SQL lives
- * here so Kit consumers share the same transitions.
+ * Jeb's reason loop uses these operations to claim, retry and finish work.
+ * The SQL below keeps work_queue and handled_mentions in sync.
  */
 export interface WorkStore {
   claimWork(personaId?: string): Promise<WorkItem | null>;

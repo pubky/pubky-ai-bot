@@ -29,7 +29,7 @@ export type SuggestTagsInput = {
   vocab: readonly string[];
   /** Product-label order (replaces a hardcoded PRODUCT_CATEGORIES list). */
   precedence?: readonly string[];
-  /** Scout (or other) tool names that justify the `graph` label. Injected; Kit has no catalog. */
+  /** Tool names that justify the `graph` label. */
   graphTools?: readonly string[];
 };
 

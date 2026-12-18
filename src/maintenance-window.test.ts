@@ -889,7 +889,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
 
     expect(polls).toBeGreaterThan(1);
     expect((await store.getCursor(TEST_BOT, NEXUS_URL)).lastTs).toBe(newest.notification.timestamp);
-    const work = await store.pool.query(
+    const work = await store.pool.query<{ mention_key: string }>(
       "SELECT mention_key FROM public.work_queue WHERE mention_key = ANY($1) AND status = 'queued'",
       [[newest.identityKey, tied.identityKey, postSkewed.identityKey, duringSkewRange.identityKey]],
     );

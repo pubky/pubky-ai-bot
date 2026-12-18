@@ -165,6 +165,13 @@ export interface Querier {
   query(text: string, params?: unknown[]): Promise<{ rows: Array<Record<string, unknown>> }>;
 }
 
+function probeId(id: unknown, kind: "reply" | "standalone"): string {
+  if (typeof id !== "string" && typeof id !== "number" && typeof id !== "bigint") {
+    throw new ProbeViolationError(`${kind} probe was not created`);
+  }
+  return String(id);
+}
+
 export interface Probe {
   /**
    * Baseline health check, polled before the switch is flipped. Must become
@@ -238,8 +245,7 @@ export class PublishRefusalProbe implements Probe {
         "kill-switch drill probe (safe to delete)",
       ],
     );
-    if (result.rows[0]?.id == null) throw new ProbeViolationError("reply probe was not created");
-    this.requestId = String(result.rows[0].id);
+    this.requestId = probeId(result.rows[0]?.id, "reply");
     this.key = key;
   }
 
@@ -334,8 +340,7 @@ class StandalonePublishRefusalProbe implements Probe {
        RETURNING id`,
       [key, content, allocateUniquePostId(), approvedBy],
     );
-    if (result.rows[0]?.id == null) throw new ProbeViolationError("standalone probe was not created");
-    this.requestId = String(result.rows[0].id);
+    this.requestId = probeId(result.rows[0]?.id, "standalone");
   }
 
   async effect(): Promise<boolean> {

@@ -190,7 +190,7 @@ describe("Social v1 post publishing", () => {
     const target = await prepareWrite(home, op, "v0");
     home.epoch = "v1";
     await expect(writePrepared(home, op, target)).rejects.toThrow("reconcile");
-    const reserve = vi.fn(async (next: typeof target) => next);
+    const reserve = vi.fn<(next: typeof target) => Promise<typeof target>>(async (next) => next);
     home.files.set(`/priv/social/v1/posts/${target.id}/${target.id}.json`, {});
     await expect(writePrepared(home, op, target, false, reserve)).rejects.toThrow("reconcile");
     expect(reserve).not.toHaveBeenCalled();
@@ -207,7 +207,7 @@ describe("Social v1 post publishing", () => {
     const op: PostWrite = { type: "reply", parent: socialParent, content: "Old answer" };
     const target = await prepareWrite(home, op, "v0");
     home.epoch = "v1";
-    const readRaw = vi.fn(async (_path: string): Promise<Uint8Array> => new TextEncoder().encode("corrupt"));
+    const readRaw = vi.fn<NonNullable<Transport["getBytes"]>>(async () => new TextEncoder().encode("corrupt"));
     const raw = Object.assign(home, { getBytes: readRaw });
     await expect(writePrepared(raw, op, target)).rejects.toThrow("cannot decode migrated revision");
     readRaw.mockResolvedValueOnce(new TextEncoder().encode("{}"));
