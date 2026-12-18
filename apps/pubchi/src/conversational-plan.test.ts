@@ -13,9 +13,11 @@ const validFeedPlan = {
 describe("parseConversationalPlanForPubchi", () => {
   it("re-validates an opaque feed draft with Pubchi schemas", () => {
     expect(parseConversationalPlanForPubchi(validFeedPlan).success).toBe(true);
-    expect(parseConversationalPlanForPubchi({
-      ...validFeedPlan,
-      spec: { ...validFeedPlan.spec, feed: { ...validFeedPlan.spec.feed, layout: "invalid" } },
-    }).success).toBe(false);
+    expect(
+      parseConversationalPlanForPubchi({
+        ...validFeedPlan,
+        spec: { ...validFeedPlan.spec, feed: { ...validFeedPlan.spec.feed, layout: "invalid" } },
+      }).success,
+    ).toBe(false);
   });
 });

@@ -78,32 +78,42 @@ describe("Pubchi owner cohorts", () => {
 
 describe("bind validation", () => {
   it("fails closed when enabled external features lack configuration", () => {
-    expect(() => assertPubchiExternalConfig({
-      knowledgeEnabled: true,
-      webEnabled: false,
-    })).toThrow(/KNOWLEDGE_URL/);
-    expect(() => assertPubchiExternalConfig({
-      knowledgeEnabled: false,
-      webEnabled: true,
-      webProvider: "off",
-    })).toThrow(/WEB_PROVIDER/);
-    expect(() => assertPubchiExternalConfig({
-      knowledgeEnabled: false,
-      webEnabled: true,
-      webProvider: "kimi",
-    })).toThrow(/model API key/);
-    expect(() => assertPubchiExternalConfig({
-      knowledgeEnabled: false,
-      webEnabled: true,
-      webProvider: "moonshot",
-      modelApiKey: "legacy-key",
-    })).toThrow(/WEB_PROVIDER/);
-    expect(() => assertPubchiExternalConfig({
-      knowledgeEnabled: false,
-      webEnabled: true,
-      webProvider: "kimi",
-      modelApiKey: "test-key",
-    })).not.toThrow();
+    expect(() =>
+      assertPubchiExternalConfig({
+        knowledgeEnabled: true,
+        webEnabled: false,
+      }),
+    ).toThrow(/KNOWLEDGE_URL/);
+    expect(() =>
+      assertPubchiExternalConfig({
+        knowledgeEnabled: false,
+        webEnabled: true,
+        webProvider: "off",
+      }),
+    ).toThrow(/WEB_PROVIDER/);
+    expect(() =>
+      assertPubchiExternalConfig({
+        knowledgeEnabled: false,
+        webEnabled: true,
+        webProvider: "kimi",
+      }),
+    ).toThrow(/model API key/);
+    expect(() =>
+      assertPubchiExternalConfig({
+        knowledgeEnabled: false,
+        webEnabled: true,
+        webProvider: "moonshot",
+        modelApiKey: "legacy-key",
+      }),
+    ).toThrow(/WEB_PROVIDER/);
+    expect(() =>
+      assertPubchiExternalConfig({
+        knowledgeEnabled: false,
+        webEnabled: true,
+        webProvider: "kimi",
+        modelApiKey: "test-key",
+      }),
+    ).not.toThrow();
   });
 
   it("defaults web searches to five per owner per day", () => {

@@ -22,11 +22,9 @@ describe("X-Forwarded-For trust", () => {
   it("ignores X-Forwarded-For unless PUBCHI_TRUST_PROXY=1", () => {
     expect(parseTrustProxy("")).toBe(false);
     expect(parseTrustProxy("1")).toBe(true);
-    expect(
-      clientAddress({ remoteAddress: "127.0.0.1", forwardedFor: "8.8.8.8", trustProxy: false }),
-    ).toBe("127.0.0.1");
-    expect(
-      clientAddress({ remoteAddress: "127.0.0.1", forwardedFor: "8.8.8.8, 1.1.1.1", trustProxy: true }),
-    ).toBe("8.8.8.8");
+    expect(clientAddress({ remoteAddress: "127.0.0.1", forwardedFor: "8.8.8.8", trustProxy: false })).toBe("127.0.0.1");
+    expect(clientAddress({ remoteAddress: "127.0.0.1", forwardedFor: "8.8.8.8, 1.1.1.1", trustProxy: true })).toBe(
+      "8.8.8.8",
+    );
   });
 });

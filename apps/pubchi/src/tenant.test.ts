@@ -1,21 +1,8 @@
 import { readFileSync } from "node:fs";
 import { assert, describe, expect, it } from "vitest";
-import {
-  botUri,
-  configUri,
-  delegationUri,
-  ownerBindingUri,
-  signDeviceDelegationV1,
-} from "@pubky/pubchi-schemas";
+import { botUri, configUri, delegationUri, ownerBindingUri, signDeviceDelegationV1 } from "@pubky/pubchi-schemas";
 import { createTenantResolver } from "./tenant.js";
-import {
-  loadFixture,
-  TEST_BOT,
-  TEST_FAKE,
-  TEST_FAKE_SEED,
-  TEST_NOW,
-  TEST_OWNER,
-} from "./test-helpers.js";
+import { loadFixture, TEST_BOT, TEST_FAKE, TEST_FAKE_SEED, TEST_NOW, TEST_OWNER } from "./test-helpers.js";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
 
 function readerOf(impl: (uri: string) => Promise<{ status: number; body: unknown }>): PublicHomeserverReader {
@@ -23,7 +10,9 @@ function readerOf(impl: (uri: string) => Promise<{ status: number; body: unknown
 }
 
 function homeserverFixture(name: string): unknown {
-  return JSON.parse(readFileSync(new URL(`./__fixtures__/homeserver/${name}.json`, import.meta.url), "utf8")) as unknown;
+  return JSON.parse(
+    readFileSync(new URL(`./__fixtures__/homeserver/${name}.json`, import.meta.url), "utf8"),
+  ) as unknown;
 }
 
 function botDocument(bot = TEST_BOT, keyGeneration = 1) {
@@ -55,7 +44,7 @@ function bindingDocument(bot = TEST_BOT, keyGeneration = 1, status: "active" | "
 
 function configDocument(tier: "read-only" | "assisted" | "autonomous") {
   return {
-    ...loadFixture("valid/config__app-cross-repo.json") as Record<string, unknown>,
+    ...(loadFixture("valid/config__app-cross-repo.json") as Record<string, unknown>),
     bot: TEST_BOT,
     owner: TEST_OWNER,
     tier,
@@ -73,10 +62,12 @@ describe("tenant resolution", () => {
       [ownerBindingUri(owner, bot), homeserverFixture("owner-binding")],
       [configUri(owner), homeserverFixture("config")],
     ]);
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      const body = bodies.get(uri);
-      return body === undefined ? { status: 404, body: null } : { status: 200, body };
-    }));
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        const body = bodies.get(uri);
+        return body === undefined ? { status: 404, body: null } : { status: 200, body };
+      }),
+    );
 
     const resolved = await resolver.resolve(owner, bot);
     assert.isTrue(resolved.ok);
@@ -85,12 +76,14 @@ describe("tenant resolution", () => {
   });
 
   it("derives the bot and assisted tier from the owner's canonical documents", async () => {
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
-      if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
-      if (uri === configUri(TEST_OWNER)) return { status: 200, body: configDocument("assisted") };
-      throw new Error(`unexpected URI ${uri}`);
-    }));
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
+        if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
+        if (uri === configUri(TEST_OWNER)) return { status: 200, body: configDocument("assisted") };
+        throw new Error(`unexpected URI ${uri}`);
+      }),
+    );
     const out = await resolver.resolve(TEST_OWNER, TEST_BOT);
     assert.isTrue(out.ok);
     expect(out.tenant.bot).toBe(TEST_BOT);
@@ -108,12 +101,14 @@ describe("tenant resolution", () => {
   });
 
   it("fetches binding and config concurrently after bot resolution", async () => {
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-      if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
-      if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
-      return { status: 200, body: configDocument("assisted") };
-    }));
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
+        if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
+        return { status: 200, body: configDocument("assisted") };
+      }),
+    );
     const started = performance.now();
     await expect(resolver.resolve(TEST_OWNER, TEST_BOT)).resolves.toMatchObject({ ok: true });
     expect(performance.now() - started).toBeLessThan(1_100);
@@ -121,10 +116,12 @@ describe("tenant resolution", () => {
 
   it("rejects a request-selected bot before reading its binding", async () => {
     const reads: string[] = [];
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      reads.push(uri);
-      return { status: 200, body: botDocument() };
-    }));
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        reads.push(uri);
+        return { status: 200, body: botDocument() };
+      }),
+    );
     await expect(resolver.resolve(TEST_OWNER, TEST_FAKE)).resolves.toEqual({ ok: false, code: "BOT_MISMATCH" });
     expect(reads).toEqual([botUri(TEST_OWNER)]);
   });
@@ -133,10 +130,12 @@ describe("tenant resolution", () => {
     ["revoked binding", bindingDocument(TEST_BOT, 1, "revoked")],
     ["generation mismatch", bindingDocument(TEST_BOT, 2)],
   ])("rejects %s", async (_name, binding) => {
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
-      return { status: 200, body: binding };
-    }));
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
+        return { status: 200, body: binding };
+      }),
+    );
     await expect(resolver.resolve(TEST_OWNER, TEST_BOT)).resolves.toEqual({
       ok: false,
       code: "TENANT_NOT_ENROLLED",
@@ -145,22 +144,27 @@ describe("tenant resolution", () => {
 
   it("caps autonomous config at assisted and logs the cap", async () => {
     const events: string[] = [];
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
-      if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
-      return { status: 200, body: configDocument("autonomous") };
-    }), { logEvent: (event) => events.push(event) });
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
+        if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
+        return { status: 200, body: configDocument("autonomous") };
+      }),
+      { logEvent: (event) => events.push(event) },
+    );
     const out = await resolver.resolve(TEST_OWNER, TEST_BOT);
     expect(out.ok && out.tenant.tier).toBe("assisted");
     expect(events).toEqual(["autonomous_tier_capped_at_assisted"]);
   });
 
   it("defaults a missing config to read-only", async () => {
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
-      if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
-      return { status: 404, body: null };
-    }));
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
+        if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
+        return { status: 404, body: null };
+      }),
+    );
     const out = await resolver.resolve(TEST_OWNER, TEST_BOT);
     assert.isTrue(out.ok);
     expect(out.tenant.tier).toBe("read-only");
@@ -177,11 +181,13 @@ describe("tenant resolution", () => {
       send_public_graph_context: true,
       send_public_web_context: false,
     };
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
-      if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
-      return { status: 200, body: { ...configDocument("assisted"), brain } };
-    }));
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
+        if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
+        return { status: 200, body: { ...configDocument("assisted"), brain } };
+      }),
+    );
     const out = await resolver.resolve(TEST_OWNER, TEST_BOT);
     assert.isTrue(out.ok);
     expect(out.tenant.brain).toEqual({
@@ -200,19 +206,22 @@ describe("tenant resolution", () => {
     ["garbage config document", 200, configUri(TEST_OWNER), { garbage: true }],
   ])("fails closed for %s and does not broaden legacy fallback", async (_name, status, failingUri, body) => {
     const reads: string[] = [];
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      reads.push(uri);
-      if (uri === failingUri) return { status, body };
-      if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
-      if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
-      return { status: 404, body: null };
-    }));
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        reads.push(uri);
+        if (uri === failingUri) return { status, body };
+        if (uri === botUri(TEST_OWNER)) return { status: 200, body: botDocument() };
+        if (uri === ownerBindingUri(TEST_OWNER, TEST_BOT)) return { status: 200, body: bindingDocument() };
+        return { status: 404, body: null };
+      }),
+    );
     const out = await resolver.resolve(TEST_OWNER, TEST_BOT);
     expect(out.ok).toBe(false);
     expect(reads).toContain(failingUri);
-    const expectedReads = failingUri === botUri(TEST_OWNER)
-      ? [botUri(TEST_OWNER)]
-      : [botUri(TEST_OWNER), ownerBindingUri(TEST_OWNER, TEST_BOT), configUri(TEST_OWNER)];
+    const expectedReads =
+      failingUri === botUri(TEST_OWNER)
+        ? [botUri(TEST_OWNER)]
+        : [botUri(TEST_OWNER), ownerBindingUri(TEST_OWNER, TEST_BOT), configUri(TEST_OWNER)];
     expect(reads).toEqual(expectedReads);
   });
 
@@ -221,11 +230,14 @@ describe("tenant resolution", () => {
     let reads = 0;
     let now = 1_000;
     const legacy = loadFixture("valid/owner-binding__active.json");
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      reads += 1;
-      if (uri === botUri(TEST_OWNER)) return { status: 404, body: null };
-      return { status: 200, body: legacy };
-    }), { now: () => now, logEvent: (event) => events.push(event) });
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        reads += 1;
+        if (uri === botUri(TEST_OWNER)) return { status: 404, body: null };
+        return { status: 200, body: legacy };
+      }),
+      { now: () => now, logEvent: (event) => events.push(event) },
+    );
     const first = await resolver.resolve(TEST_OWNER, TEST_BOT);
     expect(first.ok && first.tenant.tier).toBe("read-only");
     now = 10_000;
@@ -236,11 +248,13 @@ describe("tenant resolution", () => {
 
   it("does not resolve a tenant when an owner has only the old binding path", async () => {
     const oldBindingUri = `pubky://${TEST_OWNER}/pub/${["pubchi", "app"].join(".")}/bots/${TEST_BOT}.json`;
-    const resolver = createTenantResolver(readerOf(async (uri) => {
-      if (uri === botUri(TEST_OWNER)) return { status: 404, body: null };
-      if (uri === oldBindingUri) return { status: 200, body: bindingDocument() };
-      return { status: 404, body: null };
-    }));
+    const resolver = createTenantResolver(
+      readerOf(async (uri) => {
+        if (uri === botUri(TEST_OWNER)) return { status: 404, body: null };
+        if (uri === oldBindingUri) return { status: 200, body: bindingDocument() };
+        return { status: 404, body: null };
+      }),
+    );
 
     await expect(resolver.resolve(TEST_OWNER, TEST_BOT)).resolves.toEqual({
       ok: false,
@@ -276,14 +290,16 @@ describe("tenant resolution", () => {
     const resolver = createTenantResolver(
       readerOf(async (uri) => {
         reads.set(uri, (reads.get(uri) ?? 0) + 1);
-        if (uri === botUri(TEST_OWNER)) return {
-          status: 200,
-          body: botDocument(currentBot, currentBot === TEST_BOT ? 1 : 2),
-        };
-        if (uri === ownerBindingUri(TEST_OWNER, currentBot)) return {
-          status: 200,
-          body: bindingDocument(currentBot, currentBot === TEST_BOT ? 1 : 2),
-        };
+        if (uri === botUri(TEST_OWNER))
+          return {
+            status: 200,
+            body: botDocument(currentBot, currentBot === TEST_BOT ? 1 : 2),
+          };
+        if (uri === ownerBindingUri(TEST_OWNER, currentBot))
+          return {
+            status: 200,
+            body: bindingDocument(currentBot, currentBot === TEST_BOT ? 1 : 2),
+          };
         return { status: 200, body: { ...configDocument("assisted"), bot: currentBot } };
       }),
       { now: () => now, fetchLimiter: { take: () => true } },
@@ -344,7 +360,9 @@ describe("tenant resolution", () => {
         return { status: 200, body: delegation };
       }),
     );
-    await expect(resolver.resolveDelegation(TEST_OWNER, TEST_FAKE, TEST_BOT, "who-tagged-me", TEST_NOW)).resolves.toEqual({
+    await expect(
+      resolver.resolveDelegation(TEST_OWNER, TEST_FAKE, TEST_BOT, "who-tagged-me", TEST_NOW),
+    ).resolves.toEqual({
       ok: true,
       delegation,
     });

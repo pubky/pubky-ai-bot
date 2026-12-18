@@ -29,10 +29,7 @@ describe("Pubchi request protocol v2", () => {
   };
 
   it("rejects cross-version parsing in both directions", () => {
-    const v2 = signRequestObjectV2(
-      { schema: "pubchi-request-object-v2", version: 2, ...common },
-      seed,
-    );
+    const v2 = signRequestObjectV2({ schema: "pubchi-request-object-v2", version: 2, ...common }, seed);
     expect(parseRequestObjectV2(v2).ok).toBe(true);
     expect(parseRequestObjectV1(v2).ok).toBe(false);
 
@@ -64,7 +61,10 @@ describe("Pubchi request protocol v2", () => {
 
   it("ships executable canonical vectors and stated negative reasons", async () => {
     const fixture = JSON.parse(
-      readFileSync(new URL("../../../packages/pubchi-schemas/fixtures/request-v2-vectors.json", import.meta.url), "utf8"),
+      readFileSync(
+        new URL("../../../packages/pubchi-schemas/fixtures/request-v2-vectors.json", import.meta.url),
+        "utf8",
+      ),
     ) as {
       vectors: Array<{
         name: string;

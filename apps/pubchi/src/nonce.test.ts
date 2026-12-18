@@ -33,10 +33,11 @@ describe("pubchi_nonces cleanup", () => {
     );
     const deleted = await sweepExpiredNonces(pool);
     expect(deleted).toBe(0);
-    const left = await pool.query(
-      `SELECT 1 FROM pubchi_nonces WHERE bot = $1 AND asker = $2 AND nonce = $3`,
-      [bot, asker, nonce],
-    );
+    const left = await pool.query(`SELECT 1 FROM pubchi_nonces WHERE bot = $1 AND asker = $2 AND nonce = $3`, [
+      bot,
+      asker,
+      nonce,
+    ]);
     expect(left.rowCount).toBe(1);
     const replay = await postgresNonceStore(pool, asker).consume(bot, nonce, Math.floor(Date.now() / 1000) - 10);
     expect(replay).toBe(false);
@@ -55,7 +56,13 @@ describe("pubchi_nonces cleanup", () => {
     const deleted = await sweepExpiredNonces(pool);
     expect(deleted).toBeGreaterThanOrEqual(1);
     expect(
-      (await pool.query(`SELECT 1 FROM pubchi_nonces WHERE bot = $1 AND asker = $2 AND nonce = $3`, [bot, asker, nonce])).rowCount,
+      (
+        await pool.query(`SELECT 1 FROM pubchi_nonces WHERE bot = $1 AND asker = $2 AND nonce = $3`, [
+          bot,
+          asker,
+          nonce,
+        ])
+      ).rowCount,
     ).toBe(0);
   });
 

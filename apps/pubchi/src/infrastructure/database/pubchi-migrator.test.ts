@@ -3,7 +3,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
-import { adminDatabaseUrl, rewriteDatabaseName, suiteDatabaseName } from "../../../../../tests/helpers/suite-database.js";
+import {
+  adminDatabaseUrl,
+  rewriteDatabaseName,
+  suiteDatabaseName,
+} from "../../../../../tests/helpers/suite-database.js";
 import { DatabaseMigrator } from "../../../../../src/infrastructure/database/migrator.js";
 import { PubchiMigrator, type PubchiMigration } from "./pubchi-migrator.js";
 
@@ -49,17 +53,16 @@ describe("Pubchi migration manifest", () => {
   it("contains only the required Pubchi tables and no extension", async () => {
     const migrator = new PubchiMigrator({ query: vi.fn<MigrationQuery>() } as never);
     const migrations = await migrator.loadMigrations();
-    expect(migrations.map((m) => m.filename)).toEqual([
-      "001_pubchi_foundation.sql",
-      "002_pubchi_scout_queries.sql",
-    ]);
+    expect(migrations.map((m) => m.filename)).toEqual(["001_pubchi_foundation.sql", "002_pubchi_scout_queries.sql"]);
     const sql = migrations.map((m) => m.sql).join("\n");
     expect(sql).not.toMatch(/CREATE EXTENSION|vector/i);
     for (const table of requiredTables) expect(sql).toMatch(new RegExp(`CREATE TABLE IF NOT EXISTS public\\.${table}`));
     expect(sql).not.toMatch(/publisher|knowledge|posts|drafts|work_queue|handled_mentions|cursor_state/i);
     expect(migrations[1]?.sql).toMatch(/CREATE INDEX IF NOT EXISTS idx_scout_queries_created ON public\.scout_queries/);
     expect(migrations[1]?.sql).toMatch(/CREATE INDEX IF NOT EXISTS idx_scout_queries_mention ON public\.scout_queries/);
-    expect(migrations[1]?.sql).toMatch(/CREATE INDEX IF NOT EXISTS idx_scout_queries_tool_created ON public\.scout_queries/);
+    expect(migrations[1]?.sql).toMatch(
+      /CREATE INDEX IF NOT EXISTS idx_scout_queries_tool_created ON public\.scout_queries/,
+    );
   });
 
   it("applies the manifest to a controllable empty database stub", async () => {
@@ -78,7 +81,11 @@ describe("Pubchi migration manifest", () => {
           lockQueries.push(sql);
           executed.push(sql);
           if (sql.includes("INSERT INTO public.pubchi_migrations")) {
-            applied.push({ version: values?.[0] as number, filename: values?.[1] as string, checksum: values?.[2] as string });
+            applied.push({
+              version: values?.[0] as number,
+              filename: values?.[1] as string,
+              checksum: values?.[2] as string,
+            });
           }
           return { rows: [] };
         }),
@@ -138,9 +145,9 @@ describe("Pubchi migration manifest", () => {
     const migrationsPath = await mkdtemp(path.join(tmpdir(), "pubchi-invalid-"));
     try {
       await writeFile(path.join(migrationsPath, "001_bad.sql"), sql);
-      await expect(new PubchiMigrator({ query: vi.fn<MigrationQuery>() } as never, migrationsPath).loadMigrations()).rejects.toThrow(
-        "Pubchi migration",
-      );
+      await expect(
+        new PubchiMigrator({ query: vi.fn<MigrationQuery>() } as never, migrationsPath).loadMigrations(),
+      ).rejects.toThrow("Pubchi migration");
     } finally {
       await rm(migrationsPath, { recursive: true, force: true });
     }
@@ -150,7 +157,10 @@ describe("Pubchi migration manifest", () => {
     const migrationsPath = await mkdtemp(path.join(tmpdir(), "pubchi-trailing-"));
     try {
       await writeFile(path.join(migrationsPath, "001_ok.sql"), `${approvedNonceTable};  \n`);
-      const [migration] = await new PubchiMigrator({ query: vi.fn<MigrationQuery>() } as never, migrationsPath).loadMigrations();
+      const [migration] = await new PubchiMigrator(
+        { query: vi.fn<MigrationQuery>() } as never,
+        migrationsPath,
+      ).loadMigrations();
       expect(migration?.filename).toBe("001_ok.sql");
     } finally {
       await rm(migrationsPath, { recursive: true, force: true });
@@ -161,9 +171,9 @@ describe("Pubchi migration manifest", () => {
     const migrationsPath = await mkdtemp(path.join(tmpdir(), "pubchi-blank-"));
     try {
       await writeFile(path.join(migrationsPath, "001_blank.sql"), " \n\t\n ");
-      await expect(new PubchiMigrator({ query: vi.fn<MigrationQuery>() } as never, migrationsPath).loadMigrations()).rejects.toThrow(
-        "one or more semicolon-terminated statements",
-      );
+      await expect(
+        new PubchiMigrator({ query: vi.fn<MigrationQuery>() } as never, migrationsPath).loadMigrations(),
+      ).rejects.toThrow("one or more semicolon-terminated statements");
     } finally {
       await rm(migrationsPath, { recursive: true, force: true });
     }

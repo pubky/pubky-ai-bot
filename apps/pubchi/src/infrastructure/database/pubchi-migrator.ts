@@ -120,9 +120,7 @@ export class PubchiMigrator {
     return expected.every((migration, index) => {
       const row = applied[index];
       return (
-        row?.version === migration.version &&
-        row.filename === migration.filename &&
-        row.checksum === migration.checksum
+        row?.version === migration.version && row.filename === migration.filename && row.checksum === migration.checksum
       );
     });
   }

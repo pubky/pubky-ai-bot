@@ -35,10 +35,13 @@ function capCodePoints(value: string, max: number): string {
  * A name shaped like a pubky key is dropped so it cannot pass for an evidence participant.
  */
 export function sanitizeDisplayName(raw: unknown, screen: NameScreen = (v) => v): string {
-  const normalize = (value: string) => value.normalize("NFC").replace(FORMAT_CHARS, "").replace(CONTROL_CHARS, " ").replace(/\s+/g, " ").trim();
+  const normalize = (value: string) =>
+    value.normalize("NFC").replace(FORMAT_CHARS, "").replace(CONTROL_CHARS, " ").replace(/\s+/g, " ").trim();
   const full = normalize(text(raw));
   if (!full || KEY_SHAPED.test(full)) return "";
-  const screened = normalize(capCodePoints(normalize(screen(capCodePoints(full, DISPLAY_NAME_MAX_CODE_POINTS))), DISPLAY_NAME_MAX_CODE_POINTS));
+  const screened = normalize(
+    capCodePoints(normalize(screen(capCodePoints(full, DISPLAY_NAME_MAX_CODE_POINTS))), DISPLAY_NAME_MAX_CODE_POINTS),
+  );
   if (!screened || KEY_SHAPED.test(screened)) return "";
   return screened;
 }
@@ -163,11 +166,7 @@ function escapeRegExp(value: string): string {
  * the short key. Longer labels are matched first and masked so a name that is a substring of
  * another never counts twice; a label shared by two participants credits neither.
  */
-export function countCitedParticipants(
-  summary: string,
-  keys: Iterable<string>,
-  names: Map<string, string>,
-): number {
+export function countCitedParticipants(summary: string, keys: Iterable<string>, names: Map<string, string>): number {
   const unique = [...new Set(keys)];
   const labelOf = (key: string) => (names.get(key) ?? shortKey(key)).normalize("NFC").toLocaleLowerCase("en-US");
   const seen = new Map<string, number>();

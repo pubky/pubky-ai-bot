@@ -189,14 +189,20 @@ describe("postgres token budget", () => {
 
   it("releases the client when BEGIN rejects", async () => {
     const release = vi.fn<pg.PoolClient["release"]>();
-    const query = vi.fn<(sql: string) => Promise<{ rows: never[] }>>()
+    const query = vi
+      .fn<(sql: string) => Promise<{ rows: never[] }>>()
       .mockRejectedValueOnce(new Error("begin failed"))
       .mockResolvedValue({ rows: [] });
     const client = Object.assign(new pg.Client(), { query, release });
-    const budget = postgresTokenBudget({
-      query: () => { throw new Error("expected a transaction on the connected client"); },
-      connect: async () => client,
-    }, { dailyCeiling: 10, perRequestCap: 10 });
+    const budget = postgresTokenBudget(
+      {
+        query: () => {
+          throw new Error("expected a transaction on the connected client");
+        },
+        connect: async () => client,
+      },
+      { dailyCeiling: 10, perRequestCap: 10 },
+    );
 
     await expect(budget.reserve(testTenant(), 1, TEST_OWNER)).rejects.toThrow("begin failed");
     expect(release).toHaveBeenCalledTimes(1);

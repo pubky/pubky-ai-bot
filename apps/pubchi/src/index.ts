@@ -1,10 +1,4 @@
-export {
-  SERVICE_ERROR_CODES,
-  httpStatusFor,
-  isServiceErrorCode,
-  publicError,
-  type ServiceErrorCode,
-} from "./codes.js";
+export { SERVICE_ERROR_CODES, httpStatusFor, isServiceErrorCode, publicError, type ServiceErrorCode } from "./codes.js";
 export {
   PUBCHI_BODY_MAX_BYTES,
   PUBCHI_DEFAULT_PORT,

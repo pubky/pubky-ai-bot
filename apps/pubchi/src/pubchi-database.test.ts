@@ -110,7 +110,9 @@ describe("Pubchi database role split", () => {
 
       await expect(pubchiMigrationsReady(migrator)).resolves.toBe(false);
       await expect(requirePubchiMigrationsReady(migrator)).rejects.toThrow("pubchi-migrate");
-      expect(query).toHaveBeenCalledWith("SELECT version, filename, checksum FROM public.pubchi_migrations ORDER BY version");
+      expect(query).toHaveBeenCalledWith(
+        "SELECT version, filename, checksum FROM public.pubchi_migrations ORDER BY version",
+      );
     } finally {
       await rm(migrationsPath, { recursive: true, force: true });
     }
@@ -162,7 +164,7 @@ describe("Pubchi database role split", () => {
     const pool = { end } as never;
     await runPubchiMigrations(
       "postgres://migrator@db/pubchi",
-      () => ({ runMigrations } as never),
+      () => ({ runMigrations }) as never,
       () => pool,
     );
     expect(runMigrations).toHaveBeenCalledOnce();
@@ -188,14 +190,11 @@ describe("Pubchi database role split", () => {
     try {
       await runPubchiMigrations(
         "postgres://migrator@db/pubchi",
-        () => ({ runMigrations } as never),
-        () => ({ end } as never),
+        () => ({ runMigrations }) as never,
+        () => ({ end }) as never,
       );
       expect(calls).toEqual(["migrate", "info", "flush", "end"]);
-      expect(info).toHaveBeenCalledWith(
-        { role: "pubchi-migrate", mode: "migration" },
-        "Pubchi migrations applied",
-      );
+      expect(info).toHaveBeenCalledWith({ role: "pubchi-migrate", mode: "migration" }, "Pubchi migrations applied");
     } finally {
       info.mockRestore();
       flush.mockRestore();
@@ -224,8 +223,8 @@ describe("Pubchi database role split", () => {
       await expect(
         runPubchiMigrations(
           "postgres://migrator@db/pubchi",
-          () => ({ runMigrations } as never),
-          () => ({ end } as never),
+          () => ({ runMigrations }) as never,
+          () => ({ end }) as never,
         ),
       ).rejects.toBe(migrateError);
       expect(calls).toEqual(["migrate", "error", "flush", "end"]);
@@ -250,8 +249,13 @@ describe("Pubchi database role split", () => {
       await expect(
         runPubchiMigrations(
           "postgres://migrator@db/pubchi",
-          () => ({ runMigrations: async () => { throw cancel; } } as never),
-          () => ({ end: async () => undefined } as never),
+          () =>
+            ({
+              runMigrations: async () => {
+                throw cancel;
+              },
+            }) as never,
+          () => ({ end: async () => undefined }) as never,
         ),
       ).rejects.toBe(cancel);
     } finally {
@@ -324,21 +328,29 @@ describe("Pubchi database role split", () => {
         )
       `);
       await pool.query("CREATE INDEX IF NOT EXISTS idx_scout_queries_created ON public.scout_queries (created_at)");
-      await pool.query("CREATE INDEX IF NOT EXISTS idx_scout_queries_mention ON public.scout_queries (mention_key, created_at)");
-      await pool.query("CREATE INDEX IF NOT EXISTS idx_scout_queries_tool_created ON public.scout_queries (tool, created_at)");
+      await pool.query(
+        "CREATE INDEX IF NOT EXISTS idx_scout_queries_mention ON public.scout_queries (mention_key, created_at)",
+      );
+      await pool.query(
+        "CREATE INDEX IF NOT EXISTS idx_scout_queries_tool_created ON public.scout_queries (tool, created_at)",
+      );
     };
     try {
       if (await present(held)) throw new Error("stale scout_queries readiness hold");
       if (await present("scout_queries")) await pool.query(`ALTER TABLE public.scout_queries RENAME TO ${held}`);
       await expect(requirePubchiRuntimeTables(pool)).rejects.toThrow("public.scout_queries");
-      await expect(
-        pubchiRuntimeReadiness(pool, { allMigrationsApplied: async () => true }),
-      ).resolves.toEqual({ config: true, database: false, migrations: false });
+      await expect(pubchiRuntimeReadiness(pool, { allMigrationsApplied: async () => true })).resolves.toEqual({
+        config: true,
+        database: false,
+        migrations: false,
+      });
       await restore();
       await expect(requirePubchiRuntimeTables(pool)).resolves.toBeUndefined();
-      await expect(
-        pubchiRuntimeReadiness(pool, { allMigrationsApplied: async () => true }),
-      ).resolves.toEqual({ config: true, database: true, migrations: true });
+      await expect(pubchiRuntimeReadiness(pool, { allMigrationsApplied: async () => true })).resolves.toEqual({
+        config: true,
+        database: true,
+        migrations: true,
+      });
     } finally {
       await restore();
       await pool.end();

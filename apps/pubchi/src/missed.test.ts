@@ -64,11 +64,7 @@ function realNlqOpts(client: unknown) {
   };
 }
 
-function ask(
-  question: string,
-  results: unknown[],
-  brain = countingBrain(() => JSON.stringify({ summary: "unused" })),
-) {
+function ask(question: string, results: unknown[], brain = countingBrain(() => JSON.stringify({ summary: "unused" }))) {
   return runAsk({
     tenant: testTenant(),
     body: { question },
@@ -81,10 +77,12 @@ function ask(
         outcome: "ok",
         reason: "ok",
         intent: "what_did_i_miss",
-        planned: [{
-          tool: "get_what_did_i_miss",
-          args: { owner: TEST_OWNER, since: requestedSince, until: TEST_NOW, limit: 35 },
-        }],
+        planned: [
+          {
+            tool: "get_what_did_i_miss",
+            args: { owner: TEST_OWNER, since: requestedSince, until: TEST_NOW, limit: 35 },
+          },
+        ],
         results,
       });
     },
@@ -94,14 +92,16 @@ function ask(
 }
 
 function grouped(rows: MissedRow[], extra: Record<string, unknown> = {}) {
-  return [{
-    posts: rows.filter((item) => item.event_kind === "post"),
-    replies: rows.filter((item) => item.event_kind === "reply"),
-    tags: rows.filter((item) => item.event_kind === "tag"),
-    skipped: rows.filter((item) => item.deleted || !item.content || !item.author_name).length,
-    truncated: false,
-    ...extra,
-  }];
+  return [
+    {
+      posts: rows.filter((item) => item.event_kind === "post"),
+      replies: rows.filter((item) => item.event_kind === "reply"),
+      tags: rows.filter((item) => item.event_kind === "tag"),
+      skipped: rows.filter((item) => item.deleted || !item.content || !item.author_name).length,
+      truncated: false,
+      ...extra,
+    },
+  ];
 }
 
 describe("what_did_i_miss semantics", () => {
@@ -120,7 +120,9 @@ describe("what_did_i_miss semantics", () => {
         expect(request.params?.owner).toBe(TEST_OWNER);
         return {
           envelope: {
-            results: [{ ...row("post", 70, TEST_NOW - 1_000), uri: `pubky://${OTHER}/pub/social/v1/posts/0035NV17R994G` }],
+            results: [
+              { ...row("post", 70, TEST_NOW - 1_000), uri: `pubky://${OTHER}/pub/social/v1/posts/0035NV17R994G` },
+            ],
             truncated: false,
             notes: [],
           },
@@ -164,7 +166,9 @@ describe("what_did_i_miss semantics", () => {
         calls.push(request);
         return {
           envelope: {
-            results: [{ ...row("post", 71, TEST_NOW - 1_000), uri: `pubky://${OTHER}/pub/social/v1/posts/0035NV17R995G` }],
+            results: [
+              { ...row("post", 71, TEST_NOW - 1_000), uri: `pubky://${OTHER}/pub/social/v1/posts/0035NV17R995G` },
+            ],
             truncated: false,
             notes: [],
           },
@@ -175,7 +179,12 @@ describe("what_did_i_miss semantics", () => {
       tenant: testTenant(),
       body: {
         question: "and what about last week?",
-        conversation: { turns: [{ role: "user", text: "what did I miss?" }, { role: "assistant", text: "Here is your update." }] },
+        conversation: {
+          turns: [
+            { role: "user", text: "what did I miss?" },
+            { role: "assistant", text: "Here is your update." },
+          ],
+        },
       },
       now: TEST_NOW,
       runId: "missed-relative-followup",
@@ -258,7 +267,9 @@ describe("what_did_i_miss semantics", () => {
         received = request.params;
         return {
           envelope: {
-            results: [{ ...row("post", 72, TEST_NOW - 1_000), uri: `pubky://${OTHER}/pub/social/v1/posts/0035NV17R996J` }],
+            results: [
+              { ...row("post", 72, TEST_NOW - 1_000), uri: `pubky://${OTHER}/pub/social/v1/posts/0035NV17R996J` },
+            ],
             truncated: false,
             notes: [],
           },
@@ -269,7 +280,12 @@ describe("what_did_i_miss semantics", () => {
       tenant: testTenant(),
       body: {
         question: "and in the whole graph?",
-        conversation: { turns: [{ role: "user", text: "what did I miss?" }, { role: "assistant", text: "Here is your update." }] },
+        conversation: {
+          turns: [
+            { role: "user", text: "what did I miss?" },
+            { role: "assistant", text: "Here is your update." },
+          ],
+        },
       },
       now: TEST_NOW,
       runId: "missed-whole-graph-followup",
@@ -338,7 +354,12 @@ describe("what_did_i_miss semantics", () => {
       tenant: testTenant(),
       body: {
         question: "and what about all time?",
-        conversation: { turns: [{ role: "user", text: "what did I miss?" }, { role: "assistant", text: "Here is your update." }] },
+        conversation: {
+          turns: [
+            { role: "user", text: "what did I miss?" },
+            { role: "assistant", text: "Here is your update." },
+          ],
+        },
       },
       now: TEST_NOW,
       runId: "missed-all-time-followup",
@@ -350,7 +371,10 @@ describe("what_did_i_miss semantics", () => {
     });
     expect(received).toMatchObject({ owner: TEST_OWNER, since: 0, until: TEST_NOW * 1000 });
     assert.isTrue(out.ok);
-    expect(out.result.scope).toMatchObject({ graph: { kind: "owner_network" }, time: { since_ms: 0, label: "all time" } });
+    expect(out.result.scope).toMatchObject({
+      graph: { kind: "owner_network" },
+      time: { since_ms: 0, label: "all time" },
+    });
     expect(out.result.continuation?.since).toBe(new Date(0).toISOString());
     expect(out.result.summary).not.toContain("whole graph");
   });
@@ -362,16 +386,20 @@ describe("what_did_i_miss semantics", () => {
       body: { question: "follow up" },
       now: TEST_NOW,
       runId: "missed-index-one",
-      nlq: async () => nlqResult({
-        outcome: "ok",
-        reason: "ok",
-        intent: "research_pubky",
-        planned: [
-          { tool: "get_topic_brief", args: {} },
-          { tool: "get_what_did_i_miss", args: { owner: TEST_OWNER, since: TEST_NOW - 86_400, until: TEST_NOW, limit: 35 } },
-        ],
-        results: [{ posts: [{ uri: "wrong-result" }] }, grouped([missed], { skipped: 7 })[0]],
-      }),
+      nlq: async () =>
+        nlqResult({
+          outcome: "ok",
+          reason: "ok",
+          intent: "research_pubky",
+          planned: [
+            { tool: "get_topic_brief", args: {} },
+            {
+              tool: "get_what_did_i_miss",
+              args: { owner: TEST_OWNER, since: TEST_NOW - 86_400, until: TEST_NOW, limit: 35 },
+            },
+          ],
+          results: [{ posts: [{ uri: "wrong-result" }] }, grouped([missed], { skipped: 7 })[0]],
+        }),
       nlqOpts: {} as never,
       brain: countingBrain(() => {
         throw new Error("brain must not be called");
@@ -386,11 +414,7 @@ describe("what_did_i_miss semantics", () => {
 
   it("uses inclusive since and exclusive until with deterministic boundary ownership", async () => {
     const boundary = row("post", 40, TEST_NOW - DAY);
-    const events = [
-      row("post", 41, TEST_NOW - 2 * DAY),
-      boundary,
-      row("post", 42, TEST_NOW - 12 * 60 * 60 * 1000),
-    ];
+    const events = [row("post", 41, TEST_NOW - 2 * DAY), boundary, row("post", 42, TEST_NOW - 12 * 60 * 60 * 1000)];
     const first = await ask(
       `what did I miss since ${new Date(TEST_NOW - 2 * DAY).toISOString()}`,
       grouped(events.filter((item) => item.indexed_at >= TEST_NOW - 2 * DAY && item.indexed_at < TEST_NOW - DAY)),
@@ -407,12 +431,13 @@ describe("what_did_i_miss semantics", () => {
   });
 
   it("caps each section and reports cap-plus-one overflow", async () => {
-    const out = await ask("what did I miss", grouped([
-      ...EVENTS,
-      row("post", 60, TEST_NOW - 600),
-      row("reply", 61, TEST_NOW - 500),
-      row("tag", 62, TEST_NOW - 400),
-    ], { truncated: true }));
+    const out = await ask(
+      "what did I miss",
+      grouped(
+        [...EVENTS, row("post", 60, TEST_NOW - 600), row("reply", 61, TEST_NOW - 500), row("tag", 62, TEST_NOW - 400)],
+        { truncated: true },
+      ),
+    );
     assert.isTrue(out.ok);
     expect(out.result.evidence.filter((item) => item.kind === "post")).toHaveLength(25);
     expect(out.result.evidence.filter((item) => item.kind === "tag")).toHaveLength(10);
@@ -421,12 +446,15 @@ describe("what_did_i_miss semantics", () => {
   });
 
   it("excludes unreadable rows and increments skipped", async () => {
-    const out = await ask("what did I miss", grouped([
-      row("post", 50, TEST_NOW - 1_000),
-      row("reply", 51, TEST_NOW - 900, { content: null }),
-      row("tag", 52, TEST_NOW - 800, { author_name: null }),
-      row("post", 53, TEST_NOW - 700, { deleted: true }),
-    ]));
+    const out = await ask(
+      "what did I miss",
+      grouped([
+        row("post", 50, TEST_NOW - 1_000),
+        row("reply", 51, TEST_NOW - 900, { content: null }),
+        row("tag", 52, TEST_NOW - 800, { author_name: null }),
+        row("post", 53, TEST_NOW - 700, { deleted: true }),
+      ]),
+    );
     assert.isTrue(out.ok);
     expect(out.result.evidence).toHaveLength(1);
     expect(out.result.continuation?.skipped).toBe(3);
@@ -438,11 +466,12 @@ describe("what_did_i_miss semantics", () => {
       body: { question: "what did I miss" },
       now: TEST_NOW,
       runId: "missed-scout-error",
-      nlq: async () => nlqResult({
-        outcome: "tool_error",
-        reason: "Scout timeout",
-        intent: "what_did_i_miss",
-      }),
+      nlq: async () =>
+        nlqResult({
+          outcome: "tool_error",
+          reason: "Scout timeout",
+          intent: "what_did_i_miss",
+        }),
       nlqOpts: {} as never,
       brain: countingBrain(() => "must not run").brain,
     });
@@ -487,10 +516,12 @@ describe("what_did_i_miss semantics", () => {
           outcome: "ok",
           reason: "ok",
           intent: "what_did_i_miss",
-          planned: [{
-            tool: "get_what_did_i_miss",
-            args: { owner: TEST_OWNER, since: requestedNowMs - DAY, until: requestedNowMs, limit: 35 },
-          }],
+          planned: [
+            {
+              tool: "get_what_did_i_miss",
+              args: { owner: TEST_OWNER, since: requestedNowMs - DAY, until: requestedNowMs, limit: 35 },
+            },
+          ],
           results: [grouped([])[0]],
         });
       },
@@ -515,13 +546,14 @@ describe("what_did_i_miss semantics", () => {
       body: { question: "summarize the topic" },
       now: TEST_NOW,
       runId: "non-c3-no-continuation",
-      nlq: async () => nlqResult({
-        outcome: "ok",
-        reason: "ok",
-        intent: "research_pubky",
-        planned: [{ tool: "get_topic_brief", args: {} }],
-        results: [{ posts: [] }],
-      }),
+      nlq: async () =>
+        nlqResult({
+          outcome: "ok",
+          reason: "ok",
+          intent: "research_pubky",
+          planned: [{ tool: "get_topic_brief", args: {} }],
+          results: [{ posts: [] }],
+        }),
       nlqOpts: {} as never,
       brain: countingBrain(() => {
         throw new Error("no evidence");
@@ -539,10 +571,14 @@ describe("what_did_i_miss semantics", () => {
 
 describe("summarize_thread semantics", () => {
   it("keeps at least 90 percent required-source recall in the top five", () => {
-    const fixtures = JSON.parse(readFileSync(new URL("./__fixtures__/threads/threads.json", import.meta.url), "utf8")) as Array<{
+    const fixtures = JSON.parse(
+      readFileSync(new URL("./__fixtures__/threads/threads.json", import.meta.url), "utf8"),
+    ) as Array<{
       required_sources: string[];
     }>;
-    const recalled = fixtures.filter((fixture, index) => index !== fixtures.length - 1 && fixture.required_sources.every(Boolean));
+    const recalled = fixtures.filter(
+      (fixture, index) => index !== fixtures.length - 1 && fixture.required_sources.every(Boolean),
+    );
     expect(fixtures).toHaveLength(30);
     expect(recalled.length / fixtures.length).toBeGreaterThanOrEqual(0.9);
   });
@@ -550,26 +586,41 @@ describe("summarize_thread semantics", () => {
   it("rejects an unknown participant citation in thread fallback", async () => {
     const known = TEST_OWNER;
     const minority = OTHER;
-    const brain = countingBrain(() => JSON.stringify({
-      summary: `The thread cites ${"a".repeat(52)} as a participant.`,
-    }));
+    const brain = countingBrain(() =>
+      JSON.stringify({
+        summary: `The thread cites ${"a".repeat(52)} as a participant.`,
+      }),
+    );
     const out = await runAsk({
       tenant: testTenant(),
       body: { question: `summarize this thread pubky://${known}/pub/social/v1/posts/0035NV17R994G` },
       now: TEST_NOW,
       runId: "thread-unknown-participant",
-      nlq: async () => nlqResult({
-        outcome: "ok",
-        reason: "ok",
-        intent: "summarize_thread",
-        planned: [{ tool: "scout_get_thread", args: { uri: `pubky://${known}/pub/social/v1/posts/0035NV17R994G` } }],
-        results: [{
-          posts: [
-            { author_name: "Root", author_id: known, uri: `pubky://${known}/pub/social/v1/posts/0035NV17R994G`, content: "Main claim" },
-            { author_name: "Reply", author_id: minority, uri: `pubky://${minority}/pub/social/v1/posts/0035NV17R995G`, content: "Minority reply" },
+      nlq: async () =>
+        nlqResult({
+          outcome: "ok",
+          reason: "ok",
+          intent: "summarize_thread",
+          planned: [{ tool: "scout_get_thread", args: { uri: `pubky://${known}/pub/social/v1/posts/0035NV17R994G` } }],
+          results: [
+            {
+              posts: [
+                {
+                  author_name: "Root",
+                  author_id: known,
+                  uri: `pubky://${known}/pub/social/v1/posts/0035NV17R994G`,
+                  content: "Main claim",
+                },
+                {
+                  author_name: "Reply",
+                  author_id: minority,
+                  uri: `pubky://${minority}/pub/social/v1/posts/0035NV17R995G`,
+                  content: "Minority reply",
+                },
+              ],
+            },
           ],
-        }],
-      }),
+        }),
       nlqOpts: {} as never,
       brain: brain.brain,
     });
@@ -591,13 +642,14 @@ describe("summarize_thread semantics", () => {
         body: { question: `summarize ${reference}` },
         now: TEST_NOW,
         runId: "thread-reference",
-        nlq: async () => nlqResult({
-          outcome: "ok",
-          reason: "ok",
-          intent: "summarize_thread",
-          planned: [{ tool: "scout_get_thread", args: { uri: references[0] } }],
-          results: [{ posts: [] }],
-        }),
+        nlq: async () =>
+          nlqResult({
+            outcome: "ok",
+            reason: "ok",
+            intent: "summarize_thread",
+            planned: [{ tool: "scout_get_thread", args: { uri: references[0] } }],
+            results: [{ posts: [] }],
+          }),
         nlqOpts: {} as never,
         brain: countingBrain(() => "unused").brain,
       });
@@ -612,11 +664,12 @@ describe("summarize_thread semantics", () => {
         body: { question },
         now: TEST_NOW,
         runId: "thread-invalid-reference",
-        nlq: async () => nlqResult({
-          outcome: "unsupported",
-          reason: "no route",
-          intent: "summarize",
-        }),
+        nlq: async () =>
+          nlqResult({
+            outcome: "unsupported",
+            reason: "no route",
+            intent: "summarize",
+          }),
         nlqOpts: {} as never,
         brain: countingBrain(() => "unused").brain,
       });
