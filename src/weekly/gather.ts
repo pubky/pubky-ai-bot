@@ -78,11 +78,7 @@ export function viewLabels(view: PostView): string[] {
   return (view.tags ?? []).map((t) => t.label).filter(Boolean);
 }
 
-export async function mentionUrisFromNotifications(
-  nexus: Nexus,
-  pubky: string,
-  sinceMs: number,
-): Promise<string[]> {
+export async function mentionUrisFromNotifications(nexus: Nexus, pubky: string, sinceMs: number): Promise<string[]> {
   const uris = new Map<string, string>();
   let end: number | null = null;
   for (let page = 0; page < 20; page++) {

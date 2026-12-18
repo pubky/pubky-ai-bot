@@ -37,7 +37,10 @@ describe("weekly dry-run CLI", () => {
       weekKey: "2026-W36",
       source: "classifier",
     });
-    await store.pool.query(`UPDATE feedback_items SET detected_at = TIMESTAMPTZ '2026-09-04T12:00:00Z' WHERE post_uri = $1`, [URI]);
+    await store.pool.query(
+      `UPDATE feedback_items SET detected_at = TIMESTAMPTZ '2026-09-04T12:00:00Z' WHERE post_uri = $1`,
+      [URI],
+    );
   });
   afterAll(async () => {
     await store.pool.query(`DELETE FROM feedback_items WHERE post_uri = $1`, [URI]);

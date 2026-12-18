@@ -78,29 +78,26 @@ describe("Pubchi web search policy", () => {
 
   it("uses one Basic request on the pinned Kimi endpoint", async () => {
     const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
-    vi.stubGlobal(
-      "fetch",
-      async (input: URL | string, init?: RequestInit) => {
-        if (typeof init?.body !== "string") throw new Error("Expected JSON request body");
-        requests.push({
-          url: String(input),
-          body: JSON.parse(init.body) as Record<string, unknown>,
-        });
-        return new Response(
-          JSON.stringify({
-            search_results: [
-              {
-                authority: "S",
-                title: "A real result",
-                url: "https://example.com/a",
-                snippet: "Useful summary",
-              },
-            ],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      },
-    );
+    vi.stubGlobal("fetch", async (input: URL | string, init?: RequestInit) => {
+      if (typeof init?.body !== "string") throw new Error("Expected JSON request body");
+      requests.push({
+        url: String(input),
+        body: JSON.parse(init.body) as Record<string, unknown>,
+      });
+      return new Response(
+        JSON.stringify({
+          search_results: [
+            {
+              authority: "S",
+              title: "A real result",
+              url: "https://example.com/a",
+              snippet: "Useful summary",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
     try {
       const search = createPubchiWebSearch({
         providerConfig: { ...cfg, modelBaseUrl: undefined },
@@ -187,12 +184,28 @@ describe("Pubchi web search policy", () => {
     await expect(search.search("6th")).resolves.toEqual({ error: "WEB_BUDGET" });
 
     const global = memoryPubchiWebBudget({ ownerDailyCap: 1, globalDailyCap: 2 });
-    const first = createPubchiWebSearch({ providerConfig: cfg, owner: "a", budget: global, providers: { kimi: searcher() } });
-    const second = createPubchiWebSearch({ providerConfig: cfg, owner: "b", budget: global, providers: { kimi: searcher() } });
+    const first = createPubchiWebSearch({
+      providerConfig: cfg,
+      owner: "a",
+      budget: global,
+      providers: { kimi: searcher() },
+    });
+    const second = createPubchiWebSearch({
+      providerConfig: cfg,
+      owner: "b",
+      budget: global,
+      providers: { kimi: searcher() },
+    });
     await first.search("one");
     await second.search("two");
-    await expect(createPubchiWebSearch({ providerConfig: cfg, owner: "c", budget: global, providers: { kimi: searcher() } }).search("three"))
-      .resolves.toEqual({ error: "WEB_BUDGET" });
+    await expect(
+      createPubchiWebSearch({
+        providerConfig: cfg,
+        owner: "c",
+        budget: global,
+        providers: { kimi: searcher() },
+      }).search("three"),
+    ).resolves.toEqual({ error: "WEB_BUDGET" });
   });
 
   it("enforces the eight-second deadline", async () => {
@@ -218,7 +231,9 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner-secret",
       budget: memoryPubchiWebBudget(),
-      telemetry: (event) => { telemetry.push(event); },
+      telemetry: (event) => {
+        telemetry.push(event);
+      },
       providers: { kimi: searcher() },
     });
     const result = await search.search("private question", 5);
@@ -241,7 +256,9 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner",
       budget: memoryPubchiWebBudget(),
-      telemetry: (event) => { telemetry.push(event); },
+      telemetry: (event) => {
+        telemetry.push(event);
+      },
       providers: {
         kimi: async () => ({
           sources: [
@@ -260,9 +277,7 @@ describe("Pubchi web search policy", () => {
       provider: "kimi",
       results: [],
     });
-    expect(telemetry).toEqual([
-      expect.objectContaining({ provider: "kimi", result_count: 0, cost_usd: 0.002 }),
-    ]);
+    expect(telemetry).toEqual([expect.objectContaining({ provider: "kimi", result_count: 0, cost_usd: 0.002 })]);
   });
 
   it("records one billed call when Kimi results are capped", async () => {
@@ -271,7 +286,9 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner",
       budget: memoryPubchiWebBudget(),
-      telemetry: (event) => { telemetry.push(event); },
+      telemetry: (event) => {
+        telemetry.push(event);
+      },
       providers: {
         kimi: async () => ({
           sources: Array.from({ length: 8 }, (_, index) => ({
@@ -287,9 +304,7 @@ describe("Pubchi web search policy", () => {
     expect(result).toMatchObject({ provider: "kimi" });
     if ("error" in result) return;
     expect(result.results).toHaveLength(5);
-    expect(telemetry).toEqual([
-      expect.objectContaining({ provider: "kimi", result_count: 5, cost_usd: 0.002 }),
-    ]);
+    expect(telemetry).toEqual([expect.objectContaining({ provider: "kimi", result_count: 5, cost_usd: 0.002 })]);
   });
 
   it("retains zero-cost generic telemetry for denials and provider failures", async () => {
@@ -298,7 +313,9 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner-denied",
       budget: { allow: async () => false },
-      telemetry: (event) => { telemetry.push(event); },
+      telemetry: (event) => {
+        telemetry.push(event);
+      },
     });
     await expect(denied.search("denied")).resolves.toEqual({ error: "WEB_BUDGET" });
 
@@ -306,7 +323,9 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner-auth",
       budget: memoryPubchiWebBudget(),
-      telemetry: (event) => { telemetry.push(event); },
+      telemetry: (event) => {
+        telemetry.push(event);
+      },
       providers: {
         kimi: async () => {
           throw new WebToolError("AUTH");
@@ -319,7 +338,9 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner-malformed",
       budget: memoryPubchiWebBudget(),
-      telemetry: (event) => { telemetry.push(event); },
+      telemetry: (event) => {
+        telemetry.push(event);
+      },
       providers: {
         kimi: async () => {
           throw new WebToolError("PARSE", undefined, 0.002);
@@ -376,7 +397,8 @@ describe("postgres Pubchi web budget", () => {
 
   it("releases the client and denies when the reservation statement fails", async () => {
     const release = vi.fn<() => void>();
-    const query = vi.fn<BudgetPool["query"]>()
+    const query = vi
+      .fn<BudgetPool["query"]>()
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
@@ -395,7 +417,8 @@ describe("postgres Pubchi web budget", () => {
 
   it("locks the global web ceiling, not the owner key", async () => {
     const release = vi.fn<() => void>();
-    const query = vi.fn<BudgetPool["query"]>()
+    const query = vi
+      .fn<BudgetPool["query"]>()
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
@@ -407,9 +430,7 @@ describe("postgres Pubchi web budget", () => {
     const lockCall = query.mock.calls.find((call) => call[0].includes("pg_advisory_xact_lock"));
     expect(lockCall?.[1]).toEqual([PUBCHI_WEB_BUDGET_TOOL, PUBCHI_WEB_GLOBAL_LOCK_KEY]);
     expect(lockCall?.[1]).not.toContain(ownerBudgetKey("distinct-owner"));
-    expect(query.mock.calls.some((call) => call[0].includes(`lock_timeout = '${PUBCHI_WEB_LOCK_TIMEOUT}'`))).toBe(
-      true,
-    );
+    expect(query.mock.calls.some((call) => call[0].includes(`lock_timeout = '${PUBCHI_WEB_LOCK_TIMEOUT}'`))).toBe(true);
     expect(release).toHaveBeenCalledTimes(1);
   });
 

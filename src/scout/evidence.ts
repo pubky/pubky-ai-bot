@@ -1,9 +1,7 @@
 import { buildScoutSystemAddendum } from "@pubky/bot-kit/scout/addendum";
 
 /** Jeb supplies the interpretation sentence; Kit does not bake a bot name. */
-export const SCOUT_SYSTEM_ADDENDUM = buildScoutSystemAddendum(
-  "Mark interpretations as Jeb's, not the graph's.",
-);
+export const SCOUT_SYSTEM_ADDENDUM = buildScoutSystemAddendum("Mark interpretations as Jeb's, not the graph's.");
 
 function evidenceValue(value: unknown, fallback: string): string {
   return typeof value === "string" || typeof value === "number" ? String(value) : fallback;

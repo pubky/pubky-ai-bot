@@ -70,19 +70,28 @@ describe("citation matching", () => {
   const C = key("cccccccc");
 
   it("matches whole tokens only", () => {
-    const names = new Map([[A, "Ada"], [B, "Grace"]]);
+    const names = new Map([
+      [A, "Ada"],
+      [B, "Grace"],
+    ]);
     expect(countCitedParticipants("Adam and Gracey agreed.", [A, B], names)).toBe(0);
     expect(countCitedParticipants("Ada and Grace agreed.", [A, B], names)).toBe(2);
   });
 
   it("does not count a name contained in another participant's name twice", () => {
-    const names = new Map([[A, "Ann"], [B, "Ann Lee"]]);
+    const names = new Map([
+      [A, "Ann"],
+      [B, "Ann Lee"],
+    ]);
     expect(countCitedParticipants("Ann Lee replied.", [A, B], names)).toBe(1);
     expect(countCitedParticipants("Ann Lee replied to Ann.", [A, B], names)).toBe(2);
   });
 
   it("credits one participant once and ignores ambiguous labels", () => {
-    const dup = new Map([[A, "Sam"], [B, "Sam"]]);
+    const dup = new Map([
+      [A, "Sam"],
+      [B, "Sam"],
+    ]);
     expect(countCitedParticipants("Sam said Sam was right.", [A, B], dup)).toBe(0);
     expect(countCitedParticipants("Ada, Ada and Ada.", [A, B], new Map([[A, "Ada"]]))).toBe(1);
   });
@@ -139,7 +148,9 @@ describe("name lookup bounds", () => {
     const signals: AbortSignal[] = [];
     const lookup = (_id: string, signal: AbortSignal) => {
       signals.push(signal);
-      return new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted"))));
+      return new Promise<never>((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("aborted"))),
+      );
     };
     const pending = resolveThreadNames([{ author_id: ids[0], taggers: [] }], lookup, () => 30_000);
     await vi.advanceTimersByTimeAsync(2_100);
@@ -171,29 +182,48 @@ describe("name lookup bounds", () => {
 
 describe("thread evidence names", () => {
   it("maps the Scout tagger name join onto the thread row", () => {
-    const mapped = mapScoutThreadPost({
-      author_id: TEST_OWNER,
-      author_name: "Ada",
-      post_id: "0035NV17R994G",
-      content: "Main claim",
-      labels: ["builder"],
-      taggers: [OTHER, THIRD],
-      tagger_profiles: [{ id: OTHER, name: "Grace" }, { id: THIRD, name: null }, { id: null, name: null }],
-      direction: "up",
-    }, 12);
+    const mapped = mapScoutThreadPost(
+      {
+        author_id: TEST_OWNER,
+        author_name: "Ada",
+        post_id: "0035NV17R994G",
+        content: "Main claim",
+        labels: ["builder"],
+        taggers: [OTHER, THIRD],
+        tagger_profiles: [
+          { id: OTHER, name: "Grace" },
+          { id: THIRD, name: null },
+          { id: null, name: null },
+        ],
+        direction: "up",
+      },
+      12,
+    );
     expect(mapped.tagger_names).toEqual({ [OTHER]: "Grace" });
   });
 
   it("joins tagger names in both thread queries", () => {
-    expect(threadUpTemplate(TEST_OWNER, "0035NV17R994G", 3, 40).cypher).toContain("collect(DISTINCT {id: tg.id, name: tg.name}) AS tagger_profiles");
+    expect(threadUpTemplate(TEST_OWNER, "0035NV17R994G", 3, 40).cypher).toContain(
+      "collect(DISTINCT {id: tg.id, name: tg.name}) AS tagger_profiles",
+    );
     expect(threadDownTemplate(TEST_OWNER, "0035NV17R994G", 3, 40).cypher).toContain("AS tagger_profiles");
   });
 
   it("renders author and tagger names from Scout rows in sources and for the brain", async () => {
-    const result = await ask([
-      { author_id: TEST_OWNER, author_name: "Ada", uri: URI, content: "Main claim", taggers: [OTHER], tagger_names: { [OTHER]: "Grace" } },
-      { author_id: OTHER, author_name: "Grace", uri: REPLY_URI, content: "Reply", taggers: [] },
-    ], "Ada made the claim and Grace replied.");
+    const result = await ask(
+      [
+        {
+          author_id: TEST_OWNER,
+          author_name: "Ada",
+          uri: URI,
+          content: "Main claim",
+          taggers: [OTHER],
+          tagger_names: { [OTHER]: "Grace" },
+        },
+        { author_id: OTHER, author_name: "Grace", uri: REPLY_URI, content: "Reply", taggers: [] },
+      ],
+      "Ada made the claim and Grace replied.",
+    );
     expect(result.evidence.map((e) => e.label)).toEqual(["Ada — Main claim", "Grace — Reply"]);
     expect(result.summary).toContain("In this thread, Ada made the claim");
     expect(result.summary).not.toContain(TEST_OWNER);
@@ -201,9 +231,7 @@ describe("thread evidence names", () => {
 
   it("looks up names through Nexus when the row has none and falls back to the short key", async () => {
     const userDetails = vi.fn<NameLookup>(async (id) => (id === OTHER ? { id, name: "Grace" } : null));
-    const posts = [
-      { author_id: TEST_OWNER, uri: URI, content: "Main claim", taggers: [OTHER, THIRD] },
-    ];
+    const posts = [{ author_id: TEST_OWNER, uri: URI, content: "Main claim", taggers: [OTHER, THIRD] }];
     const resolved = await resolveThreadNames(posts, userDetails, () => 20_000);
     expect(resolved.posts[0]?.author_name).toBe("");
     expect(resolved.posts[0]?.tagger_names).toEqual({ [OTHER]: "Grace" });
@@ -234,9 +262,21 @@ describe("thread evidence names", () => {
       body: { question: `summarize this thread ${URI}` },
       now: TEST_NOW,
       runId: "run-thread-hostile-names",
-      nlq: async () => threadNlq([{ posts: [
-        { author_id: TEST_OWNER, author_name: hostile, uri: URI, content: "Main claim", taggers: [OTHER], tagger_names: { [OTHER]: tagHostile } },
-      ] }]),
+      nlq: async () =>
+        threadNlq([
+          {
+            posts: [
+              {
+                author_id: TEST_OWNER,
+                author_name: hostile,
+                uri: URI,
+                content: "Main claim",
+                taggers: [OTHER],
+                tagger_names: { [OTHER]: tagHostile },
+              },
+            ],
+          },
+        ]),
       nlqOpts: {} as never,
       brain: brain.brain,
     });
@@ -264,6 +304,13 @@ describe("thread evidence names", () => {
     const out = process.env.EVIDENCE_OUT;
     if (!out) return;
     mkdirSync(out, { recursive: true });
-    writeFileSync(`${out}/evidence.json`, JSON.stringify({ keys: { author: TEST_OWNER, grace: OTHER, nameless: THIRD }, evidence: result.evidence }, null, 2));
+    writeFileSync(
+      `${out}/evidence.json`,
+      JSON.stringify(
+        { keys: { author: TEST_OWNER, grace: OTHER, nameless: THIRD }, evidence: result.evidence },
+        null,
+        2,
+      ),
+    );
   });
 });

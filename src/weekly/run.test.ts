@@ -16,8 +16,12 @@ const id = postIdFromUnixMs(time);
 const uri = `pubky://${author}/pub/pubky.app/posts/${id}`;
 const content = "Jeb replies are too slow";
 const cfg = {
-  botPk: JEB_PUBKY, appUrl: "https://pubky.app", weeklyTz: "Europe/London",
-  weeklyTokenCap: 100, dailyTokenBudget: 1_000_000, cannedReply: "yes",
+  botPk: JEB_PUBKY,
+  appUrl: "https://pubky.app",
+  weeklyTz: "Europe/London",
+  weeklyTokenCap: 100,
+  dailyTokenBudget: 1_000_000,
+  cannedReply: "yes",
 } as Config;
 const nexus = {
   notifications: async () => [{ timestamp: time, body: { type: "mention", post_uri: uri, mentioned_by: author } }],
@@ -27,18 +31,29 @@ const nexus = {
 
 describe("weekly feedback across runs", () => {
   const db = new Store(process.env.DATABASE_URL!);
-  beforeAll(async () => { await db.migrate(); });
-  afterAll(async () => { await db.close(); });
+  beforeAll(async () => {
+    await db.migrate();
+  });
+  afterAll(async () => {
+    await db.close();
+  });
 
   it("shares the current local week's cap across live and scheduled classification, then resets", async () => {
     const client = await db.pool.connect();
     const store = { pool: client, globalDailyTokens: async () => 0 } as unknown as Store;
-    const classify = vi.spyOn(classifier, "classifyFeedbackPost").mockResolvedValue({ classification: null, tokens: 0 });
+    const classify = vi
+      .spyOn(classifier, "classifyFeedbackPost")
+      .mockResolvedValue({ classification: null, tokens: 0 });
     const check = async (now: Date) => {
       classify.mockClear();
       await classifyAndStore({ cfg, store, postUri: uri, authorPk: author, content, now });
       await classifyJebMentions({
-        cfg, store, nexus, now, persist: false, ...feedbackWindow("2026-W36", cfg.weeklyTz),
+        cfg,
+        store,
+        nexus,
+        now,
+        persist: false,
+        ...feedbackWindow("2026-W36", cfg.weeklyTz),
       });
       return classify.mock.calls.length;
     };
@@ -47,7 +62,8 @@ describe("weekly feedback across runs", () => {
       // Sunday 23:59 London time. The next local week begins while it is still Sunday UTC.
       await client.query(
         `INSERT INTO token_usage (mention_key, public_key, phase, total_tokens, created_at)
-         VALUES ($1, $2, 'feedback', 100, '2026-09-06T22:59:00Z')`, [`feedback:${uri}`, author],
+         VALUES ($1, $2, 'feedback', 100, '2026-09-06T22:59:00Z')`,
+        [`feedback:${uri}`, author],
       );
       expect(await check(new Date("2026-09-06T22:59:30Z"))).toBe(0);
       expect(await check(new Date("2026-09-06T23:00:00Z"))).toBe(2);
@@ -72,8 +88,10 @@ describe("weekly feedback across runs", () => {
         [stored, author, content, new Date(time)],
       );
       expect((await render()).skipped).toBe(true);
-      await client.query("UPDATE feedback_items SET included_in_post_uri = $1 WHERE post_uri = $2",
-        [`pubky://${JEB_PUBKY}/pub/pubky.app/posts/0035N8NR4ATE0`, stored]);
+      await client.query("UPDATE feedback_items SET included_in_post_uri = $1 WHERE post_uri = $2", [
+        `pubky://${JEB_PUBKY}/pub/pubky.app/posts/0035N8NR4ATE0`,
+        stored,
+      ]);
       expect((await render()).skipped).toBe(true);
       // The Sunday article also includes feedback collected by tag without any classifier kinds.
       await client.query("UPDATE feedback_items SET source = 'tag', kinds = '{}' WHERE post_uri = $1", [stored]);

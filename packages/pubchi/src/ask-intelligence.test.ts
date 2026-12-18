@@ -23,17 +23,20 @@ describe("Pubchi ask intelligence", () => {
       body: { question: "what did I miss?" },
       now: TEST_NOW,
       runId: "sections",
-      nlq: async () => nlqResult({
-        outcome: "ok",
-        reason: "ok",
-        intent: "what_did_i_miss",
-        planned: [{ tool: "get_what_did_i_miss", args: { since: TEST_NOW - 86_400_000, until: TEST_NOW } }],
-        results: [{
-          posts: [{ author_id: USER, author_name: "Ada", content: "post", post_id: "0035NV17R994G" }],
-          replies: [{ author_id: USER, author_name: "Ada", content: "reply", post_id: "0035NV17R994G" }],
-          tags: [{ author_id: USER, author_name: "Ada", content: "tag" }],
-        }],
-      }),
+      nlq: async () =>
+        nlqResult({
+          outcome: "ok",
+          reason: "ok",
+          intent: "what_did_i_miss",
+          planned: [{ tool: "get_what_did_i_miss", args: { since: TEST_NOW - 86_400_000, until: TEST_NOW } }],
+          results: [
+            {
+              posts: [{ author_id: USER, author_name: "Ada", content: "post", post_id: "0035NV17R994G" }],
+              replies: [{ author_id: USER, author_name: "Ada", content: "reply", post_id: "0035NV17R994G" }],
+              tags: [{ author_id: USER, author_name: "Ada", content: "tag" }],
+            },
+          ],
+        }),
       nlqOpts: {} as never,
       brain: countingBrain(() => JSON.stringify({ summary: "Summary." })).brain,
     });
@@ -65,13 +68,14 @@ describe("Pubchi ask intelligence", () => {
       body: { question: "Who is most followed?" },
       now: TEST_NOW,
       runId: "scout-timeout",
-      nlq: async () => nlqResult({
-        outcome: "ok",
-        reason: "No answer was inferred",
-        intent: "research_pubky",
-        planned: [],
-        results: [],
-      }),
+      nlq: async () =>
+        nlqResult({
+          outcome: "ok",
+          reason: "No answer was inferred",
+          intent: "research_pubky",
+          planned: [],
+          results: [],
+        }),
       nlqOpts: {} as never,
       brain: countingBrain(() => "unused").brain,
     });
@@ -88,13 +92,14 @@ describe("Pubchi ask intelligence", () => {
       body: { question: "Who is most followed?" },
       now: TEST_NOW,
       runId: "empty-result",
-      nlq: async () => nlqResult({
-        outcome: "ok",
-        reason: "ok",
-        intent: "research_pubky",
-        planned: [{ tool: "rank_users", args: {} }],
-        results: [{ users: [] }],
-      }),
+      nlq: async () =>
+        nlqResult({
+          outcome: "ok",
+          reason: "ok",
+          intent: "research_pubky",
+          planned: [{ tool: "rank_users", args: {} }],
+          results: [{ users: [] }],
+        }),
       nlqOpts: {} as never,
       brain: countingBrain(() => "unused").brain,
     });
@@ -103,7 +108,9 @@ describe("Pubchi ask intelligence", () => {
   });
 
   it("keeps deterministic evidence and scope when summary generation fails", async () => {
-    const brain = countingBrain(async () => { throw new Error("summary failed"); });
+    const brain = countingBrain(async () => {
+      throw new Error("summary failed");
+    });
     const out = await runAsk({
       tenant: testTenant(),
       body: { question: "Who is most followed?" },
@@ -114,7 +121,9 @@ describe("Pubchi ask intelligence", () => {
       brain: brain.brain,
     });
     assert.isTrue(out.ok);
-    expect(out.result.summary).toContain("The users in this result, ranked by followers (highest first), are Ada (7 followers)");
+    expect(out.result.summary).toContain(
+      "The users in this result, ranked by followers (highest first), are Ada (7 followers)",
+    );
     expect(out.result.summary).toContain("last 30 days");
   });
 
@@ -127,20 +136,28 @@ describe("Pubchi ask intelligence", () => {
       body: { question },
       now: TEST_NOW,
       runId: "telemetry-redaction",
-      nlq: async () => nlqResult({
-        outcome: "ok",
-        reason: "ok",
-        intent: "answer",
-        planned: [{ tool: "query_graph", args: { cypher: "MATCH (u:User) RETURN u LIMIT 1", rationale: "PRIVATE RATIONALE" } }],
-        results: [{ results: [] }],
-        brainTokens: 13,
-      }),
+      nlq: async () =>
+        nlqResult({
+          outcome: "ok",
+          reason: "ok",
+          intent: "answer",
+          planned: [
+            {
+              tool: "query_graph",
+              args: { cypher: "MATCH (u:User) RETURN u LIMIT 1", rationale: "PRIVATE RATIONALE" },
+            },
+          ],
+          results: [{ results: [] }],
+          brainTokens: 13,
+        }),
       nlqOpts: {} as never,
       ownerContext,
       brain: countingBrain(() => "unused").brain,
     });
     expect(out.ok).toBe(true);
-    const record = info.mock.calls.find(([value]) => (value as { event?: string }).event === "pubchi_ask")?.[0] as Record<string, unknown>;
+    const record = info.mock.calls.find(
+      ([value]) => (value as { event?: string }).event === "pubchi_ask",
+    )?.[0] as Record<string, unknown>;
     expect(record).toMatchObject({
       plan_kind: "template",
       tools: ["query_graph"],
@@ -167,8 +184,17 @@ describe("Pubchi ask intelligence", () => {
   it("settles planner and style usage together", async () => {
     const brain = {
       temperature: 0.6,
-      capabilities: { name: "usage", providerId: "usage", supportsTools: false, maxContextTokens: 4000, samplingDefaults: { temperature: 0.6 } },
-      generate: async () => ({ text: JSON.stringify({ summary: "The answer is Ada (7)." }), usage: { totalTokens: 11 } }),
+      capabilities: {
+        name: "usage",
+        providerId: "usage",
+        supportsTools: false,
+        maxContextTokens: 4000,
+        samplingDefaults: { temperature: 0.6 },
+      },
+      generate: async () => ({
+        text: JSON.stringify({ summary: "The answer is Ada (7)." }),
+        usage: { totalTokens: 11 },
+      }),
     } as never;
     const out = await runAsk({
       tenant: testTenant(),
@@ -219,14 +245,18 @@ describe("Pubchi ask intelligence", () => {
   });
 
   it("renders metadata scopes and ignores model labels", () => {
-    expect(renderExecutionScope({
-      time: { since_ms: Date.UTC(2026, 8, 3), until_ms: Date.UTC(2026, 8, 10) },
-      graph: { kind: "whole_graph" },
-    })).toBe("Scope: last 7 days (Sep 3–10 UTC), whole graph.");
-    expect(renderExecutionScope({
-      time: { since_ms: Date.UTC(2026, 8, 3), until_ms: Date.UTC(2026, 8, 10) },
-      graph: { kind: "owner_network", hops: 2 },
-    })).toContain("your 2-hop network");
+    expect(
+      renderExecutionScope({
+        time: { since_ms: Date.UTC(2026, 8, 3), until_ms: Date.UTC(2026, 8, 10) },
+        graph: { kind: "whole_graph" },
+      }),
+    ).toBe("Scope: last 7 days (Sep 3–10 UTC), whole graph.");
+    expect(
+      renderExecutionScope({
+        time: { since_ms: Date.UTC(2026, 8, 3), until_ms: Date.UTC(2026, 8, 10) },
+        graph: { kind: "owner_network", hops: 2 },
+      }),
+    ).toContain("your 2-hop network");
     expect(renderExecutionScope({ time: null, graph: { kind: "none" } })).toBe("Scope: no graph lookup.");
   });
 
@@ -236,19 +266,20 @@ describe("Pubchi ask intelligence", () => {
       body: { question: "hi, who tagged me?" },
       now: TEST_NOW,
       runId: "owner-tags-scope",
-      nlq: async () => nlqResult({
-        outcome: "ok",
-        reason: "ok",
-        intent: "research_pubky",
-        planned: [{ tool: "get_user_tags", args: { pubky: USER } }],
-        results: [{ pubky: USER, tags: [] }],
-        scope: {
-          time: null,
-          graph: { kind: "owner_network", hops: 1 },
-          filters: [],
-          complete: true,
-        },
-      }),
+      nlq: async () =>
+        nlqResult({
+          outcome: "ok",
+          reason: "ok",
+          intent: "research_pubky",
+          planned: [{ tool: "get_user_tags", args: { pubky: USER } }],
+          results: [{ pubky: USER, tags: [] }],
+          scope: {
+            time: null,
+            graph: { kind: "owner_network", hops: 1 },
+            filters: [],
+            complete: true,
+          },
+        }),
       nlqOpts: {} as never,
       brain: countingBrain(() => "unused").brain,
     });

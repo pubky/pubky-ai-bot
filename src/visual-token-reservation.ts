@@ -218,18 +218,12 @@ async function reserveLedgerTokens(
  * Admit an image-bearing model call. The row covers the whole call bound and
  * counts toward fleet, fleet-user, persona, persona-user, and persona-image.
  */
-export async function reserveVisualTokens(
-  pool: pg.Pool,
-  args: ReserveArgs,
-): Promise<VisualTokenReservation | null> {
+export async function reserveVisualTokens(pool: pg.Pool, args: ReserveArgs): Promise<VisualTokenReservation | null> {
   return reserveLedgerTokens(pool, "image", args);
 }
 
 /** Admit a text-only model call against fleet, fleet-user, persona, and persona-user. */
-export async function reserveTextTokens(
-  pool: pg.Pool,
-  args: ReserveArgs,
-): Promise<TextTokenReservation | null> {
+export async function reserveTextTokens(pool: pg.Pool, args: ReserveArgs): Promise<TextTokenReservation | null> {
   return reserveLedgerTokens(pool, "text", args);
 }
 
@@ -295,7 +289,7 @@ async function settleLedgerTokens(
           phase,
         ],
       );
-      return failed.rowCount === 1 ? "invariant" as const : null;
+      return failed.rowCount === 1 ? ("invariant" as const) : null;
     }
     const result = await client.query<{ total_tokens: number }>(
       `UPDATE token_usage
@@ -332,9 +326,7 @@ export async function settleVisualTokens(
   reservation: VisualTokenReservation,
   usage: SettleUsage,
 ): Promise<number | null> {
-  const actual = Number.isSafeInteger(usage.totalTokens) && (usage.totalTokens ?? 0) > 0
-    ? usage.totalTokens!
-    : 0;
+  const actual = Number.isSafeInteger(usage.totalTokens) && (usage.totalTokens ?? 0) > 0 ? usage.totalTokens! : 0;
   return settleLedgerTokens(pool, "image", reservation, usage, actual, actual || reservation.estimatedTokens);
 }
 
@@ -349,14 +341,7 @@ export async function settleTextTokens(
 ): Promise<number | null> {
   const reported = Number.isSafeInteger(usage.totalTokens) && (usage.totalTokens ?? -1) >= 0;
   const actual = reported ? usage.totalTokens! : 0;
-  return settleLedgerTokens(
-    pool,
-    "text",
-    reservation,
-    usage,
-    actual,
-    reported ? actual : reservation.estimatedTokens,
-  );
+  return settleLedgerTokens(pool, "text", reservation, usage, actual, reported ? actual : reservation.estimatedTokens);
 }
 
 export async function cleanStaleVisualReservations(pool: pg.Pool, staleAfterMs: number): Promise<number> {

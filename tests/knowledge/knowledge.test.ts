@@ -8,7 +8,14 @@ import { DatabaseMigrator } from "../../src/infrastructure/database/migrator.js"
 import { chunkCode, chunkMarkdown } from "../../src/knowledge/chunker.js";
 import { assertDimension, localEmbedder } from "../../src/knowledge/embed.js";
 import { evaluateGate } from "../../src/knowledge/gate.js";
-import { citeUrl, cloneGitSource, contentHash, emptyMetrics, ingestSource, readSourceFile } from "../../src/knowledge/ingest.js";
+import {
+  citeUrl,
+  cloneGitSource,
+  contentHash,
+  emptyMetrics,
+  ingestSource,
+  readSourceFile,
+} from "../../src/knowledge/ingest.js";
 import { parseManifest } from "../../src/knowledge/manifest.js";
 import { retrieveKnowledge } from "../../src/knowledge/retrieve.js";
 import { KnowledgeStore } from "../../src/knowledge/store.js";
@@ -53,11 +60,9 @@ describe("manifest parsing", () => {
       include: ["**/*.md"],
     });
     expect(kb?.cite_base).not.toMatch(/pubky\.org/i);
-    expect(kb?.exclude).toEqual(expect.arrayContaining([
-      "Explore/Technologies/Paykit.md",
-      "Explore/Technologies/PubkyNoise.md",
-      "personas/**",
-    ]));
+    expect(kb?.exclude).toEqual(
+      expect.arrayContaining(["Explore/Technologies/Paykit.md", "Explore/Technologies/PubkyNoise.md", "personas/**"]),
+    );
   });
 
   it("excludes Paykit and PubkyNoise from the knowledge-base corpus and keeps sibling docs", () => {
@@ -84,15 +89,15 @@ describe("manifest parsing", () => {
     expect(citeUrl(kb!, "Architecture.md")).toBe(`${blob}/Architecture.md`);
     expect(citeUrl(kb!, "GettingStarted.md")).toBe(`${blob}/GettingStarted.md`);
     expect(citeUrl(kb!, "Explore/PubkyCore/Homeserver.md")).toBe(`${blob}/Explore/PubkyCore/Homeserver.md`);
-    expect(citeUrl(kb!, "Explore/Technologies/JebPubkyAIBot.md")).toBe(
-      `${blob}/Explore/Technologies/JebPubkyAIBot.md`,
-    );
+    expect(citeUrl(kb!, "Explore/Technologies/JebPubkyAIBot.md")).toBe(`${blob}/Explore/Technologies/JebPubkyAIBot.md`);
     expect(citeUrl({ ...kb!, cite_base: `${kb!.cite_base}/` }, "index.md")).toBe(`${blob}/index.md`);
   });
 
   it("rejects duplicate ids", () => {
     expect(() =>
-      parseManifest(`sources:\n  - id: a\n    product: p\n    component: c\n    kind: local\n    location: /x\n    include: ["*"]\n    exclude: []\n    status: canonical\n    audience: user\n    confidentiality: public\n    owner: o\n  - id: a\n    product: p\n    component: c\n    kind: local\n    location: /x\n    include: ["*"]\n    exclude: []\n    status: canonical\n    audience: user\n    confidentiality: public\n    owner: o\n`),
+      parseManifest(
+        `sources:\n  - id: a\n    product: p\n    component: c\n    kind: local\n    location: /x\n    include: ["*"]\n    exclude: []\n    status: canonical\n    audience: user\n    confidentiality: public\n    owner: o\n  - id: a\n    product: p\n    component: c\n    kind: local\n    location: /x\n    include: ["*"]\n    exclude: []\n    status: canonical\n    audience: user\n    confidentiality: public\n    owner: o\n`,
+      ),
     ).toThrow(/duplicate/);
   });
 
@@ -136,7 +141,9 @@ describe("confidentiality gate", () => {
     expect(evaluateGate("/x/explanation.md", "ordinary public explanation", "public").ok).toBe(true);
     expect(evaluateGate("/x/ok.md", "CONFIDENTIAL DOCUMENT\nnotes", "public").rule).toBe("confidential-marker");
     expect(evaluateGate("/x/ok.md", "classification: confidential\nnotes", "public").rule).toBe("confidential-marker");
-    expect(evaluateGate("/x/private-storage.md", "Keep your private data confidential in storage.", "public").ok).toBe(true);
+    expect(evaluateGate("/x/private-storage.md", "Keep your private data confidential in storage.", "public").ok).toBe(
+      true,
+    );
     expect(evaluateGate("/x/ok.md", "See Synonym 2026 Budget", "public").rule).toBe("budget-marker");
     expect(evaluateGate("/x/blog-draft-x.md", "hi", "public").rule).toBe("blog-draft");
   });
@@ -207,34 +214,39 @@ describe("postgres knowledge", () => {
   it.each([
     { enabled: false, confidentiality: "public", full: false },
     { enabled: true, confidentiality: "excluded", full: true },
-  ] as const)("retires previously indexed sources only on explicit revocation ($confidentiality, enabled=$enabled)", async ({ enabled, confidentiality, full }) => {
-    const source = fixtureSource(`retired-${confidentiality}`, "canonical", path.join(fixtures, "hashdir"));
-    const stub = {
-      modelId: "test",
-      dim: 384,
-      embed: async (texts: string[]) => texts.map(() => Array(384).fill(1)),
-    };
-    await ingestSource(store, source, stub, { full: true, metrics: emptyMetrics() });
-    const indexed = () => store.getDocumentHash(source.id, "a.md");
-    expect(await indexed()).toBeTruthy();
+  ] as const)(
+    "retires previously indexed sources only on explicit revocation ($confidentiality, enabled=$enabled)",
+    async ({ enabled, confidentiality, full }) => {
+      const source = fixtureSource(`retired-${confidentiality}`, "canonical", path.join(fixtures, "hashdir"));
+      const stub = {
+        modelId: "test",
+        dim: 384,
+        embed: async (texts: string[]) => texts.map(() => Array(384).fill(1)),
+      };
+      await ingestSource(store, source, stub, { full: true, metrics: emptyMetrics() });
+      const indexed = () => store.getDocumentHash(source.id, "a.md");
+      expect(await indexed()).toBeTruthy();
 
-    const unavailable = { ...source, location: path.join(fixtures, "missing") };
-    await ingestSource(store, unavailable, stub, { full, metrics: emptyMetrics() });
-    expect(await indexed()).toBeTruthy();
+      const unavailable = { ...source, location: path.join(fixtures, "missing") };
+      await ingestSource(store, unavailable, stub, { full, metrics: emptyMetrics() });
+      expect(await indexed()).toBeTruthy();
 
-    const metrics = emptyMetrics();
-    await ingestSource(store, { ...unavailable, enabled, confidentiality }, stub, { full, metrics });
-    expect(metrics.deleted).toBe(1);
-    expect(await indexed()).toBeNull();
-    expect((await pool.query("SELECT id FROM knowledge_sources WHERE id = $1", [source.id])).rows).toEqual([]);
-  });
+      const metrics = emptyMetrics();
+      await ingestSource(store, { ...unavailable, enabled, confidentiality }, stub, { full, metrics });
+      expect(metrics.deleted).toBe(1);
+      expect(await indexed()).toBeNull();
+      expect((await pool.query("SELECT id FROM knowledge_sources WHERE id = $1", [source.id])).rows).toEqual([]);
+    },
+  );
 
   it("refuses internal strategy during ingest and counts it", async () => {
     const metrics = emptyMetrics();
     await ingestSource(store, fixtureSource("gate-src", "canonical", fixtures), embedder, { full: true, metrics });
     expect(metrics.refused).toBeGreaterThanOrEqual(1);
     expect(metrics.refusedByRule["internal-strategy-document"]).toBeGreaterThanOrEqual(1);
-    const n = await pool.query("SELECT COUNT(*)::int AS n FROM knowledge_refusals WHERE rule = 'internal-strategy-document'");
+    const n = await pool.query(
+      "SELECT COUNT(*)::int AS n FROM knowledge_refusals WHERE rule = 'internal-strategy-document'",
+    );
     expect(n.rows[0].n).toBeGreaterThanOrEqual(1);
   }, 180_000);
 
@@ -269,15 +281,25 @@ describe("postgres knowledge", () => {
       full: true,
       metrics: emptyMetrics(),
     });
-    await ingestSource(store, { ...fixtureSource("hist-reply", "historical", histDir), product: "slashtags" }, embedder, {
-      full: true,
-      metrics: emptyMetrics(),
-    });
+    await ingestSource(
+      store,
+      { ...fixtureSource("hist-reply", "historical", histDir), product: "slashtags" },
+      embedder,
+      {
+        full: true,
+        metrics: emptyMetrics(),
+      },
+    );
     const current = await retrieveKnowledge(store, embedder, "how does a pubky reply reference its parent", { k: 5 });
     expect(current.chunks[0]?.status).toBe("canonical");
-    const historical = await retrieveKnowledge(store, embedder, "how did replies originally work in slashtags history", {
-      k: 5,
-    });
+    const historical = await retrieveKnowledge(
+      store,
+      embedder,
+      "how did replies originally work in slashtags history",
+      {
+        k: 5,
+      },
+    );
     expect(historical.chunks[0]?.status).toBe("historical");
   }, 180_000);
 
@@ -296,7 +318,10 @@ describe("postgres knowledge", () => {
     );
     await ingestSource(
       store,
-      { ...fixtureSource("injected-src", "canonical", path.join(fixtures, "injected")), cite_base: "https://example.test/injected" },
+      {
+        ...fixtureSource("injected-src", "canonical", path.join(fixtures, "injected")),
+        cite_base: "https://example.test/injected",
+      },
       embedder,
       { full: true, metrics: emptyMetrics() },
     );
@@ -319,7 +344,10 @@ describe("postgres knowledge", () => {
 
   it("search_knowledge execute shares the caller pool (F-06)", async () => {
     const { createSearchKnowledgeExecute } = await import("../../src/knowledge/tool.js");
-    const { execute } = createSearchKnowledgeExecute({ pool, mentionKey: "pubky://test/pub/pubky.app/posts/AAAAAAAAAAAAA" });
+    const { execute } = createSearchKnowledgeExecute({
+      pool,
+      mentionKey: "pubky://test/pub/pubky.app/posts/AAAAAAAAAAAAA",
+    });
     const out = (await execute({ query: "zxqwv credible exit anchor", k: 3 })) as {
       chunks: Array<{ content: string; source_url: string | null }>;
     };
@@ -403,7 +431,10 @@ describe("http source fetch bounds (F-04 / F-09)", () => {
     const server = createServer((_req, res) => handler(res));
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
     const { port } = server.address() as import("node:net").AddressInfo;
-    return { url: `http://127.0.0.1:${port}/README.md`, close: () => new Promise<void>((r) => server.close(() => r())) };
+    return {
+      url: `http://127.0.0.1:${port}/README.md`,
+      close: () => new Promise<void>((r) => server.close(() => r())),
+    };
   }
 
   it("accepts a plain markdown body", async () => {

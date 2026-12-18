@@ -68,13 +68,30 @@ function c5ProductionScout(events: string[]) {
     return {
       cost: { rows: 1, duration_ms: 1, truncated: false, ok: true, error_code: null },
       envelope: {
-        results: [{ author_id: TEST_FAKE, post_id: "0035NV17R994G", author_name: "Scout Author", content: "Thread content", taggers: [], labels: ["lightning"] }],
+        results: [
+          {
+            author_id: TEST_FAKE,
+            post_id: "0035NV17R994G",
+            author_name: "Scout Author",
+            content: "Thread content",
+            taggers: [],
+            labels: ["lightning"],
+          },
+        ],
         count: 1,
         truncated: false,
       },
     };
   });
-  const tools = createScoutTools({ socialV1: true, cfg, pool: pool as never, client, persistent: true, storeSwitchOn: async () => false, nowMs: TEST_NOW * 1000 });
+  const tools = createScoutTools({
+    socialV1: true,
+    cfg,
+    pool: pool as never,
+    client,
+    persistent: true,
+    storeSwitchOn: async () => false,
+    nowMs: TEST_NOW * 1000,
+  });
   return { scout_get_thread: tools.scout_get_thread, get_identity_summary: tools.get_identity_summary };
 }
 
@@ -91,7 +108,14 @@ describe("C5 production Scout wiring", () => {
   function c5Nexus() {
     return {
       post: async () => ({
-        details: { content: "Target post", id: "0035NV17R994G", indexed_at: TEST_NOW, author: TEST_OWNER, kind: "note", uri: target },
+        details: {
+          content: "Target post",
+          id: "0035NV17R994G",
+          indexed_at: TEST_NOW,
+          author: TEST_OWNER,
+          kind: "note",
+          uri: target,
+        },
         tags: [{ label: "bitcoin", taggers: [] }],
       }),
       userDetails: async () => null,
@@ -123,7 +147,9 @@ describe("C5 production Scout wiring", () => {
     expect(out.status).toBe(200);
     expect(reserve).toHaveBeenCalledWith(TEST_OWNER, 2, expect.any(Date));
     expect(events).toEqual(["reserve", "scout-query", "scout-query"]);
-    expect((out.body as { tag_suggestions?: Array<{ label: string }> }).tag_suggestions?.map((item) => item.label)).toContain("lightning");
+    expect(
+      (out.body as { tag_suggestions?: Array<{ label: string }> }).tag_suggestions?.map((item) => item.label),
+    ).toContain("lightning");
   });
 
   it("returns an incomplete result without running Scout when reservation is refused", async () => {
@@ -157,13 +183,15 @@ describe("C5 production Scout wiring", () => {
         scoutForTenant: () => ({
           scout_get_thread: {
             execute: async () => ({
-              posts: [{
-                uri: `pubky://${"b".repeat(52)}/pub/social/v1/posts/0035NV17R994G`,
-                author_id: TEST_FAKE,
-                author_name: "Scout Author",
-                content: "Public",
-                claims: [{ label: "wallet", claimant_ids: [] }],
-              }],
+              posts: [
+                {
+                  uri: `pubky://${"b".repeat(52)}/pub/social/v1/posts/0035NV17R994G`,
+                  author_id: TEST_FAKE,
+                  author_name: "Scout Author",
+                  content: "Public",
+                  claims: [{ label: "wallet", claimant_ids: [] }],
+                },
+              ],
             }),
           },
           get_identity_summary: { execute: async () => ({ tag_claims: [] }) },
@@ -173,7 +201,9 @@ describe("C5 production Scout wiring", () => {
     );
     expect(out.status).toBe(200);
     expect(parsePubchiAnswerV1(out.body).ok).toBe(true);
-    expect((out.body as { tag_suggestions?: Array<{ label: string }> }).tag_suggestions?.map((item) => item.label)).not.toContain("wallet");
+    expect(
+      (out.body as { tag_suggestions?: Array<{ label: string }> }).tag_suggestions?.map((item) => item.label),
+    ).not.toContain("wallet");
   });
 });
 
@@ -188,7 +218,14 @@ describe("/healthz readiness", () => {
       }),
     );
     expect(out.status).toBe(503);
-    expect(out.body).toEqual({ ok: false, role: "pubchi", mode: "runtime", config: true, database: true, migrations: false });
+    expect(out.body).toEqual({
+      ok: false,
+      role: "pubchi",
+      mode: "runtime",
+      config: true,
+      database: true,
+      migrations: false,
+    });
   });
 
   it("reports healthy readiness with a safe 200 response", async () => {
@@ -201,7 +238,14 @@ describe("/healthz readiness", () => {
       }),
     );
     expect(out.status).toBe(200);
-    expect(out.body).toEqual({ ok: true, role: "pubchi", mode: "runtime", config: true, database: true, migrations: true });
+    expect(out.body).toEqual({
+      ok: true,
+      role: "pubchi",
+      mode: "runtime",
+      config: true,
+      database: true,
+      migrations: true,
+    });
   });
 
   it("/health returns the same body as /healthz", async () => {
@@ -246,7 +290,12 @@ describe("composed query budget through HTTP", () => {
           params: {},
           rationale: "test",
           scope: {
-            window: { since_ms: TEST_NOW * 1000 - 7 * 24 * 60 * 60 * 1000, until_ms: TEST_NOW * 1000, source: "explicit", label: "last 7 days" },
+            window: {
+              since_ms: TEST_NOW * 1000 - 7 * 24 * 60 * 60 * 1000,
+              until_ms: TEST_NOW * 1000,
+              source: "explicit",
+              label: "last 7 days",
+            },
             graph: { kind: "owner_network" },
           },
         },
@@ -309,7 +358,8 @@ describe("composed query budget through HTTP", () => {
     });
     expect(scoutCalls).toBe(60);
     expect(await budget.allow("different-owner")).toBe(true);
-    const telemetry = info.mock.calls.map(([value]) => value as Record<string, unknown>)
+    const telemetry = info.mock.calls
+      .map(([value]) => value as Record<string, unknown>)
       .find((value) => value.event === "pubchi_ask" && value.plan_kind === "cypher");
     expect(telemetry?.plan_kind).toBe("cypher");
   });
@@ -429,13 +479,14 @@ describe("verifier integration through the gateway", () => {
       payload(request, body),
       baseListenOpts({
         audienceOrigins: ["https://pubchi.example"],
-        nlq: async () => nlqResult({
-          outcome: "ok",
-          reason: "ok",
-          intent: "research_pubky",
-          planned: [{ tool: "get_identity_summary", args: { pubky: TEST_OWNER } }],
-          results: [{ pubky: TEST_OWNER, name: "Owner", tag_claims: [] }],
-        }),
+        nlq: async () =>
+          nlqResult({
+            outcome: "ok",
+            reason: "ok",
+            intent: "research_pubky",
+            planned: [{ tool: "get_identity_summary", args: { pubky: TEST_OWNER } }],
+            results: [{ pubky: TEST_OWNER, name: "Owner", tag_claims: [] }],
+          }),
         brain: countingBrain(() => JSON.stringify({ summary: "Owner profile." })).brain,
       }),
     );
@@ -517,10 +568,7 @@ describe("verifier integration through the gateway", () => {
     const { signature: _v1Signature, ...v1Unsigned } = v1;
     const legacyV1 = signRequestObjectV1({ ...v1Unsigned, nonce: "f5".repeat(32) }, TEST_FAKE_SEED);
     const { signature: _v2Signature, ...v2Unsigned } = v2;
-    const legacyV2 = signRequestObjectV2(
-      { ...v2Unsigned, nonce: "f6".repeat(32) },
-      TEST_FAKE_SEED,
-    );
+    const legacyV2 = signRequestObjectV2({ ...v2Unsigned, nonce: "f6".repeat(32) }, TEST_FAKE_SEED);
     expect((await handlePubchiRequest("POST", "/v1/query", payload(legacyV1, body), legacyOpts)).status).toBe(200);
     expect((await handlePubchiRequest("POST", "/v1/query", payload(legacyV2, body), legacyOpts)).status).toBe(200);
 
@@ -533,13 +581,10 @@ describe("verifier integration through the gateway", () => {
       TEST_FAKE_SEED,
     );
     tenants.resolveDelegation = async () => ({ ok: true, delegation: overlongGrandfatheredDelegation });
-    const overlongRequest = signRequestObjectV1(
-      { ...v1Unsigned, nonce: "f8".repeat(32) },
-      TEST_FAKE_SEED,
-    );
-    expect(
-      (await handlePubchiRequest("POST", "/v1/query", payload(overlongRequest, body), legacyOpts)).body,
-    ).toEqual({ error: "UNAUTHORIZED" });
+    const overlongRequest = signRequestObjectV1({ ...v1Unsigned, nonce: "f8".repeat(32) }, TEST_FAKE_SEED);
+    expect((await handlePubchiRequest("POST", "/v1/query", payload(overlongRequest, body), legacyOpts)).body).toEqual({
+      error: "UNAUTHORIZED",
+    });
   });
 
   it("records request stage timings and emits Server-Timing", async () => {
@@ -563,7 +608,9 @@ describe("verifier integration through the gateway", () => {
       ]),
     );
     expect(names.every((name) => /^\d+$/.test(header.match(new RegExp(`${name};dur=(\\d+)`))?.[1] ?? ""))).toBe(true);
-    const timing = info.mock.calls.map(([value]) => value).find((value) => typeof value === "object" && value && "event" in value) as
+    const timing = info.mock.calls
+      .map(([value]) => value)
+      .find((value) => typeof value === "object" && value && "event" in value) as
       | { event?: string; stages?: Record<string, unknown> }
       | undefined;
     expect(timing?.event).toBe("pubchi_request_timing");
@@ -612,10 +659,30 @@ describe("verifier integration through the gateway", () => {
   });
 
   it.each([
-    ["fake asker", "invalid/request-object__ASKER_MISMATCH__fake-asker.json", "invalid/request-object__ASKER_MISMATCH__fake-asker.meta.json", "ASKER_MISMATCH"],
-    ["expired", "invalid/request-object__REQUEST_EXPIRED__stale.json", "invalid/request-object__REQUEST_EXPIRED__stale.meta.json", "REQUEST_EXPIRED"],
-    ["changed body hash", "invalid/request-object__BODY_HASH_MISMATCH__mutated-body.json", "invalid/request-object__BODY_HASH_MISMATCH__mutated-body.meta.json", "BODY_HASH_MISMATCH"],
-    ["skewed clock", "invalid/request-object__CLOCK_SKEW__future-issued.json", "invalid/request-object__CLOCK_SKEW__future-issued.meta.json", "CLOCK_SKEW"],
+    [
+      "fake asker",
+      "invalid/request-object__ASKER_MISMATCH__fake-asker.json",
+      "invalid/request-object__ASKER_MISMATCH__fake-asker.meta.json",
+      "ASKER_MISMATCH",
+    ],
+    [
+      "expired",
+      "invalid/request-object__REQUEST_EXPIRED__stale.json",
+      "invalid/request-object__REQUEST_EXPIRED__stale.meta.json",
+      "REQUEST_EXPIRED",
+    ],
+    [
+      "changed body hash",
+      "invalid/request-object__BODY_HASH_MISMATCH__mutated-body.json",
+      "invalid/request-object__BODY_HASH_MISMATCH__mutated-body.meta.json",
+      "BODY_HASH_MISMATCH",
+    ],
+    [
+      "skewed clock",
+      "invalid/request-object__CLOCK_SKEW__future-issued.json",
+      "invalid/request-object__CLOCK_SKEW__future-issued.meta.json",
+      "CLOCK_SKEW",
+    ],
   ] as const)("%s → %s with zero brain calls", async (_name, reqFile, metaFile, code) => {
     const brain = countingBrain(async () => "should not run");
     const nlq = trackingNlq(() => happyNlqResult(TEST_OWNER));
@@ -747,7 +814,11 @@ describe("/v1/query happy path and asker override", () => {
 
   it("unsupported NLQ → empty QueryResultV1 scoped to the verified owner", async () => {
     const nlq = trackingNlq(() =>
-      nlqResult({ outcome: "unsupported", reason: "no allowlisted typed tool matches this question", intent: "answer" }),
+      nlqResult({
+        outcome: "unsupported",
+        reason: "no allowlisted typed tool matches this question",
+        intent: "answer",
+      }),
     );
     const body = { question: "who tagged me?" };
     const request = signedRequest("who-tagged-me", body, "34".repeat(32));
@@ -782,10 +853,29 @@ describe("ask response contracts", () => {
     );
     expect(out.status).toBe(200);
     expect(parsePubchiAnswerV1(out.body).ok).toBe(true);
-    expect(Object.keys(out.body as object).every((key) => new Set([
-      "schema", "version", "bot", "owner", "generated_at", "run_id", "purpose", "question", "summary",
-      "evidence", "sources", "tool_trace_summary", "policy_version", "scope", "continuation", "basis", "citations",
-    ]).has(key))).toBe(true);
+    expect(
+      Object.keys(out.body as object).every((key) =>
+        new Set([
+          "schema",
+          "version",
+          "bot",
+          "owner",
+          "generated_at",
+          "run_id",
+          "purpose",
+          "question",
+          "summary",
+          "evidence",
+          "sources",
+          "tool_trace_summary",
+          "policy_version",
+          "scope",
+          "continuation",
+          "basis",
+          "citations",
+        ]).has(key),
+      ),
+    ).toBe(true);
   });
 
   async function askForFeed(version: "0" | "1", disabled: boolean | Error) {
@@ -798,23 +888,26 @@ describe("ask response contracts", () => {
       icon: "bitcoin",
       feed: { tags: ["bitcoin"], reach: "following", sort: "recent", layout: "columns" },
     };
-    const nlq = async () => nlqResult({
-      outcome: "ok",
-      reason: "ok",
-      intent: "answer",
-      planned: [],
-      results: [],
-      planKind: "feed",
-      brainTokens: 17,
-      message: "I drafted a feed from that request. Open the feed builder to review and save it.",
-      feed: feedDraft,
-    });
+    const nlq = async () =>
+      nlqResult({
+        outcome: "ok",
+        reason: "ok",
+        intent: "answer",
+        planned: [],
+        results: [],
+        planKind: "feed",
+        brainTokens: 17,
+        message: "I drafted a feed from that request. Open the feed builder to review and save it.",
+        feed: feedDraft,
+      });
     const out = await handlePubchiRequest(
       "POST",
       "/v1/query",
       payload(signedRequest("ask", body, "a2".repeat(32)), body),
       baseListenOpts({
-        nlq, budget, brain: brain.brain,
+        nlq,
+        budget,
+        brain: brain.brain,
         feedSwitchOn: async () => {
           if (disabled instanceof Error) throw disabled;
           return disabled;
@@ -1228,17 +1321,19 @@ describe("budgets", () => {
   it("settles reported prompt, completion, and reasoning usage instead of the reservation", async () => {
     const { budget } = observedBudget();
     const body = { question: "make a bitcoin feed" };
-    const brain = countingBrain(() => JSON.stringify({
-      feed: {
-        tags: ["bitcoin"],
-        domain_tags: [],
-        reach: "following",
-        layout: "columns",
-        sort: "recent",
-        content: "short",
-      },
-      name: "Bitcoin posts",
-    })).brain;
+    const brain = countingBrain(() =>
+      JSON.stringify({
+        feed: {
+          tags: ["bitcoin"],
+          domain_tags: [],
+          reach: "following",
+          layout: "columns",
+          sort: "recent",
+          content: "short",
+        },
+        name: "Bitcoin posts",
+      }),
+    ).brain;
     const original = brain.generate;
     brain.generate = async (args) => ({
       ...(await original(args)),
@@ -1257,7 +1352,9 @@ describe("budgets", () => {
   it("estimates full ask prompts when the provider omits usage", async () => {
     const { budget, delegate } = observedBudget();
     const body = { question: `what is happening in my network? ${"question ".repeat(45)}`.slice(0, 500) };
-    const brain = countingBrain(() => JSON.stringify({ summary: "The evidence contains several network events." })).brain;
+    const brain = countingBrain(() =>
+      JSON.stringify({ summary: "The evidence contains several network events." }),
+    ).brain;
     const out = await handlePubchiRequest(
       "POST",
       "/v1/query",
@@ -1266,20 +1363,23 @@ describe("budgets", () => {
         budget,
         brain,
         ownerContext: { about: "owner context ".repeat(100) },
-        nlq: async () => nlqResult({
-          outcome: "ok",
-          reason: "ok",
-          intent: "answer",
-          planned: [{ tool: "search_posts", args: {} }],
-          results: [{
-            posts: Array.from({ length: 12 }, (_, index) => ({
-              author_name: `Author ${index}`,
-              uri: `pubky://${TEST_OWNER}/pub/social/v1/posts/${String((index + 1) * 2).padStart(13, "0")}`,
-              content: "evidence ".repeat(600),
-              claims: [{ label: "evidence", count: 1, claimant_ids: [TEST_OWNER] }],
-            })),
-          }],
-        }),
+        nlq: async () =>
+          nlqResult({
+            outcome: "ok",
+            reason: "ok",
+            intent: "answer",
+            planned: [{ tool: "search_posts", args: {} }],
+            results: [
+              {
+                posts: Array.from({ length: 12 }, (_, index) => ({
+                  author_name: `Author ${index}`,
+                  uri: `pubky://${TEST_OWNER}/pub/social/v1/posts/${String((index + 1) * 2).padStart(13, "0")}`,
+                  content: "evidence ".repeat(600),
+                  claims: [{ label: "evidence", count: 1, claimant_ids: [TEST_OWNER] }],
+                })),
+              },
+            ],
+          }),
       }),
     );
     expect(out.status).toBe(200);
@@ -1292,10 +1392,19 @@ describe("budgets", () => {
     const { budget, delegate } = observedBudget();
     vi.spyOn(budget, "settle").mockRejectedValueOnce(new Error("settle failed"));
     const body = { question: "make a bitcoin feed" };
-    const brain = countingBrain(() => JSON.stringify({
-      feed: { tags: ["bitcoin"], domain_tags: [], reach: "following", layout: "columns", sort: "recent", content: "short" },
-      name: "Bitcoin posts",
-    })).brain;
+    const brain = countingBrain(() =>
+      JSON.stringify({
+        feed: {
+          tags: ["bitcoin"],
+          domain_tags: [],
+          reach: "following",
+          layout: "columns",
+          sort: "recent",
+          content: "short",
+        },
+        name: "Bitcoin posts",
+      }),
+    ).brain;
     const out = await handlePubchiRequest(
       "POST",
       "/v1/feed",
@@ -1310,10 +1419,20 @@ describe("budgets", () => {
     const { budget, delegate } = observedBudget();
     vi.spyOn(budget, "settle").mockRejectedValueOnce(new Error("settle failed"));
     const body = { question: "make a bitcoin feed" };
-    const brain = brainWithUsage(JSON.stringify({
-      feed: { tags: ["bitcoin"], domain_tags: [], reach: "following", layout: "columns", sort: "recent", content: "short" },
-      name: "Bitcoin posts",
-    }), 2_000);
+    const brain = brainWithUsage(
+      JSON.stringify({
+        feed: {
+          tags: ["bitcoin"],
+          domain_tags: [],
+          reach: "following",
+          layout: "columns",
+          sort: "recent",
+          content: "short",
+        },
+        name: "Bitcoin posts",
+      }),
+      2_000,
+    );
     const out = await handlePubchiRequest(
       "POST",
       "/v1/feed",
@@ -1346,17 +1465,19 @@ describe("budgets", () => {
   it("caps reported usage at the reservation", async () => {
     const { budget, delegate } = observedBudget();
     const body = { question: "make a bitcoin feed" };
-    const brain = countingBrain(() => JSON.stringify({
-      feed: {
-        tags: ["bitcoin"],
-        domain_tags: [],
-        reach: "following",
-        layout: "columns",
-        sort: "recent",
-        content: "short",
-      },
-      name: "Bitcoin posts",
-    })).brain;
+    const brain = countingBrain(() =>
+      JSON.stringify({
+        feed: {
+          tags: ["bitcoin"],
+          domain_tags: [],
+          reach: "following",
+          layout: "columns",
+          sort: "recent",
+          content: "short",
+        },
+        name: "Bitcoin posts",
+      }),
+    ).brain;
     const original = brain.generate;
     brain.generate = async (args) => ({
       ...(await original(args)),
@@ -1390,13 +1511,14 @@ describe("budgets", () => {
       payload(request, body),
       baseListenOpts({
         budget,
-        nlq: async () => nlqResult({
-          outcome: "ok",
-          reason: "ok",
-          intent: "research_pubky",
-          planned: [{ tool: "rank_users", args: { metric: "followers" } }],
-          results: [{ users: [{ name: `Ada ${"y".repeat(52)}`, pubky: TEST_OWNER, followers: 2 }] }],
-        }),
+        nlq: async () =>
+          nlqResult({
+            outcome: "ok",
+            reason: "ok",
+            intent: "research_pubky",
+            planned: [{ tool: "rank_users", args: { metric: "followers" } }],
+            results: [{ users: [{ name: `Ada ${"y".repeat(52)}`, pubky: TEST_OWNER, followers: 2 }] }],
+          }),
         brain: countingBrain(() => "").brain,
       }),
     );
@@ -1426,18 +1548,16 @@ describe("budgets", () => {
     expect(bucket.take(testTenant())).toBe(true);
     const body = { question: "who tagged me?" };
     const request = signedRequest("who-tagged-me", body, "88".repeat(32));
-    const out = await handlePubchiRequest(
-      "POST",
-      "/v1/query",
-      payload(request, body),
-      baseListenOpts({ bucket }),
-    );
+    const out = await handlePubchiRequest("POST", "/v1/query", payload(request, body), baseListenOpts({ bucket }));
     expect(out.body).toEqual({ error: "BUDGET_EXCEEDED" });
   });
 });
 
 describe("verify-before-tenant and verify errors", () => {
-  function delegatedRequest(nonce: string): { body: { question: string }; request: ReturnType<typeof signRequestObjectV1> } {
+  function delegatedRequest(nonce: string): {
+    body: { question: string };
+    request: ReturnType<typeof signRequestObjectV1>;
+  } {
     const body = { question: "who tagged me?" };
     return {
       body,
@@ -1527,19 +1647,16 @@ describe("verify-before-tenant and verify errors", () => {
     expect(resolveDelegation).not.toHaveBeenCalled();
   });
 
-  it.each(Object.entries(PURPOSE_ENDPOINTS))(
-    "enforces the schema route for purpose %s",
-    async (purpose, route) => {
-      const body = {};
-      const request = signedRequest(purpose as "ask" | "who-tagged-me" | "build-feed", body, "d1".repeat(32));
-      const wrongRoute = route === "/v1/query" ? "/v1/feed" : "/v1/query";
-      const wrong = await handlePubchiRequest("POST", wrongRoute, payload(request, body), baseListenOpts());
-      expect(wrong.body).toEqual({ error: "PURPOSE_UNSUPPORTED" });
+  it.each(Object.entries(PURPOSE_ENDPOINTS))("enforces the schema route for purpose %s", async (purpose, route) => {
+    const body = {};
+    const request = signedRequest(purpose as "ask" | "who-tagged-me" | "build-feed", body, "d1".repeat(32));
+    const wrongRoute = route === "/v1/query" ? "/v1/feed" : "/v1/query";
+    const wrong = await handlePubchiRequest("POST", wrongRoute, payload(request, body), baseListenOpts());
+    expect(wrong.body).toEqual({ error: "PURPOSE_UNSUPPORTED" });
 
-      const right = await handlePubchiRequest("POST", route, payload(request, body), baseListenOpts());
-      expect(right.body).not.toEqual({ error: "PURPOSE_UNSUPPORTED" });
-    },
-  );
+    const right = await handlePubchiRequest("POST", route, payload(request, body), baseListenOpts());
+    expect(right.body).not.toEqual({ error: "PURPOSE_UNSUPPORTED" });
+  });
 
   it("rejects an unknown purpose", async () => {
     const body = {};
@@ -1626,12 +1743,7 @@ describe("verify-before-tenant and verify errors", () => {
     };
     const body = { question: "who tagged me?" };
     const request = { ...signedRequest("who-tagged-me", body, "99".repeat(32)), signature: "00".repeat(64) };
-    const out = await handlePubchiRequest(
-      "POST",
-      "/v1/query",
-      payload(request, body),
-      baseListenOpts({ tenants }),
-    );
+    const out = await handlePubchiRequest("POST", "/v1/query", payload(request, body), baseListenOpts({ tenants }));
     expect(out.body).toEqual({ error: "SIGNATURE_INVALID" });
     expect(hits).toBe(0);
   });
@@ -1739,9 +1851,15 @@ describe("verify-before-tenant and verify errors", () => {
       .map((c) => c[0])
       .filter((row) => row && typeof row === "object" && (row as { code?: string }).code === "UNAUTHORIZED")
       .map((row) => (row as { cause?: string }).cause);
-    expect(logged).toEqual(["enrollment:TENANT_NOT_ENROLLED", "enrollment:BOT_MISMATCH", "delegation:DELEGATION_NOT_FOUND"]);
+    expect(logged).toEqual([
+      "enrollment:TENANT_NOT_ENROLLED",
+      "enrollment:BOT_MISMATCH",
+      "delegation:DELEGATION_NOT_FOUND",
+    ]);
     expect(
-      info.mock.calls.filter(([row]) => row && typeof row === "object" && (row as { event?: string }).event === "pubchi_request_timing"),
+      info.mock.calls.filter(
+        ([row]) => row && typeof row === "object" && (row as { event?: string }).event === "pubchi_request_timing",
+      ),
     ).toHaveLength(3);
     warn.mockRestore();
     info.mockRestore();
@@ -1788,7 +1906,9 @@ describe("verify-before-tenant and verify errors", () => {
     expect(malformed.status).toBe(400);
     expect(malformed.headers ?? {}).toEqual({});
     expect(
-      info.mock.calls.filter(([row]) => row && typeof row === "object" && (row as { event?: string }).event === "pubchi_request_timing"),
+      info.mock.calls.filter(
+        ([row]) => row && typeof row === "object" && (row as { event?: string }).event === "pubchi_request_timing",
+      ),
     ).toHaveLength(3);
     info.mockRestore();
   });
@@ -1832,12 +1952,7 @@ describe("verify-before-tenant and verify errors", () => {
 
   it("missing body → 400 SCHEMA_INVALID", async () => {
     const request = signedRequest("who-tagged-me", { question: "who tagged me?" }, "9a".repeat(32));
-    const out = await handlePubchiRequest(
-      "POST",
-      "/v1/query",
-      JSON.stringify({ request }),
-      baseListenOpts(),
-    );
+    const out = await handlePubchiRequest("POST", "/v1/query", JSON.stringify({ request }), baseListenOpts());
     expect(out.status).toBe(400);
     expect(out.body).toEqual({ error: "SCHEMA_INVALID" });
   });
@@ -1860,12 +1975,7 @@ describe("verify-before-tenant and verify errors", () => {
     for (let i = 0; i < 4000; i += 1) nest = [nest];
     const body = { question: "who tagged me?", nest };
     const request = signedRequest("who-tagged-me", { question: "who tagged me?" }, "n1".repeat(32));
-    const out = await handlePubchiRequest(
-      "POST",
-      "/v1/query",
-      payload(request, body),
-      baseListenOpts(),
-    );
+    const out = await handlePubchiRequest("POST", "/v1/query", payload(request, body), baseListenOpts());
     expect(out.status).toBe(400);
     expect(out.body).toEqual({ error: "SCHEMA_INVALID" });
   });

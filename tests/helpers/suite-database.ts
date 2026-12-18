@@ -35,7 +35,8 @@ function guardedDatabaseName(key: string, connectionString: string): string {
         !database.includes("/") &&
         database === decodeURI(url.pathname.slice(1)) &&
         ![...url.searchParams.keys()].some((k) => TARGET_OVERRIDE.test(k))
-      ) return database;
+      )
+        return database;
     }
   } catch {
     // Parser errors can include credentials.
@@ -59,8 +60,11 @@ export function knowledgeTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): 
   const name = guardedDatabaseName(KNOWLEDGE_URL_KEY, url);
   const protectedNames = botDatabaseNames(env);
   for (const key of [
-    "JEB_EVAL_DATABASE_URL", "JEB_SUITE_DATABASE_URL",
-    "JEB_DATABASE_URL", "PUBCHI_RUNTIME_DATABASE_URL", "PUBCHI_MIGRATOR_DATABASE_URL",
+    "JEB_EVAL_DATABASE_URL",
+    "JEB_SUITE_DATABASE_URL",
+    "JEB_DATABASE_URL",
+    "PUBCHI_RUNTIME_DATABASE_URL",
+    "PUBCHI_MIGRATOR_DATABASE_URL",
   ]) {
     const target = env[key]?.trim();
     if (target) protectedNames.add(guardedDatabaseName(key, target));
@@ -74,7 +78,7 @@ export function knowledgeTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): 
   ) {
     throw new Error(
       `${KNOWLEDGE_URL_KEY} must name a separate disposable database. Knowledge tests delete data. ` +
-      "Do not reuse DATABASE_URL, a role database, the Vitest suite or JEB_EVAL_DATABASE_URL.",
+        "Do not reuse DATABASE_URL, a role database, the Vitest suite or JEB_EVAL_DATABASE_URL.",
     );
   }
   return url;
@@ -93,9 +97,7 @@ export function formatPostgresUrl(url: string, pathname: string): string {
   const u = new URL(url.replace(/^postgres(ql)?:\/\//, "http://"));
   u.pathname = pathname.startsWith("/") ? pathname : `/${pathname}`;
   const proto = postgresProtocol(url);
-  const auth = u.username
-    ? `${u.username}${u.password ? `:${u.password}` : ""}@`
-    : "";
+  const auth = u.username ? `${u.username}${u.password ? `:${u.password}` : ""}@` : "";
   return `${proto}://${auth}${u.host}${u.pathname}${u.search}`;
 }
 
@@ -126,10 +128,7 @@ export function defaultSuiteDatabaseSuffix(root: string = worktreeRoot()): strin
   return createHash("sha256").update(root).digest("hex").slice(0, 6);
 }
 
-export function suiteDatabaseName(
-  env: NodeJS.ProcessEnv = process.env,
-  root: string = worktreeRoot(),
-): string {
+export function suiteDatabaseName(env: NodeJS.ProcessEnv = process.env, root: string = worktreeRoot()): string {
   const configured = env.JEB_SUITE_DATABASE_SUFFIX;
   if (configured === "") return SUITE_DATABASE_NAME;
   const suffix = configured === undefined ? defaultSuiteDatabaseSuffix(root) : configured.trim();
@@ -145,14 +144,8 @@ export function suiteDatabaseName(
  * database name to the per-worktree suite name so a shell leftover pointing at
  * `jeb_stage1_test` cannot be inherited by the suite.
  */
-export function suiteDatabaseUrl(
-  env: NodeJS.ProcessEnv = process.env,
-  root: string = worktreeRoot(),
-): string {
-  const template =
-    env.JEB_SUITE_DATABASE_URL?.trim() ||
-    env.DATABASE_URL?.trim() ||
-    DEFAULT_SUITE_DATABASE_URL;
+export function suiteDatabaseUrl(env: NodeJS.ProcessEnv = process.env, root: string = worktreeRoot()): string {
+  const template = env.JEB_SUITE_DATABASE_URL?.trim() || env.DATABASE_URL?.trim() || DEFAULT_SUITE_DATABASE_URL;
   const url = rewriteDatabaseName(template, suiteDatabaseName(env, root));
   const name = databaseName(url);
   if (
@@ -206,10 +199,7 @@ export async function ensureSuiteDatabase(url: string): Promise<void> {
     throw postgresUnreachableError(url, e);
   }
   try {
-    const found = await admin.query<{ datname: string }>(
-      "SELECT datname FROM pg_database WHERE datname = $1",
-      [name],
-    );
+    const found = await admin.query<{ datname: string }>("SELECT datname FROM pg_database WHERE datname = $1", [name]);
     if (found.rowCount === 0) {
       await admin.query(`CREATE DATABASE ${name}`);
     }
@@ -321,10 +311,7 @@ export function collisionError(opts: {
   );
 }
 
-export async function assertSuiteDatabaseIdle(
-  url: string,
-  expectedName: string = databaseName(url),
-): Promise<void> {
+export async function assertSuiteDatabaseIdle(url: string, expectedName: string = databaseName(url)): Promise<void> {
   const client = new pg.Client({ connectionString: url, application_name: "jeb-vitest-setup" });
   try {
     await client.connect();

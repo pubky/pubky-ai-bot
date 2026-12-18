@@ -7,7 +7,13 @@ import { type Config } from "./config.js";
 import { type Transport } from "./homeserver.js";
 import { collectionItemLimit, collectionMentionKey } from "./post.js";
 import { createRunPublishHooks, enqueueCollectionUpsert, enqueueStandalonePost, publishOne } from "./publish.js";
-import { appendUriToCollection, rebuildCollection, recordPublishedStandalone, retryPendingCollections, seedCollectionRules } from "./collections-maintain.js";
+import {
+  appendUriToCollection,
+  rebuildCollection,
+  recordPublishedStandalone,
+  retryPendingCollections,
+  seedCollectionRules,
+} from "./collections-maintain.js";
 import { postIdFromUnixMs } from "@pubky/bot-kit/crockford";
 
 const owner = "8kkppkmiubfq4pxn6f73nqrhhhgkb5xyfprntc9si3np9ydbotto";
@@ -24,12 +30,18 @@ function home(epoch: "v0" | "v1") {
     botPk: owner,
     writerEpoch: async () => epoch,
     getJson: async (path) => files.get(path) ?? null,
-    putJson: async (path, json) => { files.set(path, json); },
+    putJson: async (path, json) => {
+      files.set(path, json);
+    },
     listPosts: async () => [],
     listPostVersions: async () => [],
     postHead: async () => null,
-    putBytes: async () => { throw new Error("unexpected media upload"); },
-    deleteJson: async () => { throw new Error("unexpected deletion"); },
+    putBytes: async () => {
+      throw new Error("unexpected media upload");
+    },
+    deleteJson: async () => {
+      throw new Error("unexpected deletion");
+    },
     reauth: async () => {},
   };
   return { files, transport };
@@ -44,13 +56,20 @@ describe("collection maintenance after a standalone publication", () => {
     await store.migrate();
     await seedCollectionRules(store);
     await clearCollections();
-    await store.pool.query("UPDATE publish_requests SET status = 'failed' WHERE status IN ('queued','retry','publishing')");
+    await store.pool.query(
+      "UPDATE publish_requests SET status = 'failed' WHERE status IN ('queued','retry','publishing')",
+    );
   });
-  afterAll(async () => { await store.close(); });
+  afterAll(async () => {
+    await store.close();
+  });
 
   async function clearCollections() {
     await store.pool.query("DELETE FROM published WHERE content = 'Weekly collection test'");
-    await store.pool.query("DELETE FROM publish_requests WHERE collection_id = ANY($1) OR content = 'Weekly collection test'", [[blog, weekly]]);
+    await store.pool.query(
+      "DELETE FROM publish_requests WHERE collection_id = ANY($1) OR content = 'Weekly collection test'",
+      [[blog, weekly]],
+    );
     await store.pool.query("DELETE FROM weekly_posts WHERE series = 'updates' AND week_key = '2099-W44'");
     await store.pool.query("DELETE FROM collection_items WHERE collection_key = ANY($1)", [keys]);
     await store.pool.query("UPDATE collection_rules SET pending_items = '{}' WHERE collection_key = ANY($1)", [keys]);
@@ -64,7 +83,11 @@ describe("collection maintenance after a standalone publication", () => {
   async function publishWeekly(epoch: "v0" | "v1") {
     const { files, transport } = home(epoch);
     const queued = await enqueueStandalonePost(store, {
-      botPk: owner, kind: "long", content: "Weekly collection test", categories: ["pubky-weekly"], approvedBy: "weekly",
+      botPk: owner,
+      kind: "long",
+      content: "Weekly collection test",
+      categories: ["pubky-weekly"],
+      approvedBy: "weekly",
     });
     await store.pool.query(
       "INSERT INTO weekly_posts (series, week_key, status, mention_key) VALUES ('updates', '2099-W44', 'queued', $1)",
@@ -74,7 +97,9 @@ describe("collection maintenance after a standalone publication", () => {
     expect(row.mention_key).toBe(queued.mentionKey);
     await publishOne(store, transport, cfg, row, hooks);
     const uri = epoch === "v1" ? buildUri(owner, "post", queued.postId) : legacyUri(queued.postId);
-    const result = await store.pool.query("SELECT status, post_uri FROM weekly_posts WHERE mention_key = $1", [queued.mentionKey]);
+    const result = await store.pool.query("SELECT status, post_uri FROM weekly_posts WHERE mention_key = $1", [
+      queued.mentionKey,
+    ]);
     expect(result.rows).toEqual([{ status: "published", post_uri: uri }]);
     return { files, transport, uri };
   }
@@ -116,7 +141,10 @@ describe("collection maintenance after a standalone publication", () => {
       vi.stubEnv("JEB_SWITCH_COLLECTIONS", "1");
       const failed = vi.spyOn(weeklyStore, operation).mockRejectedValueOnce(new Error("weekly storage unavailable"));
       const queued = await enqueueStandalonePost(store, {
-        botPk: owner, kind: "long", content: "Weekly collection test", approvedBy: "operator",
+        botPk: owner,
+        kind: "long",
+        content: "Weekly collection test",
+        approvedBy: "operator",
       });
       const row = (await store.claimPublish(JEB_PUBKY, 5))!;
       expect(row.mention_key).toBe(queued.mentionKey);
@@ -152,7 +180,10 @@ describe("collection maintenance after a standalone publication", () => {
     const changed = await Promise.all([retryPendingCollections(store), retryPendingCollections(store)]);
     expect(changed.flat()).toEqual(["jeb-blog"]);
     expect(await store.pendingCollectionKeys()).toEqual([]);
-    expect(await store.latestCollectionRequest("jeb-blog")).toMatchObject({ status: "queued", replace_post_id: busy.replace_post_id });
+    expect(await store.latestCollectionRequest("jeb-blog")).toMatchObject({
+      status: "queued",
+      replace_post_id: busy.replace_post_id,
+    });
     expect(await store.listCollectionItemUris("jeb-blog")).toEqual([uri]);
     expect(await activeItems(blog)).toEqual([uri]);
   });
@@ -176,8 +207,9 @@ describe("collection maintenance after a standalone publication", () => {
     const itemUris = [legacyUri("0035N8NR4ATE0"), buildUri(owner, "post", "0035N8NR4ATEG")];
     const opts = { title: blog, description: "", itemUris, approvedBy: "jeb" };
     await enqueueCollectionUpsert(store, opts);
-    await expect(enqueueCollectionUpsert(store, { ...opts, itemUris: [itemUris[1] + "/0035N8NR4ATEG.json"] }))
-      .rejects.toThrow(/canonical post URI/);
+    await expect(
+      enqueueCollectionUpsert(store, { ...opts, itemUris: [itemUris[1] + "/0035N8NR4ATEG.json"] }),
+    ).rejects.toThrow(/canonical post URI/);
     expect(await activeItems(blog)).toEqual(itemUris);
   });
 
@@ -187,7 +219,12 @@ describe("collection maintenance after a standalone publication", () => {
     const social = buildUri(owner, "post", postId);
     for (const uri of [legacy, social]) {
       await recordPublishedStandalone(store, {
-        uri, postId, kind: "long", content: "Weekly collection test", selfTags: [], publishRequestId: 1,
+        uri,
+        postId,
+        kind: "long",
+        content: "Weekly collection test",
+        selfTags: [],
+        publishRequestId: 1,
       });
       expect(await appendUriToCollection(store, "jeb-blog", uri)).toBe(true);
     }
@@ -195,7 +232,10 @@ describe("collection maintenance after a standalone publication", () => {
       "SELECT uri, publish_request_id::int AS request FROM published WHERE uri = ANY($1) ORDER BY uri",
       [[legacy, social]],
     );
-    expect(linked.rows).toEqual([{ uri: legacy, request: null }, { uri: social, request: 1 }]);
+    expect(linked.rows).toEqual([
+      { uri: legacy, request: null },
+      { uri: social, request: 1 },
+    ]);
     expect(await appendUriToCollection(store, "jeb-blog", legacy)).toBe(false);
     expect(await store.listCollectionItemUris("jeb-blog")).toEqual([social]);
     expect(await activeItems(blog)).toEqual([social]);
@@ -206,9 +246,18 @@ describe("collection maintenance after a standalone publication", () => {
 
   it("drains all outstanding items when another standalone finishes before recovery", async () => {
     const ids = ["0035N8NR4ATE0", "0035N8NR4ATEG", "0035N8NR4ATF0"];
-    await Promise.all(ids.map((postId, index) => recordPublishedStandalone(store, {
-      uri: legacyUri(postId), postId, kind: "long", content: "Weekly collection test", selfTags: [], publishRequestId: index + 1,
-    })));
+    await Promise.all(
+      ids.map((postId, index) =>
+        recordPublishedStandalone(store, {
+          uri: legacyUri(postId),
+          postId,
+          kind: "long",
+          content: "Weekly collection test",
+          selfTags: [],
+          publishRequestId: index + 1,
+        }),
+      ),
+    );
     const { uri } = await publishWeekly("v1");
     const items = await store.listCollectionItemUris("jeb-blog");
     expect(items).toHaveLength(ids.length + 1);
@@ -220,12 +269,21 @@ describe("collection maintenance after a standalone publication", () => {
 
   it("retains the newest members when a pause exceeds the collection limit", async () => {
     const ids = Array.from({ length: collectionItemLimit() + 1 }, (_, i) => postIdFromUnixMs(Date.UTC(2025, 0, 1) + i));
-    await store.pool.query("UPDATE collection_rules SET pending_items = $1 WHERE collection_key = 'jeb-blog'", [ids.slice(0, -1).map(legacyUri)]);
+    await store.pool.query("UPDATE collection_rules SET pending_items = $1 WHERE collection_key = 'jeb-blog'", [
+      ids.slice(0, -1).map(legacyUri),
+    ]);
     const postId = ids.at(-1)!;
     await recordPublishedStandalone(store, {
-      uri: legacyUri(postId), postId, kind: "long", content: "Weekly collection test", selfTags: [], publishRequestId: 1,
+      uri: legacyUri(postId),
+      postId,
+      kind: "long",
+      content: "Weekly collection test",
+      selfTags: [],
+      publishRequestId: 1,
     });
-    const pending = await store.pool.query("SELECT pending_items FROM collection_rules WHERE collection_key = 'jeb-blog'");
+    const pending = await store.pool.query(
+      "SELECT pending_items FROM collection_rules WHERE collection_key = 'jeb-blog'",
+    );
     expect(pending.rows[0].pending_items).toEqual(ids.slice(1).map(legacyUri));
     expect(await retryPendingCollections(store)).toEqual(["jeb-blog"]);
     expect(await activeItems(blog)).toEqual(ids.slice(1).map(legacyUri));
@@ -235,7 +293,8 @@ describe("collection maintenance after a standalone publication", () => {
     await enqueueCollectionUpsert(store, { title: blog, description: "", itemUris: [], approvedBy: "jeb" });
     const original = store.withCollectionUpdate.bind(store);
     vi.spyOn(store, "withCollectionUpdate").mockImplementation((key, run) =>
-      original(key, (queue, client) => run({ ...queue, insertPublishRequest: async () => false }, client)));
+      original(key, (queue, client) => run({ ...queue, insertPublishRequest: async () => false }, client)),
+    );
     await expect(appendUriToCollection(store, "jeb-blog", legacyUri("0035N8NR4ATE0"))).rejects.toThrow(/not inserted/);
     expect(await store.listCollectionItemUris("jeb-blog")).toEqual([]);
     expect(await activeItems(blog)).toEqual([]);
@@ -245,7 +304,9 @@ describe("collection maintenance after a standalone publication", () => {
     const prior = legacyUri("0035N8NR4ATE0");
     await appendUriToCollection(store, "jeb-blog", prior);
     const busy = (await store.claimPublish(JEB_PUBKY, 5))!;
-    await store.pool.query("UPDATE publish_requests SET status = 'retry', write_target = '{}' WHERE id = $1", [busy.id]);
+    await store.pool.query("UPDATE publish_requests SET status = 'retry', write_target = '{}' WHERE id = $1", [
+      busy.id,
+    ]);
     await expect(rebuildCollection(store, "jeb-blog")).rejects.toThrow(/reconciliation/);
     expect(await store.listCollectionItemUris("jeb-blog")).toEqual([prior]);
     expect(await activeItems(blog)).toEqual([prior]);

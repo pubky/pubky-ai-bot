@@ -63,7 +63,9 @@ function measure(question: string): void {
     console.log(`${name}\tchars=${value.length}\ttokens≈${estimate(value)}`);
   }
   console.log(`USER_PROMPT\tchars=${prompt.length}\ttokens≈${estimate(prompt)}`);
-  console.log(`MODEL_TOTAL\tchars=${SYSTEM_POLICY.length + prompt.length}\ttokens≈${estimate(SYSTEM_POLICY) + estimate(prompt)}`);
+  console.log(
+    `MODEL_TOTAL\tchars=${SYSTEM_POLICY.length + prompt.length}\ttokens≈${estimate(SYSTEM_POLICY) + estimate(prompt)}`,
+  );
 }
 
 console.log(`SCOUT_SCHEMA source=${getScoutSchemaSource()} refreshed=${refreshed.ok}`);

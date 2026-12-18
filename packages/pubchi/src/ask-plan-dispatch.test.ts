@@ -27,7 +27,13 @@ function scriptedBrain(responses: string[]): { brain: Brain; prompts: string[] }
   const prompts: string[] = [];
   let index = 0;
   const brain = {
-    capabilities: { name: "test", providerId: "test", supportsTools: false, maxContextTokens: 4000, samplingDefaults: { temperature: 0 } },
+    capabilities: {
+      name: "test",
+      providerId: "test",
+      supportsTools: false,
+      maxContextTokens: 4000,
+      samplingDefaults: { temperature: 0 },
+    },
     temperature: 0,
     generate: async (args: { messages: Array<{ content: string }> }) => {
       prompts.push(String(args.messages.at(-1)?.content ?? ""));
@@ -98,7 +104,10 @@ async function ask(
 }
 
 function askTelemetry(info: ReturnType<typeof vi.spyOn>): Record<string, unknown> {
-  return info.mock.calls.find(([value]) => (value as { event?: string }).event === "pubchi_ask")?.[0] as Record<string, unknown>;
+  return info.mock.calls.find(([value]) => (value as { event?: string }).event === "pubchi_ask")?.[0] as Record<
+    string,
+    unknown
+  >;
 }
 
 describe("runAsk dispatches every conversational plan kind", () => {
@@ -200,7 +209,11 @@ describe("runAsk dispatches every conversational plan kind", () => {
       .filter((value) => value.event === "pubchi_ask")
       .flatMap((value) => value.planner_validation_paths as unknown[]);
     expect(validationPaths).toEqual(["params", null, "params", null]);
-    expect(validationPaths.every((path) => path === null || (typeof path === "string" && ["<root>", "plan", "step", "params"].includes(path)))).toBe(true);
+    expect(
+      validationPaths.every(
+        (path) => path === null || (typeof path === "string" && ["<root>", "plan", "step", "params"].includes(path)),
+      ),
+    ).toBe(true);
   });
 
   beforeEach(() => {
@@ -239,14 +252,12 @@ describe("runAsk dispatches every conversational plan kind", () => {
     const info = vi.spyOn(log, "info");
     const scout = scoutStub([{ pubky: OTHER, name: "Ada", tags_received: 9 }]);
     const brain = scriptedBrain([SUMMARY]);
-    const out = await ask(
-      "and what about last month?",
-      brain.brain,
-      scout.client,
-      "followup-last-month",
-      true,
-      { turns: [{ role: "user", text: "Who are the most tagged users this week?" }, { role: "assistant", text: "Ada is first." }] },
-    );
+    const out = await ask("and what about last month?", brain.brain, scout.client, "followup-last-month", true, {
+      turns: [
+        { role: "user", text: "Who are the most tagged users this week?" },
+        { role: "assistant", text: "Ada is first." },
+      ],
+    });
     expect(out.ok).toBe(true);
     expect(brain.prompts).toHaveLength(0);
     expect(scout.calls[0]?.cypher).toContain("indexed_at");
@@ -261,18 +272,20 @@ describe("runAsk dispatches every conversational plan kind", () => {
     const info = vi.spyOn(log, "info");
     const scout = scoutStub([{ pubky: OTHER, name: "Ada", tags_received: 9 }]);
     const brain = scriptedBrain([SUMMARY]);
-    const out = await ask(
-      "and the top 5?",
-      brain.brain,
-      scout.client,
-      "followup-whole-graph",
-      true,
-      { turns: [{ role: "user", text: "Who are the most tagged users this week?" }, { role: "assistant", text: "Ada is first." }] },
-    );
+    const out = await ask("and the top 5?", brain.brain, scout.client, "followup-whole-graph", true, {
+      turns: [
+        { role: "user", text: "Who are the most tagged users this week?" },
+        { role: "assistant", text: "Ada is first." },
+      ],
+    });
     expect(out.ok).toBe(true);
     expect(brain.prompts).toHaveLength(0);
     expect(scout.calls[0]?.params.limit).toBe(5);
-    expect(askTelemetry(info)).toMatchObject({ plan_kind: "template", planner_source: "followup_deterministic", scope_kind: "whole_graph" });
+    expect(askTelemetry(info)).toMatchObject({
+      plan_kind: "template",
+      planner_source: "followup_deterministic",
+      scope_kind: "whole_graph",
+    });
   });
 
   it("allows ranking follow-ups to switch explicitly to whole graph", async () => {
@@ -284,23 +297,30 @@ describe("runAsk dispatches every conversational plan kind", () => {
       scoutStub([{ pubky: OTHER, name: "Ada", tags_received: 9 }]).client,
       "followup-ranking-whole-graph",
       true,
-      { turns: [{ role: "user", text: "Who are the most tagged users this week?" }, { role: "assistant", text: "Ada is first." }] },
+      {
+        turns: [
+          { role: "user", text: "Who are the most tagged users this week?" },
+          { role: "assistant", text: "Ada is first." },
+        ],
+      },
     );
     expect(out).toMatchObject({ ok: true });
-    expect(askTelemetry(info)).toMatchObject({ plan_kind: "template", planner_source: "followup_deterministic", scope_kind: "whole_graph" });
+    expect(askTelemetry(info)).toMatchObject({
+      plan_kind: "template",
+      planner_source: "followup_deterministic",
+      scope_kind: "whole_graph",
+    });
   });
 
   it("deterministically carries last year onto the owner-network route", async () => {
     const info = vi.spyOn(log, "info");
     const brain = scriptedBrain([]);
-    const out = await ask(
-      "and last year?",
-      brain.brain,
-      scoutStub().client,
-      "followup-owner-tags",
-      true,
-      { turns: [{ role: "user", text: "Who are the most tagged users in my network?" }, { role: "assistant", text: "Ada is first." }] },
-    );
+    const out = await ask("and last year?", brain.brain, scoutStub().client, "followup-owner-tags", true, {
+      turns: [
+        { role: "user", text: "Who are the most tagged users in my network?" },
+        { role: "assistant", text: "Ada is first." },
+      ],
+    });
     expect(out.ok).toBe(true);
     expect(brain.prompts).toHaveLength(0);
     expect(out.ok && out.result.scope?.graph).toEqual({ kind: "owner_network", hops: 1 });
@@ -317,7 +337,8 @@ describe("runAsk dispatches every conversational plan kind", () => {
     const brain = scriptedBrain([
       JSON.stringify({
         kind: "cypher",
-        query: "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since AND t.indexed_at <= $until RETURN t.label AS label,u.id AS pubky,count(*) AS count ORDER BY count DESC LIMIT 10",
+        query:
+          "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since AND t.indexed_at <= $until RETURN t.label AS label,u.id AS pubky,count(*) AS count ORDER BY count DESC LIMIT 10",
         params: { user: OTHER, since: SINCE, until: TEST_NOW },
         rationale: "tag breakdown",
         scope,
@@ -350,7 +371,10 @@ describe("runAsk dispatches every conversational plan kind", () => {
         calls.push(input);
         return {
           envelope: {
-            results: calls.length === 1 ? [{ pubky: OTHER, name: "Ada", tags_applied: 9 }] : [{ label: "bitcoin", pubky: OTHER, count: 4 }],
+            results:
+              calls.length === 1
+                ? [{ pubky: OTHER, name: "Ada", tags_applied: 9 }]
+                : [{ label: "bitcoin", pubky: OTHER, count: 4 }],
             truncated: false,
             notes: [],
           },
@@ -361,12 +385,16 @@ describe("runAsk dispatches every conversational plan kind", () => {
       JSON.stringify({
         kind: "chain",
         steps: [
-          { id: "s1", action: { kind: "template", tool: "rank_users", params: { metric: "tags_applied", limit: 1 }, scope } },
+          {
+            id: "s1",
+            action: { kind: "template", tool: "rank_users", params: { metric: "tags_applied", limit: 1 }, scope },
+          },
           {
             id: "s2",
             action: {
               kind: "cypher",
-              query: "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since AND t.indexed_at <= $until RETURN t.label AS label,u.id AS pubky,count(*) AS count ORDER BY count DESC LIMIT 10",
+              query:
+                "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since AND t.indexed_at <= $until RETURN t.label AS label,u.id AS pubky,count(*) AS count ORDER BY count DESC LIMIT 10",
               params: { user: { from_step: "s1", path: "users[0].pubky" }, since: SINCE, until: TEST_NOW },
               rationale: "tag breakdown",
               scope,
@@ -447,7 +475,7 @@ describe("runAsk dispatches every conversational plan kind", () => {
       question,
       scriptedBrain([
         JSON.stringify({ kind: "web", query: question, k: 5 }),
-        "{\"summary\":\"I can still answer from memory.\"}",
+        '{"summary":"I can still answer from memory."}',
       ]).brain,
       scoutStub().client,
       "web-unavailable",
@@ -457,7 +485,9 @@ describe("runAsk dispatches every conversational plan kind", () => {
       { search: async () => ({ error: "WEB_UNAVAILABLE" }) },
     );
     assert.isTrue(unavailable.ok);
-    expect(unavailable.result.summary).toBe("I couldn't check the live web right now. I can still answer from what I know.");
+    expect(unavailable.result.summary).toBe(
+      "I couldn't check the live web right now. I can still answer from what I know.",
+    );
     expect(unavailable.result.tool_trace_summary).toMatchObject({ tools: [], call_count: 0 });
     expect(unavailable.result.citations).toBeUndefined();
   });
@@ -509,7 +539,10 @@ describe("runAsk dispatches every conversational plan kind", () => {
   it("feed: rejects a draft this App cannot author", async () => {
     const scout = scoutStub();
     const brain = scriptedBrain([
-      JSON.stringify({ kind: "feed", spec: { name: "Likes", icon: "x", feed: { reach: "wot", layout: "wide", sort: "likes" } } }),
+      JSON.stringify({
+        kind: "feed",
+        spec: { name: "Likes", icon: "x", feed: { reach: "wot", layout: "wide", sort: "likes" } },
+      }),
       SUMMARY,
     ]);
     const out = await ask("zxqv six", brain.brain, scout.client, "kind-feed-invalid");
@@ -524,7 +557,8 @@ describe("runAsk dispatches every conversational plan kind", () => {
     const brain = scriptedBrain([
       JSON.stringify({
         kind: "cypher",
-        query: "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since AND t.indexed_at <= $until RETURN t.label AS label,u.id AS pubky,count(*) AS count ORDER BY count DESC LIMIT 10",
+        query:
+          "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since AND t.indexed_at <= $until RETURN t.label AS label,u.id AS pubky,count(*) AS count ORDER BY count DESC LIMIT 10",
         params: { user: OTHER, since: SINCE, until: TEST_NOW },
         rationale: "tag breakdown",
         scope,
@@ -544,7 +578,8 @@ describe("runAsk dispatches every conversational plan kind", () => {
     const brain = scriptedBrain([
       JSON.stringify({
         kind: "cypher",
-        query: "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since RETURN t.label AS label,count(*) AS count ORDER BY count DESC LIMIT 10",
+        query:
+          "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since RETURN t.label AS label,count(*) AS count ORDER BY count DESC LIMIT 10",
         params: { user: OTHER, since: SINCE },
         rationale: "tag breakdown",
         scope,
@@ -588,7 +623,13 @@ describe("planner failure copies reach the answer", () => {
   it("planner timeout leaves the quick actions untouched", async () => {
     const scout = scoutStub([{ pubky: OTHER, name: "Ada", tags_applied: 9, followers: 3 }]);
     const brain = {
-      capabilities: { name: "t", providerId: "t", supportsTools: false, maxContextTokens: 4000, samplingDefaults: { temperature: 0 } },
+      capabilities: {
+        name: "t",
+        providerId: "t",
+        supportsTools: false,
+        maxContextTokens: 4000,
+        samplingDefaults: { temperature: 0 },
+      },
       temperature: 0,
       generate: async (args: { messages: Array<{ content: string }> }) => {
         if (args.messages.some((m) => String(m.content ?? "").includes("TOOL CATALOG"))) throw new Error("timeout");
@@ -629,12 +670,15 @@ describe("planner failure copies reach the answer", () => {
 
   it("Scout timeout inside a dispatched plan returns the no-answer copy", async () => {
     const client = {
-      query: async () => { throw new ScoutToolError("QUERY_TIMEOUT", "timed out"); },
+      query: async () => {
+        throw new ScoutToolError("QUERY_TIMEOUT", "timed out");
+      },
     } as never;
     const brain = scriptedBrain([
       JSON.stringify({
         kind: "cypher",
-        query: "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since RETURN t.label AS label,count(*) AS count ORDER BY count DESC LIMIT 10",
+        query:
+          "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since RETURN t.label AS label,count(*) AS count ORDER BY count DESC LIMIT 10",
         params: { user: OTHER, since: SINCE },
         rationale: "tag breakdown",
         scope,
@@ -651,7 +695,10 @@ describe("planner failure copies reach the answer", () => {
     const client = {
       query: async () => {
         call += 1;
-        if (call === 1) return { envelope: { results: [{ pubky: OTHER, name: "Ada", tags_applied: 9 }], truncated: false, notes: [] } };
+        if (call === 1)
+          return {
+            envelope: { results: [{ pubky: OTHER, name: "Ada", tags_applied: 9 }], truncated: false, notes: [] },
+          };
         throw new ScoutToolError("QUERY_TIMEOUT", "timed out");
       },
     } as never;
@@ -659,12 +706,16 @@ describe("planner failure copies reach the answer", () => {
       JSON.stringify({
         kind: "chain",
         steps: [
-          { id: "s1", action: { kind: "template", tool: "rank_users", params: { metric: "tags_applied", limit: 1 }, scope } },
+          {
+            id: "s1",
+            action: { kind: "template", tool: "rank_users", params: { metric: "tags_applied", limit: 1 }, scope },
+          },
           {
             id: "s2",
             action: {
               kind: "cypher",
-              query: "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since RETURN t.label AS label,count(*) AS count ORDER BY count DESC LIMIT 10",
+              query:
+                "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since RETURN t.label AS label,count(*) AS count ORDER BY count DESC LIMIT 10",
               params: { user: { from_step: "s1", path: "users[0].pubky" }, since: SINCE },
               rationale: "tag breakdown",
               scope,
@@ -699,7 +750,13 @@ describe("planner failure copies reach the answer", () => {
     const scout = scoutStub([{ pubky: OTHER, name: "Ada", tags_applied: 9 }]);
     let planned = false;
     const brain = {
-      capabilities: { name: "t", providerId: "t", supportsTools: false, maxContextTokens: 4000, samplingDefaults: { temperature: 0 } },
+      capabilities: {
+        name: "t",
+        providerId: "t",
+        supportsTools: false,
+        maxContextTokens: 4000,
+        samplingDefaults: { temperature: 0 },
+      },
       temperature: 0,
       generate: async () => {
         if (planned) throw new Error("summary failed");
@@ -707,7 +764,8 @@ describe("planner failure copies reach the answer", () => {
         return {
           text: JSON.stringify({
             kind: "cypher",
-            query: "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since RETURN t.label AS label,u.id AS pubky,count(*) AS count ORDER BY count DESC LIMIT 10",
+            query:
+              "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since RETURN t.label AS label,u.id AS pubky,count(*) AS count ORDER BY count DESC LIMIT 10",
             params: { user: OTHER, since: SINCE },
             rationale: "topic question",
             scope,

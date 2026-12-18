@@ -5,7 +5,9 @@ export type PubchiKnowledgeBudget = {
   allow(owner: string): Promise<boolean>;
 };
 
-export function memoryPubchiKnowledgeBudget(opts: { ownerDailyCap?: number; clock?: () => number } = {}): PubchiKnowledgeBudget & { counts: Map<string, number> } {
+export function memoryPubchiKnowledgeBudget(
+  opts: { ownerDailyCap?: number; clock?: () => number } = {},
+): PubchiKnowledgeBudget & { counts: Map<string, number> } {
   const counts = new Map<string, number>();
   const cap = opts.ownerDailyCap ?? 40;
   const clock = opts.clock ?? Date.now;

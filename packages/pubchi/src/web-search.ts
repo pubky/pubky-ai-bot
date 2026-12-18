@@ -4,11 +4,7 @@ import { screenAskUntrusted } from "./screen.js";
 import { assertBraveUrl, braveWebSearch } from "@pubky/bot-kit/web/brave";
 import { BRAVE_HOST } from "@pubky/bot-kit/web/brave";
 import { WebToolError } from "@pubky/bot-kit/web/error";
-import {
-  kimiWebSearch,
-  KIMI_SEARCH_API_TIMEOUT_SECONDS,
-  KIMI_SEARCH_COST_USD,
-} from "@pubky/bot-kit/web/kimi";
+import { kimiWebSearch, KIMI_SEARCH_API_TIMEOUT_SECONDS, KIMI_SEARCH_COST_USD } from "@pubky/bot-kit/web/kimi";
 import { MOONSHOT_BASE_URL } from "@pubky/bot-kit/brain/egress";
 import type { WebToolsConfig } from "@pubky/bot-kit/web/web-config";
 import { UTC_DAY_START_SQL } from "@pubky/bot-kit/scout/budget";
@@ -190,10 +186,7 @@ export function createPubchiWebSearch(opts: PubchiWebSearchOptions): {
       try {
         const raw = await timed(searchers[provider](providerConfig, { query, limit: k }), PUBCHI_WEB_TIMEOUT_MS);
         const results = normalizedResults(raw).slice(0, k);
-        const costUsd =
-          provider === "kimi"
-            ? raw.cost_usd ?? KIMI_SEARCH_COST_USD
-            : raw.cost_usd ?? 0;
+        const costUsd = provider === "kimi" ? (raw.cost_usd ?? KIMI_SEARCH_COST_USD) : (raw.cost_usd ?? 0);
         await emitOutcome(results.length, costUsd);
         return { results, provider, ms: Math.max(0, clock() - started) };
       } catch (error) {
@@ -211,11 +204,13 @@ export const PUBCHI_WEB_BUDGET_TOOL = "web_search";
 export const PUBCHI_WEB_GLOBAL_LOCK_KEY = "global";
 export const PUBCHI_WEB_LOCK_TIMEOUT = "2s";
 
-export function memoryPubchiWebBudget(opts: {
-  ownerDailyCap?: number;
-  globalDailyCap?: number;
-  clock?: Clock;
-} = {}): PubchiWebBudget & { ownerCounts: Map<string, number>; globalCount(): number } {
+export function memoryPubchiWebBudget(
+  opts: {
+    ownerDailyCap?: number;
+    globalDailyCap?: number;
+    clock?: Clock;
+  } = {},
+): PubchiWebBudget & { ownerCounts: Map<string, number>; globalCount(): number } {
   const ownerDailyCap = opts.ownerDailyCap ?? PUBCHI_WEB_OWNER_DAILY_CAP_DEFAULT;
   const globalDailyCap = opts.globalDailyCap ?? PUBCHI_WEB_GLOBAL_DAILY_CAP_DEFAULT;
   const ownerCounts = new Map<string, number>();

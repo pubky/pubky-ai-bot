@@ -204,25 +204,22 @@ describe("pubchi process posture", () => {
     process.env.PUBCHI_WEB_ENABLED = "1";
     process.env.PUBCHI_WEB_PROVIDER = "kimi";
     let request: { url: string; init?: RequestInit } | undefined;
-    vi.stubGlobal(
-      "fetch",
-      async (input: URL | string, init?: RequestInit) => {
-        request = { url: String(input), init };
-        return new Response(
-          JSON.stringify({
-            search_results: [
-              {
-                authority: "S",
-                title: "Pubky",
-                url: "https://github.com/pubky/pubky-core",
-                snippet: "open protocol",
-              },
-            ],
-          }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
-      },
-    );
+    vi.stubGlobal("fetch", async (input: URL | string, init?: RequestInit) => {
+      request = { url: String(input), init };
+      return new Response(
+        JSON.stringify({
+          search_results: [
+            {
+              authority: "S",
+              title: "Pubky",
+              url: "https://github.com/pubky/pubky-core",
+              snippet: "open protocol",
+            },
+          ],
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
     const brain = countingBrain(() => "");
     const { pool, tables } = dummyNlqOpts();
     const jebCfg = {
@@ -264,9 +261,7 @@ describe("pubchi process posture", () => {
     expect(request?.init?.method).toBe("POST");
     const body = request?.init?.body;
     if (typeof body !== "string") throw new Error("Expected JSON request body");
-    expect(JSON.parse(body)).toEqual(
-      expect.objectContaining({ include_content: false }),
-    );
+    expect(JSON.parse(body)).toEqual(expect.objectContaining({ include_content: false }));
     expect(String(request?.url)).not.toContain("brave");
     expect(String(request?.url)).not.toContain("search_pro");
     expect(outcome).toMatchObject({ provider: "kimi" });

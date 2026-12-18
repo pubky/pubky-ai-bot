@@ -29,12 +29,7 @@ export function timestampFromPostUri(uri: string, fallbackMs?: number): number |
   }
 }
 
-export function feedbackItemInWindow(
-  item: FeedbackItem,
-  sinceMs: number,
-  untilMs: number,
-  botPk?: string,
-): boolean {
+export function feedbackItemInWindow(item: FeedbackItem, sinceMs: number, untilMs: number, botPk?: string): boolean {
   if (isJebAuthor(item.author_pk, botPk)) return false;
   if (isUnusableContent(item.quote)) return false;
   const ts = timestampFromPostUri(item.post_uri, item.detected_at.getTime());

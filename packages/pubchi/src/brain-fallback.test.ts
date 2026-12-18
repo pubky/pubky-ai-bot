@@ -26,8 +26,12 @@ describe("pubchiFallbackModelId", () => {
     expect(pubchiFallbackModelId({ brain: "moonshot", primary: "kimi-k3", env: {} })).toBeUndefined();
   });
   it("honours PUBCHI_MODEL_FALLBACK, including off", () => {
-    expect(pubchiFallbackModelId({ brain: "moonshot", primary: PRIMARY, env: { PUBCHI_MODEL_FALLBACK: "kimi-k2" } })).toBe("kimi-k2");
-    expect(pubchiFallbackModelId({ brain: "moonshot", primary: PRIMARY, env: { PUBCHI_MODEL_FALLBACK: "off" } })).toBeUndefined();
+    expect(
+      pubchiFallbackModelId({ brain: "moonshot", primary: PRIMARY, env: { PUBCHI_MODEL_FALLBACK: "kimi-k2" } }),
+    ).toBe("kimi-k2");
+    expect(
+      pubchiFallbackModelId({ brain: "moonshot", primary: PRIMARY, env: { PUBCHI_MODEL_FALLBACK: "off" } }),
+    ).toBeUndefined();
   });
   it("never applies the Moonshot default to another provider", () => {
     expect(pubchiFallbackModelId({ brain: "ollama", primary: "qwen2.5:7b", env: {} })).toBeUndefined();
@@ -53,7 +57,13 @@ describe("Pubchi deployment brain fallback", () => {
           : { json: completionJson("pubchi-fallback-answer") },
     });
     open.push(fake);
-    const brain = createPubchiDeploymentBrain({ id: "moonshot", model: PRIMARY, apiKey: "sk-test", baseUrl: fake.url, env: {} });
+    const brain = createPubchiDeploymentBrain({
+      id: "moonshot",
+      model: PRIMARY,
+      apiKey: "sk-test",
+      baseUrl: fake.url,
+      env: {},
+    });
     const out = await brain.generate({
       messages: [{ role: "user", content: "hi" }],
       temperature: 1,
@@ -62,9 +72,20 @@ describe("Pubchi deployment brain fallback", () => {
     expect(out.text).toBe("pubchi-fallback-answer");
     expect(fake.bodies.map((b) => b.model)).toEqual([PRIMARY, "kimi-k3"]);
 
-    const health = await handlePubchiRequest("GET", "/healthz", "", baseListenOpts({ modelRouting: modelRouteSnapshot }));
+    const health = await handlePubchiRequest(
+      "GET",
+      "/healthz",
+      "",
+      baseListenOpts({ modelRouting: modelRouteSnapshot }),
+    );
     expect(health.status).toBe(200);
-    expect((health.body as { model_routing: { primary: string; fallback: string; lastAnsweredModel: string; fallbackCount: number } }).model_routing).toMatchObject({
+    expect(
+      (
+        health.body as {
+          model_routing: { primary: string; fallback: string; lastAnsweredModel: string; fallbackCount: number };
+        }
+      ).model_routing,
+    ).toMatchObject({
       primary: PRIMARY,
       fallback: "kimi-k3",
       lastAnsweredModel: "kimi-k3",
@@ -74,11 +95,23 @@ describe("Pubchi deployment brain fallback", () => {
   });
 
   it("does not retry a 401", async () => {
-    const fake = await startFakeOpenAI({ handler: () => ({ status: 401, json: { error: { message: "bad key", type: "invalid_authentication_error" } } }) });
+    const fake = await startFakeOpenAI({
+      handler: () => ({ status: 401, json: { error: { message: "bad key", type: "invalid_authentication_error" } } }),
+    });
     open.push(fake);
-    const brain = createPubchiDeploymentBrain({ id: "moonshot", model: PRIMARY, apiKey: "sk-test", baseUrl: fake.url, env: {} });
+    const brain = createPubchiDeploymentBrain({
+      id: "moonshot",
+      model: PRIMARY,
+      apiKey: "sk-test",
+      baseUrl: fake.url,
+      env: {},
+    });
     await expect(
-      brain.generate({ messages: [{ role: "user", content: "hi" }], temperature: 1, abortSignal: new AbortController().signal }),
+      brain.generate({
+        messages: [{ role: "user", content: "hi" }],
+        temperature: 1,
+        abortSignal: new AbortController().signal,
+      }),
     ).rejects.toThrow("bad key");
     expect(fake.calls.n).toBe(1);
   });

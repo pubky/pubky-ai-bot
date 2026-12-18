@@ -5,9 +5,9 @@ import { assembleQueryResult, runQuery, type QueryNexus, type QueryNlqFn } from 
 import { TEST_OWNER, TEST_NOW, testTenant, happyNlqResult } from "./test-helpers.js";
 
 const tagger = "93cmekqb6dgpq1up5rkhmcgfacdskxmefn3qxp9fswcwagz3bt1o";
-const fixture = socialUserTagsSchema.parse(JSON.parse(
-  readFileSync(new URL("./__fixtures__/nexus-user-tags.fgp3.json", import.meta.url), "utf8"),
-));
+const fixture = socialUserTagsSchema.parse(
+  JSON.parse(readFileSync(new URL("./__fixtures__/nexus-user-tags.fgp3.json", import.meta.url), "utf8")),
+);
 const emptyFixture = JSON.parse(
   readFileSync(new URL("./__fixtures__/nexus-user-tags.empty.json", import.meta.url), "utf8"),
 ) as Awaited<ReturnType<QueryNexus["userTags"]>>;
@@ -64,12 +64,19 @@ describe("who-tagged-me Nexus path", () => {
 
   it("keeps valid taggers when a row contains a malformed owner key", async () => {
     const invalid = "a".repeat(52);
-    const out = await runQuery(opts({
-      nexus: { userTags: async () => [{ label: "test", taggers: [invalid, tagger], taggers_count: 2, relationship: false }] },
-    }));
-    expect(out).toMatchObject({ ok: true, result: { items: [
-      { label: "test", source_uri: `pubky://${tagger}/pub/social/v1/profile.json`, claimant_count: 2 },
-    ] } });
+    const out = await runQuery(
+      opts({
+        nexus: {
+          userTags: async () => [{ label: "test", taggers: [invalid, tagger], taggers_count: 2, relationship: false }],
+        },
+      }),
+    );
+    expect(out).toMatchObject({
+      ok: true,
+      result: {
+        items: [{ label: "test", source_uri: `pubky://${tagger}/pub/social/v1/profile.json`, claimant_count: 2 }],
+      },
+    });
   });
 
   it("returns a valid empty result for the empty fixture", async () => {
@@ -103,9 +110,15 @@ describe("who-tagged-me Nexus path", () => {
   });
 
   it("maps Nexus schema drift to upstream unavailable", async () => {
-    const out = await runQuery(opts({
-      nexus: { userTags: async () => { throw Object.assign(new Error("schema mismatch"), { zodIssueCount: 2 }); } },
-    }));
+    const out = await runQuery(
+      opts({
+        nexus: {
+          userTags: async () => {
+            throw Object.assign(new Error("schema mismatch"), { zodIssueCount: 2 });
+          },
+        },
+      }),
+    );
     expect(out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE", stage: "upstream" });
   });
 
@@ -130,13 +143,22 @@ it("accepts only public Social v1 landscape subjects owned by the tenant", () =>
     subject.replace("/pub/social/v1/", "/pub/pubky.app/"),
   ];
   const result = assembleQueryResult({
-    tenant, now: TEST_NOW, runId: "test-landscape",
+    tenant,
+    now: TEST_NOW,
+    runId: "test-landscape",
     nlq: {
       ...happyNlqResult(tenant.owner),
-      results: [{ applications: uris.map((uri) => ({ uri, tagger_id: tagger })), claims: [{ label: "bitcoin", count: 2 }] }],
+      results: [
+        { applications: uris.map((uri) => ({ uri, tagger_id: tagger })), claims: [{ label: "bitcoin", count: 2 }] },
+      ],
     },
   });
-  expect(result.items).toEqual([{
-    label: "bitcoin", claimant_count: 2, subject_uri: subject, source_uri: `pubky://${tagger}/pub/social/v1/profile.json`,
-  }]);
+  expect(result.items).toEqual([
+    {
+      label: "bitcoin",
+      claimant_count: 2,
+      subject_uri: subject,
+      source_uri: `pubky://${tagger}/pub/social/v1/profile.json`,
+    },
+  ]);
 });

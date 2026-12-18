@@ -155,7 +155,11 @@ describe("knowledge retriever byte-identity vs pre-move", () => {
     );
     await ingestSource(
       kitStore,
-      { ...source("kit11-hist", "historical", hist), product: "slashtags", cite_base: "https://example.test/slashtags" },
+      {
+        ...source("kit11-hist", "historical", hist),
+        product: "slashtags",
+        cite_base: "https://example.test/slashtags",
+      },
       embedder,
       { full: true, metrics: emptyMetrics() },
     );
@@ -205,7 +209,10 @@ describe("knowledge retriever byte-identity vs pre-move", () => {
     for (const q of QUERIES) {
       const kit = await retrieveKnowledge(kitStore, embedder, q, { k: 8 });
       const pre = await preMoveRetrieve(preStore, embedder, q, { k: 8 });
-      expect(kit.chunks.map((c) => c.id), q).toEqual(pre.chunks.map((c) => c.id));
+      expect(
+        kit.chunks.map((c) => c.id),
+        q,
+      ).toEqual(pre.chunks.map((c) => c.id));
       expect(kit.truncated, q).toBe(pre.truncated);
     }
   }, 180_000);

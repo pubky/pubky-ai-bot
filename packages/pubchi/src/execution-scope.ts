@@ -32,9 +32,8 @@ export function executionScope(
   if (tool === "scout_get_thread" && typeof args?.uri === "string") {
     return { time: null, graph: { kind: "whole_graph" }, filters: [`thread:${args.uri}`], complete };
   }
-  const range = tool === "get_what_did_i_miss"
-    ? args && { since: args.since, until: args.until }
-    : rec(args?.time_range);
+  const range =
+    tool === "get_what_did_i_miss" ? args && { since: args.since, until: args.until } : rec(args?.time_range);
   const clockDay = now > 100_000_000_000 ? DAY_MS : 24 * 60 * 60;
   const since = typeof range?.since === "number" ? range.since : Math.max(0, now - 30 * clockDay);
   const until = typeof range?.until === "number" ? range.until : now;
@@ -44,20 +43,24 @@ export function executionScope(
   const untilMs = until > 100_000_000_000 ? until : until * 1000;
   const invalidTime = since <= 0 || untilMs < sinceMs || untilMs - sinceMs > MAX_EXECUTED_WINDOW_MS;
   if (invalidTime) {
-    log.error({ event: "pubchi_execution_scope_invalid_time", since, until }, "pubchi execution scope rejected invalid executed time window");
+    log.error(
+      { event: "pubchi_execution_scope_invalid_time", since, until },
+      "pubchi execution scope rejected invalid executed time window",
+    );
   }
   return {
-    time: invalidTime ? null : {
-      since_ms: sinceMs,
-      until_ms: untilMs,
-      label: renderExecutionWindow({ since_ms: sinceMs, until_ms: untilMs }),
-      source: tool === "get_what_did_i_miss"
-        ? timeSource ?? "default"
-        : range ? "explicit" : "default",
-    },
-    graph: tool === "get_what_did_i_miss" || graph?.pubky
-      ? { kind: "owner_network", ...(hops ? { hops } : {}) }
-      : { kind: "whole_graph" },
+    time: invalidTime
+      ? null
+      : {
+          since_ms: sinceMs,
+          until_ms: untilMs,
+          label: renderExecutionWindow({ since_ms: sinceMs, until_ms: untilMs }),
+          source: tool === "get_what_did_i_miss" ? (timeSource ?? "default") : range ? "explicit" : "default",
+        },
+    graph:
+      tool === "get_what_did_i_miss" || graph?.pubky
+        ? { kind: "owner_network", ...(hops ? { hops } : {}) }
+        : { kind: "whole_graph" },
     filters: [],
     complete,
   };
@@ -70,7 +73,9 @@ export function executionScope(
  */
 export function mergeExecutionScopes(scopes: ExecutionScope[], complete: boolean): ExecutionScope {
   if (scopes.length === 0) return scopeForNoLookup(complete);
-  const times = scopes.map((scope) => scope.time).filter((time): time is NonNullable<ExecutionScope["time"]> => Boolean(time));
+  const times = scopes
+    .map((scope) => scope.time)
+    .filter((time): time is NonNullable<ExecutionScope["time"]> => Boolean(time));
   const graphs = scopes.map((scope) => scope.graph);
   const hops = graphs
     .map((graph) => graph.hops)
@@ -102,11 +107,12 @@ export function renderExecutionWindow(time: { since_ms: number; until_ms: number
   const since = time.since_ms > 100_000_000_000 ? time.since_ms : time.since_ms * 1000;
   const until = time.until_ms > 100_000_000_000 ? time.until_ms : time.until_ms * 1000;
   const days = Math.max(1, Math.round((until - since) / DAY_MS));
-  const format = (value: number) => new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(value));
+  const format = (value: number) =>
+    new Intl.DateTimeFormat("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    }).format(new Date(value));
   const start = format(since);
   const end = format(until);
   const endDay = end.replace(/^[A-Za-z]+ /, "");
@@ -118,9 +124,7 @@ export function renderExecutionScope(scope: {
   graph: { kind: "whole_graph" | "owner_network" | "none"; hops?: 1 | 2 | 3 };
 }): string {
   if (scope.graph.kind === "none") return "Scope: no graph lookup.";
-  const graph = scope.graph.kind === "whole_graph"
-    ? "whole graph"
-    : `your ${scope.graph.hops ?? 1}-hop network`;
+  const graph = scope.graph.kind === "whole_graph" ? "whole graph" : `your ${scope.graph.hops ?? 1}-hop network`;
   if (!scope.time) return `Scope: current indexed graph, ${graph}.`;
   return `Scope: ${renderExecutionWindow(scope.time)}, ${graph}.`;
 }

@@ -3,11 +3,7 @@ import { postIdFromUnixMs } from "@pubky/bot-kit/crockford";
 import type { Config } from "../config.js";
 import type { Nexus } from "../nexus.js";
 import type { PostView } from "../types.js";
-import {
-  gatherProjectCandidates,
-  projectsNamedByPost,
-  textMentions,
-} from "./gather.js";
+import { gatherProjectCandidates, projectsNamedByPost, textMentions } from "./gather.js";
 import { JEB_PUBKY, SEEDED_TRACKED_PROJECTS } from "./types.js";
 import { updatesWindow } from "./week-key.js";
 
@@ -113,7 +109,13 @@ describe("gatherProjectCandidates window + deleted + jeb", () => {
     ],
     [
       `pubky://${JEB_PUBKY}/pub/pubky.app/posts/${jebOwnId}`,
-      view({ author: JEB_PUBKY, id: jebOwnId, content: "I am Jeb talking about Nexus", indexedAt: inMs, tags: ["nexus"] }),
+      view({
+        author: JEB_PUBKY,
+        id: jebOwnId,
+        content: "I am Jeb talking about Nexus",
+        indexedAt: inMs,
+        tags: ["nexus"],
+      }),
     ],
     [
       `pubky://${OTHER}/pub/pubky.app/posts/${twoId}`,
