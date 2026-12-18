@@ -6,9 +6,6 @@
     "outDir": "dist",
     "rootDir": "src",
     "paths": {
-      "@pubky/pubchi": [
-        "./packages/pubchi/src/index.ts"
-      ],
       "pubky-bot-contract": [
         "../jeb-contract/types.d.ts"
       ]

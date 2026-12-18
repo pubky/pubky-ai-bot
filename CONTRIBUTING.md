@@ -1,6 +1,6 @@
 # Contributing to Pubky AI Bot
 
-[Jeb](src/jeb-main.ts) publishes public replies. [Pubchi](packages/pubchi/README.md) verifies signed App requests and
+[Jeb](src/jeb-main.ts) publishes public replies. [Pubchi](apps/pubchi/README.md) verifies signed App requests and
 returns results for the App to use. They share [Bot Kit](packages/bot-kit/src) and run independently with
 [separate databases, migrations and credentials](docs/ops/deployment-topology.md).
 
@@ -19,13 +19,13 @@ npm run build
 npm run test:docker
 ```
 
-Use the root lockfile for all installs. [Bot Kit](packages/bot-kit) and the
+Use the root lockfile for all installs. [Pubchi](apps/pubchi), [Bot Kit](packages/bot-kit) and the
 [Pubchi schemas](packages/pubchi-schemas/README.md) are private npm workspaces.
 Use the public `@pubky/bot-kit` subpaths in runtime code and the
 `@pubky/pubchi-schemas` entry point for the App contract.
-The build, type checks, Vitest, `npm run drafts` and `npm run pubchi` build the workspace first.
+The build, type checks, Vitest, `npm run drafts` and `npm run pubchi` build the workspaces first.
 The isolated builds `npm run build:pubchi` and `npm run build:pubchi-migrate`
-compile from the [runtime](src/pubchi-main.ts) and [migrator](src/pubchi-migrate.ts)
+compile from the [runtime](apps/pubchi/src/pubchi-main.ts) and [migrator](apps/pubchi/src/pubchi-migrate.ts)
 entry points. See the [image checks](docs/pubchi-docker.md#verification).
 Run `npm run build:workspaces` before using a standalone `tsx` consumer after a fresh
 install or after editing either package.

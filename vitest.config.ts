@@ -1,27 +1,18 @@
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 import { pinSuiteDatabaseEnv } from "./tests/helpers/suite-database.ts";
 
-const root = path.dirname(fileURLToPath(import.meta.url));
 const suiteDatabaseUrl = pinSuiteDatabaseEnv();
 
 export default defineConfig({
-  resolve: {
-    preserveSymlinks: true,
-    alias: {
-      "@pubky/pubchi": path.join(root, "packages/pubchi/src/index.ts"),
-    },
-  },
   test: {
     environment: "node",
-    exclude: ["**/._*", "**/node_modules/**", "**/dist/**", "dist-contract/**", "packages/pubchi/**"],
+    exclude: ["**/._*", "**/node_modules/**", "**/dist/**", "dist-contract/**", "**/dist-migrate/**"],
     testTimeout: 20_000,
     hookTimeout: 20_000,
     fileParallelism: false,
     sequence: { concurrent: false },
-    globalSetup: [path.join(root, "tests/global-setup.ts")],
-    setupFiles: [path.join(root, "tests/setup-suite-database.ts")],
+    globalSetup: ["./tests/global-setup.ts"],
+    setupFiles: ["./tests/setup-suite-database.ts"],
     env: {
       DATABASE_URL: suiteDatabaseUrl,
       JEB_BOT_PK: "9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y",

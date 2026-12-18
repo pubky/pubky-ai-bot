@@ -1,0 +1,408 @@
+import { afterAll, describe, expect, it, vi } from "vitest";
+import pg from "pg";
+import { Keypair } from "@synonymdev/pubky";
+import { memoryTokenBudget, memoryTokenBucket, postgresTokenBudget } from "./budget.js";
+import { ownerBudgetKey } from "./env.js";
+import { TEST_OWNER, testTenant } from "./test-helpers.js";
+
+const BOT_A = Keypair.fromSecret(new Uint8Array(32).fill(0xaa)).publicKey.z32();
+const BOT_B = Keypair.fromSecret(new Uint8Array(32).fill(0xbb)).publicKey.z32();
+
+describe("owner-keyed budgets", () => {
+  it("two bindings under the same owner share one bucket and one daily ceiling", async () => {
+    const t1 = testTenant({ bot: BOT_A, owner: TEST_OWNER });
+    const t2 = testTenant({ bot: BOT_B, owner: TEST_OWNER });
+    expect(ownerBudgetKey(t1.owner)).toBe(`pubchi:${TEST_OWNER}`);
+    expect(ownerBudgetKey(t1.owner)).toBe(ownerBudgetKey(t2.owner));
+
+    const bucket = memoryTokenBucket({ ratePerSec: 0.0001, burst: 1 });
+    expect(bucket.take(t1)).toBe(true);
+    expect(bucket.take(t2)).toBe(false);
+
+    const budget = memoryTokenBudget({ dailyCeiling: 10, perRequestCap: 10 });
+    const first = await budget.reserve(t1, 10);
+    expect(first.ok).toBe(true);
+    const second = await budget.reserve(t2, 1);
+    expect(second).toEqual({ ok: false, code: "BUDGET_EXCEEDED" });
+  });
+
+  it("concurrent reserve does not overshoot the ceiling", async () => {
+    const tenant = testTenant();
+    const budget = memoryTokenBudget({ dailyCeiling: 10, perRequestCap: 10 });
+    const results = await Promise.all([budget.reserve(tenant, 8), budget.reserve(tenant, 8)]);
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.filter((r) => !r.ok)).toHaveLength(1);
+    expect(budget.spent.get(ownerBudgetKey(tenant.owner))).toBe(8);
+  });
+
+  it("refund restores budget so a later reserve can succeed", async () => {
+    const tenant = testTenant();
+    const budget = memoryTokenBudget({ dailyCeiling: 10, perRequestCap: 10 });
+    const reserved = await budget.reserve(tenant, 10);
+    expect(reserved.ok).toBe(true);
+    if (!reserved.ok) return;
+    await budget.refund(reserved.reservation);
+    const again = await budget.reserve(tenant, 10);
+    expect(again.ok).toBe(true);
+  });
+
+  it("resizes an existing reservation without reopening the ceiling race", async () => {
+    const tenant = testTenant();
+    const budget = memoryTokenBudget({ dailyCeiling: 10, perRequestCap: 10 });
+    const reserved = await budget.reserve(tenant, 10);
+    expect(reserved.ok).toBe(true);
+    if (!reserved.ok) return;
+    const resized = await budget.resize(reserved.reservation, 1);
+    expect(resized.tokens).toBe(1);
+    expect(budget.spent.get(ownerBudgetKey(tenant.owner))).toBe(1);
+    await budget.settle(resized);
+    expect(budget.resized.size).toBe(0);
+  });
+
+  it("clamps resize-up and makes a second resize a no-op", async () => {
+    const tenant = testTenant();
+    const budget = memoryTokenBudget({ dailyCeiling: 10, perRequestCap: 10 });
+    const reserved = await budget.reserve(tenant, 8);
+    expect(reserved.ok).toBe(true);
+    if (!reserved.ok) return;
+    const resized = await budget.resize(reserved.reservation, 1);
+    expect(resized.tokens).toBe(1);
+    const again = await budget.resize(reserved.reservation, 8);
+    expect(again.tokens).toBe(1);
+    expect(budget.spent.get(ownerBudgetKey(tenant.owner))).toBe(1);
+  });
+
+  it("keeps terminal reservations terminal across settle and refund sequences", async () => {
+    const tenant = testTenant();
+    const budget = memoryTokenBudget({ dailyCeiling: 30, perRequestCap: 10 });
+
+    const settled = await budget.reserve(tenant, 10);
+    expect(settled.ok).toBe(true);
+    if (!settled.ok) return;
+    await budget.settle(settled.reservation);
+    expect((await budget.resize(settled.reservation, 1)).tokens).toBe(10);
+    await budget.refund(settled.reservation);
+    expect(budget.spent.get(ownerBudgetKey(tenant.owner))).toBe(10);
+
+    const resized = await budget.reserve(tenant, 10);
+    expect(resized.ok).toBe(true);
+    if (!resized.ok) return;
+    const resizedReservation = await budget.resize(resized.reservation, 4);
+    await budget.refund(resizedReservation);
+    expect((await budget.resize(resizedReservation, 5)).tokens).toBe(0);
+
+    const refunded = await budget.reserve(tenant, 10);
+    expect(refunded.ok).toBe(true);
+    if (!refunded.ok) return;
+    await budget.refund(refunded.reservation);
+    await budget.refund(refunded.reservation);
+    expect((await budget.resize(refunded.reservation, 5)).tokens).toBe(0);
+    expect(budget.spent.get(ownerBudgetKey(tenant.owner))).toBe(10);
+    expect(budget.resized.size).toBe(0);
+  });
+
+  it("keeps a terminal marker effective across UTC midnight", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-01T23:59:59Z"));
+      const tenant = testTenant();
+      const budget = memoryTokenBudget({ dailyCeiling: 10, perRequestCap: 10 });
+      const reserved = await budget.reserve(tenant, 10);
+      expect(reserved.ok).toBe(true);
+      if (!reserved.ok) return;
+      await budget.settle(reserved.reservation);
+      vi.setSystemTime(new Date("2026-01-02T00:00:01Z"));
+      expect((await budget.resize(reserved.reservation, 1)).tokens).toBe(10);
+      await budget.refund(reserved.reservation);
+      expect(budget.spent.get(ownerBudgetKey(tenant.owner))).toBe(10);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("settles a reservation into the day it was created", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-01T23:59:59Z"));
+      const tenant = testTenant();
+      const budget = memoryTokenBudget({ dailyCeiling: 20, perRequestCap: 20 });
+      const reserved = await budget.reserve(tenant, 10);
+      expect(reserved.ok).toBe(true);
+      if (!reserved.ok) return;
+      vi.setSystemTime(new Date("2026-01-02T00:00:01Z"));
+      await budget.settle(reserved.reservation);
+      expect(budget.spentByDay.get(`pubchi:${tenant.owner}:2026-01-01`)).toBe(10);
+      expect(budget.spentByDay.get(`pubchi:${tenant.owner}:2026-01-02`)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("prunes daily spend older than two UTC days", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-01-03T12:00:00Z"));
+      const tenant = testTenant();
+      const budget = memoryTokenBudget({ dailyCeiling: 20, perRequestCap: 20 });
+      budget.spentByDay.set(`pubchi:${tenant.owner}:2025-12-31`, 1);
+      budget.spentByDay.set(`pubchi:${tenant.owner}:2026-01-01`, 2);
+      await budget.reserve(tenant, 0);
+      expect(budget.spentByDay.has(`pubchi:${tenant.owner}:2025-12-31`)).toBe(false);
+      expect(budget.spentByDay.get(`pubchi:${tenant.owner}:2026-01-01`)).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("caps terminal reservations with FIFO eviction", async () => {
+    const budget = memoryTokenBudget({ dailyCeiling: 1, perRequestCap: 1 });
+    const utcDay = new Date().toISOString().slice(0, 10);
+    for (let index = 0; index < 100_000; index += 1) {
+      budget.terminalReservations.set(`terminal-${index}`, {
+        id: `terminal-${index}`,
+        key: "pubchi:cap",
+        tokens: 0,
+        owner: TEST_OWNER,
+        utcDay,
+      });
+    }
+    await budget.refund({
+      id: "terminal-100000",
+      key: "pubchi:cap",
+      tokens: 0,
+      owner: TEST_OWNER,
+      utcDay,
+    });
+    expect(budget.terminalReservations.size).toBe(100_000);
+    expect(budget.terminalReservations.has("terminal-0")).toBe(false);
+    expect(budget.terminalReservations.has("terminal-100000")).toBe(true);
+  });
+});
+
+const pgUrl = process.env.DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_pubchi_w3";
+
+describe("postgres token budget", () => {
+  const pool = new pg.Pool({ connectionString: pgUrl });
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it("releases the client when BEGIN rejects", async () => {
+    const release = vi.fn<pg.PoolClient["release"]>();
+    const query = vi.fn<(sql: string) => Promise<{ rows: never[] }>>()
+      .mockRejectedValueOnce(new Error("begin failed"))
+      .mockResolvedValue({ rows: [] });
+    const client = Object.assign(new pg.Client(), { query, release });
+    const budget = postgresTokenBudget({
+      query: () => { throw new Error("expected a transaction on the connected client"); },
+      connect: async () => client,
+    }, { dailyCeiling: 10, perRequestCap: 10 });
+
+    await expect(budget.reserve(testTenant(), 1, TEST_OWNER)).rejects.toThrow("begin failed");
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it("UTC-day window ignores session TimeZone", async () => {
+    const client = await pool.connect();
+    const key = `pubchi:k1-utc-${Date.now()}`;
+    const tenant = testTenant({ owner: key.slice("pubchi:".length) });
+    try {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS pubchi_budget_day (
+          mention_key TEXT NOT NULL,
+          utc_day DATE NOT NULL,
+          reserved BIGINT NOT NULL DEFAULT 0,
+          PRIMARY KEY (mention_key, utc_day)
+        )
+      `);
+      await client.query("DELETE FROM pubchi_budget_day WHERE mention_key = $1", [key]);
+      await client.query("SET TIME ZONE 'Asia/Tokyo'");
+      const days = await client.query<{ tokyo: string; utc: string }>(
+        `SELECT CURRENT_DATE::text AS tokyo, (now() AT TIME ZONE 'UTC')::date::text AS utc`,
+      );
+      expect(days.rows[0]?.tokyo).toBeTruthy();
+      expect(days.rows[0]?.utc).toBeTruthy();
+      if (days.rows[0] && days.rows[0].tokyo !== days.rows[0].utc) {
+        await client.query(
+          `INSERT INTO pubchi_budget_day (mention_key, utc_day, reserved) VALUES ($1, CURRENT_DATE, 999999)`,
+          [key],
+        );
+      }
+      const budget = postgresTokenBudget({ query: client.query.bind(client) }, { dailyCeiling: 10, perRequestCap: 5 });
+      const checkBefore = await budget.check(tenant);
+      expect(checkBefore.ok).toBe(true);
+      const reserved = await budget.reserve(tenant, 3);
+      expect(reserved.ok).toBe(true);
+      const stored = await client.query<{ utc_day: string }>(
+        `SELECT utc_day::text FROM pubchi_budget_day
+         WHERE mention_key = $1 AND utc_day = (now() AT TIME ZONE 'UTC')::date`,
+        [key],
+      );
+      expect(stored.rows[0]?.utc_day).toBe(days.rows[0]?.utc);
+      const checkAfter = await budget.check(tenant);
+      expect(checkAfter.ok).toBe(true);
+    } finally {
+      await client.query("DELETE FROM pubchi_budget_day WHERE mention_key = $1", [key]);
+      await client.query("SET TIME ZONE DEFAULT");
+      client.release();
+    }
+  });
+
+  it("enforces the owner ceiling on the first reservation of a UTC day", async () => {
+    const tenant = testTenant({ owner: `first-reservation-${Date.now()}` });
+    const budget = postgresTokenBudget(pool, { dailyCeiling: 5, perRequestCap: 10 });
+    try {
+      expect(await budget.reserve(tenant, 6)).toEqual({ ok: false, code: "BUDGET_EXCEEDED" });
+      expect((await budget.reserve(tenant, 5)).ok).toBe(true);
+    } finally {
+      await pool.query("DELETE FROM pubchi_budget_day WHERE mention_key = $1", [ownerBudgetKey(tenant.owner)]);
+    }
+  });
+
+  it("atomic reserve rejects a concurrent overshoot", async () => {
+    const client = await pool.connect();
+    const owner = `k1owner${Date.now().toString(16).padEnd(52, "a").slice(0, 52)}`;
+    const tenant = testTenant({ owner });
+    const key = ownerBudgetKey(owner);
+    try {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS pubchi_budget_day (
+          mention_key TEXT NOT NULL,
+          utc_day DATE NOT NULL,
+          reserved BIGINT NOT NULL DEFAULT 0,
+          PRIMARY KEY (mention_key, utc_day)
+        )
+      `);
+      await client.query("DELETE FROM pubchi_budget_day WHERE mention_key = $1", [key]);
+      const budget = postgresTokenBudget(pool, { dailyCeiling: 10, perRequestCap: 10 });
+      const results = await Promise.all([budget.reserve(tenant, 8), budget.reserve(tenant, 8)]);
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(results.filter((r) => !r.ok)).toHaveLength(1);
+      const row = await client.query<{ reserved: string }>(
+        `SELECT reserved::text FROM pubchi_budget_day WHERE mention_key = $1`,
+        [key],
+      );
+      expect(row.rows[0]?.reserved).toBe("8");
+    } finally {
+      await client.query("DELETE FROM pubchi_budget_day WHERE mention_key = $1", [key]);
+      client.release();
+    }
+  });
+
+  it("rolls back the owner reservation when the signer sub-cap rejects", async () => {
+    const client = await pool.connect();
+    const owner = `k1signerrollback${Date.now().toString(16).padEnd(52, "a").slice(0, 52)}`;
+    const tenant = testTenant({ owner });
+    const key = ownerBudgetKey(owner);
+    const signerKey = `pubchi:${owner}:signer:${TEST_OWNER}`;
+    try {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS pubchi_budget_day (
+          mention_key TEXT NOT NULL,
+          utc_day DATE NOT NULL,
+          reserved BIGINT NOT NULL DEFAULT 0,
+          PRIMARY KEY (mention_key, utc_day)
+        )
+      `);
+      await client.query("DELETE FROM pubchi_budget_day WHERE mention_key IN ($1, $2)", [key, signerKey]);
+      const budget = postgresTokenBudget(pool, { dailyCeiling: 10, perRequestCap: 10, signerDailyCeiling: 1 });
+      const reserved = await budget.reserve(tenant, 10, TEST_OWNER);
+      expect(reserved).toEqual({ ok: false, code: "BUDGET_EXCEEDED" });
+      const rows = await client.query<{ mention_key: string; reserved: string }>(
+        `SELECT mention_key, reserved::text FROM pubchi_budget_day WHERE mention_key IN ($1, $2)`,
+        [key, signerKey],
+      );
+      expect(rows.rows).toEqual([]);
+    } finally {
+      await client.query("DELETE FROM pubchi_budget_day WHERE mention_key IN ($1, $2)", [key, signerKey]);
+      client.release();
+    }
+  });
+
+  it("keeps terminal reservations terminal across settle and refund sequences", async () => {
+    const client = await pool.connect();
+    const owner = `k1terminal${Date.now().toString(16).padEnd(52, "a").slice(0, 52)}`;
+    const tenant = testTenant({ owner });
+    const key = ownerBudgetKey(owner);
+    try {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS pubchi_budget_day (
+          mention_key TEXT NOT NULL,
+          utc_day DATE NOT NULL,
+          reserved BIGINT NOT NULL DEFAULT 0,
+          PRIMARY KEY (mention_key, utc_day)
+        )
+      `);
+      await client.query("DELETE FROM pubchi_budget_day WHERE mention_key = $1", [key]);
+      const budget = postgresTokenBudget({ query: client.query.bind(client) }, { dailyCeiling: 30, perRequestCap: 10 });
+
+      const settled = await budget.reserve(tenant, 10);
+      expect(settled.ok).toBe(true);
+      if (!settled.ok) return;
+      await budget.settle(settled.reservation);
+      expect((await budget.resize(settled.reservation, 1)).tokens).toBe(10);
+      await budget.refund(settled.reservation);
+
+      const resized = await budget.reserve(tenant, 10);
+      expect(resized.ok).toBe(true);
+      if (!resized.ok) return;
+      const resizedReservation = await budget.resize(resized.reservation, 4);
+      await budget.refund(resizedReservation);
+      expect((await budget.resize(resizedReservation, 5)).tokens).toBe(0);
+
+      const refunded = await budget.reserve(tenant, 10);
+      expect(refunded.ok).toBe(true);
+      if (!refunded.ok) return;
+      await budget.refund(refunded.reservation);
+      await budget.refund(refunded.reservation);
+      expect((await budget.resize(refunded.reservation, 5)).tokens).toBe(0);
+      const row = await client.query<{ reserved: string }>(
+        `SELECT reserved::text FROM pubchi_budget_day WHERE mention_key = $1`,
+        [key],
+      );
+      expect(row.rows[0]?.reserved).toBe("10");
+    } finally {
+      await client.query("DELETE FROM pubchi_budget_day WHERE mention_key = $1", [key]);
+      client.release();
+    }
+  });
+
+  it("keeps a terminal marker effective across UTC midnight", async () => {
+    const client = await pool.connect();
+    const owner = `k1midnight${Date.now().toString(16).padEnd(52, "a").slice(0, 52)}`;
+    const tenant = testTenant({ owner });
+    const key = ownerBudgetKey(owner);
+    try {
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS pubchi_budget_day (
+          mention_key TEXT NOT NULL,
+          utc_day DATE NOT NULL,
+          reserved BIGINT NOT NULL DEFAULT 0,
+          PRIMARY KEY (mention_key, utc_day)
+        )
+      `);
+      await client.query("DELETE FROM pubchi_budget_day WHERE mention_key = $1", [key]);
+      const budget = postgresTokenBudget({ query: client.query.bind(client) }, { dailyCeiling: 10, perRequestCap: 10 });
+      const reserved = await budget.reserve(tenant, 10);
+      expect(reserved.ok).toBe(true);
+      if (!reserved.ok) return;
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date(`${reserved.reservation.utcDay}T23:59:59Z`));
+      await budget.settle(reserved.reservation);
+      const nextDay = new Date(`${reserved.reservation.utcDay}T00:00:01Z`);
+      nextDay.setUTCDate(nextDay.getUTCDate() + 1);
+      vi.setSystemTime(nextDay);
+      expect((await budget.resize(reserved.reservation, 1)).tokens).toBe(10);
+      await budget.refund(reserved.reservation);
+      const row = await client.query<{ reserved: string }>(
+        `SELECT reserved::text FROM pubchi_budget_day WHERE mention_key = $1`,
+        [key],
+      );
+      expect(row.rows[0]?.reserved).toBe("10");
+    } finally {
+      vi.useRealTimers();
+      await client.query("DELETE FROM pubchi_budget_day WHERE mention_key = $1", [key]);
+      client.release();
+    }
+  });
+});

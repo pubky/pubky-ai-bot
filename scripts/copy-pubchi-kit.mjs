@@ -1,14 +1,14 @@
 import { copyFileSync, mkdirSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { build } from "esbuild";
-import app from "../package.json" with { type: "json" };
+import app from "../apps/pubchi/package.json" with { type: "json" };
 import kit from "../packages/bot-kit/package.json" with { type: "json" };
 
 // Trace compiled imports across the workspace link. Copy the original modules
 // so Node still resolves package exports and Scout's import.meta.url at runtime.
 const dependencies = { ...app.dependencies, ...kit.dependencies };
 const { metafile } = await build({
-  entryPoints: ["dist-pubchi/pubchi-main.js"],
+  entryPoints: ["apps/pubchi/dist/pubchi-main.js"],
   external: Object.keys(dependencies).filter((name) => name !== kit.name),
   bundle: true,
   format: "esm",

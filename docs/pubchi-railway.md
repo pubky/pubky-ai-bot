@@ -134,7 +134,7 @@ node dist/pubchi-migrate.js
 
 This explicit mode uses only `DATABASE_URL`, applies the checked-in
 Pubchi-only source migration manifest under
-`src/infrastructure/database/pubchi-migrations/`, which the build copies to
+`apps/pubchi/src/infrastructure/database/pubchi-migrations/`, which the build copies to
 `dist/infrastructure/database/pubchi-migrations/` and which the packaged
 runtime actually reads. It logs
 `"role":"pubchi-migrate","mode":"migration"` in its JSON output, and exits
@@ -166,7 +166,7 @@ schema `public`, `SELECT` on `pubchi_migrations`, `switches`, and
 `kill_switch`, `SELECT`/`INSERT`/`DELETE` on `pubchi_nonces`,
 `SELECT`/`INSERT`/`UPDATE` on `pubchi_budget_day`, and least-privilege `INSERT`
 only on `token_usage` (the runtime only inserts settlement rows in
-`packages/pubchi/src/budget.ts`). It also needs `SELECT`, `INSERT`, and
+`apps/pubchi/src/budget.ts`). It also needs `SELECT`, `INSERT`, and
 `DELETE` on `scout_queries` (NLQ daily budget counts, ScoutClient audit
 inserts, and Scout budget reservation cleanup in
 `packages/bot-kit/src/scout/budget.ts`; the runtime never `UPDATE`s that

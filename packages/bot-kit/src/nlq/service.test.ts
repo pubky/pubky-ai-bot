@@ -19,13 +19,13 @@ import { queryNlq, nlqPublicReason } from "./service.js";
 import { goldenWithoutRel, identitySummaryRules, startNlqScoutStub } from "./stub.js";
 import type { Config } from "../../../../src/config.js";
 import type { PlanExecutorPort } from "./plan-port.js";
-import { executeConversationalPlan } from "../../../../src/pubchi/plan-executor.js";
+import { executeConversationalPlan } from "../../../../apps/pubchi/src/plan-executor.js";
 import {
   createPubchiWebSearch,
   postgresPubchiWebBudget,
   PUBCHI_WEB_BUDGET_TOOL,
-} from "../../../../src/pubchi/web-search.js";
-import { ownerBudgetKey } from "../../../../src/pubchi/env.js";
+} from "../../../../apps/pubchi/src/web-search.js";
+import { ownerBudgetKey } from "../../../../apps/pubchi/src/env.js";
 import { UTC_DAY_START_SQL } from "../scout/budget.js";
 
 const kimiLiveFixture = JSON.parse(

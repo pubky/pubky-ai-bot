@@ -10,6 +10,8 @@ assert.ok(role === "pubchi" || role === "pubchi-migrate");
 const runtime = role === "pubchi";
 const entry = runtime ? "dist/pubchi-main.js" : "dist/pubchi-migrate.js";
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+assert.equal(pkg.name, "@pubky/pubchi");
+assert.ok(!readdirSync("node_modules/@pubky").includes("pubchi"), "Stale app workspace link");
 assert.equal(pkg.main, entry);
 assert.equal(pkg.scripts.start, "node " + entry);
 assert.ok(existsSync(entry), `Missing ${entry}`);
@@ -17,6 +19,8 @@ const kit = "packages/bot-kit/dist";
 assert.equal(typeof log.info, "function");
 for (const path of [
   "src",
+  "apps",
+  "dist/pubchi",
   "personas",
   "sources.yaml",
   "dist/main.js",
@@ -52,7 +56,7 @@ if (runtime) {
 } else {
   assert.deepEqual(readdirSync(kit), ["log.js"]);
 }
-assert.equal(existsSync("dist/pubchi/process.js"), runtime);
+assert.equal(existsSync("dist/process.js"), runtime);
 assert.equal(existsSync("node_modules/ai"), runtime);
 assert.deepEqual(readdirSync("dist/infrastructure/database/pubchi-migrations").sort(), migrations.sort());
 
