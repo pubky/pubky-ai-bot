@@ -46,7 +46,7 @@ for (const dir of directories) {
 
   // The migration entry isn't reachable from the runtime project. Check both
   // production input sets, counting shared modules only once.
-  const projects = [dir === "." ? "tsconfig.build.json" : join(dir, "tsconfig.json")];
+  const projects = [join(dir, dir === "." || manifest.name === "@pubky/jeb" ? "tsconfig.build.json" : "tsconfig.json")];
   if (manifest.name === "@pubky/pubchi") projects.push(join(dir, "tsconfig.migrate.json"));
   const source = resolve(dir, "src") + sep;
   const files = new Set<string>();

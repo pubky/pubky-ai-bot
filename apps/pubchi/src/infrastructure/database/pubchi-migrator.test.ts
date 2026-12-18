@@ -8,7 +8,7 @@ import {
   rewriteDatabaseName,
   suiteDatabaseName,
 } from "../../../../../tests/helpers/suite-database.js";
-import { DatabaseMigrator } from "../../../../../src/infrastructure/database/migrator.js";
+import { DatabaseMigrator } from "../../../../jeb/src/infrastructure/database/migrator.js";
 import { PubchiMigrator, type PubchiMigration } from "./pubchi-migrator.js";
 
 type LedgerRow = Pick<PubchiMigration, "version" | "filename" | "checksum">;

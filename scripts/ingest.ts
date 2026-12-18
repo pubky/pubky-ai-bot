@@ -1,5 +1,5 @@
 #!/usr/bin/env npx tsx
-import { runKnowledgeIngest } from "../src/knowledge/run-ingest.js";
+import { runKnowledgeIngest } from "../apps/jeb/src/knowledge/run-ingest.js";
 
 function argValue(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);

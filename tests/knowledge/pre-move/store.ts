@@ -1,11 +1,16 @@
 import pg from "pg";
-import { LOCAL_EMBED_DIM, type RetrievalResult, type SourceEntry, type SourceKind, type SourceStatus } from "../../../src/knowledge/types.js";
-import { toSqlVector } from "../../../src/knowledge/embed.js";
+import {
+  LOCAL_EMBED_DIM,
+  type RetrievalResult,
+  type SourceEntry,
+  type SourceKind,
+  type SourceStatus,
+} from "../../../apps/jeb/src/knowledge/types.js";
+import { toSqlVector } from "../../../apps/jeb/src/knowledge/embed.js";
 import { extraTsquery } from "./query.js";
 
 /** Retrieval score multiplier applied to chunks flagged suspect_injection at ingest (F-03). */
 export const SUSPECT_SCORE_FACTOR = 0.25;
-
 
 export class KnowledgeStore {
   constructor(readonly pool: pg.Pool) {}
@@ -90,7 +95,7 @@ export class KnowledgeStore {
       if (c.embedding.length !== LOCAL_EMBED_DIM) {
         throw new Error(`dimension mismatch: chunk embedding ${c.embedding.length}`);
       }
-      const content = c.content.replace(/\u0000/g, "");
+      const content = c.content.replaceAll("\u0000", "");
       await this.pool.query(
         `INSERT INTO knowledge_chunks (document_id, ordinal, content, embedding, metadata, content_hash)
          VALUES ($1,$2,$3,$4::vector,$5::jsonb,$6)`,
@@ -365,7 +370,10 @@ function queryPathBoost(query: string, sourceUrl: string | null): number {
   const GENERIC_LEAVES = new Set(["readme", "index", "license", "changelog"]);
   let b = 1;
   if (GENERIC_LEAVES.has(ln)) {
-    const segs = sourceUrl.toLowerCase().split("/").filter((p) => p && p !== leaf.toLowerCase());
+    const segs = sourceUrl
+      .toLowerCase()
+      .split("/")
+      .filter((p) => p && p !== leaf.toLowerCase());
     if (segs.some((p) => p.length >= 4 && qn.includes(compact(p)))) b *= 1.75;
   } else if (ln.length >= 3 && qn.includes(ln)) b *= 1.9;
   else if (ln.length >= 8) {
@@ -375,24 +383,28 @@ function queryPathBoost(query: string, sourceUrl: string | null): number {
       .filter((p) => p.length >= 4);
     if (pieces.filter((p) => q.includes(p)).length >= 2) b *= 1.45;
   }
-  if (/bitkit-core\/blob\/[^/]+\/README\.md$/i.test(sourceUrl) && /\b(blocktank|gift|uniffi|python|bitkit-core|bindings)\b/i.test(q))
+  if (
+    /bitkit-core\/blob\/[^/]+\/README\.md$/i.test(sourceUrl) &&
+    /\b(blocktank|gift|uniffi|python|bitkit-core|bindings)\b/i.test(q)
+  )
     b *= 2.2;
   if (/bitkit-core/i.test(sourceUrl) && /create_order|blocktank order|uniffi|python/i.test(q)) b *= 1.85;
   if (/mainlinedht|glossary/i.test(sourceUrl) && /\bmainline\b/.test(q)) b *= 1.75;
   if (/pkarr.*README|\/pkarr\/|pkarr\/blob/i.test(sourceUrl) && /\bpkarr\b/i.test(q)) b *= 2.2;
-  if (/pubky-app-specs|\/SPEC\.md/i.test(sourceUrl) && /\bprofile\b|\breply\b|\btags?\b|\bspecs?\b/i.test(q))
-    b *= 2.2;
+  if (/pubky-app-specs|\/SPEC\.md/i.test(sourceUrl) && /\bprofile\b|\breply\b|\btags?\b|\bspecs?\b/i.test(q)) b *= 2.2;
   if (/pubky\.org\/FAQ\.md/i.test(sourceUrl) && /\bslashtags?\b|\bhypercore\b|\bhistorical\b/i.test(q)) b *= 2.4;
   if (/slashtags/i.test(sourceUrl) && /\bslashtags?\b/i.test(q)) b *= 2.4;
-  if (/pubky\.org\/GettingStarted\.md/i.test(sourceUrl) && /\bhomeserver\b|\bdatabase\b|\bconfig(?:uration)?\b|\bpostgres(?:ql)?\b/i.test(q))
+  if (
+    /pubky\.org\/GettingStarted\.md/i.test(sourceUrl) &&
+    /\bhomeserver\b|\bdatabase\b|\bconfig(?:uration)?\b|\bpostgres(?:ql)?\b/i.test(q)
+  )
     b *= 2.0;
   if (/pubky-core.*AUTH\.md|\/AUTH\.md/i.test(sourceUrl) && /\bsession\b|\bcookie\b|\byear\b|\bttl\b/i.test(q))
     b *= 2.5;
   if (/pubky-nexus.*README|pubky-nexus/i.test(sourceUrl) && /\bnexus\b|\bingest\b|\bevent\b|\bsearch\b/i.test(q))
     b *= 2.0;
   if (/Notifications\.md/i.test(sourceUrl) && /\bnotification\b/i.test(q)) b *= 2.5;
-  if (/pubky\.org\/Architecture\.md/i.test(sourceUrl) && /\bapplication[- ]layer\b|\bcomponents?\b/i.test(q))
-    b *= 2.3;
+  if (/pubky\.org\/Architecture\.md/i.test(sourceUrl) && /\bapplication[- ]layer\b|\bcomponents?\b/i.test(q)) b *= 2.3;
   if (/pubky-nexus/i.test(sourceUrl) && /\bmarketplace|listings|drops\b/i.test(q)) b *= 1.8;
   if (/\/SPEC\.md/i.test(sourceUrl) && /\bpubkyappfeed\b/i.test(q)) b *= 1.95;
   if (/pubkyring/i.test(sourceUrl) && /\bring\b/.test(q) && /\bkeys?\b/.test(q)) b *= 1.7;

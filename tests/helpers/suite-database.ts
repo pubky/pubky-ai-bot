@@ -211,7 +211,7 @@ export async function ensureSuiteDatabase(url: string): Promise<void> {
 }
 
 export async function migrateSuiteDatabase(url: string): Promise<void> {
-  const { Store } = await import("../../src/db.js");
+  const { Store } = await import("../../apps/jeb/src/db.js");
   const store = new Store(url);
   try {
     await store.migrate();

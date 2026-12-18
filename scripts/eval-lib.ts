@@ -4,9 +4,9 @@ import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { embedderFromEnv } from "../src/knowledge/embed.js";
-import { retrieveKnowledge } from "../src/knowledge/retrieve.js";
-import { KnowledgeStore } from "../src/knowledge/store.js";
+import { embedderFromEnv } from "../apps/jeb/src/knowledge/embed.js";
+import { retrieveKnowledge } from "../apps/jeb/src/knowledge/retrieve.js";
+import { KnowledgeStore } from "../apps/jeb/src/knowledge/store.js";
 
 export const EVAL_CATEGORIES = [
   "pubky-architecture-identity",
@@ -340,7 +340,7 @@ export function statusLabelled(answer: string, label: StatusLabel): boolean {
         a,
       );
     default:
-      return new RegExp(`\\b${label}\\b`, "i").test(a);
+      return new RegExp(`\\b${String(label)}\\b`, "i").test(a);
   }
 }
 
@@ -427,9 +427,7 @@ export async function runRetrievalEval(pool: pg.Pool, questions: EvalQuestion[])
     const result = await retrieveKnowledge(store, embedder, q.question, { k: 5 });
     const topUrls = result.chunks.map((c) => c.source_url).filter((u): u is string => Boolean(u));
     const missing = q.required_sources.filter((frag) => !topUrls.some((u) => sourceFragmentMatches(u, frag)));
-    const hit = q.required_sources.length === 0 ? true : missing.length < q.required_sources.length;
-    const anyRequired =
-      q.required_sources.length === 0 ? true : q.required_sources.some((frag) => topUrls.some((u) => sourceFragmentMatches(u, frag)));
+    const anyRequired = q.required_sources.length === 0 || missing.length < q.required_sources.length;
     const topStatus = result.chunks[0]?.status ?? null;
     let historicalStatusOk: boolean | null = null;
     if (q.status_label === "historical") {
@@ -480,10 +478,7 @@ export async function runRetrievalEval(pool: pg.Pool, questions: EvalQuestion[])
 }
 
 export function formatRetrievalTable(report: RetrievalEvalReport): string {
-  const lines = [
-    "| Category | Answerable | Hits | Rate |",
-    "| --- | --- | --- | --- |",
-  ];
+  const lines = ["| Category | Answerable | Hits | Rate |", "| --- | --- | --- | --- |"];
   for (const cat of EVAL_CATEGORIES) {
     const s = report.perCategory[cat];
     const pct = (s.rate * 100).toFixed(1);

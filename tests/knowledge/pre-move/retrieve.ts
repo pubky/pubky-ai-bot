@@ -1,7 +1,7 @@
-import type { Embedder } from "../../../src/knowledge/embed.js";
+import type { Embedder } from "../../../apps/jeb/src/knowledge/embed.js";
 import { embeddingQuery } from "./query.js";
 import { isHistoricalQuery, KnowledgeStore, type ExplainHit } from "./store.js";
-import type { RetrievalResult } from "../../../src/knowledge/types.js";
+import type { RetrievalResult } from "../../../apps/jeb/src/knowledge/types.js";
 
 export async function retrieveKnowledge(
   store: KnowledgeStore,

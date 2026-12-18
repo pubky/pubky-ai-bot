@@ -1,32 +1,43 @@
 # Environment Variable Manifest
 
-For [Jeb-only staging](jeb-staging.md), use §1. Set
-`JEB_KNOWLEDGE_ENDPOINT_ENABLED=0` and omit `JEB_KNOWLEDGE_PRIVATE_HOST` and
-`PUBCHI_KNOWLEDGE_TOKEN`. Jeb still searches the corpus in its own database.
-The templates below assume a joint deployment with private retrieval enabled.
-Verify the example identities and endpoints and replace angle-bracket
-placeholders before use. Supply secrets through the platform secret store.
+For [Jeb-only staging](jeb-staging.md), use §1. Jeb ingests and searches its
+corpus directly in PostgreSQL. It has no retrieval listener or enable flag.
+Keep the private hostname, listener settings and `PUBCHI_KNOWLEDGE_TOKEN` off
+Jeb, including its publisher.
+
+The Pubchi staging and production examples assume private retrieval is enabled.
+If you use it, configure [Knowledge](knowledge.md) separately. Otherwise set
+`PUBCHI_KNOWLEDGE_ENABLED=0` on Pubchi and omit the retrieval URL and token.
+Verify example identities and endpoints, replace angle-bracket placeholders
+and supply secrets through the platform secret store.
 
 - Jeb [staging](../../ops/env/jeb.staging.env.example) and [production](../../ops/env/jeb.prod.env.example)
 - Pubchi [staging](../../ops/env/pubchi.staging.env.example), [production](../../ops/env/pubchi.prod.env.example) and [migrator](../../ops/env/pubchi-migrate.env.example)
+- [Knowledge](../../ops/env/knowledge.env.example) with separate credentials and DNS per environment
 
-By default, the optional `JEB_ENV_NAMES_FILE` check in `scripts/ops/preflight-handoff.sh`
-requires `ADMIN_TOKEN`, `JEB_KNOWLEDGE_PRIVATE_HOST` and `PUBCHI_KNOWLEDGE_TOKEN`
-even when their listeners are off. For standalone Jeb use
-[`--jeb-only` when available](jeb-staging.md#check-readiness). If any of the
-three names are intentionally absent and that option is unavailable, leave
-`JEB_ENV_NAMES_FILE` unset, check the names manually and record the skip.
+### Preflight inventories
 
-Legend for "On migration":
+Give [preflight](../../scripts/ops/preflight-handoff.sh) one variable name
+per line, without values. The files are optional and checked outside
+`--db-only` mode.
 
-- **re-issue**: generate or obtain a new value in the target environment; never
-  copy the old secret.
-- **copy**: public and signing keys of the identity being transferred (see
-  [infra-handoff.md](infra-handoff.md#6-publisher-key-custody)).
-- **re-derive**: platform-dependent value (hostname, origin, proxy, port)
-  derived from target topology.
-- **template**: non-secret setting; copy the concrete value from the matching
-  `ops/env/*.env.example` template (or use the documented code default).
+- `JEB_ENV_NAMES_FILE` rejects `PUBCHI_KNOWLEDGE_TOKEN` in every mode. Joint
+  checks expect `ADMIN_TOKEN`. For [standalone Jeb](jeb-staging.md#check-readiness),
+  `--jeb-only` requires `JEB_WRITER_EPOCH` in the inventory and `JEB_DATABASE_URL`
+  in the operator shell. Omit all Pubchi and Knowledge check inputs.
+- `KNOWLEDGE_ENV_NAMES_FILE` requires `DATABASE_URL`, `JEB_KNOWLEDGE_PRIVATE_HOST`
+  and `PUBCHI_KNOWLEDGE_TOKEN`. Bind address and port are optional. The check
+  rejects signing keys, unrelated credentials and other services' database URLs.
+- `PUBCHI_ENV_NAMES_FILE` assumes the joint template, including the retrieval
+  flag, URL and token. Use `PUBCHI_MIGRATOR_ENV_NAMES_FILE` for the one-shot job.
+  If a disabled feature makes a template check inapplicable, check the
+  inventory manually and record the omission. Never add an unused secret to
+  satisfy a check.
+
+In the migration column, **re-issue** means obtaining a new secret in the
+target environment. **Copy** applies to the keys of a transferred identity.
+**Re-derive** means choosing a value for the target platform. **Template**
+means using the matching example or documented default.
 
 ## 1. Jeb (`--role all` / `Dockerfile`)
 
@@ -58,7 +69,7 @@ before migrating the empty database. Follow the
 | `JEB_CONTRACT_MODE` | Contract-test safety mode (`1` refuses operator profile/post scripts and requires loopback Nexus) | no | Unset | Keep unset in production/staging |
 | `JEB_KNOWLEDGE_TEST_DATABASE_URL`, `JEB_EVAL_DATABASE_URL` | Local test/eval database URLs (never set in production containers) | local only | Unset | Omit |
 
-### Network, ports, admin, and private knowledge endpoint
+### Network, ports and admin
 
 | Name | Purpose | Secret | Default / prod template | On migration |
 |---|---|---|---|---|
@@ -68,10 +79,6 @@ before migrating the empty database. Follow the
 | `JEB_ADMIN_PORT` | Optional HTTP admin listener port on `publish`. **No code default; unset disables the listener.** When set, `listenAdmin` unconditionally binds `127.0.0.1` regardless of `JEB_BIND` | no | Unset | Optional; leave unset unless loopback HTTP admin is needed |
 | `ADMIN_TOKEN` | Bearer token for `POST /admin/switch/{name}` on the loopback admin listener | **yes** | Unset | **re-issue** only when enabling `JEB_ADMIN_PORT` |
 | `JEB_LOG_LEVEL` | Pino log level | no | `info` | **template** |
-| `JEB_KNOWLEDGE_ENDPOINT_ENABLED` | Enable Jeb's private HTTP retrieval endpoint for Pubchi | no | `1` in joint templates (code default `0`) | Set `0` for Jeb alone |
-| `JEB_KNOWLEDGE_BIND`, `JEB_KNOWLEDGE_PORT` | Listen address and port for `/internal/knowledge/retrieve` | no | `::` / `8091` | **template** |
-| `JEB_KNOWLEDGE_PRIVATE_HOST` | Required when `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`. Set the internal DNS hostname only, without a scheme, port or path | no | `<jeb-private-host>` | **re-derive** to target private DNS name |
-| `PUBCHI_KNOWLEDGE_TOKEN` | Shared 32+ byte bearer token for private retrieval over HTTP | **yes** | Unset | When enabled, **re-issue** identically on Jeb and Pubchi. Restart Jeb first |
 
 ### Brain, models, embeddings, and budgets
 
@@ -113,14 +120,14 @@ before migrating the empty database. Follow the
 | `JEB_DRAFTS_ENABLED`, `JEB_PROACTIVE_MAX_PER_DAY`, `JEB_DRAFT_WINDOW_DAYS`, `JEB_DRAFT_WHAT_CHANGED_ENABLED`, `JEB_DRAFT_THREAD_WORTH_READING_ENABLED`, `JEB_DRAFT_THE_DISAGREEMENT_ENABLED`, `JEB_DRAFT_NEW_CONNECTION_ENABLED`, `JEB_DRAFT_PUBKY_EXPLAINED_ENABLED`, `JEB_DRAFT_RELEASE_RADAR_ENABLED` | Proactive draft generator toggles and lookback window (all disabled by default) | no | `0` / `1` / `7` | **template** |
 | `JEB_GITHUB_TOKEN` | Read-only public-repo GitHub token scoped exclusively to the standalone `drafts` CLI/job (strictly excluded from `ingest`, `reason`, `publish`, and Jeb runtime containers; `--role publish` refuses to start if set) | **yes** | Unset on Jeb runtime/publisher | **re-issue** on drafts job only, or omit |
 
-## 2. Pubchi runtime (`--role pubchi` / `Dockerfile.pubchi`)
+## 2. Pubchi runtime (`Dockerfile.pubchi`)
 
 | Name | Purpose | Secret | Default / prod template | On migration |
 |---|---|---|---|---|
 | `DATABASE_URL` | Least-privilege `pubchi_runtime` PostgreSQL URL (dedicated Pubchi DB; never Jeb's DB) | **yes** | Secret store | **re-issue** (`ops/sql/bootstrap-pubchi-init.sql` + `bootstrap-pubchi-grants.sql`) |
 | `JEB_BRAIN` | **Required at boot** by `assertPubchiProductionConfig` (`moonshot`, `openai-compatible`, or `ollama`) | no | `moonshot` | **template** |
 | `JEB_MODEL_API_KEY` | Moonshot key for hosted brain and Pubchi Kimi web search (required unless `JEB_BRAIN=ollama`) | **yes** | Secret store | **re-issue** |
-| `JEB_MODEL`, `JEB_MODEL_BASE_URL`, `PUBCHI_MODEL_FALLBACK`, `PUBCHI_MODEL_FALLBACK_AFTER_MS` | `--role pubchi` pins primary model `PHASE0_BRAIN.model_id` (`kimi-k3.1-pro`) with fallback `kimi-k3` after `15000` ms (`PUBCHI_MODEL_FALLBACK=off` disables fallback); `JEB_MODEL_BASE_URL` required only for `openai-compatible` | no | See `ops/env/pubchi.*.env.example` | **template** |
+| `JEB_MODEL`, `JEB_MODEL_BASE_URL`, `PUBCHI_MODEL_FALLBACK`, `PUBCHI_MODEL_FALLBACK_AFTER_MS` | Pubchi pins the primary model `PHASE0_BRAIN.model_id` (`kimi-k3.1-pro`) with fallback `kimi-k3` after `15000` ms (`PUBCHI_MODEL_FALLBACK=off` disables fallback); `JEB_MODEL_BASE_URL` required only for `openai-compatible` | no | See `ops/env/pubchi.*.env.example` | **template** |
 | `PUBCHI_SELF_HOSTED_BRAIN_API_KEY` | Optional API key for self-hosted brain endpoints | **yes** | Unset | Omit for hosted Moonshot |
 | `JEB_NEXUS_URL`, `JEB_SCOUT_URL`, `JEB_SCOUT_RAW_ENABLED`, `JEB_TESTNET` | Required HTTPS Nexus/Scout URLs (`JEB_SCOUT_RAW_ENABLED=1` on Pubchi) | no | See `ops/env/pubchi.*.env.example` | **template** |
 | `PORT`, `PUBCHI_PORT`, `PUBCHI_BIND`, `PUBCHI_BIND_DANGEROUS`, `PUBCHI_TRUST_PROXY` | `PUBCHI_PORT` overrides platform-injected `PORT` (default `3015`). Non-loopback `PUBCHI_BIND=0.0.0.0` requires `PUBCHI_BIND_DANGEROUS=1`. Set `PUBCHI_TRUST_PROXY=1` only behind a trusted proxy | no | `0.0.0.0`, `1`, `1` (leave `PUBCHI_PORT` unset when platform injects `PORT`) | **re-derive** to target proxy/port |
@@ -128,14 +135,16 @@ before migrating the empty database. Follow the
 | `PUBCHI_ALLOWED_ORIGINS` | **Required** for public bind: comma-separated exact browser origins for CORS (never `*`) | no | `https://pubky.app,https://bots.pubky.app` | **template** (add any preview/new App origins) |
 | `PUBCHI_V1_SUNSET`, `PUBCHI_DELEGATION_CAP_AT` | Optional ISO-8601 instants with explicit zone offset. The optional `PUBCHI_ENV_NAMES_FILE` preflight check requires both names | no | Unset in code. Templates include example dates | Confirm the [protocol cutover policy](../pubchi-railway.md) before using the dates |
 | `PUBCHI_REQUIRE_DEVICE_SIGNER` | Optional device-signer enforcement | no | `0` | **template** |
-| `PUBCHI_KNOWLEDGE_ENABLED`, `PUBCHI_KNOWLEDGE_URL`, `PUBCHI_KNOWLEDGE_PER_OWNER_DAY` | Private HTTP knowledge retrieval client (`1`, `http://<jeb-private-host>:8091/internal/knowledge/retrieve`, default `20`) | no | See `ops/env/pubchi.*.env.example` | **re-derive** `PUBCHI_KNOWLEDGE_URL` to target private host |
-| `PUBCHI_KNOWLEDGE_TOKEN` | Shared 32+ byte bearer token matching Jeb's knowledge endpoint | **yes** | Secret store | **re-issue** identically with Jeb; restart Jeb first |
+| `PUBCHI_KNOWLEDGE_ENABLED` | Set to `1` to use the private Knowledge service | no | Off in code and Compose, on in joint templates | Enable after the reader passes its probes |
+| `PUBCHI_KNOWLEDGE_URL` | Full private URL, for example `http://<knowledge-private-host>:8091/internal/knowledge/retrieve` | no | Required when enabled | **re-derive** using the host configured on Knowledge |
+| `PUBCHI_KNOWLEDGE_TOKEN` | Bearer token shared only with Knowledge | **yes** | Required when enabled | **re-issue** a matching value per environment |
+| `PUBCHI_KNOWLEDGE_PER_OWNER_DAY` | Daily retrieval budget per owner | no | `20` | **template** |
 | `PUBCHI_DAILY_TOKEN_CEILING`, `PUBCHI_PER_REQUEST_TOKEN_CAP`, `PUBCHI_BODY_MAX_BYTES`, `PUBCHI_REQUEST_TIMEOUT_MS`, `PUBCHI_BUCKET_RATE_PER_SEC`, `PUBCHI_BUCKET_BURST`, `PUBCHI_PREAUTH_RPS`, `PUBCHI_PREAUTH_BURST`, `PUBCHI_PREAUTH_IP_RPS`, `PUBCHI_PREAUTH_IP_BURST` | Budgets and rate limits (`PUBCHI_DAILY_TOKEN_CEILING=1000000` in prod/staging templates vs `200000` code default; remaining vars use `.env.example` defaults) | no | See `ops/env/pubchi.*.env.example` | **template** |
 | `PUBCHI_BASIS_V2`, `PUBCHI_FEED_PROPOSAL_V2`, `PUBCHI_PLANNER_ENABLED`, `PUBCHI_PLANNER_COHORT_PERCENT`, `PUBCHI_COMPOSED_CYPHER_ENABLED`, `PUBCHI_COMPOSED_CYPHER_COHORT_PERCENT` | Rollout feature flags (all enabled at `100`% in prod/staging templates) | no | `1` / `100` | **template** |
 | `PUBCHI_COHORT_SALT`, `PUBCHI_LOG_HASH_KEY` | Optional cohort hashing salt (required only when a cohort percent is strictly between `0` and `100`) and optional log-hashing HMAC key | **yes** | Unset | Re-issue if partial cohorts or keyed log hashing are enabled |
 | `PUBCHI_WEB_ENABLED`, `PUBCHI_WEB_PROVIDER`, `PUBCHI_WEB_PER_OWNER_DAY`, `PUBCHI_WEB_GLOBAL_DAY` | Search-only web action (`1`, `kimi`, `5`, `500`; independent from `JEB_WEB_PROVIDER`) | no | See `ops/env/pubchi.*.env.example` | **template** |
 
-### Boot-forbidden variables on `--role pubchi` (all 14)
+### Variables that prevent Pubchi runtime startup
 
 `assertPubchiProductionConfig` (`apps/pubchi/src/pubchi-production.ts`) and
 `assertPubchiRuntimeDatabaseConfig` (`apps/pubchi/src/pubchi-database.ts`) refuse to start
@@ -147,13 +156,13 @@ if **any** of these 14 names is present (even empty):
 `JEB_DB_URL_REASON`, `PUBCHI_RUNTIME_DATABASE_URL`,
 `PUBCHI_MIGRATOR_DATABASE_URL`.
 
-## 3. Pubchi migrator (`--role pubchi-migrate` / `Dockerfile.pubchi-migrate`)
+## 3. Pubchi migrator (`Dockerfile.pubchi-migrate`)
 
 | Name | Purpose | Secret | Default / template | On migration |
 |---|---|---|---|---|
 | `DATABASE_URL` | `pubchi_migrator` owner URL for the dedicated Pubchi database | **yes** | Secret store | **re-issue** (`ops/sql/bootstrap-pubchi-init.sql`) |
 
-### Boot-forbidden variables on `--role pubchi-migrate` (all 18)
+### Variables that prevent Pubchi migrator startup
 
 `assertPubchiMigrationConfig` (`apps/pubchi/src/pubchi-database.ts`) refuses to start if
 **any** of these 18 names is present:
@@ -165,17 +174,47 @@ if **any** of these 14 names is present (even empty):
 `GITHUB_TOKEN`, `GH_TOKEN`, `JEB_MODEL_API_KEY`, `JEB_BRAVE_API_KEY`,
 `PUBCHI_BIND`, `PUBCHI_PORT`.
 
-## 4. Summary of secrets
+## 4. Knowledge (`Dockerfile.knowledge`)
+
+Use the [reader template](../../ops/env/knowledge.env.example) and
+[setup instructions](knowledge.md). For an existing Pubchi deployment
+using Jeb’s old endpoint, provision and probe Knowledge first. Switch the
+Pubchi URL and bearer together, verify a signed ask with a knowledge
+citation, then upgrade Jeb and remove the old listener settings.
+
+| Name | Purpose | Secret | Default / template | On migration |
+|---|---|---|---|---|
+| `DATABASE_URL` | Dedicated login on the Jeb database containing the corpus | **yes** | Required | **re-issue** for the reader login. Apply [reader grants](../../ops/sql/bootstrap-knowledge-grants.sql) after Jeb migrations |
+| `PUBCHI_KNOWLEDGE_TOKEN` | At least 32 random bytes shared with the Pubchi runtime | **yes** | Required | **re-issue** per environment |
+| `JEB_KNOWLEDGE_PRIVATE_HOST` | Hostname matching the host in Pubchi’s retrieval URL. Omit scheme, port and path | no | Required | **re-derive** from private DNS |
+| `JEB_KNOWLEDGE_BIND`, `JEB_KNOWLEDGE_PORT` | Private listener for `/healthz`, `/readyz` and `/internal/knowledge/retrieve` | no | `127.0.0.1` in code, `0.0.0.0` in the image and template. Port `8091` | **re-derive** for the private network |
+| `JEB_EMBED_PROVIDER`, `JEB_EMBED_DTYPE`, `JEB_MODEL_CACHE`, `JEB_MODEL_LOCAL_ONLY` | Match the embeddings used for corpus ingestion | no | Local, `q8`, `/app/.cache/jeb-models`, `1` | **template** |
+| `JEB_EMBED_MODEL`, `JEB_EMBED_BASE_URL`, `JEB_EMBED_API_KEY` | Only for `JEB_EMBED_PROVIDER=openai-compatible`. Use the corpus model, endpoint and an embedding-specific credential | **key only** | Omit for local embeddings | **re-issue** the embedding key if used |
+
+Keep signing material, signup, admin, NLQ, GitHub, web search and brain
+credentials out of Knowledge. The reader runs no migrations. Each database
+restore needs fresh grants and a successful `/readyz` check.
+
+Compose uses the optional `knowledge` profile and maps
+`KNOWLEDGE_DATABASE_URL` into the reader’s `DATABASE_URL`. It sets the
+private host to `knowledge`. Supply `PUBCHI_KNOWLEDGE_TOKEN` and set
+`PUBCHI_KNOWLEDGE_ENABLED=1` for Pubchi. See the
+[local reference stack](deployment-topology.md#5-local-reference-stack).
+
+## 5. Summary of secrets
 
 | Secret | Set on | Disposition |
 |---|---|---|
 | `PUBKY_BOT_SECRET_KEY_HEX` (+ public `JEB_BOT_PK`) | Jeb, separate identity per environment | Copy with the matching database or register a fresh staging identity |
 | `JEB_MODEL_API_KEY` | `jeb`, `pubchi`, `jeb-staging`, `pubchi-staging` | Re-issue (separate keys per service recommended) |
-| `PUBCHI_KNOWLEDGE_TOKEN` | Jeb and Pubchi when private retrieval is enabled | Re-issue identically per environment. Restart Jeb before Pubchi |
+| `PUBCHI_KNOWLEDGE_TOKEN` | Knowledge and Pubchi runtime when private retrieval is enabled | Re-issue per environment. Probe Knowledge before switching Pubchi |
 | `ADMIN_TOKEN` | Jeb with loopback admin enabled | Re-issue |
 | `JEB_GITHUB_TOKEN` | standalone `drafts` job only (never on `jeb` runtime/publisher or `pubchi`) | Re-issue on drafts job only, or omit |
 | `JEB_SIGNUP_TOKEN` | Jeb publisher at first registration only | Remove after signup |
-| `DATABASE_URL` | all services (distinct role per service) | Re-issue per role via `ops/sql/` |
+| `DATABASE_URL` | Each workload has a separate login. Knowledge reads the Jeb database | Re-issue per role via `ops/sql/` |
+
+If using remote embeddings, issue `JEB_EMBED_API_KEY` separately to each
+workload that calls the embedding provider.
 
 Step-by-step ownership and verification live in
 [secret-reissue-checklist.md](secret-reissue-checklist.md).

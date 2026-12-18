@@ -8,8 +8,8 @@ afterEach(() => {
   process.argv = argv;
   process.env = env;
   vi.restoreAllMocks();
-  vi.doUnmock("./signing-key.js");
-  vi.doUnmock("./jeb-main.js");
+  vi.doUnmock("../apps/jeb/dist/signing-key.js");
+  vi.doUnmock("@pubky/jeb/runtime");
   vi.resetModules();
 });
 
@@ -31,8 +31,8 @@ it.each(keylessRoles)("starts %s without importing Jeb's signing-key loader", as
   const load = vi.fn<() => never>(() => {
     throw new Error("unexpected signing-key import");
   });
-  vi.doMock("./signing-key.js", load);
-  if (role !== "nlq") vi.doMock("./jeb-main.js", load);
+  vi.doMock("../apps/jeb/dist/signing-key.js", load);
+  if (role !== "nlq") vi.doMock("@pubky/jeb/runtime", load);
   // Exercise the real role dispatch and config validation, stopping before database access.
   const stop = new Error("reached database setup");
   vi.spyOn(pg, "Pool").mockImplementation(function () {
@@ -72,8 +72,8 @@ for (const role of ["pubchi", "pubchi-migrate"]) {
     const load = vi.fn<() => never>(() => {
       throw new Error("unexpected Jeb startup");
     });
-    vi.doMock("./jeb-main.js", load);
-    vi.doMock("./signing-key.js", load);
+    vi.doMock("@pubky/jeb/runtime", load);
+    vi.doMock("../apps/jeb/dist/signing-key.js", load);
     const stop = new Error("reached pool");
     vi.spyOn(pg, "Pool").mockImplementation(function () {
       throw stop;

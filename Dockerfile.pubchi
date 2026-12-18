@@ -2,6 +2,8 @@
 FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
+COPY apps/jeb/package.json ./apps/jeb/package.json
+COPY apps/knowledge/package.json ./apps/knowledge/package.json
 COPY apps/pubchi/package.json ./apps/pubchi/package.json
 COPY packages/bot-kit/package.json ./packages/bot-kit/package.json
 COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
@@ -10,11 +12,12 @@ COPY packages/pubchi-schemas ./packages/pubchi-schemas
 COPY packages/bot-kit ./packages/bot-kit
 COPY apps/pubchi ./apps/pubchi
 COPY scripts/copy-build-assets.mjs ./scripts/copy-build-assets.mjs
-COPY scripts/copy-pubchi-kit.mjs ./scripts/copy-pubchi-kit.mjs
+COPY scripts/copy-runtime-kit.mjs ./scripts/copy-runtime-kit.mjs
 RUN npm run build:pubchi \
-  && node scripts/copy-pubchi-kit.mjs \
+  && node scripts/copy-runtime-kit.mjs pubchi \
+  && npm pkg set --json 'workspaces=["apps/pubchi","packages/bot-kit","packages/pubchi-schemas"]' \
   && npm pkg delete --workspace @pubky/bot-kit --workspace @pubky/pubchi --include-workspace-root \
-       scripts devDependencies \
+       scripts devDependencies dependencies.@pubky/jeb dependencies.@pubky/knowledge \
        dependencies.@huggingface/transformers dependencies.sharp dependencies.yaml dependencies.@prometheus-io/client \
   && npm pkg delete --workspace @pubky/pubchi exports types \
   && npm pkg set --workspace @pubky/pubchi main=dist/pubchi-main.js "scripts.start=node dist/pubchi-main.js" \

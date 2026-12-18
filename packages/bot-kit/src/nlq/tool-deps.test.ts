@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { Store } from "../../../../src/db.js";
-import { configFromProcessEnv } from "../../../../src/config.js";
+import { Store } from "../../../../apps/jeb/src/db.js";
+import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
 import { ScoutClient } from "../scout/client.js";
 import { createScoutTools } from "../scout/tools.js";
 import { resetScoutBreakerForTests } from "../scout/circuit.js";
@@ -108,10 +108,12 @@ describe("cyphersForTool coverage (F-9)", () => {
       stub.calls.length = 0;
       const tool = tools[run.tool as keyof typeof tools] as { execute: (args: never) => Promise<unknown> };
       await tool.execute(run.args as never);
-      const cyphers = stub.calls.map((raw) => {
-        const body = JSON.parse(raw) as { cypher?: string };
-        return body.cypher ?? "";
-      }).filter(Boolean);
+      const cyphers = stub.calls
+        .map((raw) => {
+          const body = JSON.parse(raw) as { cypher?: string };
+          return body.cypher ?? "";
+        })
+        .filter(Boolean);
       emitted.set(run.tool, [...(emitted.get(run.tool) ?? []), ...cyphers]);
     }
 

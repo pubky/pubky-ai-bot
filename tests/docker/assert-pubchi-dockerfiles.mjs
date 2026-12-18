@@ -6,10 +6,14 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const nodeMajor = readFileSync(join(root, ".nvmrc"), "utf8").trim();
-const nodeRange = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).engines.node;
+const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const nodeRange = pkg.engines.node;
 
 const PINNED_DIGEST_RE = /@sha256:[0-9a-f]{64}$/;
-const workspaces = ["apps/pubchi", "packages/pubchi-schemas", "packages/bot-kit"];
+const pubchiWorkspaces = ["apps/pubchi", "packages/pubchi-schemas", "packages/bot-kit"];
+const jebWorkspaces = ["apps/jeb", "packages/bot-kit"];
+const knowledgeWorkspaces = ["apps/knowledge", "packages/bot-kit"];
+const manifests = pkg.workspaces.map((dir) => `${dir}/package.json`);
 
 function parseDockerfile(text) {
   const lines = [];
@@ -26,7 +30,9 @@ function parseDockerfile(text) {
 
   const instructions = [];
   for (const line of lines) {
-    const m = line.match(/^(FROM|COPY|ADD|RUN|USER|ENTRYPOINT|CMD|ENV|WORKDIR|EXPOSE|ARG|LABEL)\s+([\s\S]*)$/i);
+    const m = line.match(
+      /^(FROM|COPY|ADD|RUN|USER|ENTRYPOINT|CMD|ENV|WORKDIR|EXPOSE|HEALTHCHECK|ARG|LABEL)\s+([\s\S]*)$/i,
+    );
     if (!m) continue;
     const op = m[1].toUpperCase();
     const rest = m[2].trim();
@@ -189,7 +195,16 @@ function assertJebDockerfile(text, label) {
 
   assertNoCredentialEnv(instructions, label);
   assertSkipsOnnxCuda(instructions, label);
-  assertBuildAssets(stages[0].instructions, label);
+  assertBuildAssets(stages[0].instructions, label, "npm run build:jeb", jebWorkspaces);
+  const build = stages.find((stage) => stage.from.alias === "build");
+  assert(
+    build?.instructions.some((i) => i.op === "RUN" && i.rest.includes("npm run build:drill")),
+    `${label}: missing Jeb drill`,
+  );
+  assert(
+    !finalStage.instructions.some((i) => i.op === "COPY" || i.op === "ADD"),
+    `${label}: unexpected final Jeb files`,
+  );
   return externalImages;
 }
 
@@ -202,36 +217,51 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
   const user = lastOf(finalStage.instructions, "USER");
   assert(isNonRootUser(user?.rest), `${label}: final USER must be nonroot, got ${JSON.stringify(user?.rest ?? null)}`);
   const entry = lastOf(finalStage.instructions, "ENTRYPOINT");
-  const entryName = expectedRole === "pubchi" ? "pubchi-main" : "pubchi-migrate";
-  deepStrictEqual(
-    entry?.json,
-    ["node", `dist/${entryName}.js`],
-    `${label}: ENTRYPOINT must start ${entryName} directly`,
-  );
+  const knowledge = expectedRole === "knowledge";
+  const workspaces = knowledge ? knowledgeWorkspaces : pubchiWorkspaces;
+  const entryName = knowledge
+    ? "apps/knowledge/dist/main.js"
+    : expectedRole === "pubchi"
+      ? "dist/pubchi-main.js"
+      : "dist/pubchi-migrate.js";
+  deepStrictEqual(entry?.json, ["node", entryName], `${label}: ENTRYPOINT must start ${entryName} directly`);
   assert(!lastOf(finalStage.instructions, "CMD"), `${label}: unexpected CMD overriding the dedicated role`);
 
   const required = ["package.json", "package-lock.json", ...workspaces];
-  if (expectedRole === "pubchi") required.push("scripts/copy-pubchi-kit.mjs");
+  if (expectedRole !== "pubchi-migrate") required.push("scripts/copy-runtime-kit.mjs");
   const sources = build.instructions.filter((i) => i.op === "COPY").flatMap(copySources);
   for (const need of required) assert(sources.includes(need), `${label}: missing COPY ${need}`);
-  const allowed = new Set([
-    ...required,
-    ...workspaces.map((dir) => `${dir}/package.json`),
-    "scripts/copy-build-assets.mjs",
-  ]);
+  const allowed = new Set([...required, ...manifests]);
+  if (!knowledge) allowed.add("scripts/copy-build-assets.mjs");
   for (const src of sources) assert(allowed.has(src), `${label}: unexpected build COPY ${src}`);
   assert(!instructions.some((i) => i.op === "ADD"), `${label}: unexpected ADD`);
   assertRuntimeCopies(finalStage, label, expectedRole);
   assertNoCredentialEnv(instructions, label);
   assert(!text.includes("warm-embeddings"), `${label}: must not warm Jeb embeddings`);
   assert(!text.includes("sources.yaml"), `${label}: must not include sources.yaml`);
-  assert(!text.includes("JEB_MODEL_CACHE"), `${label}: must not bake Jeb model cache env`);
+  if (!knowledge) assert(!text.includes("JEB_MODEL_CACHE"), `${label}: must not bake Jeb model cache env`);
   assertSkipsOnnxCuda(instructions, label);
   const script = `npm run build:${expectedRole}`;
-  assertBuildAssets(build.instructions, label, script);
+  assertBuildAssets(build.instructions, label, script, workspaces);
   const commands = build.instructions.filter((i) => i.op === "RUN").flatMap((i) => i.rest.split(/\s*&&\s*/));
   const prune = commands.findIndex((command) => /^npm prune --omit=dev(?: --offline)?$/.test(command));
   assert(prune > commands.indexOf(script), `${label}: must prune dev dependencies after ${script}`);
+  if (knowledge) {
+    const stage = commands.indexOf("node scripts/copy-runtime-kit.mjs knowledge");
+    const warmup = commands.findIndex((command) => command.includes("await warmLocalEmbeddings()"));
+    assert(
+      stage > commands.indexOf(script) && stage < warmup && warmup < prune,
+      `${label}: stage the reader Kit and prewarm the model before pruning`,
+    );
+    const runtime = finalStage.instructions;
+    assert(
+      runtime.some((i) => i.op === "ENV" && i.rest === "JEB_MODEL_LOCAL_ONLY=1"),
+      `${label}: require local embeddings`,
+    );
+    assert(lastOf(runtime, "EXPOSE")?.rest === "8091", `${label}: expected port 8091`);
+    assert(lastOf(runtime, "HEALTHCHECK")?.rest.includes("/readyz"), `${label}: expected /readyz healthcheck`);
+    return externalImages;
+  }
   const trim = commands.findIndex((command) =>
     command.startsWith("npm pkg delete --workspace @pubky/bot-kit --workspace @pubky/pubchi --include-workspace-root "),
   );
@@ -240,7 +270,7 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
     `${label}: must trim root, Kit and Pubchi dependencies before prune`,
   );
   if (expectedRole === "pubchi") {
-    const stage = commands.indexOf("node scripts/copy-pubchi-kit.mjs");
+    const stage = commands.indexOf("node scripts/copy-runtime-kit.mjs pubchi");
     assert(
       stage > commands.indexOf(script) && stage < trim,
       `${label}: must stage Pubchi's Kit modules after compilation`,
@@ -249,10 +279,11 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
   return externalImages;
 }
 
-function assertBuildAssets(instructions, label, script = "npm run build") {
+function assertBuildAssets(instructions, label, script, workspaces) {
   const ci = instructions.findIndex((i) => i.op === "RUN" && /\bnpm\s+ci\b/.test(i.rest));
 
-  const helper = "scripts/copy-build-assets.mjs";
+  const helper =
+    script === "npm run build:knowledge" ? "scripts/copy-runtime-kit.mjs" : "scripts/copy-build-assets.mjs";
   const copy = instructions.findIndex((i) => {
     if (i.op !== "COPY" || !copySources(i).includes(helper)) return false;
     const destination = i.rest.split(/\s+/).at(-1).replace(/^\.\//, "");
@@ -261,41 +292,53 @@ function assertBuildAssets(instructions, label, script = "npm run build") {
   const build = instructions.findIndex((i) => i.op === "RUN" && i.rest.split(/\s*&&\s*/).includes(script));
   assert(build >= 0, `${label}: missing ${script}`);
   assert(copy >= 0 && copy < build, `${label}: must COPY ${helper} before ${script}`);
-  for (const dir of workspaces) {
-    const name = dir.split("/")[1];
-    const manifest = `${dir}/package.json`;
+  for (const manifest of manifests) {
     const workspace = instructions.findIndex((i) => i.op === "COPY" && i.rest === `${manifest} ./${manifest}`);
     assert(workspace >= 0 && workspace < ci, `${label}: must COPY ${manifest} before npm ci`);
+  }
+  for (const dir of workspaces) {
+    const name = dir.split("/")[1];
     assert(!instructions.some((i) => i.rest.includes(`src/${name}`)), `${label}: obsolete src/${name}`);
-    const sources = instructions.findIndex(
-      (i) =>
-        i.op === "COPY" &&
-        (i.rest === `${dir} ./${dir}` || (dir.startsWith("packages/") && i.rest === "packages ./packages")),
-    );
+    const sources = instructions.findIndex((i) => i.op === "COPY" && i.rest === `${dir} ./${dir}`);
     assert(ci < sources && sources < build, `${label}: must COPY ${name} sources between npm ci and ${script}`);
   }
 }
 
-function assertRuntimeCopies(stage, label, pubchiRole) {
+function assertRuntimeCopies(stage, label, role) {
   // npm links the package in node_modules back to its original location under /app.
   const required = [
     ["node_modules", "./node_modules"],
     ["packages/bot-kit/package.json", "./packages/bot-kit/package.json"],
-    ["packages/pubchi-schemas/package.json", "./packages/pubchi-schemas/package.json"],
-    ["packages/pubchi-schemas/dist", "./packages/pubchi-schemas/dist"],
   ];
-  if (pubchiRole === "pubchi-migrate") {
+  if (role === "pubchi-migrate") {
     required.push(["packages/bot-kit/dist/log.js", "./packages/bot-kit/dist/log.js"]);
   } else {
-    required.push([pubchiRole ? "dist-pubchi-kit" : "packages/bot-kit/dist", "./packages/bot-kit/dist"]);
+    required.push([role ? `dist-${role}-kit` : "packages/bot-kit/dist", "./packages/bot-kit/dist"]);
   }
-  if (pubchiRole) {
-    const output = pubchiRole === "pubchi" ? "dist" : "dist-migrate";
-    required.push([`apps/pubchi/${output}`, "./dist"], ["apps/pubchi/package.json", "./"]);
+  if (role === "knowledge") {
+    required.push(
+      ["apps/knowledge/package.json", "./apps/knowledge/package.json"],
+      ["apps/knowledge/dist", "./apps/knowledge/dist"],
+      [".cache/jeb-models", "/app/.cache/jeb-models"],
+    );
+  } else if (role) {
+    const output = role === "pubchi" ? "dist" : "dist-migrate";
+    required.push(
+      ["packages/pubchi-schemas/package.json", "./packages/pubchi-schemas/package.json"],
+      ["packages/pubchi-schemas/dist", "./packages/pubchi-schemas/dist"],
+      [`apps/pubchi/${output}`, "./dist"],
+      ["apps/pubchi/package.json", "./"],
+    );
   } else {
-    for (const path of ["package.json", "dist", "dist-migrate"]) {
-      required.push([`apps/pubchi/${path}`, `./apps/pubchi/${path}`]);
-    }
+    required.push(
+      ["apps/jeb/package.json", "./apps/jeb/package.json"],
+      ["apps/jeb/dist", "./apps/jeb/dist"],
+      ["dist", "./dist"],
+      ["package.json", "./"],
+      ["sources.yaml", "./sources.yaml"],
+      ["personas", "./personas"],
+      [".cache/jeb-models", "/app/.cache/jeb-models"],
+    );
   }
   const copies = stage.instructions.filter((i) => i.op === "COPY");
   for (const [source, destination] of required) {
@@ -307,8 +350,7 @@ function assertRuntimeCopies(stage, label, pubchiRole) {
     );
     assert(copied, `${label}: must COPY ${source} from build to ${destination}`);
   }
-  // Jeb has additional runtime assets. Pubchi ships only its own compiler output and dependencies.
-  if (pubchiRole) assert(copies.length === required.length, `${label}: unexpected runtime COPY`);
+  assert(copies.length === required.length, `${label}: unexpected runtime COPY`);
 }
 
 function assertSkipsOnnxCuda(instructions, label) {
@@ -343,7 +385,7 @@ function negativeDedicatedChecks(validRuntime, validMigrator) {
   check(validRuntime.replace("npm prune --omit=dev", "npm prune"), /must prune/);
   check(validRuntime.replace("--workspace @pubky/bot-kit ", ""), /must trim root/);
   check(validRuntime.replace("--workspace @pubky/pubchi ", ""), /must trim root/);
-  check(validRuntime.replace("node scripts/copy-pubchi-kit.mjs", "true"), /must stage Pubchi's Kit/);
+  check(validRuntime.replace("node scripts/copy-runtime-kit.mjs pubchi", "true"), /must stage Pubchi's Kit/);
   check(validRuntime.replace("/app/dist-pubchi-kit", "/app/packages/bot-kit/dist"), /must COPY dist-pubchi-kit/);
   throws(
     () =>
@@ -354,7 +396,14 @@ function negativeDedicatedChecks(validRuntime, validMigrator) {
       ),
     /log\.js from build/,
   );
-  for (const source of ["src", "src/signing-key.ts", "src/infrastructure/database/migrations", "personas", "."]) {
+  for (const source of [
+    "apps/jeb",
+    "src",
+    "src/signing-key.ts",
+    "src/infrastructure/database/migrations",
+    "personas",
+    ".",
+  ]) {
     check(validRuntime.replace("WORKDIR /app", `WORKDIR /app\nCOPY ${source} ./`), /unexpected build COPY/);
   }
   check(validRuntime + "\nCOPY src ./src", /unexpected runtime COPY/);
@@ -393,7 +442,8 @@ function negativeDedicatedChecks(validRuntime, validMigrator) {
   check(validRuntime.replace(copy, "COPY scripts/copy-build-assets.mjs ./wrong.mjs"), assetDiagnostic);
   check(missingHelper.replace("\n\nFROM ", "\n" + copy + "\n\nFROM "), assetDiagnostic);
 
-  for (const dir of workspaces) {
+  check(validRuntime.replace("COPY apps/jeb/package.json ./apps/jeb/package.json", ""), /package\.json before npm ci/);
+  for (const dir of pubchiWorkspaces) {
     const name = dir.split("/")[1];
     const manifest = `COPY ${dir}/package.json ./${dir}/package.json`;
     const lateManifest = validRuntime.replace(manifest, "").replace("npm ci", `npm ci\n${manifest}`);
@@ -407,7 +457,33 @@ function negativeDedicatedChecks(validRuntime, validMigrator) {
   }
 }
 
+function negativeKnowledgeChecks(validReader) {
+  const check = (text, pattern) => throws(() => assertDedicatedDockerfile(text, "knowledge", "negative"), pattern);
+  check(validReader.replace("USER knowledge", "USER root"), /nonroot/);
+  check(validReader.replace("apps/knowledge/dist/main.js", "dist/main.js"), /ENTRYPOINT must start/);
+  check(validReader.replace("await warmLocalEmbeddings()", ""), /prewarm the model/);
+  check(validReader.replace("JEB_MODEL_LOCAL_ONLY=1", "JEB_MODEL_LOCAL_ONLY=0"), /require local embeddings/);
+  check(validReader.replace("/readyz", "/"), /expected \/readyz/);
+  check(validReader.replace("/app/dist-knowledge-kit", "/app/packages/bot-kit/dist"), /must COPY dist-knowledge-kit/);
+  for (const path of ["apps/jeb", "apps/pubchi", "personas", ".env"]) {
+    check(validReader.replace("WORKDIR /app", `WORKDIR /app\nCOPY ${path} ./`), /unexpected build COPY/);
+    check(validReader + `\nCOPY ${path} ./`, /unexpected runtime COPY/);
+  }
+}
+
 function negativeJebBaseParityFails(validJeb) {
+  throws(
+    () => assertJebDockerfile(validJeb.replace("npm run build:jeb", "npm run build"), "negative"),
+    /missing npm run build:jeb/,
+  );
+  throws(
+    () => assertJebDockerfile(validJeb.replace("/app/apps/jeb/dist", "/app/apps/pubchi/dist"), "negative"),
+    /must COPY apps\/jeb\/dist/,
+  );
+  throws(
+    () => assertJebDockerfile(validJeb + "\nCOPY apps/pubchi ./apps/pubchi", "negative"),
+    /unexpected final Jeb files/,
+  );
   for (const [from, to] of [
     ["dist/pubchi-main.js", "dist/main.js"],
     ["--from=pubchi-build ", "--from=build "],
@@ -505,14 +581,16 @@ function negativeDedicatedRootUserFails(validRuntime) {
 const jeb = readFileSync(join(root, "Dockerfile"), "utf8");
 const runtime = readFileSync(join(root, "Dockerfile.pubchi"), "utf8");
 const migrator = readFileSync(join(root, "Dockerfile.pubchi-migrate"), "utf8");
+const reader = readFileSync(join(root, "Dockerfile.knowledge"), "utf8");
 
 const NODE_IMAGE = splitStages(parseDockerfile(jeb))[0]?.from.image;
 const nodeVersion = validateNodeImage(NODE_IMAGE);
 const runtimeExternal = assertDedicatedDockerfile(runtime, "pubchi", "Dockerfile.pubchi");
 const migratorExternal = assertDedicatedDockerfile(migrator, "pubchi-migrate", "Dockerfile.pubchi-migrate");
 const jebExternal = assertJebDockerfile(jeb, "Dockerfile");
+const knowledgeExternal = assertDedicatedDockerfile(reader, "knowledge", "Dockerfile.knowledge");
 
-const uniqueBaseImages = new Set([...jebExternal, ...runtimeExternal, ...migratorExternal]);
+const uniqueBaseImages = new Set([...jebExternal, ...runtimeExternal, ...migratorExternal, ...knowledgeExternal]);
 assert(
   uniqueBaseImages.size === 1 && uniqueBaseImages.has(NODE_IMAGE),
   `base-image digest parity failed across Dockerfiles: ${[...uniqueBaseImages].join(", ")}`,
@@ -523,7 +601,8 @@ throws(() => validateNodeImage(NODE_IMAGE.replace("node:", "other/node:")), /pin
 throws(() => validateNodeImage(NODE_IMAGE.replace(nodeVersion, "99.0.0")), /major must match/);
 throws(() => validateNodeImage(NODE_IMAGE.replace(nodeVersion, `${nodeMajor}.0.0`)), /below engines.node/);
 negativeDedicatedChecks(runtime, migrator);
+negativeKnowledgeChecks(reader);
 negativeJebBaseParityFails(jeb);
 negativeDedicatedRootUserFails(runtime);
 
-console.log("ok: pinned Jeb, isolated Pubchi runtime (both targets) and Pubchi migrator");
+console.log("ok: pinned Jeb, knowledge reader, isolated Pubchi runtime (both targets) and Pubchi migrator");

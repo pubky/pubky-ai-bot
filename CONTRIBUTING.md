@@ -1,6 +1,6 @@
 # Contributing to Pubky AI Bot
 
-[Jeb](src/jeb-main.ts) publishes public replies. [Pubchi](apps/pubchi/README.md) verifies signed App requests and
+[Jeb](apps/jeb/src/jeb-main.ts) publishes public replies. [Pubchi](apps/pubchi/README.md) verifies signed App requests and
 returns results for the App to use. They share [Bot Kit](packages/bot-kit/src) and run independently with
 [separate databases, migrations and credentials](docs/ops/deployment-topology.md).
 
@@ -19,11 +19,20 @@ npm run build
 npm run test:docker
 ```
 
-Use the root lockfile for all installs. [Pubchi](apps/pubchi), [Bot Kit](packages/bot-kit) and the
+Use the root lockfile for all installs. [Jeb](apps/jeb), [Pubchi](apps/pubchi), [Knowledge](apps/knowledge), [Bot Kit](packages/bot-kit) and the
 [Pubchi schemas](packages/pubchi-schemas/README.md) are private npm workspaces.
 Use the public `@pubky/bot-kit` subpaths in runtime code and the
 `@pubky/pubchi-schemas` entry point for the App contract.
 The build, type checks, Vitest, `npm run drafts` and `npm run pubchi` build the workspaces first.
+Use `npm run build:knowledge` to compile the optional reader. See the [read-only database smoke test](docs/ops/knowledge.md#local-verification).
+Use `npm run build:jeb` for the standalone Jeb runtime and its SQL migrations.
+To check the final Linux image, including model assets and the operator entry point, run
+
+```bash
+docker build --target jeb -t jeb-check .
+docker run --rm -i --network none --entrypoint node jeb-check --input-type=module < tests/docker/assert-jeb-image.mjs
+```
+
 The isolated builds `npm run build:pubchi` and `npm run build:pubchi-migrate`
 compile from the [runtime](apps/pubchi/src/pubchi-main.ts) and [migrator](apps/pubchi/src/pubchi-migrate.ts)
 entry points. See the [image checks](docs/pubchi-docker.md#verification).
@@ -67,7 +76,7 @@ Target `main`. In the [PR template](.github/PULL_REQUEST_TEMPLATE.md), describe 
 you tested and flag any migration, configuration or App compatibility changes. Keep credentials, signed requests and
 private content out of commits, issues and pull requests.
 
-Dependabot updates the Node tag and digest in all three Dockerfiles together. The first `FROM` in
+Dependabot updates the Node tag and digest in all four Dockerfiles together. The first `FROM` in
 [`Dockerfile`](Dockerfile) supplies the exact version to CI and the App smoke test.
 For a minor, patch or digest update, review the image changes and run `npm run test:docker`.
 Keep [`.nvmrc`](.nvmrc) on the supported major. Raise the minimum in `package.json` and

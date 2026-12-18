@@ -3,9 +3,6 @@
   "references": [
     {
       "path": "./packages/bot-kit"
-    },
-    {
-      "path": "./packages/pubchi-schemas"
     }
   ],
   "compilerOptions": {
@@ -14,14 +11,14 @@
     "outDir": "dist"
   },
   "include": [
-    "src/**/*.ts",
+    "apps/jeb/src/**/*.ts",
     "scripts/killswitch-drill.ts"
   ],
   "exclude": [
-    "src/**/*.test.ts",
-    "src/scout/stub.ts",
-    "src/scout/measure.ts",
-    "src/contract-adapter.ts",
-    "src/contract-guard.ts"
+    "apps/jeb/src/**/*.test.ts",
+    "apps/jeb/src/scout/stub.ts",
+    "apps/jeb/src/scout/measure.ts",
+    "apps/jeb/src/contract-adapter.ts",
+    "apps/jeb/src/contract-guard.ts"
   ]
 }

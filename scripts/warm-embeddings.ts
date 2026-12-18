@@ -4,7 +4,7 @@
  * Must not be used as a production boot path — the runtime image copies the cache.
  */
 import { mkdirSync } from "node:fs";
-import { localEmbedder, modelCacheDir, warmLocalEmbeddings } from "../src/knowledge/embed.js";
+import { localEmbedder, modelCacheDir, warmLocalEmbeddings } from "../apps/jeb/src/knowledge/embed.js";
 
 process.env.JEB_MODEL_LOCAL_ONLY = "0";
 process.env.JEB_EMBED_DTYPE = process.env.JEB_EMBED_DTYPE ?? "q8";

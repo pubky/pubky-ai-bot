@@ -2,9 +2,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { Store, switchOnSql } from "../../../../src/db.js";
-import { configFromProcessEnv } from "../../../../src/config.js";
-import { INTENT_REGEX_TABLES } from "../../../../src/intent.js";
+import { Store, switchOnSql } from "../../../../apps/jeb/src/db.js";
+import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
+import { INTENT_REGEX_TABLES } from "../../../../apps/jeb/src/intent.js";
 import { publicScoutErrorCode, ScoutClient, ScoutToolError } from "../scout/client.js";
 import { createScoutTools } from "../scout/tools.js";
 import { noteScoutOutcome, resetScoutBreakerForTests } from "../scout/circuit.js";
@@ -17,7 +17,7 @@ import {
 import { loadGoldenScoutGraph } from "../scout/schema-model.js";
 import { queryNlq, nlqPublicReason } from "./service.js";
 import { goldenWithoutRel, identitySummaryRules, startNlqScoutStub } from "./stub.js";
-import type { Config } from "../../../../src/config.js";
+import type { Config } from "../../../../apps/jeb/src/config.js";
 import type { PlanExecutorPort } from "./plan-port.js";
 import { executeConversationalPlan } from "../../../../apps/pubchi/src/plan-executor.js";
 import {

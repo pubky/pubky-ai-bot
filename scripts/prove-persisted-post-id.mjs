@@ -8,7 +8,7 @@ import {
   PersistedPostIdError,
   requireValidPersistedPostId,
   reuseValidPersistedPostId,
-} from "../src/engine/publish/persisted-post-id.ts";
+} from "../apps/jeb/src/engine/publish/persisted-post-id.ts";
 
 const LEGACY_HEX_ID = "528D628C576EC";
 const BUILT = postIdFromUnixMs(Date.UTC(2025, 5, 1));

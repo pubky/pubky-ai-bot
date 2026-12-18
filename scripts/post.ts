@@ -25,12 +25,17 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildUri, decodeObject } from "pubky-social-specs";
 import { allocateUniquePostId } from "@pubky/bot-kit/crockford";
-import { buildV1NewPost, prepareWrite, writePrepared, type PostWrite } from "../src/engine/publish/post-write.js";
-import { writerConfigFromEnv } from "../src/writer-config.js";
-import { Store } from "../src/db.js";
-import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../src/homeserver.js";
-import { secretFromEnv } from "../src/signing-key.js";
-import { postAppUrl } from "../src/links.js";
+import {
+  buildV1NewPost,
+  prepareWrite,
+  writePrepared,
+  type PostWrite,
+} from "../apps/jeb/src/engine/publish/post-write.js";
+import { writerConfigFromEnv } from "../apps/jeb/src/writer-config.js";
+import { Store } from "../apps/jeb/src/db.js";
+import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../apps/jeb/src/homeserver.js";
+import { secretFromEnv } from "../apps/jeb/src/signing-key.js";
+import { postAppUrl } from "../apps/jeb/src/links.js";
 import {
   assertAttachmentCount,
   assertPostPublishAllowed,
@@ -41,9 +46,9 @@ import {
   parseStandalonePostId,
   parseKind,
   resolvePostPublishSwitches,
-} from "../src/post.js";
-import { assertOutboundClean } from "../src/outbound-gate.js";
-import { envSwitchOn } from "../src/switches.js";
+} from "../apps/jeb/src/post.js";
+import { assertOutboundClean } from "../apps/jeb/src/outbound-gate.js";
+import { envSwitchOn } from "../apps/jeb/src/switches.js";
 import {
   MAX_ATTACHMENT_BYTES,
   assertUploadBytesClean,
@@ -52,8 +57,8 @@ import {
   planMediaUpload,
   putMedia,
   type MediaUpload,
-} from "../src/upload.js";
-import { lintVoice } from "../src/voice.js";
+} from "../apps/jeb/src/upload.js";
+import { lintVoice } from "../apps/jeb/src/voice.js";
 
 const dryRun = process.argv.includes("--dry-run");
 

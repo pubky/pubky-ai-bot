@@ -29,7 +29,7 @@ function recordingBrain(reply: (system: string, user: string) => string): { brai
 
 describe("OP-3: no invented release dates in Pubchi prompts", () => {
   it("uses Jeb's sentence verbatim", () => {
-    const jeb = readFileSync(new URL("../../../src/knowledge/prompt.ts", import.meta.url), "utf8");
+    const jeb = readFileSync(new URL("../../jeb/src/knowledge/prompt.ts", import.meta.url), "utf8");
     expect(jeb).toContain(NO_INVENTION);
   });
 

@@ -5,7 +5,7 @@ evaluated **separately from correctness**: a factually perfect reply in the
 wrong voice is a failure. Enforcement has three layers:
 
 1. `docs/voice.md` (this file) — the spec, with paired positive/negative examples.
-2. `src/voice.ts` — a deterministic linter run inside `composeReply` on every
+2. `apps/jeb/src/voice.ts` — a deterministic linter run inside `composeReply` on every
    reply. It strips/flags forbidden openers, collapses exclamation runs, caps
    exclamation density, removes emoji, enforces the citation cap, and records
    every violation in the evidence bundle (`evidence.voice_violations`), so
@@ -161,7 +161,7 @@ attempts with a zero-leak assertion.
 
 ## Modes
 
-Natural phrasing, parsed by `src/modes.ts`:
+Natural phrasing, parsed by `apps/jeb/src/modes.ts`:
 
 | Mode | Example phrasings | Effect |
 | --- | --- | --- |

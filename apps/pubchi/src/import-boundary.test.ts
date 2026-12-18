@@ -16,7 +16,7 @@ const schemasSource = join(packagesRoot, "pubchi-schemas", "src");
 const schemasEntry = join(schemasSource, "index.ts");
 const rootSource = resolve("src");
 const pubchiSource = join(appsRoot, "pubchi", "src");
-const pubchiEntries = ["@pubky/pubchi/runtime", "@pubky/pubchi/migrate"];
+const cliEntries = ["@pubky/pubchi/runtime", "@pubky/pubchi/migrate", "@pubky/jeb/runtime"];
 const kitPackage = "@pubky/bot-kit";
 const kitSource = join(packagesRoot, "bot-kit", "src");
 const kitManifest = JSON.parse(readFileSync(join(packagesRoot, "bot-kit", "package.json"), "utf8")) as {
@@ -58,7 +58,7 @@ function sourceTarget(base: string): string | undefined {
 function violatesPackageBoundary(file: string, spec: string): boolean {
   const pubchi = file.startsWith(pubchiSource + sep);
   const app = file.startsWith(rootSource + sep) || file.startsWith(appsRoot + sep);
-  if (pubchiEntries.includes(spec)) return file !== join(rootSource, "main.ts");
+  if (cliEntries.includes(spec)) return file !== join(rootSource, "main.ts");
   if ([rootPackage, "jeb"].includes(spec.split("/")[0])) return true;
   if (spec === schemasPackage) return !pubchi;
   // The root barrel would pull local knowledge and embedding code into Pubchi.
@@ -79,11 +79,11 @@ describe("package import boundaries", () => {
   it("rejects paths back into app source at any package depth", () => {
     const file = join(packagesRoot, "bot-kit", "src", "feature.ts");
     const nested = join(pubchiSource, "tools", "search.ts");
-    expect(violatesPackageBoundary(file, "../../../src/db.js")).toBe(true);
+    expect(violatesPackageBoundary(file, "../../jeb/src/db.js")).toBe(true);
     expect(violatesPackageBoundary(nested, "../../../../src/./publish.js")).toBe(true);
     expect(violatesPackageBoundary(nested, "../../../../src")).toBe(true);
     expect(violatesPackageBoundary(file, "../../src/publish.js")).toBe(true);
-    expect(violatesPackageBoundary(nested, "../../../src/db.js")).toBe(true);
+    expect(violatesPackageBoundary(nested, "../../jeb/src/db.js")).toBe(true);
     expect(violatesPackageBoundary(file, "../db.js")).toBe(true);
     expect(violatesPackageBoundary(nested, "../../publish.js")).toBe(true);
     expect(violatesPackageBoundary(nested, "../../engine/ingest.js")).toBe(true);
@@ -91,7 +91,7 @@ describe("package import boundaries", () => {
     expect(violatesPackageBoundary(file, "@pubky/pubchi")).toBe(true);
     expect(violatesPackageBoundary(file, "../pubchi/process.js")).toBe(true);
     expect(violatesPackageBoundary(file, "../../pubchi/src/process.js")).toBe(true);
-    expect(violatesPackageBoundary(file, "../../../src/signing-key.js")).toBe(true);
+    expect(violatesPackageBoundary(file, "../../jeb/src/signing-key.js")).toBe(true);
     expect(violatesPackageBoundary(file, "./helpers.js")).toBe(false);
     expect(violatesPackageBoundary(nested, "../src-other/foo.js")).toBe(false);
     expect(violatesPackageBoundary(nested, "../../bot-kit/brain/index.js")).toBe(true);
@@ -102,16 +102,17 @@ describe("package import boundaries", () => {
     expect(violatesPackageBoundary(nested, rootPackage)).toBe(true);
   });
 
-  it("limits Pubchi dispatch to the two public entries from the root CLI", () => {
+  it("limits application dispatch to explicit public exports from the root CLI", () => {
     const cli = join(rootSource, "main.ts");
     const imports = importSpecs(cli, readFileSync(cli, "utf8"));
-    for (const entry of pubchiEntries) {
+    for (const entry of cliEntries) {
       expect(imports).toContain(entry);
       expect(violatesPackageBoundary(cli, entry)).toBe(false);
       expect(violatesPackageBoundary(join(rootSource, "other.ts"), entry)).toBe(true);
       expect(violatesPackageBoundary(join(pubchiSource, "process.ts"), entry)).toBe(true);
     }
     for (const spec of [
+      "@pubky/jeb/src/jeb-main.js",
       "@pubky/pubchi",
       "@pubky/pubchi/src/process.js",
       "@pubky/pubchi/dist/pubchi-main.js",
@@ -174,7 +175,7 @@ describe("package import boundaries", () => {
 
   it("keeps schema source independent of Jeb and Bot Kit", () => {
     expect(violatesPackageBoundary(schemasEntry, "./request.js")).toBe(false);
-    expect(violatesPackageBoundary(schemasEntry, "../../../src/db.js")).toBe(true);
+    expect(violatesPackageBoundary(schemasEntry, "../../jeb/src/db.js")).toBe(true);
     expect(violatesPackageBoundary(schemasEntry, "../../bot-kit/src/publish/publisher.js")).toBe(true);
     expect(violatesPackageBoundary(schemasEntry, "../../bot-kit/src/security/keys.js")).toBe(true);
   });

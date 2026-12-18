@@ -1,12 +1,17 @@
 #!/usr/bin/env npx tsx
 import { writeFileSync } from "node:fs";
-import { Store } from "../src/db.js";
-import { dashboardJson, formatDashboardMarkdown, parseDashboardArgv, parseSince } from "../src/dashboard-report.js";
-import { configFromProcessEnv } from "../src/config.js";
-import { Nexus } from "../src/nexus.js";
-import { fetchJebAccountSnapshot } from "../src/nexus-account.js";
-import { policyLimitsFromEnv, policySummary } from "../src/policy-summary.js";
-import { collectDashboardFacts } from "../src/reporting.js";
+import { Store } from "../apps/jeb/src/db.js";
+import {
+  dashboardJson,
+  formatDashboardMarkdown,
+  parseDashboardArgv,
+  parseSince,
+} from "../apps/jeb/src/dashboard-report.js";
+import { configFromProcessEnv } from "../apps/jeb/src/config.js";
+import { Nexus } from "../apps/jeb/src/nexus.js";
+import { fetchJebAccountSnapshot } from "../apps/jeb/src/nexus-account.js";
+import { policyLimitsFromEnv, policySummary } from "../apps/jeb/src/policy-summary.js";
+import { collectDashboardFacts } from "../apps/jeb/src/reporting.js";
 
 const url = process.env.DATABASE_URL?.trim();
 if (!url) {

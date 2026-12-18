@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -22,7 +22,7 @@ const profile = `pubky://${TEST_OWNER}/pub/social/v1/profile.json`;
 const parent = `pubky://${TEST_OWNER}/pub/social/v1/posts/0032W6CBGDBP0`;
 const attackerParent = `pubky://${TEST_FAKE}/pub/social/v1/posts/0032W6CBGDBP0`;
 const here = dirname(fileURLToPath(import.meta.url));
-const repoRoot = existsSync(join(here, "../../src/answer.ts")) ? join(here, "../..") : join(here, "../../..");
+const repoRoot = join(here, "../../..");
 
 function draftBrain(payload: Record<string, unknown>, usage?: { promptTokens: number; completionTokens: number }) {
   const brain = countingBrain(() => JSON.stringify(payload));
@@ -690,7 +690,7 @@ describe("C6 draft post planner", () => {
   });
 
   it("does not enter Jeb mention answering or bot-kit intent routing", () => {
-    const jeb = readFileSync(join(repoRoot, "src/answer.ts"), "utf8");
+    const jeb = readFileSync(join(repoRoot, "apps/jeb/src/answer.ts"), "utf8");
     expect(jeb).not.toMatch(/draft_post|isDraftPostQuestion|runDraftPost/);
     const intent = readFileSync(join(repoRoot, "packages/bot-kit/src/nlq/intent.ts"), "utf8");
     expect(intent).not.toMatch(/isDraftPostQuestion|draft_post/);

@@ -4,10 +4,10 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DatabaseMigrator } from "../../src/infrastructure/database/migrator.js";
-import { chunkCode, chunkMarkdown } from "../../src/knowledge/chunker.js";
-import { assertDimension, localEmbedder } from "../../src/knowledge/embed.js";
-import { evaluateGate } from "../../src/knowledge/gate.js";
+import { DatabaseMigrator } from "../../apps/jeb/src/infrastructure/database/migrator.js";
+import { chunkCode, chunkMarkdown } from "../../apps/jeb/src/knowledge/chunker.js";
+import { assertDimension, localEmbedder } from "../../apps/jeb/src/knowledge/embed.js";
+import { evaluateGate } from "../../apps/jeb/src/knowledge/gate.js";
 import {
   citeUrl,
   cloneGitSource,
@@ -15,13 +15,13 @@ import {
   emptyMetrics,
   ingestSource,
   readSourceFile,
-} from "../../src/knowledge/ingest.js";
-import { parseManifest } from "../../src/knowledge/manifest.js";
-import { retrieveKnowledge } from "../../src/knowledge/retrieve.js";
-import { KnowledgeStore } from "../../src/knowledge/store.js";
-import { searchKnowledgeParameters } from "../../src/tools.js";
+} from "../../apps/jeb/src/knowledge/ingest.js";
+import { parseManifest } from "../../apps/jeb/src/knowledge/manifest.js";
+import { retrieveKnowledge } from "../../apps/jeb/src/knowledge/retrieve.js";
+import { KnowledgeStore } from "../../apps/jeb/src/knowledge/store.js";
+import { searchKnowledgeParameters } from "../../apps/jeb/src/tools.js";
 import { selectedByGlobs } from "@pubky/bot-kit/knowledge/glob";
-import type { SourceEntry } from "../../src/knowledge/types.js";
+import type { SourceEntry } from "../../apps/jeb/src/knowledge/types.js";
 import { knowledgeTestDatabaseUrl } from "../helpers/suite-database.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -343,7 +343,7 @@ describe("postgres knowledge", () => {
   }, 180_000);
 
   it("search_knowledge execute shares the caller pool (F-06)", async () => {
-    const { createSearchKnowledgeExecute } = await import("../../src/knowledge/tool.js");
+    const { createSearchKnowledgeExecute } = await import("../../apps/jeb/src/knowledge/tool.js");
     const { execute } = createSearchKnowledgeExecute({
       pool,
       mentionKey: "pubky://test/pub/pubky.app/posts/AAAAAAAAAAAAA",

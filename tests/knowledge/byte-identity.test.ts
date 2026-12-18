@@ -3,16 +3,16 @@ import os from "node:os";
 import path from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DatabaseMigrator } from "../../src/infrastructure/database/migrator.js";
-import { localEmbedder } from "../../src/knowledge/embed.js";
-import { emptyMetrics, ingestSource } from "../../src/knowledge/ingest.js";
-import { extraTsquery } from "../../src/knowledge/query.js";
-import { retrieveKnowledge } from "../../src/knowledge/retrieve.js";
-import { KnowledgeStore } from "../../src/knowledge/store.js";
-import { JEB_RETRIEVAL_CONFIG } from "../../src/knowledge/retrieval-config.js";
+import { DatabaseMigrator } from "../../apps/jeb/src/infrastructure/database/migrator.js";
+import { localEmbedder } from "../../apps/jeb/src/knowledge/embed.js";
+import { emptyMetrics, ingestSource } from "../../apps/jeb/src/knowledge/ingest.js";
+import { extraTsquery } from "../../apps/jeb/src/knowledge/query.js";
+import { retrieveKnowledge } from "../../apps/jeb/src/knowledge/retrieve.js";
+import { KnowledgeStore } from "../../apps/jeb/src/knowledge/store.js";
+import { PUBKY_RETRIEVAL_CONFIG } from "@pubky/bot-kit/knowledge/pubky-retrieval";
 import { KnowledgeStore as KitKnowledgeStore } from "@pubky/bot-kit/knowledge/store";
 import { extraTsquery as preMoveExtraTsquery } from "./pre-move/query.js";
-import type { SourceEntry } from "../../src/knowledge/types.js";
+import type { SourceEntry } from "../../apps/jeb/src/knowledge/types.js";
 import { retrieveKnowledge as preMoveRetrieve } from "./pre-move/retrieve.js";
 import { KnowledgeStore as PreMoveStore } from "./pre-move/store.js";
 import { knowledgeTestDatabaseUrl } from "../helpers/suite-database.js";
@@ -223,9 +223,9 @@ describe("knowledge retriever byte-identity vs pre-move", () => {
     expect(competingUrl).toBeTruthy();
     const escapedUrl = competingUrl!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const mismatched = new KitKnowledgeStore(pool, {
-      ...JEB_RETRIEVAL_CONFIG,
+      ...PUBKY_RETRIEVAL_CONFIG,
       pathBoosts: [
-        ...JEB_RETRIEVAL_CONFIG.pathBoosts,
+        ...PUBKY_RETRIEVAL_CONFIG.pathBoosts,
         { url: new RegExp(`^${escapedUrl}$`, "i"), queryAll: [/\bhomeserver\b/, /\bdatabase\b/], factor: 1000 },
       ],
     });

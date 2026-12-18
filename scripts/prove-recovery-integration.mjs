@@ -6,11 +6,11 @@
  * Run after npm run build against a disposable migrated database for the Jeb fixture.
  */
 import assert from "node:assert/strict";
-import { Store } from "../dist/db.js";
-import { recoverLegacyWeeklyPost } from "../dist/weekly/store.js";
-import { JEB_PUBKY } from "../dist/weekly/types.js";
-import { publishOne, standaloneMentionKey } from "../dist/engine/publish/publisher.js";
-import { createRunPublishHooks } from "../dist/publish.js";
+import { Store } from "../apps/jeb/dist/db.js";
+import { recoverLegacyWeeklyPost } from "../apps/jeb/dist/weekly/store.js";
+import { JEB_PUBKY } from "../apps/jeb/dist/weekly/types.js";
+import { publishOne, standaloneMentionKey } from "../apps/jeb/dist/engine/publish/publisher.js";
+import { createRunPublishHooks } from "../apps/jeb/dist/publish.js";
 
 const url = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_stage1_test";
 if (/railway|prod|production/i.test(url)) {

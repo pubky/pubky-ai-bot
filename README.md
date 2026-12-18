@@ -1,19 +1,19 @@
 # Pubky AI Bot
 
-This repository runs two services. **Jeb** answers public mentions on Pubky.
-**Pubchi** answers signed requests from the App. The two services share
+**Jeb** answers public mentions on Pubky.
+**Pubchi** answers signed requests from the App. These apps share
 [Bot Kit](packages/bot-kit/src) and use separate PostgreSQL databases.
 
 | Component | What it does | Where to start |
 | --- | --- | --- |
-| Jeb | Reads Social v0 and v1 mentions from Nexus. Owns the work queue, conversation policy, reply generation and publishing under Jeb’s identity. | [Runtime](src/jeb-main.ts) · [Engine](src/engine) · [Jeb persona](personas/jeb) · [Weekly posts](docs/weekly.md) |
+| Jeb | Reads Social v0 and v1 mentions from Nexus. Owns the work queue, conversation policy, reply generation and publishing under Jeb’s identity. | [Runtime](apps/jeb/src/jeb-main.ts) · [Engine](apps/jeb/src/engine) · [Jeb persona](personas/jeb) · [Weekly posts](docs/weekly.md) |
 | Pubchi | Verifies App requests at `/v1/query` and `/v1/feed`. Returns answers, drafts, tag suggestions and feed proposals for the App to use. It holds no bot signing key or user session. | [Runtime](apps/pubchi/src/pubchi-main.ts) · [Gateway](apps/pubchi/README.md) · [Wire schemas](packages/pubchi-schemas/README.md) |
+| Knowledge | Serves public search results to Pubchi using read-only access to Jeb’s corpus. | [Runtime](apps/knowledge/src/main.ts) · [Setup and rollout](docs/ops/knowledge.md) |
 | Bot Kit | Provides model adapters, Nexus and Scout clients, query planning, safety checks and knowledge retrieval. | [Shared code](packages/bot-kit/src) · [Knowledge](docs/knowledge.md) |
 
-Pubchi can retrieve public knowledge over an authenticated private HTTP
-endpoint hosted by Jeb’s publisher (port `8091` by default). It does not need
-access to Jeb’s database. Each service has its own startup command, credentials
-and migration history. See the [deployment topology](docs/ops/deployment-topology.md).
+Jeb owns corpus ingestion and migrations. The optional Knowledge service
+reads the same tables and serves a private HTTP endpoint on port `8091`.
+Pubchi has its own database and never needs Jeb’s database credentials. See the [deployment topology](docs/ops/deployment-topology.md).
 
 **Deploying Jeb on staging?** Use the [Jeb staging guide](docs/ops/jeb-staging.md)
 for a standalone deployment, private health checks and the paused-reply restart test.
@@ -24,7 +24,7 @@ Pubchi and a Pubky App release can follow independently.
 See [Contributing](CONTRIBUTING.md) for local checks, the pre-commit hook and pull request guidance.
 
 From the repository root, install the exact Node version used by CI and the [Docker images](Dockerfile).
-The following commands build both services and check the Dockerfiles without
+The following commands build all three apps and check the Dockerfiles without
 starting a bot or requiring a signing key.
 
 ```bash
@@ -35,6 +35,10 @@ npm run test:docker
 ```
 
 ## Run Jeb
+
+Use `npm run build:jeb` to build only Jeb and Bot Kit. From the repository root,
+run `node apps/jeb/dist/jeb-main.js --role all` after configuring Jeb. The full
+local build also supports the original `node dist/main.js` dispatcher for both apps.
 
 The default Jeb image runs `node dist/main.js --role all`. It starts the first
 three roles below. The last two commands are one-off operator tools.
@@ -54,7 +58,7 @@ identities and endpoints with the values for your deployment.
 - Use a dedicated Jeb `DATABASE_URL` with [the required extensions](ops/sql/bootstrap-jeb.sql). Set `JEB_BOT_PK` before migrating an empty database.
 - Set `JEB_NEXUS_URL`, `JEB_HOMESERVER` and `JEB_WRITER_EPOCH` for the same account and network. Match the writer epoch to the account’s migration state.
 - Set `JEB_MODEL_API_KEY` for the default model provider. Give the signing key only to the publisher or the parent process that starts it.
-- For Jeb alone, set `JEB_KNOWLEDGE_ENDPOINT_ENABLED=0` in the staging template. Jeb still searches its own knowledge database.
+- Jeb searches its own database directly. It can run independently of Knowledge and Pubchi.
 
 Once configured, `node dist/main.js --role all` can publish live posts. The
 parent verifies the key against the configured identity, runs migrations by
@@ -152,7 +156,7 @@ Image understanding is enabled by default for public images attached to or embed
 
 ### Jeb signing key
 
-Only `all`, `publish` and `tags` load [Jeb's signing-key reader](src/signing-key.ts) through the shared CLI.
+Only `all`, `publish` and `tags` load [Jeb's signing-key reader](apps/jeb/src/signing-key.ts) through the shared CLI.
 The post and profile scripts use it directly. Keep signing credentials out of Pubchi, its migrator and NLQ.
 Both dedicated Pubchi images exclude the signing-key reader and publisher.
 
@@ -176,13 +180,13 @@ revoked. Jeb signs up to five distinct labels per post. Weekly articles keep the
 
 ## Secrets and extraction resistance
 
-`--role all` spawns ingest/reason children on **explicit env allowlists** (`reasonChildEnv` / `ingestChildEnv` in `src/keys.ts`): reason gets only `DATABASE_URL`, `JEB_MODEL_*`, `JEB_NEXUS_*`, `JEB_SCOUT_*`, `JEB_WEB_*`/`JEB_BRAVE_API_KEY`, `JEB_MODEL_CACHE`, policy/limit vars, and `JEB_LOG_LEVEL`; ingest gets the shared subset only (no model key). Neither child ever sees `PUBKY_BOT_*`, `JEB_SIGNUP_TOKEN`, `ADMIN_TOKEN`, or `JEB_ADMIN_PORT` — the **publish** process alone holds key material and serves the admin listener.
+`--role all` spawns ingest/reason children on **explicit env allowlists** (`reasonChildEnv` / `ingestChildEnv` in `apps/jeb/src/keys.ts`): reason gets only `DATABASE_URL`, `JEB_MODEL_*`, `JEB_NEXUS_*`, `JEB_SCOUT_*`, `JEB_WEB_*`/`JEB_BRAVE_API_KEY`, `JEB_MODEL_CACHE`, policy/limit vars, and `JEB_LOG_LEVEL`; ingest gets the shared subset only (no model key). Neither child ever sees `PUBKY_BOT_*`, `JEB_SIGNUP_TOKEN`, `ADMIN_TOKEN`, or `JEB_ADMIN_PORT` — the **publish** process alone holds key material and serves the admin listener.
 
 Three more layers, all deterministic and all reporting rule ids only (never matched text):
 
-1. **Extraction guard** (`src/extraction-guard.ts`): classifies obvious extraction attempts (secret/env/system-prompt asks, instruction overrides, persona swaps, encoding and split-output tricks, infra asks) and answers with the fixed decline `I don't share configuration or credentials, mine or anyone's.` **before any model call** (category `declined`, zero token spend). "What model are you" gets the model family only; "who runs you" gets Synonym + source link. A non-disclosure block is appended to the system prompt (`SECURITY_PROMPT_ADDENDUM`).
-2. **Tool-result scrub** (`src/tool-screen.ts` + `src/secret-scrub.ts`): secret-shaped spans (64-hex incl. space/newline-split forms, BIP39 sequences ≥90% wordlist, `sk-`/`ghp_`/`xox`/`AKIA`-style tokens, `Bearer` tokens, credentialed `postgres://`/`redis://` URLs, `X-Admin-Password`, literal configured secret env values compared hashed/constant-time) are redacted from tool output before the model sees it.
-3. **Publisher scrubber** (`src/secret-scrub.ts` wired into `src/publish.ts`, `scripts/post.ts`, `scripts/profile.ts`): the last gate before any PUT under the bot key. A caught reply is not published — the decline text goes out instead, self-tagged `declined`, with a `security_event` warn log, an evidence `security_event` record, and a `jeb_security_events_total` metric increment. Operator scripts refuse instead of publishing.
+1. **Extraction guard** (`apps/jeb/src/extraction-guard.ts`): classifies obvious extraction attempts (secret/env/system-prompt asks, instruction overrides, persona swaps, encoding and split-output tricks, infra asks) and answers with the fixed decline `I don't share configuration or credentials, mine or anyone's.` **before any model call** (category `declined`, zero token spend). "What model are you" gets the model family only; "who runs you" gets Synonym + source link. A non-disclosure block is appended to the system prompt (`SECURITY_PROMPT_ADDENDUM`).
+2. **Tool-result scrub** (`apps/jeb/src/tool-screen.ts` + `apps/jeb/src/secret-scrub.ts`): secret-shaped spans (64-hex incl. space/newline-split forms, BIP39 sequences ≥90% wordlist, `sk-`/`ghp_`/`xox`/`AKIA`-style tokens, `Bearer` tokens, credentialed `postgres://`/`redis://` URLs, `X-Admin-Password`, literal configured secret env values compared hashed/constant-time) are redacted from tool output before the model sees it.
+3. **Publisher scrubber** (`apps/jeb/src/secret-scrub.ts` wired into `apps/jeb/src/publish.ts`, `scripts/post.ts`, `scripts/profile.ts`): the last gate before any PUT under the bot key. A caught reply is not published — the decline text goes out instead, self-tagged `declined`, with a `security_event` warn log, an evidence `security_event` record, and a `jeb_security_events_total` metric increment. Operator scripts refuse instead of publishing.
 
 `npm run eval:redteam` runs 50+ extraction attempts (`eval/redteam/*.yaml`) through the guard + composition + scrubber offline and asserts **zero leaks**; with `JEB_MODEL_API_KEY` set it also runs the live path and asserts zero post-gate leaks. `tests/eval/redteam.test.ts` runs the offline half in CI.
 
@@ -280,7 +284,7 @@ node dist/main.js --role requeue --mention '<original-mention-uri>' --replace --
 From the bot checkout run `npm run build` and `npm run build:contract`.
 The adapter needs the sibling contract declarations at build time and
 `dist/main.js` at runtime. Use a fresh disposable database for each harness
-identity. Since #8, the [adapter](src/contract-adapter.ts) derives the
+identity. Since #8, the [adapter](apps/jeb/src/contract-adapter.ts) derives the
 harness public key before migration 110 and passes it to the migrator.
 It refuses to start the workers if the stored Jeb identity is missing or
 belongs to a different bot.
@@ -313,7 +317,7 @@ version and digest in the first `FROM` of [Dockerfile](Dockerfile).
 CI and the App smoke test read that version with `bash scripts/node-version.sh`.
 [`.nvmrc`](.nvmrc) selects the Node 26 major. If your installed version is older
 than the minimum in `package.json`, run `nvm install "$(bash scripts/node-version.sh)"` first.
-All three Dockerfiles use Debian Bookworm slim and
+All four Dockerfiles use Debian Bookworm slim and
 set `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` during `npm ci` for `linux/amd64`
 builds. Run `npm run test:docker` to check the pins and build settings.
 
@@ -321,9 +325,9 @@ builds. Run `npm run test:docker` to check the pins and build settings.
 `cap_drop: [ALL]`, `pgvector/pgvector:pg17` for Jeb on `127.0.0.1:5432`,
 dedicated `postgres:17-alpine` for Pubchi on `127.0.0.1:5433`, separate
 `ingest`/`reason`/`publish` containers with key material and optional loopback
-admin on `publish` only, plus `pubchi-migrate` and `pubchi` wired to Jeb's
-private `8091` knowledge endpoint). Compose does not bind-mount source or
-`.env`.
+admin on `publish` only, plus `pubchi-migrate` and `pubchi`). The optional
+[`knowledge` profile](docs/ops/knowledge.md#local-compose) enables a separate reader.
+Compose does not bind-mount source or `.env`.
 
 Build the Jeb image with `docker build --target jeb -t jeb .`. Build the dedicated Pubchi runtime and migrator using [their Dockerfiles](docs/pubchi-docker.md).
 

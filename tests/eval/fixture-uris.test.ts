@@ -12,7 +12,7 @@ import {
   repoRoot,
   walkEvalFiles,
 } from "../../scripts/eval-lib.js";
-import { parsePostUri, POST_ID, Z32 } from "../../src/types.js";
+import { parsePostUri, POST_ID, Z32 } from "../../apps/jeb/src/types.js";
 
 describe("eval fixture canonical post URIs", () => {
   it("evalPostId is 13-char [A-Z0-9] for every question", () => {

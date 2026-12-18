@@ -26,7 +26,7 @@ const result = spawnSync(
   [
     "run",
     "packages/bot-kit/src/brain/brain.test.ts",
-    "src/engine/answer/tool-loop.test.ts",
+    "apps/jeb/src/engine/answer/tool-loop.test.ts",
     "apps/pubchi/src/brain-swap.test.ts",
   ],
   { cwd: root, stdio: "inherit", env: process.env },

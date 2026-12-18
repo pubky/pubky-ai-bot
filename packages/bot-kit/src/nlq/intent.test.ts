@@ -6,7 +6,7 @@ import {
   FULL_TOOLS,
   SCOUT_TOOLS,
   type Intent,
-} from "../../../../src/intent.js";
+} from "../../../../apps/jeb/src/intent.js";
 import { classifyIntent, toolsForIntent } from "./intent.js";
 
 const n = { authorIsBot: false, isSelf: false };

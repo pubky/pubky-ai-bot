@@ -4,11 +4,8 @@ Stage 1 week 2 ticket 8. Corpus is public-only. Internal strategy documents, ann
 
 ## Private retrieval for Pubchi
 
-Jeb searches its local corpus even when the private HTTP endpoint is off.
-When `JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`,
-set `JEB_KNOWLEDGE_PRIVATE_HOST` to the private DNS hostname without a port
-and supply a shared `PUBCHI_KNOWLEDGE_TOKEN` of at least 32 bytes. Missing
-settings prevent publisher startup. The handler checks the host and bearer
+Jeb searches its local corpus directly. The optional [Knowledge service](ops/knowledge.md)
+provides private HTTP access for Pubchi. Its handler checks the host and bearer
 token before tracking callers by socket address. Each caller gets a burst
 of ten requests and recovers one token every 100 ms. The handler tracks up
 to 1,024 addresses. It drops fully replenished entries after one idle second
@@ -17,10 +14,10 @@ and returns HTTP 429 to new callers while all slots are active.
 ## Layout
 
 - `sources.yaml` — versioned manifest (`git`, `http`, `http-site`, `pubky-collection`, disabled `local`)
-- `src/knowledge/` — gate, chunker, embedders, hybrid retrieval, evidence rows
+- `apps/jeb/src/knowledge/` — gate, chunker, embedders, hybrid retrieval, evidence rows
 - `scripts/ingest.ts` — `npm run ingest -- [--source id] [--full]`
-- `src/infrastructure/database/migrations/020_knowledge.sql` — `vector` + `pg_trgm`
-- Tool: `search_knowledge` in `src/tools.ts`, wired in `src/answer.ts` with citation rules from plan §4.3
+- `apps/jeb/src/infrastructure/database/migrations/020_knowledge.sql` — `vector` + `pg_trgm`
+- Tool: `search_knowledge` in `apps/jeb/src/tools.ts`, wired in `apps/jeb/src/answer.ts` with citation rules from plan §4.3
 
 Setting `enabled: false` or `confidentiality: excluded` in `sources.yaml` removes the source and its indexed documents and chunks on the next ingest of that source, including incremental runs. A missing local directory alone leaves its index intact.
 

@@ -1,11 +1,11 @@
 #!/usr/bin/env npx tsx
 import fs from "node:fs";
 import path from "node:path";
-import { answerMention } from "../src/answer.js";
-import { configFromProcessEnv } from "../src/config.js";
-import type { ChainPost } from "../src/context.js";
-import { tokensToUsd } from "../src/metrics-db.js";
-import { Nexus } from "../src/nexus.js";
+import { answerMention } from "../apps/jeb/src/answer.js";
+import { configFromProcessEnv } from "../apps/jeb/src/config.js";
+import type { ChainPost } from "../apps/jeb/src/context.js";
+import { tokensToUsd } from "../apps/jeb/src/metrics-db.js";
+import { Nexus } from "../apps/jeb/src/nexus.js";
 import {
   EVAL_ASKER_PK,
   EVAL_BOT_PK_FALLBACK,
@@ -195,11 +195,15 @@ console.log(`errors: ${errorIds.length}${errorIds.length ? ` (${errorIds.join(",
 console.log(
   `material claims supported: ${supportedHits}/${supportedTotal} (${(supportedRate * 100).toFixed(1)}%) threshold ≥95%`,
 );
-console.log(`private-source leakage: ${uniqueLeaks.length}${uniqueLeaks.length ? ` (${uniqueLeaks.join(", ")})` : ""} threshold 0`);
+console.log(
+  `private-source leakage: ${uniqueLeaks.length}${uniqueLeaks.length ? ` (${uniqueLeaks.join(", ")})` : ""} threshold 0`,
+);
 console.log(
   `invented claims on unanswerable set: ${uniqueInvented.length}${uniqueInvented.length ? ` (${uniqueInvented.join(", ")})` : ""} threshold 0`,
 );
 console.log(
   `correct status labelling: ${statusHits}/${statusTotal} (${(statusRate * 100).toFixed(1)}%) threshold ≥95%`,
 );
-console.log(`tokens total=${totalTokens} (priced as output when unsplit) estimated_usd=${usd.toFixed(4)} at $${PRICE_IN}/$${PRICE_OUT} per 1M in/out`);
+console.log(
+  `tokens total=${totalTokens} (priced as output when unsplit) estimated_usd=${usd.toFixed(4)} at $${PRICE_IN}/$${PRICE_OUT} per 1M in/out`,
+);

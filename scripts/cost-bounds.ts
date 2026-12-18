@@ -2,7 +2,7 @@
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { generateCostBoundsMarkdown } from "../src/cost-bounds.js";
+import { generateCostBoundsMarkdown } from "../apps/jeb/src/cost-bounds.js";
 
 const text = generateCostBoundsMarkdown();
 process.stdout.write(text.endsWith("\n") ? text : `${text}\n`);

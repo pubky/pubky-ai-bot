@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Read-only preflight for a Jeb + Pubchi environment (staging or production).
+# Read-only preflight for Jeb, Pubchi and the private knowledge service.
 #
 # Checks health-endpoint shapes, migration ledger heads, extensions, least-
 # privilege role grants, variable-name sets, and the private knowledge endpoint.
@@ -18,7 +18,7 @@
 #
 # Flags:
 #   --jeb-only                       require JEB_DATABASE_URL and check a standalone Jeb
-#                                    without the optional admin and private Pubchi listeners
+#                                    without the optional admin, Pubchi or knowledge service
 #   --db-only                        run database checks only (for Stage C3 before Jeb starts);
 #                                    default mode ALWAYS requires all three Jeb /healthz URLs + publisher_auth:"ok"
 #   JEB_DATABASE_URL                 Jeb database URL (checked as current_user)
@@ -27,7 +27,8 @@
 #   JEB_ENV_NAMES_FILE               optional; one variable NAME per line as set on Jeb
 #   PUBCHI_ENV_NAMES_FILE            optional; same for Pubchi runtime
 #   PUBCHI_MIGRATOR_ENV_NAMES_FILE   optional; same for Pubchi migrator
-#   KNOWLEDGE_PROBE_URL              optional; Jeb internal retrieve URL (private network only)
+#   KNOWLEDGE_ENV_NAMES_FILE         optional; same for the private knowledge service
+#   KNOWLEDGE_PROBE_URL              optional; internal retrieve URL (private network only)
 #   KNOWLEDGE_PRIVATE_HOST           optional; Host header override when probing by IP/localhost
 #   PUBCHI_KNOWLEDGE_TOKEN           optional; bearer for knowledge probe (never echoed)
 #
@@ -59,10 +60,10 @@ if [ "$JEB_ONLY" -eq 1 ]; then
   for joint_input in \
     PUBCHI_HEALTHZ_URL PUBCHI_EXPECTED_PRIMARY PUBCHI_EXPECTED_FALLBACK \
     PUBCHI_RUNTIME_DATABASE_URL PUBCHI_MIGRATOR_DATABASE_URL \
-    PUBCHI_ENV_NAMES_FILE PUBCHI_MIGRATOR_ENV_NAMES_FILE \
+    PUBCHI_ENV_NAMES_FILE PUBCHI_MIGRATOR_ENV_NAMES_FILE KNOWLEDGE_ENV_NAMES_FILE \
     KNOWLEDGE_PROBE_URL KNOWLEDGE_PRIVATE_HOST PUBCHI_KNOWLEDGE_TOKEN; do
     if [ -n "${!joint_input:-}" ]; then
-      printf '%s\n' '--jeb-only cannot be combined with Pubchi checks' >&2
+      printf '%s\n' '--jeb-only cannot be combined with Pubchi or knowledge checks' >&2
       exit 2
     fi
   done
@@ -107,7 +108,7 @@ latest_migration_num() {
     | sed 's/^0*//'
 }
 
-expected_jeb_head="$(latest_migration_num "$here/src/infrastructure/database/migrations")"
+expected_jeb_head="$(latest_migration_num "$here/apps/jeb/src/infrastructure/database/migrations")"
 expected_pubchi_head="$(latest_migration_num "$here/apps/pubchi/src/infrastructure/database/pubchi-migrations")"
 
 if [ -z "$expected_jeb_head" ] || [ -z "$expected_pubchi_head" ]; then
@@ -639,14 +640,14 @@ check_names() {
 }
 
 if [ -n "${JEB_ENV_NAMES_FILE:-}" ]; then
-  jeb_required="DATABASE_URL PUBKY_BOT_SECRET_KEY_HEX JEB_BOT_PK JEB_MODEL_API_KEY JEB_MODEL JEB_MODEL_BASE_URL JEB_HOMESERVER JEB_NEXUS_URL JEB_SCOUT_URL JEB_PORT JEB_KNOWLEDGE_ENDPOINT_ENABLED"
+  jeb_required="DATABASE_URL PUBKY_BOT_SECRET_KEY_HEX JEB_BOT_PK JEB_MODEL_API_KEY JEB_MODEL JEB_MODEL_BASE_URL JEB_HOMESERVER JEB_NEXUS_URL JEB_SCOUT_URL JEB_PORT"
   if [ "$JEB_ONLY" -eq 1 ]; then
     jeb_required="$jeb_required JEB_WRITER_EPOCH"
   else
-    jeb_required="$jeb_required ADMIN_TOKEN JEB_KNOWLEDGE_PRIVATE_HOST PUBCHI_KNOWLEDGE_TOKEN"
+    jeb_required="$jeb_required ADMIN_TOKEN"
   fi
   check_names jeb "$JEB_ENV_NAMES_FILE" "$jeb_required" \
-    "PUBKY_BOT_MNEMONIC PUBKY_BOT_SECRET_KEY_FILE JEB_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN"
+    "PUBKY_BOT_MNEMONIC PUBKY_BOT_SECRET_KEY_FILE JEB_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN PUBCHI_KNOWLEDGE_TOKEN"
 else
   skip "jeb variable names (JEB_ENV_NAMES_FILE unset)"
 fi
@@ -665,6 +666,17 @@ if [ -n "${PUBCHI_MIGRATOR_ENV_NAMES_FILE:-}" ]; then
     "PUBCHI_RUNTIME_DATABASE_URL PUBCHI_MIGRATOR_DATABASE_URL JEB_DB_URL_INGEST JEB_DB_URL_REASON JEB_SKIP_MIGRATIONS PUBKY_BOT_SECRET_KEY_HEX PUBKY_BOT_SECRET_KEY_FILE PUBKY_BOT_MNEMONIC JEB_SIGNUP_TOKEN ADMIN_TOKEN JEB_HOMESERVER JEB_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN JEB_MODEL_API_KEY JEB_BRAVE_API_KEY PUBCHI_BIND PUBCHI_PORT"
 else
   skip "pubchi-migrate variable names (PUBCHI_MIGRATOR_ENV_NAMES_FILE unset)"
+fi
+
+if [ -n "${KNOWLEDGE_ENV_NAMES_FILE:-}" ]; then
+  check_names knowledge "$KNOWLEDGE_ENV_NAMES_FILE" \
+    "DATABASE_URL JEB_KNOWLEDGE_PRIVATE_HOST PUBCHI_KNOWLEDGE_TOKEN" \
+    "PUBKY_BOT_SECRET_KEY_HEX PUBKY_BOT_SECRET_KEY_FILE PUBKY_BOT_MNEMONIC JEB_SIGNUP_TOKEN
+     JEB_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN ADMIN_TOKEN JEB_ADMIN_TOKEN JEB_NLQ_TOKEN
+     JEB_MODEL_API_KEY PUBCHI_SELF_HOSTED_BRAIN_API_KEY JEB_BRAVE_API_KEY OPENAI_API_KEY MOONSHOT_API_KEY ANTHROPIC_API_KEY
+     JEB_DATABASE_URL JEB_DB_URL_INGEST JEB_DB_URL_REASON PUBCHI_RUNTIME_DATABASE_URL PUBCHI_MIGRATOR_DATABASE_URL"
+else
+  skip "knowledge variable names (KNOWLEDGE_ENV_NAMES_FILE unset)"
 fi
 
 # ---------- knowledge endpoint (inside the private network only) ----------

@@ -257,43 +257,18 @@ Run `bash scripts/node-version.sh` from the repository root to see the exact ver
 
 ### Internal knowledge retrieval
 
-The Jeb publisher runtime may expose bounded retrieval on Railway's private
-interface. The endpoint is disabled unless
-`JEB_KNOWLEDGE_ENDPOINT_ENABLED=1`; when enabled, Jeb requires a
-`PUBCHI_KNOWLEDGE_TOKEN` of at least 32 bytes and an explicit
-`JEB_KNOWLEDGE_PRIVATE_HOST` without a scheme, port or path.
-It listens on `::` by default.
-Requests are accepted only when the `Host` header is the private hostname
-(`<jeb-private-host>`) and carry the bearer token.
+Deploy the [Knowledge service](ops/knowledge.md) on the private network.
+Use its private DNS hostname for `JEB_KNOWLEDGE_PRIVATE_HOST` and set
+`JEB_KNOWLEDGE_BIND` for the private interface. For IPv6 use `::`.
+Configure the following values on the Pubchi runtime.
 
-| Service | Variable | Value |
-|---|---|---|
-| `jeb` publisher | `JEB_KNOWLEDGE_ENDPOINT_ENABLED` | `1` |
-| `jeb` publisher | `PUBCHI_KNOWLEDGE_TOKEN` | rotated secret, 32+ bytes |
-| `jeb` publisher | `JEB_KNOWLEDGE_PRIVATE_HOST` | `<jeb-private-host>` |
-| `jeb` publisher | `JEB_KNOWLEDGE_BIND` / `JEB_KNOWLEDGE_PORT` | `::` / `8091` |
-| `pubchi` runtime | `PUBCHI_KNOWLEDGE_ENABLED` | `1` |
-| `pubchi` runtime | `PUBCHI_KNOWLEDGE_URL` | `http://<jeb-private-host>:8091/internal/knowledge/retrieve` |
-| `pubchi` runtime | `PUBCHI_KNOWLEDGE_TOKEN` | the same rotated secret |
+| Variable | Value |
+| --- | --- |
+| `PUBCHI_KNOWLEDGE_ENABLED` | `1` |
+| `PUBCHI_KNOWLEDGE_URL` | `http://<knowledge-private-host>:8091/internal/knowledge/retrieve` |
+| `PUBCHI_KNOWLEDGE_TOKEN` | The same random bearer as Knowledge, at least 32 bytes |
 
-The Pubchi runtime must not receive `DATABASE_URL` for Jeb's knowledge
-database. It sends only a screened question and `k` (1–6); Jeb applies the
-public-visibility policy (`confidentiality = 'public'` and status
-`canonical`/`released`) regardless of the source's `audience` (`user` or
-`developer`). The response keeps `audience: "public"` for wire compatibility;
-that field means the public-visibility corpus, not the source `audience` column.
-Jeb returns up to six chunks with HTTPS citations, one per source and up to
-240 characters per snippet. The endpoint has a 2.5 second retrieval deadline
-and a per-caller token bucket.
-`JEB_KNOWLEDGE_BIND` defaults to `::`; the bearer token is the sole
-authentication factor if this route is ever mapped publicly, so it must not
-be exposed without an equivalent private-network boundary.
-
-To rotate the credential, generate a new random value of at least 32 bytes,
-update `PUBCHI_KNOWLEDGE_TOKEN` on both services, restart Jeb first, then
-restart Pubchi, and remove the old value. There is no database migration or
-database credential handoff. With the endpoint disabled, Jeb starts without
-the listener and can still query its own knowledge database. Enabling it
-requires a valid host and token at startup. Enabling Pubchi's client separately
-requires its URL and token. For deployments without this integration, leave
-both flags at `0` and omit the shared token.
+Only Knowledge receives a dedicated reader login to the Jeb database.
+Pubchi sends a screened question and an optional result limit of one to six.
+Set `PUBCHI_KNOWLEDGE_ENABLED=0` and omit the shared token to run without
+this integration. Jeb can always search its own corpus directly.

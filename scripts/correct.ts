@@ -1,7 +1,7 @@
 #!/usr/bin/env npx tsx
-import { Store } from "../src/db.js";
-import { exportUnexportedCorrections, insertCorrection, parseCorrectArgv } from "../src/corrections.js";
-import { Nexus } from "../src/nexus.js";
+import { Store } from "../apps/jeb/src/db.js";
+import { exportUnexportedCorrections, insertCorrection, parseCorrectArgv } from "../apps/jeb/src/corrections.js";
+import { Nexus } from "../apps/jeb/src/nexus.js";
 
 const url = process.env.DATABASE_URL?.trim();
 if (!url) {
@@ -44,7 +44,9 @@ try {
     correctedBy: args.by,
     correctAnswer: args.correctAnswer,
   });
-  console.log(JSON.stringify({ ...row, created_at: row.created_at.toISOString(), exported_at: row.exported_at }, null, 2));
+  console.log(
+    JSON.stringify({ ...row, created_at: row.created_at.toISOString(), exported_at: row.exported_at }, null, 2),
+  );
 } catch (e) {
   console.error(e instanceof Error ? e.message : String(e));
   process.exit(1);

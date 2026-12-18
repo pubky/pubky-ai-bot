@@ -2,20 +2,22 @@
   "extends": "./tsconfig.json",
   "compilerOptions": {
     "outDir": "dist-contract",
-    "rootDir": "src"
+    "rootDir": "apps/jeb/src",
+    "paths": {
+      "pubky-bot-contract": [
+        "../jeb-contract/types.d.ts"
+      ]
+    }
   },
   "include": [
-    "src/contract-adapter.ts"
+    "apps/jeb/src/contract-adapter.ts"
   ],
   "exclude": [
-    "src/**/*.test.ts"
+    "apps/jeb/src/**/*.test.ts"
   ],
   "references": [
     {
       "path": "./packages/bot-kit"
-    },
-    {
-      "path": "./packages/pubchi-schemas"
     }
   ]
 }

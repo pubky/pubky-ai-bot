@@ -20,17 +20,17 @@
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { Store } from "../src/db.js";
-import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../src/homeserver.js";
-import { secretFromEnv } from "../src/signing-key.js";
+import { Store } from "../apps/jeb/src/db.js";
+import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../apps/jeb/src/homeserver.js";
+import { secretFromEnv } from "../apps/jeb/src/signing-key.js";
 import {
   assertProfilePublishAllowed,
   buildBotProfile,
   MAX_AVATAR_BYTES,
   resolveHowIWorkPostUri,
   writeV1BotProfile,
-} from "../src/profile.js";
-import { loadRuntimePersona } from "../src/personas/runtime.js";
+} from "../apps/jeb/src/profile.js";
+import { loadRuntimePersona } from "../apps/jeb/src/personas/runtime.js";
 import {
   assertUploadBytesClean,
   describeMedia,
@@ -38,10 +38,10 @@ import {
   planMediaUpload,
   putMedia,
   type MediaUpload,
-} from "../src/upload.js";
-import { writerConfigFromEnv } from "../src/writer-config.js";
-import { assertOutboundClean } from "../src/outbound-gate.js";
-import { envSwitchOn } from "../src/switches.js";
+} from "../apps/jeb/src/upload.js";
+import { writerConfigFromEnv } from "../apps/jeb/src/writer-config.js";
+import { assertOutboundClean } from "../apps/jeb/src/outbound-gate.js";
+import { envSwitchOn } from "../apps/jeb/src/switches.js";
 
 const dryRun = process.argv.includes("--dry-run");
 

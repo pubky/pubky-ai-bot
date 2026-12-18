@@ -10,20 +10,22 @@
   "workspaces": [
     "packages/bot-kit",
     "packages/pubchi-schemas",
-    "apps/pubchi"
+    "apps/pubchi",
+    "apps/jeb",
+    "apps/knowledge"
   ],
   "engines": {
     "node": "^26.15.1"
   },
   "scripts": {
-    "build": "npm run build:workspaces && tsc -b tsconfig.build.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist",
+    "build": "npm run build:workspaces && tsc -b tsconfig.build.json --stopBuildOnErrors",
     "build:pubchi": "tsc -b apps/pubchi --stopBuildOnErrors && node scripts/copy-build-assets.mjs apps/pubchi/dist",
     "build:pubchi-migrate": "tsc -b apps/pubchi/tsconfig.migrate.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs apps/pubchi/dist-migrate",
-    "build:workspaces": "tsc -b packages/bot-kit packages/pubchi-schemas apps/pubchi apps/pubchi/tsconfig.migrate.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs apps/pubchi/dist && node scripts/copy-build-assets.mjs apps/pubchi/dist-migrate",
+    "build:workspaces": "tsc -b apps/knowledge apps/jeb/tsconfig.build.json packages/bot-kit packages/pubchi-schemas apps/pubchi apps/pubchi/tsconfig.migrate.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs apps/pubchi/dist && node scripts/copy-build-assets.mjs apps/pubchi/dist-migrate && node scripts/copy-build-assets.mjs apps/jeb/dist",
     "build:schemas": "npm run build --workspace @pubky/pubchi-schemas",
     "check:workspaces": "npm run build:workspaces && tsx tests/workspaces/check.ts && tsc -p tests/workspaces && node tests/workspaces/consumer.mts",
     "build:contract": "tsc -b tsconfig.contract.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist-contract",
-    "typecheck": "npm run build:workspaces && tsc --noEmit && tsc -p tsconfig.ops.json --noEmit",
+    "typecheck": "npm run build:workspaces && tsc --noEmit && tsc -p apps/jeb/tsconfig.json --noEmit && tsc -p tsconfig.ops.json --noEmit",
     "typecheck:standalone": "npm run build:workspaces && tsc -p tsconfig.build.json --noEmit && tsc -p tsconfig.ops.json --noEmit",
     "lint": "node scripts/quality.mjs lint",
     "lint:fix": "node scripts/quality.mjs lint:fix",
@@ -36,7 +38,7 @@
     "test:docker": "node tests/docker/assert-pubchi-dockerfiles.mjs",
     "test:jeb-restart": "node tests/docker/jeb-publisher-restart.mjs",
     "start": "node dist/main.js",
-    "keygen": "tsx src/keygen.ts",
+    "keygen": "tsx apps/jeb/src/keygen.ts",
     "preingest": "npm run build:workspaces",
     "ingest": "tsx scripts/ingest.ts",
     "eval": "npm run eval:retrieval --",
@@ -67,7 +69,10 @@
     "correct": "tsx scripts/correct.ts",
     "predrill:killswitch": "npm run build:workspaces",
     "drill:killswitch": "tsx scripts/killswitch-drill.ts",
-    "build:drill": "tsc -b tsconfig.drill.json --stopBuildOnErrors"
+    "build:drill": "tsc -b tsconfig.drill.json --stopBuildOnErrors",
+    "build:jeb": "tsc -b apps/jeb/tsconfig.build.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs apps/jeb/dist",
+    "build:knowledge": "tsc -b apps/knowledge --stopBuildOnErrors",
+    "knowledge": "npm run start --workspace @pubky/knowledge"
   },
   "lint-staged": {
     "*.{ts,cts,mts,js,cjs,mjs}": [
@@ -80,6 +85,7 @@
     "@huggingface/transformers": "4.3.2",
     "@prometheus-io/client": "0.16.1",
     "@pubky/bot-kit": "0.0.0",
+    "@pubky/jeb": "0.0.0",
     "@pubky/pubchi": "0.0.0",
     "@pubky/pubchi-schemas": "0.0.0",
     "@synonymdev/pubky": "0.20.0",

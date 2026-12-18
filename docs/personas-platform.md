@@ -101,7 +101,7 @@ stage acts, and the publisher refuses when it has no store to read.
 | tags | `global`, `tags` | fleet `replies`/`global` for both kinds, `JEB_SELF_TAGS=0` for self-tags and fleet `proactive` for artifact tags | persona gates apply before reason proposes tags and before the publisher sends tags |
 
 The default ingest poll interval is 3 seconds. Reason and publish use
-40 ms queue ticks. `src/personas/switch-drill.test.ts` checks the gates
+40 ms queue ticks. `apps/jeb/src/personas/switch-drill.test.ts` checks the gates
 with fake timers. Allow for in-flight work when checking a pause.
 
 ## Persona budgets

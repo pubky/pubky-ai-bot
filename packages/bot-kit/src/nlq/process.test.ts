@@ -1,8 +1,8 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { IncomingMessage } from "node:http";
-import { Store, switchOnSql } from "../../../../src/db.js";
-import { configFromProcessEnv } from "../../../../src/config.js";
-import { INTENT_REGEX_TABLES } from "../../../../src/intent.js";
+import { Store, switchOnSql } from "../../../../apps/jeb/src/db.js";
+import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
+import { INTENT_REGEX_TABLES } from "../../../../apps/jeb/src/intent.js";
 import { log } from "../log.js";
 import { ScoutClient } from "../scout/client.js";
 import { listenNlq, nlqBind, nlqCallerKey, nlqMentionKey, parseNlqPort } from "./http.js";

@@ -1,9 +1,9 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, assert, describe, expect, it } from "vitest";
 import { parseRankingScope, parseRankingWindow, planNlq } from "./planner.js";
 import { rankUsersTemplate } from "../scout/templates.js";
 import { loadGoldenScoutGraph } from "../scout/schema-model.js";
 import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "../scout/schema-cache.js";
-import { INTENT_REGEX_TABLES } from "../../../../src/intent.js";
+import { INTENT_REGEX_TABLES } from "../../../../apps/jeb/src/intent.js";
 
 const NOW = 1_700_000_000_000;
 
@@ -109,18 +109,28 @@ describe("most-active people I follow", () => {
 
   it("does not steal most-active taggers or threads", async () => {
     const taggers = await planNlq(
-      { question: "who are the most active taggers", asker: "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy", pubchiMode: true, now_ms: NOW },
+      {
+        question: "who are the most active taggers",
+        asker: "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy",
+        pubchiMode: true,
+        now_ms: NOW,
+      },
       { tables: INTENT_REGEX_TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
     );
-    expect(taggers).toMatchObject({ ok: true });
-    if (taggers.ok) expect(taggers.planned[0]).toMatchObject({ tool: "rank_users", args: { metric: "tags_applied" } });
+    assert.isTrue(taggers.ok);
+    expect(taggers.planned[0]).toMatchObject({ tool: "rank_users", args: { metric: "tags_applied" } });
 
     const threads = await planNlq(
-      { question: "What are the most active threads right now?", asker: "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy", pubchiMode: true, now_ms: NOW },
+      {
+        question: "What are the most active threads right now?",
+        asker: "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy",
+        pubchiMode: true,
+        now_ms: NOW,
+      },
       { tables: INTENT_REGEX_TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
     );
-    expect(threads).toMatchObject({ ok: true });
-    if (threads.ok) expect(threads.planned[0]?.tool).toBe("top_posts");
+    assert.isTrue(threads.ok);
+    expect(threads.planned[0]?.tool).toBe("top_posts");
   });
 
   it("leaves Jeb (non-pubchi) routing off the rank_users posts arm", async () => {
@@ -128,7 +138,8 @@ describe("most-active people I follow", () => {
       { question: "who are the most active people I follow", pubchiMode: false, now_ms: NOW },
       { tables: INTENT_REGEX_TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
     );
-    expect(result).toMatchObject({ ok: true, planned: [{ tool: "get_emerging_topics" }] });
-    if (result.ok) expect(result.planned[0]).not.toMatchObject({ tool: "rank_users", args: { metric: "posts" } });
+    assert.isTrue(result.ok);
+    expect(result.planned).toMatchObject([{ tool: "get_emerging_topics" }]);
+    expect(result.planned[0]).not.toMatchObject({ tool: "rank_users", args: { metric: "posts" } });
   });
 });

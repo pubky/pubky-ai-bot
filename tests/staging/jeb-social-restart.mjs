@@ -51,12 +51,12 @@ assert.notEqual(at.owner, botPk, "The conversation requires two staging accounts
 
 // In particular, suppress ordinary publisher logs before forcing the crash.
 process.env.JEB_LOG_LEVEL = "silent";
-const { Store } = await import("../../dist/db.js");
-const { Nexus } = await import("../../dist/nexus.js");
-const { parsePostUri, postIdentityKey, samePost } = await import("../../dist/types.js");
-const { configFromProcessEnv } = await import("../../dist/config.js");
-const { ingestOne } = await import("../../dist/ingest.js");
-const { loadRuntimePersona, personaWorkSnapshot } = await import("../../dist/personas/runtime.js");
+const { Store } = await import("../../apps/jeb/dist/db.js");
+const { Nexus } = await import("../../apps/jeb/dist/nexus.js");
+const { parsePostUri, postIdentityKey, samePost } = await import("../../apps/jeb/dist/types.js");
+const { configFromProcessEnv } = await import("../../apps/jeb/dist/config.js");
+const { ingestOne } = await import("../../apps/jeb/dist/ingest.js");
+const { loadRuntimePersona, personaWorkSnapshot } = await import("../../apps/jeb/dist/personas/runtime.js");
 const store = new Store(dbUrl.href);
 const nexus = new Nexus(STAGING, 10_000);
 const key = postIdentityKey(parentUri);
@@ -133,8 +133,8 @@ async function prepare() {
   const work = await store.claimWork(persona.snapshot.pack.id);
   assert.ok(work && work.mention_key === key && work.source_uri === parentUri);
   assert.equal(work.target_bot_pk, botPk);
-  const { InjectionDetector } = await import("../../dist/injection-detector.js");
-  const { reasonOne } = await import("../../dist/reason.js");
+  const { InjectionDetector } = await import("../../apps/jeb/dist/injection-detector.js");
+  const { reasonOne } = await import("../../apps/jeb/dist/reason.js");
   await reasonOne(cfg, store, nexus, new InjectionDetector(), botPk, work, undefined, undefined, persona);
   const request = await queuedRequest();
   assert.equal(request.status, "queued");
@@ -142,8 +142,8 @@ async function prepare() {
 }
 
 async function publish() {
-  const { publicBotPk, openTransport } = await import("../../dist/engine/publish/homeserver.js");
-  const { publishOne, createRunPublishHooks } = await import("../../dist/publish.js");
+  const { publicBotPk, openTransport } = await import("../../apps/jeb/dist/engine/publish/homeserver.js");
+  const { publishOne, createRunPublishHooks } = await import("../../apps/jeb/dist/publish.js");
   const secret = process.env.PUBKY_BOT_SECRET_KEY_HEX;
   assert.equal(publicBotPk(secret), botPk, "Staging secret must match JEB_BOT_PK");
   const transport = await openTransport({
