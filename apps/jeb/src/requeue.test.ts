@@ -7,7 +7,13 @@ import { Store } from "./db.js";
 import { Nexus } from "./nexus.js";
 import { loadPersonaRegistry } from "./personas/registry.js";
 import { createRuntimePersona, personaWorkSnapshot } from "./personas/runtime.js";
-import { classifyRequeueKind, mentionUrisFromArgv, replaceFlagFromArgv, replyUriFromArgv, requeueOne } from "./requeue.js";
+import {
+  classifyRequeueKind,
+  mentionUrisFromArgv,
+  replaceFlagFromArgv,
+  replyUriFromArgv,
+  requeueOne,
+} from "./requeue.js";
 import type { PostView } from "./types.js";
 
 const USER = "1111111111111111111111111111111111111111111111111111";
@@ -17,7 +23,11 @@ const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const persona = createRuntimePersona(
-  loadPersonaRegistry({ repositoryRoot: root, manifestDir: path.join(root, "personas"), enabledPersonaIds: ["jeb"] }).get("jeb"),
+  loadPersonaRegistry({
+    repositoryRoot: root,
+    manifestDir: path.join(root, "personas"),
+    enabledPersonaIds: ["jeb"],
+  }).get("jeb"),
   { appUrl: "https://pubky.app" },
 );
 

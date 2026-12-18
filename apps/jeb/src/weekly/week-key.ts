@@ -127,7 +127,12 @@ function ymdOfMonday(weekKey: string): { year: number; month: number; day: numbe
   return { year: mon.getUTCFullYear(), month: mon.getUTCMonth() + 1, day: mon.getUTCDate() };
 }
 
-function addUtcDays(year: number, month: number, day: number, days: number): { year: number; month: number; day: number } {
+function addUtcDays(
+  year: number,
+  month: number,
+  day: number,
+  days: number,
+): { year: number; month: number; day: number } {
   const d = new Date(Date.UTC(year, month - 1, day + days));
   return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1, day: d.getUTCDate() };
 }

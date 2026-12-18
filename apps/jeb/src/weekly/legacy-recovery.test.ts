@@ -6,10 +6,7 @@ const oldId = "FFFFFFFFFFFFF";
 const oldUri = `pubky://${JEB_PUBKY}/pub/pubky.app/posts/${oldId}`;
 const mentionKey = "standalone:old";
 
-function fakeDb(
-  uri = oldUri,
-  opts?: { status?: string; recoveredUri?: string | null; alreadyRecovered?: boolean },
-) {
+function fakeDb(uri = oldUri, opts?: { status?: string; recoveredUri?: string | null; alreadyRecovered?: boolean }) {
   let applied = opts?.alreadyRecovered === true;
   const queries: string[] = [];
   const weeklyStatus = opts?.status ?? "published";
@@ -22,14 +19,16 @@ function fakeDb(
       }
       if (sql.includes("FROM publish_requests WHERE mention_key")) {
         return {
-          rows: [{
-            id: "7",
-            content: JSON.stringify({ title: "W36", body: "body" }),
-            approved_by: "weekly",
-            standalone: true,
-            post_kind: "long",
-            replace_post_id: oldId,
-          }],
+          rows: [
+            {
+              id: "7",
+              content: JSON.stringify({ title: "W36", body: "body" }),
+              approved_by: "weekly",
+              standalone: true,
+              post_kind: "long",
+              replace_post_id: oldId,
+            },
+          ],
         };
       }
       if (sql.includes("FROM handled_mentions")) return { rows: [{ author: JEB_PUBKY, bot_id: JEB_PUBKY }] };
@@ -57,12 +56,14 @@ describe("legacy weekly recovery", () => {
   it("rejects a non-legacy URI before creating a recovery", async () => {
     const fake = fakeDb(oldUri.replace(oldId, "not-a-post-id"));
     const result = fake.db;
-    await expect(recoverLegacyWeeklyPost(result as never, {
-      series: "feedback",
-      weekKey: "2026-W36",
-      botPk: JEB_PUBKY,
-      dryRun: false,
-    })).rejects.toThrow(/legacy hexadecimal/);
+    await expect(
+      recoverLegacyWeeklyPost(result as never, {
+        series: "feedback",
+        weekKey: "2026-W36",
+        botPk: JEB_PUBKY,
+        dryRun: false,
+      }),
+    ).rejects.toThrow(/legacy hexadecimal/);
     expect(fake.queries.some((q) => q.startsWith("INSERT INTO"))).toBe(false);
   });
 

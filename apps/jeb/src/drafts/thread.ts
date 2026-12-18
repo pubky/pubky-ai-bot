@@ -62,11 +62,7 @@ function asPostViews(body: unknown): PostView[] {
   return out;
 }
 
-export async function fetchFullThread(
-  nexus: Nexus,
-  uri: string,
-  replyLimit = 40,
-): Promise<ThreadPost[]> {
+export async function fetchFullThread(nexus: Nexus, uri: string, replyLimit = 40): Promise<ThreadPost[]> {
   const leaf = await nexus.post(uri);
   if (!leaf) return [];
   const walked = await walkAncestors(nexus, leaf, 25);

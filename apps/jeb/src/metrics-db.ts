@@ -66,11 +66,7 @@ export function tokensToUsd(
   return (totalTokens * priceOut) / 1_000_000;
 }
 
-export async function loadWindowCounts(
-  pool: pg.Pool,
-  since: Date,
-  mentionKeys?: string[],
-): Promise<WindowCounts> {
+export async function loadWindowCounts(pool: pg.Pool, since: Date, mentionKeys?: string[]): Promise<WindowCounts> {
   const params: unknown[] = [since];
   const extra = mentionFilter("", mentionKeys, params);
   const r = await pool.query<{
@@ -110,12 +106,9 @@ export async function loadWindowCounts(
 }
 
 export function ratesFromCounts(counts: WindowCounts, days: 7 | 30): CorrectionLoopWindow {
-  const correctionRate =
-    counts.publishedAnswers === 0 ? null : counts.corrections / counts.publishedAnswers;
-  const repeatRate =
-    counts.uniquePublishedAuthors === 0 ? null : counts.repeatAuthors / counts.uniquePublishedAuthors;
-  const successfulAnswerRate =
-    counts.acceptedMentions === 0 ? null : counts.publishedAnswers / counts.acceptedMentions;
+  const correctionRate = counts.publishedAnswers === 0 ? null : counts.corrections / counts.publishedAnswers;
+  const repeatRate = counts.uniquePublishedAuthors === 0 ? null : counts.repeatAuthors / counts.uniquePublishedAuthors;
+  const successfulAnswerRate = counts.acceptedMentions === 0 ? null : counts.publishedAnswers / counts.acceptedMentions;
   return {
     days,
     publishedAnswers: counts.publishedAnswers,
@@ -129,11 +122,7 @@ export function ratesFromCounts(counts: WindowCounts, days: 7 | 30): CorrectionL
   };
 }
 
-export async function loadIntentCounts(
-  pool: pg.Pool,
-  since: Date,
-  mentionKeys?: string[],
-): Promise<IntentCount[]> {
+export async function loadIntentCounts(pool: pg.Pool, since: Date, mentionKeys?: string[]): Promise<IntentCount[]> {
   const params: unknown[] = [since];
   const extra = mentionFilter("h.", mentionKeys, params);
   const r = await pool.query<{ intent: string; n: string }>(
@@ -198,11 +187,7 @@ export async function loadEvidenceLatency(
   };
 }
 
-export async function loadTokenCostTotals(
-  pool: pg.Pool,
-  since: Date,
-  mentionKeys?: string[],
-): Promise<TokenCostRow> {
+export async function loadTokenCostTotals(pool: pg.Pool, since: Date, mentionKeys?: string[]): Promise<TokenCostRow> {
   const params: unknown[] = [since];
   const extra = mentionFilter("", mentionKeys, params);
   const r = await pool.query<{ inp: string; outp: string; tot: string }>(

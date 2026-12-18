@@ -109,14 +109,24 @@ describe("most-active people I follow", () => {
 
   it("does not steal most-active taggers or threads", async () => {
     const taggers = await planNlq(
-      { question: "who are the most active taggers", asker: "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy", pubchiMode: true, now_ms: NOW },
+      {
+        question: "who are the most active taggers",
+        asker: "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy",
+        pubchiMode: true,
+        now_ms: NOW,
+      },
       { tables: INTENT_REGEX_TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
     );
     expect(taggers).toMatchObject({ ok: true });
     if (taggers.ok) expect(taggers.planned[0]).toMatchObject({ tool: "rank_users", args: { metric: "tags_applied" } });
 
     const threads = await planNlq(
-      { question: "What are the most active threads right now?", asker: "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy", pubchiMode: true, now_ms: NOW },
+      {
+        question: "What are the most active threads right now?",
+        asker: "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy",
+        pubchiMode: true,
+        now_ms: NOW,
+      },
       { tables: INTENT_REGEX_TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
     );
     expect(threads).toMatchObject({ ok: true });

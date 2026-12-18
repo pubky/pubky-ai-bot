@@ -58,14 +58,18 @@ describe("Pubchi App chip routing", () => {
   it("routes the same App permalink to the post namespace of each caller", async () => {
     const id = "0035NV17R994G";
     const question = `summarize this thread https://pubky.app/post/${OWNER}/${id}`;
-    for (const [pubchiMode, namespace] of [[true, "social/v1"], [false, "pubky.app"]] as const) {
+    for (const [pubchiMode, namespace] of [
+      [true, "social/v1"],
+      [false, "pubky.app"],
+    ] as const) {
       const result = await planNlq(
         { question, pubchiMode },
         { tables: INTENT_REGEX_TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
       );
-      expect(result).toMatchObject({ ok: true, planned: [
-        { tool: "scout_get_thread", args: { uri: `pubky://${OWNER}/pub/${namespace}/posts/${id}` } },
-      ] });
+      expect(result).toMatchObject({
+        ok: true,
+        planned: [{ tool: "scout_get_thread", args: { uri: `pubky://${OWNER}/pub/${namespace}/posts/${id}` } }],
+      });
     }
   });
 
@@ -98,12 +102,17 @@ describe("Pubchi App chip routing", () => {
     "summarizes a post address followed by %j in each caller's namespace",
     async (tail) => {
       const id = "0035NV17R994G";
-      for (const [pubchiMode, namespace] of [[true, "social/v1"], [false, "pubky.app"]] as const) {
+      for (const [pubchiMode, namespace] of [
+        [true, "social/v1"],
+        [false, "pubky.app"],
+      ] as const) {
         const uri = `pubky://${OWNER}/pub/${namespace}/posts/${id}`;
         const question = `can you summarize ${uri}${tail}`;
         expect(extractPostUri(question, pubchiMode), question).toBe(uri);
-        expect(classifyIntent({ text: question, authorIsBot: false, isSelf: false }, INTENT_REGEX_TABLES), question)
-          .toBe("summarize_thread");
+        expect(
+          classifyIntent({ text: question, authorIsBot: false, isSelf: false }, INTENT_REGEX_TABLES),
+          question,
+        ).toBe("summarize_thread");
         const result = await planNlq(
           { question, pubchiMode },
           { tables: INTENT_REGEX_TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
@@ -116,7 +125,10 @@ describe("Pubchi App chip routing", () => {
   it.each(["/0035NV17R994G.json", "/0035NV17R994G-title.json", "A", ".json", "-draft", "_x"])(
     "does not read a post address continued by %j as that post",
     (tail) => {
-      for (const [pubchiMode, namespace] of [[true, "social/v1"], [false, "pubky.app"]] as const) {
+      for (const [pubchiMode, namespace] of [
+        [true, "social/v1"],
+        [false, "pubky.app"],
+      ] as const) {
         const question = `summarize pubky://${OWNER}/pub/${namespace}/posts/0035NV17R994G${tail}`;
         expect(extractPostUri(question, pubchiMode), question).toBeUndefined();
       }
@@ -139,15 +151,14 @@ describe("Pubchi App chip routing", () => {
     if (jeb.ok) expect(jeb.planned[0]?.tool).toBe("get_emerging_topics");
   });
 
-  it.each([
-    "who tagged bitcoin",
-    "please tell me who tagged bitcoin",
-    "what did I miss in the bitcoin price",
-  ])("does not turn semantic content into an owner chip: %s", async (question) => {
-    const result = await planNlq(
-      { question, asker: OWNER, pubchiMode: true, now_ms: 1_757_500_000_000 },
-      { tables: TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
-    );
-    expect(result.ok ? result.planned[0]?.tool : undefined).not.toBe("get_user_tags");
-  });
+  it.each(["who tagged bitcoin", "please tell me who tagged bitcoin", "what did I miss in the bitcoin price"])(
+    "does not turn semantic content into an owner chip: %s",
+    async (question) => {
+      const result = await planNlq(
+        { question, asker: OWNER, pubchiMode: true, now_ms: 1_757_500_000_000 },
+        { tables: TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
+      );
+      expect(result.ok ? result.planned[0]?.tool : undefined).not.toBe("get_user_tags");
+    },
+  );
 });

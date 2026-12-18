@@ -12,7 +12,11 @@ import {
   settleVisualTokens,
   type TokenLedgerPersona,
 } from "../visual-token-reservation.js";
-import { createProbePersona, currentPersonaIdentity, deleteProbePersona } from "../../../../tests/helpers/probe-persona.js";
+import {
+  createProbePersona,
+  currentPersonaIdentity,
+  deleteProbePersona,
+} from "../../../../tests/helpers/probe-persona.js";
 
 const PREFIX = "persona-ledger-test:";
 const PROBE_ID = "budget-probe";

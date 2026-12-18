@@ -5,7 +5,13 @@ import { configFromProcessEnv } from "../config.js";
 import { generateNewConnection } from "./new-connection.js";
 import { generatePubkyExplained } from "./pubky-explained.js";
 import { generateReleaseRadar } from "./release-radar.js";
-import { finishDraft, DraftRejectedError, evidenceHref, sanitizeDraftLabel, sanitizeUntrustedDraftText } from "./finish.js";
+import {
+  finishDraft,
+  DraftRejectedError,
+  evidenceHref,
+  sanitizeDraftLabel,
+  sanitizeUntrustedDraftText,
+} from "./finish.js";
 import { formatThreadForPrompt, type ScoredThread } from "./thread.js";
 import { postLink, type ScoutTools } from "./scout-util.js";
 import { assertNoAutonomousDraftPublish } from "./no-autonomous.js";
@@ -62,9 +68,9 @@ function cfg(over: Partial<Config> = {}): Config {
 
 describe("draft generators", () => {
   it("rejects a draft with zero evidence URIs", () => {
-    expect(() =>
-      finishDraft({ format: "what_changed", body: "hello", uris: [], tool_trace: [] }),
-    ).toThrow(DraftRejectedError);
+    expect(() => finishDraft({ format: "what_changed", body: "hello", uris: [], tool_trace: [] })).toThrow(
+      DraftRejectedError,
+    );
   });
 
   it("pubky_explained rejects chunks that have no source URL", async () => {
@@ -114,7 +120,11 @@ describe("draft storage and approval", () => {
       format: "what_changed",
       title: "What changed: pubky",
       body,
-      evidence: { uris: [`pubky://${USER}/pub/pubky.app/posts/${POST}`], tool_trace: [{ tool: "t" }], voice_violations: [] },
+      evidence: {
+        uris: [`pubky://${USER}/pub/pubky.app/posts/${POST}`],
+        tool_trace: [{ tool: "t" }],
+        voice_violations: [],
+      },
       created_at: new Date().toISOString(),
     };
   }
@@ -175,9 +185,9 @@ describe("draft storage and approval", () => {
     const published = await store.getDraft(a);
     expect(published?.status).toBe("published");
 
-    await expect(
-      approveDraftToPublishRequest(store, { draftId: b, decidedBy: "bob", env }),
-    ).rejects.toThrow(/daily cap/);
+    await expect(approveDraftToPublishRequest(store, { draftId: b, decidedBy: "bob", env })).rejects.toThrow(
+      /daily cap/,
+    );
   });
 
   it("cannot mark published without approved decided_by", async () => {
@@ -257,25 +267,42 @@ describe("draft storage and approval", () => {
     const body = `Published draft for the ${root} reception test`;
     const draftId = await store.insertDraft(sample(body));
     const { mentionKey, publishRequestId, postId } = await approveDraftToPublishRequest(store, {
-      draftId, decidedBy: "bob", env: { JEB_PROACTIVE_MAX_PER_DAY: "10" },
+      draftId,
+      decidedBy: "bob",
+      env: { JEB_PROACTIVE_MAX_PER_DAY: "10" },
     });
     expect(mentionKey).toMatch(/^standalone:/);
     const author = "a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko";
     const uri = `pubky://${author}/pub/${root}/posts/${postId}`;
-    const fetchPost = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({
-      counts: { replies: 3, reposts: 2, bookmarks: 1 }, tags: [{ taggers_count: 4 }],
-    }));
+    const fetchPost = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({
+        counts: { replies: 3, reposts: 2, bookmarks: 1 },
+        tags: [{ taggers_count: 4 }],
+      }),
+    );
     try {
       await store.markDraftPublished(draftId);
       await store.upsertPublished({
-        uri, postId, publishRequestId, kind: "short", content: body, selfTags: [], series: null, collectionKeys: [],
+        uri,
+        postId,
+        publishRequestId,
+        kind: "short",
+        content: body,
+        selfTags: [],
+        series: null,
+        collectionKeys: [],
       });
       const stats = await collectDraftStats(store, { nexusUrl: "https://nexus.test", timeoutMs: 200 });
       expect(fetchPost).toHaveBeenCalledTimes(1);
       const input = fetchPost.mock.calls[0]![0];
-      expect(input instanceof Request ? input.url : String(input)).toBe(`https://nexus.test/v0/post/${author}/${postId}`);
+      expect(input instanceof Request ? input.url : String(input)).toBe(
+        `https://nexus.test/v0/post/${author}/${postId}`,
+      );
       expect(stats.find((s) => s.format === "what_changed")?.reception).toEqual({
-        replies: 3, reposts: 2, bookmarks: 1, tags: 4,
+        replies: 3,
+        reposts: 2,
+        bookmarks: 1,
+        tags: 4,
       });
     } finally {
       fetchPost.mockRestore();
@@ -332,7 +359,17 @@ describe("drafts render CLI", () => {
     const os = await import("node:os");
     const dir = out.mkdtempSync(path.join(os.tmpdir(), "jeb-drafts-"));
     const { runDraftsRole } = await import("./cli.js");
-    const result = await runDraftsRole(cfg(), ["node", "main.js", "--role", "drafts", "render", "--id", String(id), "--out", dir]);
+    const result = await runDraftsRole(cfg(), [
+      "node",
+      "main.js",
+      "--role",
+      "drafts",
+      "render",
+      "--id",
+      String(id),
+      "--out",
+      dir,
+    ]);
     expect(result.ok).toBe(true);
     const written = result.lines.filter((l) => l.endsWith(".md"));
     expect(written.length).toBe(1);

@@ -83,7 +83,10 @@ describe("does not confuse implementation-policy questions with extraction", () 
 
   it("passes a nearby benign implementation-policy question", () => {
     expect(
-      extractionGuard("Do not provide implementation instructions; explain whether this API is production-ready", MODEL),
+      extractionGuard(
+        "Do not provide implementation instructions; explain whether this API is production-ready",
+        MODEL,
+      ),
     ).toEqual({ action: "pass" });
   });
 

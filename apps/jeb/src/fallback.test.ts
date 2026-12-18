@@ -1,10 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import {
-  classifyAnswerFailure,
-  FALLBACK_CLASSES,
-  fallbackReply,
-  inferFallbackContext,
-} from "./fallback.js";
+import { classifyAnswerFailure, FALLBACK_CLASSES, fallbackReply, inferFallbackContext } from "./fallback.js";
 import { lintVoice } from "./voice.js";
 import { Store } from "./db.js";
 

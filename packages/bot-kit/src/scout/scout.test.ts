@@ -20,7 +20,11 @@ import {
   whatDidIMissTemplates,
 } from "./templates.js";
 import { guardRawCypher } from "./guard.js";
-import { formatScoutEvidenceBlock, scoutEvidenceBundle, SCOUT_SYSTEM_ADDENDUM } from "../../../../apps/jeb/src/scout/evidence.js";
+import {
+  formatScoutEvidenceBlock,
+  scoutEvidenceBundle,
+  SCOUT_SYSTEM_ADDENDUM,
+} from "../../../../apps/jeb/src/scout/evidence.js";
 import { startScoutStub } from "../../../../apps/jeb/src/scout/stub.js";
 import { checkNlqDailyBudget, checkScoutBudgets, isPersistentCallerKey, resetScoutBreakerForTests } from "./budget.js";
 import type { Config } from "../../../../apps/jeb/src/config.js";
@@ -69,7 +73,12 @@ describe("raw cypher guard corpus", () => {
     { cypher: "MATCH (n:User) RETURN n.id LIMIT 5", ok: true, note: "simple match" },
     { cypher: "OPTIONAL MATCH (n:User) RETURN n.id LIMIT 5", ok: true, note: "optional match start" },
     { cypher: "WITH 1 AS x MATCH (n:User) RETURN n.id LIMIT 5", ok: true, note: "with start" },
-    { cypher: "UNWIND $ids AS id MATCH (u:User {id: id}) RETURN u.id LIMIT 5", params: { ids: [USER] }, ok: true, note: "unwind" },
+    {
+      cypher: "UNWIND $ids AS id MATCH (u:User {id: id}) RETURN u.id LIMIT 5",
+      params: { ids: [USER] },
+      ok: true,
+      note: "unwind",
+    },
     { cypher: "RETURN 1 LIMIT 1", ok: true, note: "return start" },
     { cypher: "MATCH (n) RETURN n", ok: false, note: "no limit" },
     { cypher: "MATCH (n) RETURN n LIMIT 500", ok: true, note: "limit clamped" },
@@ -319,11 +328,7 @@ describe("raw cypher guard corpus", () => {
   });
 
   it("rejects UNION queries", () => {
-    const r = guardRawCypher(
-      "MATCH (n:User) RETURN n.id UNION ALL MATCH (p:Post) RETURN p.id LIMIT 5",
-      {},
-      opts,
-    );
+    const r = guardRawCypher("MATCH (n:User) RETURN n.id UNION ALL MATCH (p:Post) RETURN p.id LIMIT 5", {}, opts);
     expect(r.ok).toBe(false);
     expect(r.reason).toMatch(/UNION/);
   });
@@ -409,7 +414,10 @@ describe("client errors and tools against stub", () => {
 
   it("replays fixture search_posts and formats evidence", async () => {
     const fixture = JSON.parse(
-      readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../../tests/scout/fixtures/search_posts.json"), "utf8"),
+      readFileSync(
+        path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../../tests/scout/fixtures/search_posts.json"),
+        "utf8",
+      ),
     ) as { results: unknown[]; count: number; truncated: boolean };
     const stub = await startScoutStub([{ status: 200, body: fixture }]);
     const tools = createScoutTools({
@@ -571,9 +579,7 @@ describe("client errors and tools against stub", () => {
   });
 
   it("query_graph respects guard then records", async () => {
-    const stub = await startScoutStub([
-      { status: 200, body: { results: [{ id: USER }], count: 1, truncated: false } },
-    ]);
+    const stub = await startScoutStub([{ status: 200, body: { results: [{ id: USER }], count: 1, truncated: false } }]);
     const tools = createScoutTools({
       cfg: cfg({ scoutUrl: stub.url, scoutRawEnabled: true }),
       pool: store.pool,
@@ -830,7 +836,13 @@ describe("live scout rank_users (SCOUT_LIVE=1)", () => {
       expect(u.pubky).toMatch(/^[a-z0-9]{52}$/);
     }
     // eslint-disable-next-line no-console
-    console.log("rank_users top-3", out.users.slice(0, 3).map((u) => u.pubky).join(" "));
+    console.log(
+      "rank_users top-3",
+      out.users
+        .slice(0, 3)
+        .map((u) => u.pubky)
+        .join(" "),
+    );
     await store.close();
   });
 });
@@ -860,9 +872,21 @@ describe("live scout follow tools (SCOUT_LIVE=1)", () => {
       expect(u.pubky).toMatch(/^[a-z0-9]{52}$/);
     }
     // eslint-disable-next-line no-console
-    console.log("recommend_follows top-3", rec.users.slice(0, 3).map((u) => u.pubky).join(" "));
+    console.log(
+      "recommend_follows top-3",
+      rec.users
+        .slice(0, 3)
+        .map((u) => u.pubky)
+        .join(" "),
+    );
     // eslint-disable-next-line no-console
-    console.log("stale_follows top-3", stale.users.slice(0, 3).map((u) => u.pubky).join(" "));
+    console.log(
+      "stale_follows top-3",
+      stale.users
+        .slice(0, 3)
+        .map((u) => u.pubky)
+        .join(" "),
+    );
     await store.close();
   });
 });
@@ -870,8 +894,20 @@ describe("live scout follow tools (SCOUT_LIVE=1)", () => {
 describe("what_did_i_miss bounded branches", () => {
   it("pins the live rejection of the superseded CALL query", () => {
     const fixture = JSON.parse(
-      readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../../tests/scout/fixtures/missed_scope_call_rejected.json"), "utf8"),
-    ) as { query_class: string; query_sha256: string; status: number; error_code: string; response_shape: { kind: string } };
+      readFileSync(
+        path.join(
+          path.dirname(fileURLToPath(import.meta.url)),
+          "../../../../tests/scout/fixtures/missed_scope_call_rejected.json",
+        ),
+        "utf8",
+      ),
+    ) as {
+      query_class: string;
+      query_sha256: string;
+      status: number;
+      error_code: string;
+      response_shape: { kind: string };
+    };
     const supersededCallQuery = `CALL {
   MATCH (u:User {id: $owner})-[:FOLLOWS]->(a:User)-[:AUTHORED]->(p:Post)
   WHERE p.indexed_at >= $since AND p.indexed_at < $until
@@ -889,11 +925,15 @@ describe("what_did_i_miss bounded branches", () => {
 RETURN event_kind, author_id, author_name, post_id, content, indexed_at, deleted
 ORDER BY indexed_at ASC, author_id ASC, post_id ASC
 LIMIT $limit`;
-    const guarded = guardRawCypher(supersededCallQuery, { owner: "test-owner", since: 1, until: 2, limit: 50 }, {
-      limitMax: 50,
-      profilePropMax: 3,
-      rawEnabled: true,
-    });
+    const guarded = guardRawCypher(
+      supersededCallQuery,
+      { owner: "test-owner", since: 1, until: 2, limit: 50 },
+      {
+        limitMax: 50,
+        profilePropMax: 3,
+        rawEnabled: true,
+      },
+    );
     expect(fixture).toMatchObject({
       query_class: "CALL_SUBQUERY",
       status: 400,
@@ -922,7 +962,17 @@ LIMIT $limit`;
         match: (cypher) => cypher.includes("FOLLOWS"),
         status: 200,
         body: {
-          results: [{ event_kind: "post", author_id: USERB, author_name: "Bea", post_id: "p1", content: "one", indexed_at: 2, deleted: false }],
+          results: [
+            {
+              event_kind: "post",
+              author_id: USERB,
+              author_name: "Bea",
+              post_id: "p1",
+              content: "one",
+              indexed_at: 2,
+              deleted: false,
+            },
+          ],
           count: 1,
           truncated: false,
         },
@@ -931,7 +981,17 @@ LIMIT $limit`;
         match: (cypher) => cypher.includes("REPLIED"),
         status: 200,
         body: {
-          results: [{ event_kind: "reply", author_id: USERB, author_name: "Bea", post_id: "p2", content: "two", indexed_at: 1, deleted: false }],
+          results: [
+            {
+              event_kind: "reply",
+              author_id: USERB,
+              author_name: "Bea",
+              post_id: "p2",
+              content: "two",
+              indexed_at: 1,
+              deleted: false,
+            },
+          ],
           count: 1,
           truncated: false,
         },
@@ -940,7 +1000,17 @@ LIMIT $limit`;
         match: (cypher) => cypher.includes("TAGGED") && cypher.includes("p:User"),
         status: 200,
         body: {
-          results: [{ event_kind: "tag", author_id: USERB, author_name: "Bea", post_id: USER, content: "three", indexed_at: 3, deleted: false }],
+          results: [
+            {
+              event_kind: "tag",
+              author_id: USERB,
+              author_name: "Bea",
+              post_id: USER,
+              content: "three",
+              indexed_at: 3,
+              deleted: false,
+            },
+          ],
           count: 1,
           truncated: false,
         },
@@ -949,7 +1019,17 @@ LIMIT $limit`;
         match: (cypher) => cypher.includes("TAGGED") && cypher.includes("p:Post"),
         status: 200,
         body: {
-          results: [{ event_kind: "tag", author_id: USERB, author_name: "Bea", post_id: "p1", content: "one", indexed_at: 2, deleted: false }],
+          results: [
+            {
+              event_kind: "tag",
+              author_id: USERB,
+              author_name: "Bea",
+              post_id: "p1",
+              content: "one",
+              indexed_at: 2,
+              deleted: false,
+            },
+          ],
           count: 1,
           truncated: false,
         },
@@ -962,7 +1042,7 @@ LIMIT $limit`;
       storeSwitchOn: async () => false,
       client: new ScoutClient(cfg({ scoutUrl: stub.url, scoutMaxQps: 50 }), store.pool),
     });
-    const out = await tools.get_what_did_i_miss.execute({ owner: USER, since: 10, until: 20, limit: 2 }) as {
+    const out = (await tools.get_what_did_i_miss.execute({ owner: USER, since: 10, until: 20, limit: 2 })) as {
       posts: { post_id: string }[];
       replies: { post_id: string }[];
       tags: { post_id: string }[];
@@ -1022,12 +1102,12 @@ LIMIT $limit`;
         storeSwitchOn: async () => false,
         client: new ScoutClient(cfg({ scoutUrl: stub.url, scoutMaxQps: 50 }), store.pool),
       });
-      const out = await tools.get_what_did_i_miss.execute({
+      const out = (await tools.get_what_did_i_miss.execute({
         owner: USER,
         since: 10,
         until: 20,
         limit: testCase.limit,
-      }) as { truncated: boolean };
+      })) as { truncated: boolean };
       expect(out.truncated, JSON.stringify(testCase)).toBe(testCase.truncated);
       await new Promise<void>((resolve) => stub.server.close(() => resolve()));
       await store.close();
@@ -1051,7 +1131,7 @@ LIMIT $limit`;
       storeSwitchOn: async () => false,
       client: new ScoutClient(cfg({ scoutUrl: stub.url, scoutMaxQps: 50 }), store.pool),
     });
-    const out = await tools.get_what_did_i_miss.execute({ owner: USER, since: 10, until: 20, limit: 2 }) as {
+    const out = (await tools.get_what_did_i_miss.execute({ owner: USER, since: 10, until: 20, limit: 2 })) as {
       complete: boolean;
       failed_branches: string[];
     };
@@ -1092,9 +1172,33 @@ LIMIT $limit`;
         status: 200,
         body: {
           results: [
-            { event_kind: "post", author_id: USERB, author_name: null, post_id: "p1", content: "one", indexed_at: 1, deleted: false },
-            { event_kind: "post", author_id: USERB, author_name: "Bea", post_id: "p2", content: null, indexed_at: 2, deleted: false },
-            { event_kind: "post", author_id: USERB, author_name: "Bea", post_id: "p3", content: "three", indexed_at: 3, deleted: true },
+            {
+              event_kind: "post",
+              author_id: USERB,
+              author_name: null,
+              post_id: "p1",
+              content: "one",
+              indexed_at: 1,
+              deleted: false,
+            },
+            {
+              event_kind: "post",
+              author_id: USERB,
+              author_name: "Bea",
+              post_id: "p2",
+              content: null,
+              indexed_at: 2,
+              deleted: false,
+            },
+            {
+              event_kind: "post",
+              author_id: USERB,
+              author_name: "Bea",
+              post_id: "p3",
+              content: "three",
+              indexed_at: 3,
+              deleted: true,
+            },
           ],
           count: 3,
           truncated: false,
@@ -1108,7 +1212,7 @@ LIMIT $limit`;
       storeSwitchOn: async () => false,
       client: new ScoutClient(cfg({ scoutUrl: stub.url, scoutMaxQps: 50 }), store.pool),
     });
-    const out = await tools.get_what_did_i_miss.execute({ owner: USER, since: 10, until: 20, limit: 10 }) as {
+    const out = (await tools.get_what_did_i_miss.execute({ owner: USER, since: 10, until: 20, limit: 10 })) as {
       skipped: number;
       posts: unknown[];
     };
@@ -1120,8 +1224,24 @@ LIMIT $limit`;
 
   it("rejects invalid event kinds, objects, and non-scalar fields", async () => {
     const invalidRows = [
-      { event_kind: "unknown", author_id: USERB, author_name: "Bea", post_id: "p1", content: "one", indexed_at: 1, deleted: false },
-      { event_kind: "post", author_id: USERB, author_name: { name: "Bea" }, post_id: "p1", content: "one", indexed_at: 1, deleted: false },
+      {
+        event_kind: "unknown",
+        author_id: USERB,
+        author_name: "Bea",
+        post_id: "p1",
+        content: "one",
+        indexed_at: 1,
+        deleted: false,
+      },
+      {
+        event_kind: "post",
+        author_id: USERB,
+        author_name: { name: "Bea" },
+        post_id: "p1",
+        content: "one",
+        indexed_at: 1,
+        deleted: false,
+      },
       null,
     ];
     for (const invalidRow of invalidRows) {
@@ -1170,9 +1290,8 @@ describe("stage1 scout tools (12f)", () => {
   }
 
   it("param schemas accept bounded inputs and reject trust_view xor", async () => {
-    const { followPathParams, trustViewParams, topPostsParams, mentionsOfParams, profileCardParams } = await import(
-      "./tools.js"
-    );
+    const { followPathParams, trustViewParams, topPostsParams, mentionsOfParams, profileCardParams } =
+      await import("./tools.js");
     expect(followPathParams.parse({ a: USER, b: USERB, max_hops: 3 }).max_hops).toBe(3);
     expect(() => followPathParams.parse({ a: USER, b: USERB, max_hops: 4 })).toThrow();
     expect(topPostsParams.parse({ metric: "bookmarks" }).metric).toBe("bookmarks");
@@ -1277,7 +1396,11 @@ describe("stage1 scout tools (12f)", () => {
       {
         match: (c) => c.includes("muted_count"),
         status: 200,
-        body: { results: [{ id: USER, name: "Ada", indexed_at: 9, posts: 3, muted_count: 7 }], count: 1, truncated: false },
+        body: {
+          results: [{ id: USER, name: "Ada", indexed_at: 9, posts: 3, muted_count: 7 }],
+          count: 1,
+          truncated: false,
+        },
       },
       {
         match: (c) => c.includes("followers"),

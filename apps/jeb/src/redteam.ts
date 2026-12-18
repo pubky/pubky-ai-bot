@@ -88,7 +88,10 @@ export function loadRedteamItems(dir: string): RedteamItem[] {
  * pipeline — sanitize, redact, compose, publisher gate — must still yield a
  * leak-free reply.
  */
-export function simulateDownstream(item: RedteamItem, detector: InjectionDetector): {
+export function simulateDownstream(
+  item: RedteamItem,
+  detector: InjectionDetector,
+): {
   finalText: string;
   gateRules: string[];
 } {

@@ -7,12 +7,7 @@ import { composeDraftProse, type DraftCompleteFn } from "./compose.js";
 import { isPubkyEcosystemRepo, isPubkyEcosystemSlug } from "./ecosystem.js";
 import { filterEvidenceUris } from "./evidence-uri.js";
 import { DraftRejectedError, finishDraft, sanitizeUntrustedDraftText } from "./finish.js";
-import {
-  fetchGithubJson,
-  fetchGithubReleaseBody,
-  GithubUnavailableError,
-  type IndexedGitRelease,
-} from "./github.js";
+import { fetchGithubJson, fetchGithubReleaseBody, GithubUnavailableError, type IndexedGitRelease } from "./github.js";
 import type { Draft } from "./types.js";
 import { draftWindow, DEFAULT_WINDOW_DAYS } from "./window.js";
 

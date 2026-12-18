@@ -80,10 +80,12 @@ describe("weeklyTick compose-failure latch", () => {
   it("does not retry or queue a weekly article if maintenance began during composition", async () => {
     const cfg = { weeklyEnabled: true, weeklyTz: "Europe/London", botPk: AUTHOR } as Config;
     const now = new Date("2026-09-13T10:00:00+01:00");
-    vi.mocked(runWeeklySeries).mockReset().mockImplementationOnce(async () => {
-      await store.setSwitch("weekly_schedule", true);
-      throw new Error("transient compose error");
-    });
+    vi.mocked(runWeeklySeries)
+      .mockReset()
+      .mockImplementationOnce(async () => {
+        await store.setSwitch("weekly_schedule", true);
+        throw new Error("transient compose error");
+      });
     await store.pool.query("DELETE FROM weekly_posts WHERE week_key = '2026-W37'");
     try {
       await weeklyTick({ cfg, store, nexus: {} as Nexus, now, lastTagCollectMs: now.getTime(), composeRetryMs: 0 });
@@ -150,7 +152,10 @@ describe("weekly tick single-flight", () => {
   });
 
   it("clears the guard after a thrown tick", async () => {
-    const run = vi.fn<() => Promise<string>>().mockRejectedValueOnce(new Error("tick failed")).mockResolvedValueOnce("recovered");
+    const run = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new Error("tick failed"))
+      .mockResolvedValueOnce("recovered");
     const tick = createSingleFlightWeeklyTick(run);
 
     await expect(tick()).rejects.toThrow("tick failed");

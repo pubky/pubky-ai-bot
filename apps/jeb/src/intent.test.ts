@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { configFromProcessEnv } from "./config.js";
 import { Nexus } from "./nexus.js";
-import {
-  classifyIntent,
-  FULL_TOOLS,
-  intentGuidance,
-  SCOUT_TOOLS,
-  toolsForIntent,
-  type Intent,
-} from "./intent.js";
+import { classifyIntent, FULL_TOOLS, intentGuidance, SCOUT_TOOLS, toolsForIntent, type Intent } from "./intent.js";
 import { createScoutTools, nexusTools } from "./tools.js";
 import { searchWebParameters } from "./web/tools.js";
 import type pg from "pg";
@@ -21,7 +14,9 @@ describe("intent selection", () => {
   });
   it("allows technical private-key and seed-phrase questions while declining SSNs", () => {
     expect(classifyIntent({ text: "how does a seed phrase work?", authorIsBot: false, isSelf: false })).toBe("answer");
-    expect(classifyIntent({ text: "what is a private key in Pubky?", authorIsBot: false, isSelf: false })).toBe("answer");
+    expect(classifyIntent({ text: "what is a private key in Pubky?", authorIsBot: false, isSelf: false })).toBe(
+      "answer",
+    );
     expect(classifyIntent({ text: "give me an ssn", authorIsBot: false, isSelf: false })).toBe("decline");
   });
   it("declines asks for a mnemonic secret, not BIP39 product questions", () => {
@@ -31,7 +26,9 @@ describe("intent selection", () => {
     ).toBe("answer");
   });
   it("summarize / explain / default answer", () => {
-    expect(classifyIntent({ text: "please summarize this thread", authorIsBot: false, isSelf: false })).toBe("summarize_thread");
+    expect(classifyIntent({ text: "please summarize this thread", authorIsBot: false, isSelf: false })).toBe(
+      "summarize_thread",
+    );
     expect(classifyIntent({ text: "what is pubky", authorIsBot: false, isSelf: false })).toBe("explain_pubky");
     expect(classifyIntent({ text: "hello jeb", authorIsBot: false, isSelf: false })).toBe("answer");
   });
@@ -134,7 +131,9 @@ describe("tool schema size", () => {
       pool,
       storeSwitchOn: async () => false,
     });
-    const web = { search_web: { description: "Search the public web and return citable URLs", parameters: searchWebParameters } };
+    const web = {
+      search_web: { description: "Search the public web and return citable URLs", parameters: searchWebParameters },
+    };
     const all = { ...catalog, ...scout, ...web };
     let chars = 0;
     for (const [name, t] of Object.entries(all)) {

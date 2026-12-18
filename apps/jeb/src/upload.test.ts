@@ -17,9 +17,7 @@ describe("image magic bytes", () => {
     expect(detectImageContentType(gif87a)).toBe("image/gif");
     expect(detectImageContentType(gif89a)).toBe("image/gif");
     expect(detectImageContentType(pngMagic)).toBe("image/png");
-    expect(() => detectImageContentType(Uint8Array.from([0x00, 0x01, 0x02, 0x03]))).toThrow(
-      /PNG, JPEG, WebP, or GIF/,
-    );
+    expect(() => detectImageContentType(Uint8Array.from([0x00, 0x01, 0x02, 0x03]))).toThrow(/PNG, JPEG, WebP, or GIF/);
   });
 
   it("rejects attachments larger than 5 MiB", () => {

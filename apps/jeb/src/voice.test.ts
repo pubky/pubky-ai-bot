@@ -33,7 +33,9 @@ describe("voice linter: AI disclaimers and throat clearing", () => {
   });
 
   it("removes hedging spam and sign-offs", () => {
-    const r = lintVoice("It's important to note that tags are claims. In conclusion, claimants matter. I hope this helps!");
+    const r = lintVoice(
+      "It's important to note that tags are claims. In conclusion, claimants matter. I hope this helps!",
+    );
     expect(r.text).toBe("Tags are claims. Claimants matter.");
     expect(rules(r)).toContain("throat_clearing");
   });
@@ -62,8 +64,7 @@ describe("voice linter: emoji", () => {
 });
 
 describe("voice linter: citation cap", () => {
-  const urls = (n: number) =>
-    Array.from({ length: n }, (_, i) => `https://example.com/doc${i}`).join(" ");
+  const urls = (n: number) => Array.from({ length: n }, (_, i) => `https://example.com/doc${i}`).join(" ");
 
   it("keeps at most the cap in a short reply", () => {
     const r = lintVoice(`See ${urls(5)}`);
@@ -123,8 +124,8 @@ describe("voice linter: markdown emphasis", () => {
   });
 
   it("renders the exact ETF approximations without accidental strikethrough", () => {
-    const r = lintVoice('The fund bought ~642 BTC (~$50.6M) in the latest session.');
-    expect(r.text).toBe('The fund bought about 642 BTC (about $50.6M) in the latest session.');
+    const r = lintVoice("The fund bought ~642 BTC (~$50.6M) in the latest session.");
+    expect(r.text).toBe("The fund bought about 642 BTC (about $50.6M) in the latest session.");
     expect(rules(r)).toContain("render_safety");
     expect(r.text).not.toContain("~");
   });
@@ -144,7 +145,7 @@ describe("voice linter: markdown emphasis", () => {
   });
 
   it("preserves tildes in inline and fenced code", () => {
-    const text = "Use `npm install pkg@~1.2.3`.\n```\nconst range = \"~2.0\";\n```";
+    const text = 'Use `npm install pkg@~1.2.3`.\n```\nconst range = "~2.0";\n```';
     const r = lintVoice(text);
     expect(r.text).toBe(text);
     expect(rules(r)).not.toContain("render_safety");

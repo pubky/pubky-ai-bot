@@ -167,15 +167,33 @@ describe("notified skip: budget notice", () => {
       await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [uri]);
       expect(await store.claim(uri, author, BOT)).toBe("claimed");
     }
-    expect(await queueSkipNotice({ store, mentionKey: uri1, author: A, parentUri: uri1, reason: "thread_cap", rootUri: root })).toBe(
-      "sent",
-    );
-    expect(await queueSkipNotice({ store, mentionKey: uri2, author: B, parentUri: uri2, reason: "thread_cap", rootUri: root })).toBe(
-      "suppressed",
-    );
+    expect(
+      await queueSkipNotice({
+        store,
+        mentionKey: uri1,
+        author: A,
+        parentUri: uri1,
+        reason: "thread_cap",
+        rootUri: root,
+      }),
+    ).toBe("sent");
+    expect(
+      await queueSkipNotice({
+        store,
+        mentionKey: uri2,
+        author: B,
+        parentUri: uri2,
+        reason: "thread_cap",
+        rootUri: root,
+      }),
+    ).toBe("suppressed");
     expect((await store.get(uri2))?.notice_suppressed).toBe(true);
-    expect((await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [uri2])).rows).toHaveLength(0);
-    expect((await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [uri1])).rows).toHaveLength(1);
+    expect(
+      (await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [uri2])).rows,
+    ).toHaveLength(0);
+    expect(
+      (await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [uri1])).rows,
+    ).toHaveLength(1);
   });
 
   it("suppresses a thread_cap skip when the last reply already carried a thread-cap quota notice", async () => {
@@ -194,13 +212,22 @@ describe("notified skip: budget notice", () => {
     await store.mark(lastReply, "published", { rootUri: root, quotaNotice: "thread_cap" });
     expect(await store.claim(skipUri, A, BOT)).toBe("claimed");
     expect(
-      await queueSkipNotice({ store, mentionKey: skipUri, author: A, parentUri: skipUri, reason: "thread_cap", rootUri: root }),
+      await queueSkipNotice({
+        store,
+        mentionKey: skipUri,
+        author: A,
+        parentUri: skipUri,
+        reason: "thread_cap",
+        rootUri: root,
+      }),
     ).toBe("suppressed");
     const row = await store.get(skipUri);
     expect(row?.status).toBe("skipped");
     expect(row?.skip_reason).toBe("thread_cap");
     expect(row?.notice_suppressed).toBe(true);
-    expect((await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [skipUri])).rows).toHaveLength(0);
+    expect(
+      (await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [skipUri])).rows,
+    ).toHaveLength(0);
   });
 
   it("sends a thread_cap notice when no quota notice was delivered in that thread", async () => {
@@ -221,13 +248,22 @@ describe("notified skip: budget notice", () => {
     await store.mark(otherLast, "published", { rootUri: otherRoot, quotaNotice: "thread_cap" });
     expect(await store.claim(skipUri, A, BOT)).toBe("claimed");
     expect(
-      await queueSkipNotice({ store, mentionKey: skipUri, author: A, parentUri: skipUri, reason: "thread_cap", rootUri: root }),
+      await queueSkipNotice({
+        store,
+        mentionKey: skipUri,
+        author: A,
+        parentUri: skipUri,
+        reason: "thread_cap",
+        rootUri: root,
+      }),
     ).toBe("sent");
     const row = await store.get(skipUri);
     expect(row?.status).toBe("processing");
     expect(row?.skip_reason).toBe("thread_cap");
     expect(row?.notice_suppressed).toBe(false);
-    expect((await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [skipUri])).rows).toHaveLength(1);
+    expect(
+      (await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [skipUri])).rows,
+    ).toHaveLength(1);
   });
 
   it("does not suppress other notified skips because of a thread-cap quota notice", async () => {
@@ -246,13 +282,22 @@ describe("notified skip: budget notice", () => {
     await store.mark(lastReply, "published", { rootUri: root, quotaNotice: "thread_cap" });
     expect(await store.claim(skipUri, A, BOT)).toBe("claimed");
     expect(
-      await queueSkipNotice({ store, mentionKey: skipUri, author: A, parentUri: skipUri, reason: "budget", rootUri: root }),
+      await queueSkipNotice({
+        store,
+        mentionKey: skipUri,
+        author: A,
+        parentUri: skipUri,
+        reason: "budget",
+        rootUri: root,
+      }),
     ).toBe("sent");
     const row = await store.get(skipUri);
     expect(row?.status).toBe("processing");
     expect(row?.skip_reason).toBe("budget");
     expect(row?.notice_suppressed).toBe(false);
-    expect((await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [skipUri])).rows).toHaveLength(1);
+    expect(
+      (await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [skipUri])).rows,
+    ).toHaveLength(1);
   });
 
   it("requeue --replace ending in a notified skip does NOT overwrite the prior reply (F-5)", async () => {
@@ -319,7 +364,14 @@ describe("notified skip: budget notice", () => {
     await store.migrate();
     try {
       const job = await freshJob(store, uri, USER);
-      await reasonOne(cannedCfg({ dailyTokenBudget: 5_000_000, userDailyTokenBudget: 600_000 }), store, new Nexus(url, 2000), new InjectionDetector(), BOT, job);
+      await reasonOne(
+        cannedCfg({ dailyTokenBudget: 5_000_000, userDailyTokenBudget: 600_000 }),
+        store,
+        new Nexus(url, 2000),
+        new InjectionDetector(),
+        BOT,
+        job,
+      );
       expect((await store.get(uri))?.skip_reason).toBe("bot_author");
       expect(
         (await store.pool.query("SELECT id FROM publish_requests WHERE mention_key = $1", [uri])).rows,

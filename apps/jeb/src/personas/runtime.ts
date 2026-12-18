@@ -108,9 +108,11 @@ export function createRuntimePersona(
   const policyUrl = binding.identity.policy_url;
   return Object.freeze({
     snapshot: persona,
-    policyUrl: pack.id === "jeb" && policyUrl === "https://github.com/BitcoinErrorLog/pubky-ai-bot/blob/deploy/pubchi-v1/content/announcement.json"
-      ? "https://github.com/pubky/pubky-ai-bot/blob/main/content/announcement.json"
-      : policyUrl,
+    policyUrl:
+      pack.id === "jeb" &&
+      policyUrl === "https://github.com/BitcoinErrorLog/pubky-ai-bot/blob/deploy/pubchi-v1/content/announcement.json"
+        ? "https://github.com/pubky/pubky-ai-bot/blob/main/content/announcement.json"
+        : policyUrl,
     capabilities: resolveCapabilities(pack, opts.deploymentAvailable),
     systemPrompt: personaSystemPrompt(pack, binding, opts.appUrl),
     threadIdentity: personaThreadIdentity(pack),
@@ -150,13 +152,13 @@ export function matchesPersonaSnapshot(value: unknown, persona: RuntimePersona):
   );
 }
 
-export function loadRuntimePersona(
-  cfg: Pick<Config, "appUrl">,
-  env: NodeJS.ProcessEnv = process.env,
-): RuntimePersona {
+export function loadRuntimePersona(cfg: Pick<Config, "appUrl">, env: NodeJS.ProcessEnv = process.env): RuntimePersona {
   const repositoryRoot = path.resolve(env.JEB_PERSONA_REPOSITORY_ROOT?.trim() || process.cwd());
   const manifestDir = path.resolve(repositoryRoot, env.JEB_PERSONA_MANIFEST_DIR?.trim() || "personas");
-  const enabled = (env.JEB_ENABLED_PERSONAS ?? "jeb").split(",").map((id) => id.trim()).filter(Boolean);
+  const enabled = (env.JEB_ENABLED_PERSONAS ?? "jeb")
+    .split(",")
+    .map((id) => id.trim())
+    .filter(Boolean);
   const defaultPersona = env.JEB_DEFAULT_PERSONA?.trim() || "jeb";
   const registry = loadPersonaRegistry({ repositoryRoot, manifestDir, enabledPersonaIds: enabled });
   return createRuntimePersona(registry.get(defaultPersona), { appUrl: cfg.appUrl });

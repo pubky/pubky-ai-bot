@@ -146,10 +146,7 @@ describe("answer path knowledge routing", () => {
   ])("keeps graph tools available for an explicit graph question: %s", async (question) => {
     const { fake } = await answerQuestion(question);
     try {
-      expect(toolNames(fake.bodies[0] ?? {})).toEqual(expect.arrayContaining([
-        "get_post",
-        "search_posts_by_tag",
-      ]));
+      expect(toolNames(fake.bodies[0] ?? {})).toEqual(expect.arrayContaining(["get_post", "search_posts_by_tag"]));
     } finally {
       await new Promise<void>((resolve) => fake.server.close(() => resolve()));
     }
@@ -160,21 +157,24 @@ describe("answer path knowledge routing", () => {
     createdAt: 1,
     author: "bpeuispw1jybm1ojymsoxrnr4qsf5xsngbzopfrcndpe7pzduhso",
     name: "Reader",
-    content: "My identity settings show backup greyed out because I already backed up or closed my browser. Is Pubky Ring now my only way to maintain this profile, or do I have to start again to get a recovery phrase or encrypted backup?",
+    content:
+      "My identity settings show backup greyed out because I already backed up or closed my browser. Is Pubky Ring now my only way to maintain this profile, or do I have to start again to get a recovery phrase or encrypted backup?",
   };
   const supportMention: ChainPost = {
     uri: "pubky://1gtewn5w8yk38jg3e4kz1erjr4zhtmcn3nb3s71rgsp37qw4jc7y/pub/pubky.app/posts/0035S1T3ZQAPG",
     createdAt: 2,
     author: "1gtewn5w8yk38jg3e4kz1erjr4zhtmcn3nb3s71rgsp37qw4jc7y",
     name: "Helper",
-    content: "@Jeb attempt to provide some customer support, and explain how the keys work and what he can do with them, and how Pubky is different than nostr in these regards",
+    content:
+      "@Jeb attempt to provide some customer support, and explain how the keys work and what he can do with them, and how Pubky is different than nostr in these regards",
     replied: supportParent.uri,
   };
 
   it("adds the parent post subject to a support request and withholds graph tools", async () => {
     const { out, fake } = await answerQuestion(supportMention.content, [supportParent, supportMention], supportMention);
     try {
-      const query = (out.toolTrace[0] as { toolCalls: Array<{ args: { query: string } }> }).toolCalls[0]?.args.query ?? "";
+      const query =
+        (out.toolTrace[0] as { toolCalls: Array<{ args: { query: string } }> }).toolCalls[0]?.args.query ?? "";
       expect(query).toContain(supportMention.content);
       expect(query).toContain("backup greyed out");
       expect(query).toContain("Pubky Ring");
@@ -215,7 +215,8 @@ describe("answer path knowledge routing", () => {
       request,
     );
     try {
-      const query = (out.toolTrace[0] as { toolCalls: Array<{ args: { query: string } }> }).toolCalls[0]?.args.query ?? "";
+      const query =
+        (out.toolTrace[0] as { toolCalls: Array<{ args: { query: string } }> }).toolCalls[0]?.args.query ?? "";
       expect(query).toContain("Passport session expired");
       expect(query).not.toContain("payment rail");
       expect(query).not.toContain("backup greyed out");
@@ -247,13 +248,10 @@ describe("answer path knowledge routing", () => {
       content: "@Jeb explain the request in the parent post",
       replied: directParent.uri,
     };
-    const { out, fake } = await answerQuestion(
-      request.content,
-      [grandparent, directParent, request],
-      request,
-    );
+    const { out, fake } = await answerQuestion(request.content, [grandparent, directParent, request], request);
     try {
-      const query = (out.toolTrace[0] as { toolCalls: Array<{ args: { query: string } }> }).toolCalls[0]?.args.query ?? "";
+      const query =
+        (out.toolTrace[0] as { toolCalls: Array<{ args: { query: string } }> }).toolCalls[0]?.args.query ?? "";
       expect(query).toContain("Passport authorize this browser");
       expect(query).not.toContain("recover my identity backup");
     } finally {
@@ -267,7 +265,8 @@ describe("answer path knowledge routing", () => {
       createdAt: 5,
       author: supportMention.author,
       name: "Helper",
-      content: "@Jeb bro no one asked for graph work. please reread the request and the original user post about his keys.",
+      content:
+        "@Jeb bro no one asked for graph work. please reread the request and the original user post about his keys.",
       replied: "pubky://botpk/pub/pubky.app/posts/0035S1TAAAAAA",
     };
     const jebReply: ChainPost = {
@@ -283,7 +282,8 @@ describe("answer path knowledge routing", () => {
       followup,
     );
     try {
-      const query = (out.toolTrace[0] as { toolCalls: Array<{ args: { query: string } }> }).toolCalls[0]?.args.query ?? "";
+      const query =
+        (out.toolTrace[0] as { toolCalls: Array<{ args: { query: string } }> }).toolCalls[0]?.args.query ?? "";
       expect(query).toBe(followup.content);
       expect(query).not.toContain("encrypted backup");
       expect(query).not.toContain("Pubky Ring");

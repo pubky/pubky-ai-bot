@@ -45,7 +45,9 @@ describe("weekly_posts idempotency", () => {
         [newUri, AUTHOR, oldUri],
       );
       expect(await markWeeklyPublished(client, key, newUri)).toBe(1);
-      const { rows } = await client.query("SELECT included_in_post_uri FROM feedback_items WHERE post_uri=$1", [newUri]);
+      const { rows } = await client.query("SELECT included_in_post_uri FROM feedback_items WHERE post_uri=$1", [
+        newUri,
+      ]);
       expect(rows[0].included_in_post_uri).toBe(newUri);
       expect((await getWeeklyPost(client, "feedback", "2026-W50"))?.post_uri).toBe(newUri);
     } finally {
@@ -87,9 +89,13 @@ describe("weekly_posts idempotency", () => {
         source: "tag",
       }),
     ).toBe("merged");
-    const r = await store.pool.query<{ kinds: string[] }>(`SELECT kinds FROM feedback_items WHERE post_uri = $1`, [URI]);
+    const r = await store.pool.query<{ kinds: string[] }>(`SELECT kinds FROM feedback_items WHERE post_uri = $1`, [
+      URI,
+    ]);
     expect(r.rows[0].kinds.sort()).toEqual(["advice", "praise"]);
-    const quote = await store.pool.query<{ quote: string }>(`SELECT quote FROM feedback_items WHERE post_uri = $1`, [URI]);
+    const quote = await store.pool.query<{ quote: string }>(`SELECT quote FROM feedback_items WHERE post_uri = $1`, [
+      URI,
+    ]);
     expect(quote.rows[0].quote).toBe("shorter");
   });
 

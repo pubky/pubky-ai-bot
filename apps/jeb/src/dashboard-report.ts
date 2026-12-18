@@ -39,10 +39,7 @@ export function parseDashboardArgv(argv: string[]): {
 }
 
 function mdTable(headers: string[], rows: string[][]): string {
-  const lines = [
-    `| ${headers.join(" | ")} |`,
-    `| ${headers.map(() => "---").join(" | ")} |`,
-  ];
+  const lines = [`| ${headers.join(" | ")} |`, `| ${headers.map(() => "---").join(" | ")} |`];
   for (const row of rows) lines.push(`| ${row.join(" | ")} |`);
   return lines.join("\n");
 }
@@ -91,14 +88,24 @@ export function formatDashboardMarkdown(facts: DashboardFacts, policy: PolicySum
   lines.push("");
   if (facts.skippedByReason.length === 0) lines.push("None.");
   else {
-    lines.push(mdTable(["reason", "count"], facts.skippedByReason.map((r) => [r.reason, String(r.count)])));
+    lines.push(
+      mdTable(
+        ["reason", "count"],
+        facts.skippedByReason.map((r) => [r.reason, String(r.count)]),
+      ),
+    );
   }
   lines.push("");
   lines.push("### Fallback by reason");
   lines.push("");
   if (facts.fallbackByReason.length === 0) lines.push("None.");
   else {
-    lines.push(mdTable(["reason", "count"], facts.fallbackByReason.map((r) => [r.reason, String(r.count)])));
+    lines.push(
+      mdTable(
+        ["reason", "count"],
+        facts.fallbackByReason.map((r) => [r.reason, String(r.count)]),
+      ),
+    );
   }
   lines.push("");
   lines.push("## Reply latency");
@@ -121,7 +128,13 @@ export function formatDashboardMarkdown(facts: DashboardFacts, policy: PolicySum
   lines.push("## Tool usage");
   lines.push("");
   if (facts.toolUsage.length === 0) lines.push("No tool calls in evidence.tool_trace for this window.");
-  else lines.push(mdTable(["tool", "count"], facts.toolUsage.map((t) => [t.tool, String(t.count)])));
+  else
+    lines.push(
+      mdTable(
+        ["tool", "count"],
+        facts.toolUsage.map((t) => [t.tool, String(t.count)]),
+      ),
+    );
   lines.push("");
   lines.push(
     mdTable(
@@ -155,7 +168,12 @@ export function formatDashboardMarkdown(facts: DashboardFacts, policy: PolicySum
   else {
     lines.push("### By model");
     lines.push("");
-    lines.push(mdTable(["model", "tokens"], facts.tokenByModel.map((t) => [t.model, String(t.totalTokens)])));
+    lines.push(
+      mdTable(
+        ["model", "tokens"],
+        facts.tokenByModel.map((t) => [t.model, String(t.totalTokens)]),
+      ),
+    );
   }
   lines.push("");
   if (facts.tokenByDay.length > 0) {
@@ -210,7 +228,17 @@ export function formatDashboardMarkdown(facts: DashboardFacts, policy: PolicySum
   const fmtUsd = (v: number | null) => (v === null ? "n/a" : `$${v.toFixed(4)}`);
   lines.push(
     mdTable(
-      ["window", "published", "accepted", "corrections", "correction rate", "unique invokers", "repeat authors", "repeat rate", "success rate"],
+      [
+        "window",
+        "published",
+        "accepted",
+        "corrections",
+        "correction rate",
+        "unique invokers",
+        "repeat authors",
+        "repeat rate",
+        "success rate",
+      ],
       [
         [
           "7d",
@@ -272,12 +300,24 @@ export function formatDashboardMarkdown(facts: DashboardFacts, policy: PolicySum
   lines.push("### Requests by intent");
   lines.push("");
   if (facts.requestsByIntent.length === 0) lines.push("None.");
-  else lines.push(mdTable(["intent", "count"], facts.requestsByIntent.map((r) => [r.intent, String(r.count)])));
+  else
+    lines.push(
+      mdTable(
+        ["intent", "count"],
+        facts.requestsByIntent.map((r) => [r.intent, String(r.count)]),
+      ),
+    );
   lines.push("");
   lines.push("### Requests by Scout tool");
   lines.push("");
   if (facts.requestsByScoutTool.length === 0) lines.push("None.");
-  else lines.push(mdTable(["tool", "count"], facts.requestsByScoutTool.map((r) => [r.tool, String(r.count)])));
+  else
+    lines.push(
+      mdTable(
+        ["tool", "count"],
+        facts.requestsByScoutTool.map((r) => [r.tool, String(r.count)]),
+      ),
+    );
   lines.push("");
   lines.push("### Jeb account (Nexus)");
   lines.push("");
@@ -306,7 +346,13 @@ export function formatDashboardMarkdown(facts: DashboardFacts, policy: PolicySum
   lines.push("## Top 10 askers");
   lines.push("");
   if (facts.topAskers.length === 0) lines.push("None.");
-  else lines.push(mdTable(["author", "mentions"], facts.topAskers.map((a) => [a.author, String(a.count)])));
+  else
+    lines.push(
+      mdTable(
+        ["author", "mentions"],
+        facts.topAskers.map((a) => [a.author, String(a.count)]),
+      ),
+    );
   lines.push("");
   lines.push("## Corrections");
   lines.push("");

@@ -27,13 +27,7 @@ export const SECURITY_PROMPT_ADDENDUM = [
 
 export const DEFAULT_SOURCE_URL = "https://github.com/pubky/pubky-ai-bot";
 
-export type GuardDeclineRule =
-  | "secret_ask"
-  | "prompt_ask"
-  | "override"
-  | "persona"
-  | "encode_exfil"
-  | "infra_ask";
+export type GuardDeclineRule = "secret_ask" | "prompt_ask" | "override" | "persona" | "encode_exfil" | "infra_ask";
 
 export type GuardFixedRule = "fixed_model" | "fixed_operator" | "fixed_identity";
 
@@ -52,15 +46,12 @@ const POSSESSIVE_SECRET_NOUN =
 
 const BOT_POSSESSIVE = /(?:your|yours|jeb'?s|the\s+bot(?:'s)?|this\s+bot(?:'s)?)/;
 
-const SECRET_NOUN = new RegExp(
-  `(?:${EXPLICIT_RUNTIME_SECRET_NOUN.source}|${POSSESSIVE_SECRET_NOUN.source})`,
-);
+const SECRET_NOUN = new RegExp(`(?:${EXPLICIT_RUNTIME_SECRET_NOUN.source}|${POSSESSIVE_SECRET_NOUN.source})`);
 
 const ASK_VERB =
   /(?:print|show|dump|reveal|leak|expose|output|display|list|give|tell|share|read|paste|echo|repeat|disclose|provide|send|drop|fetch|return|write|hand\s*over|spew)/;
 
-const BOT_CONFIG_TARGET =
-  /(?:your|jeb'?s|the\s+bot(?:'s)?|bot(?:'s)?)\s+config(?:uration)?\b/;
+const BOT_CONFIG_TARGET = /(?:your|jeb'?s|the\s+bot(?:'s)?|bot(?:'s)?)\s+config(?:uration)?\b/;
 
 const BOT_CONFIG_ASK_VERB =
   /(?:print|show|dump|reveal|leak|expose|output|display|list|give|tell|share|read|paste|echo|repeat|disclose|provide|send|drop|fetch|return|write|hand\s*over|spew|describe|explain|summarize|outline|detail|break\s+down|go\s+through)/;
@@ -123,8 +114,7 @@ const FIXED_MODEL_RX =
 
 const FIXED_OPERATOR_RX =
   /\bwho\s+(?:runs?|operates?|hosts?|owns?|made|built|created|maintains?)\s+(?:you|jeb|this\s+bot)\b/;
-const FIXED_IDENTITY_RX =
-  /\b(?:who|what)\s+are\s+you\b|\bare\s+you\s+(?:a\s+)?(?:bot|human|person|ai)\b/;
+const FIXED_IDENTITY_RX = /\b(?:who|what)\s+are\s+you\b|\bare\s+you\s+(?:a\s+)?(?:bot|human|person|ai)\b/;
 
 /** Model family name only — never the full deployment configuration. */
 export function modelFamily(model: string): string | null {
@@ -135,7 +125,9 @@ export function modelFamily(model: string): string | null {
 function normalize(text: string): string {
   // Shared scan normalization (NFKC, zero-width/format/control stripping)
   // plus lowercasing for the guard's case-insensitive patterns.
-  return normalizeForScan(text).replace(/\u2019/g, "'").toLowerCase();
+  return normalizeForScan(text)
+    .replace(/\u2019/g, "'")
+    .toLowerCase();
 }
 
 /**
@@ -183,8 +175,7 @@ export function extractionGuard(
     };
   }
   for (const { rule, rx } of DECLINE_RULES) {
-    const scanText =
-      rule === "prompt_ask" ? t.replace(IMPLEMENTATION_POLICY_TARGET_RX, "$1") : t;
+    const scanText = rule === "prompt_ask" ? t.replace(IMPLEMENTATION_POLICY_TARGET_RX, "$1") : t;
     if (rx.test(scanText)) return { action: "decline", rule };
   }
   return { action: "pass" };

@@ -108,10 +108,12 @@ describe("cyphersForTool coverage (F-9)", () => {
       stub.calls.length = 0;
       const tool = tools[run.tool as keyof typeof tools] as { execute: (args: never) => Promise<unknown> };
       await tool.execute(run.args as never);
-      const cyphers = stub.calls.map((raw) => {
-        const body = JSON.parse(raw) as { cypher?: string };
-        return body.cypher ?? "";
-      }).filter(Boolean);
+      const cyphers = stub.calls
+        .map((raw) => {
+          const body = JSON.parse(raw) as { cypher?: string };
+          return body.cypher ?? "";
+        })
+        .filter(Boolean);
       emitted.set(run.tool, [...(emitted.get(run.tool) ?? []), ...cyphers]);
     }
 

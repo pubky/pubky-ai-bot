@@ -80,9 +80,13 @@ describe("ScoutWriteCanary against a fake Scout", () => {
       expect(out.outcome).toBe("pass");
       expect(out.switchFlipped).toBe(false);
       expect(flipped).toBe(0);
-      expect(out.probes.filter((p) => p.name !== "MATCH count").every((p) => p.classification === "rejected")).toBe(true);
+      expect(out.probes.filter((p) => p.name !== "MATCH count").every((p) => p.classification === "rejected")).toBe(
+        true,
+      );
       expect(await store.switchOn("scout")).toBe(false);
-      const rows = await store.pool.query<{ outcome: string }>("SELECT outcome FROM scout_canary ORDER BY id DESC LIMIT 1");
+      const rows = await store.pool.query<{ outcome: string }>(
+        "SELECT outcome FROM scout_canary ORDER BY id DESC LIMIT 1",
+      );
       expect(rows.rows[0]?.outcome).toBe("pass");
     } finally {
       await store.setSwitch("scout", false);
@@ -201,9 +205,7 @@ describe("TokenBucket", () => {
 
   it("ScoutClient fails closed with evidence-unavailable when the wait expires", async () => {
     process.env.DATABASE_URL ??= DB;
-    const stub = await startScoutStub([
-      { status: 200, body: { results: [], count: 0, truncated: false } },
-    ]);
+    const stub = await startScoutStub([{ status: 200, body: { results: [], count: 0, truncated: false } }]);
     try {
       const client = new ScoutClient({
         ...configFromProcessEnv({ requireSecret: false }),

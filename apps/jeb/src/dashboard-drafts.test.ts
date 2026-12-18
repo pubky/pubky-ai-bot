@@ -167,7 +167,11 @@ describe("dashboard evidence hrefs and csrf helpers", () => {
       title: "t",
       body: "ok",
       status: "draft",
-      evidence: { uris: ["javascript:alert(1)", "https://pubky.app/x", "data:text/html,x"], tool_trace: [], voice_violations: [] },
+      evidence: {
+        uris: ["javascript:alert(1)", "https://pubky.app/x", "data:text/html,x"],
+        tool_trace: [],
+        voice_violations: [],
+      },
       created_at: new Date(),
     } as unknown as DraftRow;
     const html = renderDraftsPage([row], "csrf");

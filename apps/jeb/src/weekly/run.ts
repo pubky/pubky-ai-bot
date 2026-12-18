@@ -10,7 +10,13 @@ import { buildFeedbackArticle, sundayFeedbackPostKeys } from "./feedback-article
 import { gatherProjectCandidates, type CandidatePost } from "./gather.js";
 import { learnCandidateProjects } from "./learn.js";
 import { enqueueWeeklyArticle } from "./publish-article.js";
-import { claimWeeklySlot, feedbackForPosts, finishWeeklySlot, listTrackedProjectsSafe, weeklyTokensUsed } from "./store.js";
+import {
+  claimWeeklySlot,
+  feedbackForPosts,
+  finishWeeklySlot,
+  listTrackedProjectsSafe,
+  weeklyTokensUsed,
+} from "./store.js";
 import { collectTaggedFeedback } from "./tag-collect.js";
 import { renderUpdatesArticle, writeProjectSection } from "./updates-article.js";
 import type { FeedbackItem, TrackedProject, WeeklySeries } from "./types.js";
@@ -211,7 +217,12 @@ export async function runUpdatesSeries(opts: {
       quiet.push(project);
       continue;
     }
-    const spent = await storeTokensGuard(opts.store, opts.cfg, `weekly:updates:${opts.weekKey}`, opts.cfg.weeklyTokenCap);
+    const spent = await storeTokensGuard(
+      opts.store,
+      opts.cfg,
+      `weekly:updates:${opts.weekKey}`,
+      opts.cfg.weeklyTokenCap,
+    );
     if (!spent.ok) {
       quiet.push(project);
       continue;
@@ -261,12 +272,7 @@ export async function runUpdatesSeries(opts: {
   };
 }
 
-async function storeTokensGuard(
-  store: Store,
-  cfg: Config,
-  mentionKey: string,
-  cap: number,
-): Promise<{ ok: boolean }> {
+async function storeTokensGuard(store: Store, cfg: Config, mentionKey: string, cap: number): Promise<{ ok: boolean }> {
   const global = await store.globalDailyTokens();
   if (global + 8_000 > cfg.dailyTokenBudget) return { ok: false };
   const used = await weeklyTokensUsed(store.pool, mentionKey);

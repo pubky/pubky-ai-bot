@@ -30,12 +30,7 @@ import {
   runtimeBindingContract,
   runtimePackContract,
 } from "./runtime.js";
-import {
-  CAPABILITY_IDS,
-  PersonaBindingSchema,
-  PersonaPackSchema,
-  type CapabilityId,
-} from "./schema.js";
+import { CAPABILITY_IDS, PersonaBindingSchema, PersonaPackSchema, type CapabilityId } from "./schema.js";
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../..");
 const manifestDir = path.join(repositoryRoot, "personas");
@@ -79,9 +74,9 @@ describe("persona pack, binding, and registry", () => {
       enabledPersonaIds: ["jeb"],
     });
     expect(() => registry.get("unknown")).toThrow(/unknown or disabled persona/);
-    expect(() =>
-      loadPersonaRegistry({ repositoryRoot, manifestDir, enabledPersonaIds: ["unknown"] }),
-    ).toThrow(/pack\/binding not found/);
+    expect(() => loadPersonaRegistry({ repositoryRoot, manifestDir, enabledPersonaIds: ["unknown"] })).toThrow(
+      /pack\/binding not found/,
+    );
   });
 
   it("rejects duplicate persona ids", () => {
@@ -247,31 +242,18 @@ describe("persona capability catalogue", () => {
       enabledPersonaIds: ["jeb"],
     }).get("jeb");
     const runtime = createRuntimePersona(snapshot, { appUrl: "https://pubky.app" });
-    expect(manifestFieldPaths(runtimePackContract(snapshot.pack))).toEqual(
-      manifestFieldPaths(snapshot.pack),
-    );
-    expect(Object.keys(PACK_RUNTIME_CONSUMERS).sort()).toEqual(
-      manifestFieldPaths(snapshot.pack),
-    );
-    expect(Object.keys(BINDING_RUNTIME_CONSUMERS).sort()).toEqual(
-      manifestFieldPaths(snapshot.binding),
-    );
-    expect(manifestFieldPaths(runtimeBindingContract(snapshot.binding))).toEqual(
-      manifestFieldPaths(snapshot.binding),
-    );
+    expect(manifestFieldPaths(runtimePackContract(snapshot.pack))).toEqual(manifestFieldPaths(snapshot.pack));
+    expect(Object.keys(PACK_RUNTIME_CONSUMERS).sort()).toEqual(manifestFieldPaths(snapshot.pack));
+    expect(Object.keys(BINDING_RUNTIME_CONSUMERS).sort()).toEqual(manifestFieldPaths(snapshot.binding));
+    expect(manifestFieldPaths(runtimeBindingContract(snapshot.binding))).toEqual(manifestFieldPaths(snapshot.binding));
     expect(Object.values(PACK_RUNTIME_CONSUMERS).every(Boolean)).toBe(true);
     expect(Object.values(BINDING_RUNTIME_CONSUMERS).every(Boolean)).toBe(true);
     expect(runtime.systemPrompt).toBe(systemPrompt("https://pubky.app"));
     expect(runtime.threadIdentity.assistantRoleLabel).toBe(JEB_THREAD_IDENTITY.assistantRoleLabel);
-    expect(runtime.threadIdentity.introLine(JEB_BOT_PK)).toBe(
-      JEB_THREAD_IDENTITY.introLine(JEB_BOT_PK),
-    );
+    expect(runtime.threadIdentity.introLine(JEB_BOT_PK)).toBe(JEB_THREAD_IDENTITY.introLine(JEB_BOT_PK));
     const available = [...FULL_TOOLS, "search_knowledge"];
     const selected = selectPersonaToolNames(new Set(FULL_TOOLS), available, runtime.capabilities);
-    expect(selected).toEqual([
-      ...FULL_TOOLS.filter((tool) => tool !== "query_graph"),
-      "search_knowledge",
-    ]);
+    expect(selected).toEqual([...FULL_TOOLS.filter((tool) => tool !== "query_graph"), "search_knowledge"]);
     expect(() => assertPersonaToolExecution("query_graph", runtime.capabilities)).toThrow(/denied/);
     expect(() =>
       assertWorkPersonaSnapshot(
@@ -297,9 +279,7 @@ describe("persona capability catalogue", () => {
         runtime,
       ),
     ).toThrow(/unknown or no longer available/);
-    expect(() => assertWorkPersonaSnapshot({ mentionKey: "legacy" }, runtime)).toThrow(
-      /missing a persona snapshot/,
-    );
+    expect(() => assertWorkPersonaSnapshot({ mentionKey: "legacy" }, runtime)).toThrow(/missing a persona snapshot/);
     const stamped = { id: snapshot.pack.id, version: snapshot.pack.version, hash: snapshot.snapshotHash };
     expect(withPersonaSnapshotTrace([{ quota_notice: "thread_cap" }], stamped)).toEqual([
       { persona_snapshot: stamped },

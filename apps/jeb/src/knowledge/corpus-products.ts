@@ -115,7 +115,11 @@ export function dedupeNames(names: readonly string[]): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const name of names) {
-    const key = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(" ");
+    const key = name
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)
+      .join(" ");
     if (key.length < 3 || seen.has(key)) continue;
     seen.add(key);
     out.push(key);

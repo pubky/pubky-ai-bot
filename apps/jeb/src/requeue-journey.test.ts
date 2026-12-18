@@ -24,7 +24,14 @@ const post = (author: string, id: string) => `pubky://${author}/pub/pubky.app/po
 
 function mentionView(id: string): PostView {
   return {
-    details: { content: `what is pubky? pubky${BOT}`, id, indexed_at: 1, author: USER, kind: "short", uri: post(USER, id) },
+    details: {
+      content: `what is pubky? pubky${BOT}`,
+      id,
+      indexed_at: 1,
+      author: USER,
+      kind: "short",
+      uri: post(USER, id),
+    },
     relationships: { replied: null, mentioned: [BOT] },
   };
 }
@@ -172,14 +179,30 @@ describe("operator requeue carries the persona snapshot through reason and publi
     const job = await store.claimWork();
     expect(job).not.toBeNull();
     expect(await rejectInvalidPersonaWorkSnapshot(store, job!, persona)).toBe(false);
-    await reasonOne(reasonCfg(), store, nexus, new InjectionDetector(), BOT, job!, generationBlocked, undefined, persona);
+    await reasonOne(
+      reasonCfg(),
+      store,
+      nexus,
+      new InjectionDetector(),
+      BOT,
+      job!,
+      generationBlocked,
+      undefined,
+      persona,
+    );
   }
 
   async function publishNext(transport: RecordingHomeserver): Promise<void> {
     const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     try {
-      await publishOne(store, transport, publishCfg, row!, createRunPublishHooks(() => store, persona));
+      await publishOne(
+        store,
+        transport,
+        publishCfg,
+        row!,
+        createRunPublishHooks(() => store, persona),
+      );
     } catch (e) {
       await store.markPublishRetry(row!.id, String(e), row!.attempts);
       await store.pool.query("UPDATE publish_requests SET next_attempt_at = now() WHERE id = $1", [row!.id]);
@@ -245,23 +268,39 @@ describe("operator requeue carries the persona snapshot through reason and publi
         const claimed = state === "claimed" ? await store.claimWork() : undefined;
         expect(claimed?.mention_key).toBe(state === "claimed" ? uri : undefined);
         const result = await requeueOne({
-          uri, store, fetchPost: async () => mentionView(id), botPk: BOT, persona, replace: true, replyOverride: post(BOT, target),
+          uri,
+          store,
+          fetchPost: async () => mentionView(id),
+          botPk: BOT,
+          persona,
+          replace: true,
+          replyOverride: post(BOT, target),
         });
         const { rows } = await store.pool.query(
           `SELECT h.status, h.root_uri, p.status AS prior, w.status AS work, w.payload,
                   (p.xmin = h.xmin AND h.xmin = w.xmin) AS same_transaction
              FROM handled_mentions h JOIN publish_requests p USING (mention_key)
-             JOIN work_queue w USING (mention_key) WHERE h.mention_key = $1`, [uri],
+             JOIN work_queue w USING (mention_key) WHERE h.mention_key = $1`,
+          [uri],
         );
-        const expectedRow = state === "claimed"
-          ? {
-              status: "published", prior: "published", root_uri: uri, work: "claimed", same_transaction: false,
-              payload: { mentionKey: uri },
-            }
-          : {
-              status: "processing", root_uri: null, prior: "superseded", work: "queued", same_transaction: true,
-              payload: { mentionKey: uri, replace_post_id: target, persona: personaWorkSnapshot(persona) },
-            };
+        const expectedRow =
+          state === "claimed"
+            ? {
+                status: "published",
+                prior: "published",
+                root_uri: uri,
+                work: "claimed",
+                same_transaction: false,
+                payload: { mentionKey: uri },
+              }
+            : {
+                status: "processing",
+                root_uri: null,
+                prior: "superseded",
+                work: "queued",
+                same_transaction: true,
+                payload: { mentionKey: uri, replace_post_id: target, persona: personaWorkSnapshot(persona) },
+              };
         expect(result.ok).toBe(state !== "claimed");
         expect(rows).toEqual([expectedRow]);
       } finally {
@@ -280,15 +319,24 @@ describe("operator requeue carries the persona snapshot through reason and publi
       await store.mark(uri, "published", { rootUri: uri, replyUri: post(BOT, target) });
       await store.enqueueWork(uri, USER, "mention", { mentionKey: uri });
       await store.pool.query(
-        "UPDATE work_queue SET attempts = 3, created_at = now() - interval '1 day' WHERE mention_key = $1", [uri],
+        "UPDATE work_queue SET attempts = 3, created_at = now() - interval '1 day' WHERE mention_key = $1",
+        [uri],
       );
-      const result = await requeueOne({ uri, store, fetchPost: async () => mentionView(id), botPk: BOT, persona, replace: true });
+      const result = await requeueOne({
+        uri,
+        store,
+        fetchPost: async () => mentionView(id),
+        botPk: BOT,
+        persona,
+        replace: true,
+      });
       expect(result.ok).toBe(true);
       const job = await store.claimWork();
       expect(job?.payload).toMatchObject({ replace_post_id: target });
       // Simulate exhausting the new attempt before the worker passes policy.
       await store.pool.query(
-        "UPDATE work_queue SET attempts = 3, claimed_at = now() - interval '1 day' WHERE id = $1", [job!.id],
+        "UPDATE work_queue SET attempts = 3, claimed_at = now() - interval '1 day' WHERE id = $1",
+        [job!.id],
       );
       expect((await store.reapStaleWork(60_000, 3)).exhaustedKeys).toContain(uri);
       await queueReapedTimeoutFallback(store, uri, { post: async () => mentionView(id) });
@@ -308,16 +356,24 @@ describe("operator requeue carries the persona snapshot through reason and publi
     try {
       await store.claim(uri, USER, BOT);
       await store.mark(uri, "published", { rootUri: uri, replyUri: post(BOT, target) });
-      const result = await requeueOne({ uri, store, fetchPost: async () => mentionView(id), botPk: BOT, persona, replace: true });
+      const result = await requeueOne({
+        uri,
+        store,
+        fetchPost: async () => mentionView(id),
+        botPk: BOT,
+        persona,
+        replace: true,
+      });
       expect(result.ok).toBe(true);
       const job = await store.claimWork();
       await store.mark(uri, "processing", { rootUri: uri });
       await store.pool.query(
-        "UPDATE work_queue SET attempts = 3, claimed_at = now() - interval '1 day' WHERE id = $1", [job!.id],
+        "UPDATE work_queue SET attempts = 3, claimed_at = now() - interval '1 day' WHERE id = $1",
+        [job!.id],
       );
       expect((await store.reapStaleWork(60_000, 3)).exhaustedKeys).toContain(uri);
       // A restart between reap and afterReap runs the deadline check first.
-      expect((await store.listOverdueUnpublished(0)).some(row => row.mention_key === uri)).toBe(false);
+      expect((await store.listOverdueUnpublished(0)).some((row) => row.mention_key === uri)).toBe(false);
       expect(await store.listStaleProcessingMentions(0)).toContain(uri);
       expect(await queueReapedTimeoutFallback(store, uri, { post: async () => mentionView(id) })).toBe(true);
       expect((await store.claimPublish(JEB_PUBKY, 5))?.replace_post_id).toBe(target);
@@ -335,7 +391,14 @@ describe("operator requeue carries the persona snapshot through reason and publi
     try {
       await store.claim(uri, USER, BOT);
       await store.mark(uri, "published", { rootUri: uri, replyUri: post(BOT, target) });
-      const result = await requeueOne({ uri, store, fetchPost: async () => mentionView(id), botPk: BOT, persona, replace: true });
+      const result = await requeueOne({
+        uri,
+        store,
+        fetchPost: async () => mentionView(id),
+        botPk: BOT,
+        persona,
+        replace: true,
+      });
       expect(result.ok).toBe(true);
       await claimAndReason(new Nexus(url, 2_000), async () => true);
       expect((await store.claimPublish(JEB_PUBKY, 5))?.replace_post_id).toBe(target);
@@ -361,7 +424,12 @@ describe("operator requeue carries the persona snapshot through reason and publi
       tokens: 1,
       latencyMs: 1,
     });
-    await store.insertPublishRequest({ mentionKey: uri, parentUri: uri, content: "old answer", evidenceId: priorEvidence });
+    await store.insertPublishRequest({
+      mentionKey: uri,
+      parentUri: uri,
+      content: "old answer",
+      evidenceId: priorEvidence,
+    });
     await store.pool.query("UPDATE publish_requests SET status = 'published' WHERE mention_key = $1", [uri]);
     await store.mark(uri, "published", { replyUri, rootUri: uri });
     const transport = new RecordingHomeserver();
@@ -435,7 +503,10 @@ describe("operator requeue carries the persona snapshot through reason and publi
       const transport = new RecordingHomeserver();
       await publishNext(transport);
       expect((await store.get(uri))?.status).toBe("published");
-      const failed = await store.pool.query("SELECT 1 FROM publish_requests WHERE mention_key = $1 AND status = 'failed'", [uri]);
+      const failed = await store.pool.query(
+        "SELECT 1 FROM publish_requests WHERE mention_key = $1 AND status = 'failed'",
+        [uri],
+      );
       expect(failed.rowCount).toBe(0);
     } finally {
       await closeServer(server);
@@ -463,7 +534,14 @@ describe("operator requeue carries the persona snapshot through reason and publi
     await store.mark(uri, "published", { replyUri, rootUri: uri });
 
     for (const replace of [true, false]) {
-      const result = await requeueOne({ uri, store, fetchPost: async () => mentionView(id), botPk: BOT, persona, replace });
+      const result = await requeueOne({
+        uri,
+        store,
+        fetchPost: async () => mentionView(id),
+        botPk: BOT,
+        persona,
+        replace,
+      });
       expect(result.ok).toBe(false);
       expect(result.line).toBe(
         `skipped ${uri}: persisted persona snapshot jeb@1.0.0 (111111111111) from evidence is not the loaded ` +
@@ -471,7 +549,10 @@ describe("operator requeue carries the persona snapshot through reason and publi
       );
     }
     expect((await store.get(uri))?.status).toBe("published");
-    const pubs = await store.pool.query<{ status: string }>("SELECT status FROM publish_requests WHERE mention_key = $1", [uri]);
+    const pubs = await store.pool.query<{ status: string }>(
+      "SELECT status FROM publish_requests WHERE mention_key = $1",
+      [uri],
+    );
     expect(pubs.rows.map((r) => r.status)).toEqual(["published"]);
     const work = await store.pool.query("SELECT 1 FROM work_queue WHERE mention_key = $1", [uri]);
     expect(work.rowCount).toBe(0);

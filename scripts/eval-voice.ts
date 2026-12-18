@@ -127,8 +127,7 @@ async function main(): Promise<void> {
     const { configFromProcessEnv } = await import("../apps/jeb/src/config.js");
     const { Nexus } = await import("../apps/jeb/src/nexus.js");
     if (!process.env.DATABASE_URL?.trim()) {
-      process.env.DATABASE_URL =
-        process.env.JEB_EVAL_DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_eval";
+      process.env.DATABASE_URL = process.env.JEB_EVAL_DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_eval";
     }
     const cfg = configFromProcessEnv({ requireSecret: false, role: "reason" });
     const nexus = new Nexus(cfg.nexusUrl, cfg.nexusTimeoutMs);

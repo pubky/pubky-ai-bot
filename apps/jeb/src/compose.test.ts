@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { applyQuotaPrefix, composeReply, DEEP_HINT, QUOTA_ANSWER_LEADIN, SHORT_LIMIT, truncateAtSentence } from "./compose.js";
+import {
+  applyQuotaPrefix,
+  composeReply,
+  DEEP_HINT,
+  QUOTA_ANSWER_LEADIN,
+  SHORT_LIMIT,
+  truncateAtSentence,
+} from "./compose.js";
 import { quotaNoticeSentence } from "./quota-notice.js";
 import { parseModes } from "./modes.js";
 

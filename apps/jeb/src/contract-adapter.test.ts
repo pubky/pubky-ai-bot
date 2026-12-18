@@ -8,7 +8,10 @@ import { publicBotPk } from "./homeserver.js";
 import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
 
 vi.mock("node:child_process", () => ({
-  spawn: vi.fn<() => Pick<ChildProcess, "kill" | "exitCode">>(() => ({ kill: vi.fn<ChildProcess["kill"]>(), exitCode: 0 })),
+  spawn: vi.fn<() => Pick<ChildProcess, "kill" | "exitCode">>(() => ({
+    kill: vi.fn<ChildProcess["kill"]>(),
+    exitCode: 0,
+  })),
 }));
 
 describe("JebAdapter.start", () => {
@@ -76,8 +79,9 @@ describe("JebAdapter.start", () => {
           vi.mocked(spawn).mockClear();
           vi.stubEnv("JEB_SKIP_MIGRATIONS", "1");
           const migrate = vi.spyOn(DatabaseMigrator.prototype, "runMigrations");
-          await expect(adapter.start({ ...env, pgUrl, secretKeyHex: "ef".repeat(32) }))
-            .rejects.toThrow(/different bot/);
+          await expect(adapter.start({ ...env, pgUrl, secretKeyHex: "ef".repeat(32) })).rejects.toThrow(
+            /different bot/,
+          );
           expect(spawn).not.toHaveBeenCalled();
           await adapter.start({ ...env, pgUrl });
           expect(migrate).not.toHaveBeenCalled();

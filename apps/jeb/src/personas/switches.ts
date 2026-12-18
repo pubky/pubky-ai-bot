@@ -31,11 +31,7 @@ function assertPersonaId(personaId: string): void {
  * True when this persona's `global` row or its stage row is on. Only the named
  * persona is consulted; a missing row is off.
  */
-export async function personaSwitchOn(
-  db: Queryable,
-  personaId: string,
-  stage: PersonaStageSwitch,
-): Promise<boolean> {
+export async function personaSwitchOn(db: Queryable, personaId: string, stage: PersonaStageSwitch): Promise<boolean> {
   assertPersonaId(personaId);
   if (stage === ("global" as string) || !isPersonaSwitchName(stage)) {
     throw new Error(`unknown persona stage switch: ${String(stage)}`);
@@ -64,10 +60,8 @@ export function createPersonaStageGates(store: PersonaGateStore, personaId: stri
     personaId ? store.personaSwitchOn(personaId, stage) : false;
   return {
     stageOn,
-    generationBlocked:
-      (fleetBlocked?: () => Promise<boolean>) =>
-      async (): Promise<boolean> =>
-        (fleetBlocked ? await fleetBlocked() : false) || (await stageOn("generation")),
+    generationBlocked: (fleetBlocked?: () => Promise<boolean>) => async (): Promise<boolean> =>
+      (fleetBlocked ? await fleetBlocked() : false) || (await stageOn("generation")),
     scoutSwitchOn: async (): Promise<boolean> => (await store.switchOn("scout")) || (await stageOn("scout")),
     webSwitchOn: async (): Promise<boolean> => (await store.switchOn("web")) || (await stageOn("web")),
   };

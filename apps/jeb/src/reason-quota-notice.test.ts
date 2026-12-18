@@ -143,7 +143,9 @@ describe("quota prefix on the last allowed answer", () => {
         // Force overlapping policy checks without timers. Before serialization
         // both jobs had already counted zero thread turns by this point.
         let ready!: () => void;
-        const both = new Promise<void>((resolve) => { ready = resolve; });
+        const both = new Promise<void>((resolve) => {
+          ready = resolve;
+        });
         let arrivals = 0;
         vi.spyOn(store, "publishedByAuthorLastHour").mockImplementation(async () => {
           if (++arrivals === 2) ready();
@@ -158,13 +160,22 @@ describe("quota prefix on the last allowed answer", () => {
           [jobs.map((job) => job.mention_key)],
         );
         expect(results.rows).toMatchObject([
-          { root_uri: rootUri, skip_reason: null, quota_notice: rule, content: expect.stringContaining(QUOTA_ANSWER_LEADIN) },
           {
-            root_uri: rootUri, skip_reason: rule, quota_notice: null,
+            root_uri: rootUri,
+            skip_reason: null,
+            quota_notice: rule,
+            content: expect.stringContaining(QUOTA_ANSWER_LEADIN),
+          },
+          {
+            root_uri: rootUri,
+            skip_reason: rule,
+            quota_notice: null,
             content: rule === "thread_cap" ? null : skipNoticeText(rule),
           },
         ]);
-        const rates = await store.pool.query("SELECT * FROM rate_limit_events WHERE public_key = ANY($1::text[])", [[...authors]]);
+        const rates = await store.pool.query("SELECT * FROM rate_limit_events WHERE public_key = ANY($1::text[])", [
+          [...authors],
+        ]);
         expect(rates.rowCount).toBe(1);
       } finally {
         vi.restoreAllMocks();
@@ -205,7 +216,14 @@ describe("quota prefix on the last allowed answer", () => {
       await isolateAuthor(store, ASK);
       await priorPublished(store, ASK, "QNOTICEPRIOR1", rootUri);
       const earlyJob = await freshJob(store, earlyUri, ASK);
-      await reasonOne(cannedCfg({ maxRepliesPerThread: 3 }), store, new Nexus(url, 2000), new InjectionDetector(), BOT, earlyJob);
+      await reasonOne(
+        cannedCfg({ maxRepliesPerThread: 3 }),
+        store,
+        new Nexus(url, 2000),
+        new InjectionDetector(),
+        BOT,
+        earlyJob,
+      );
       const earlyPub = await store.pool.query<{ content: string }>(
         "SELECT content FROM publish_requests WHERE mention_key = $1",
         [earlyUri],
@@ -215,7 +233,14 @@ describe("quota prefix on the last allowed answer", () => {
       await store.mark(earlyUri, "published", { rootUri });
 
       const lastJob = await freshJob(store, lastUri, ASK);
-      await reasonOne(cannedCfg({ maxRepliesPerThread: 3 }), store, new Nexus(url, 2000), new InjectionDetector(), BOT, lastJob);
+      await reasonOne(
+        cannedCfg({ maxRepliesPerThread: 3 }),
+        store,
+        new Nexus(url, 2000),
+        new InjectionDetector(),
+        BOT,
+        lastJob,
+      );
       const lastPub = await store.pool.query<{ content: string; categories: unknown }>(
         "SELECT content, categories FROM publish_requests WHERE mention_key = $1",
         [lastUri],
@@ -268,12 +293,26 @@ describe("quota prefix on the last allowed answer", () => {
       await isolateAuthor(store, ASK2);
       for (let i = 0; i < 4; i++) await priorPublished(store, ASK2, `QTURNPR${String(i).padStart(6, "0")}`, rootUri);
       const earlyJob = await freshJob(store, earlyUri, ASK2);
-      await reasonOne(cannedCfg({ maxTurnsPerUserPerThread: 6 }), store, new Nexus(url, 2000), new InjectionDetector(), BOT, earlyJob);
+      await reasonOne(
+        cannedCfg({ maxTurnsPerUserPerThread: 6 }),
+        store,
+        new Nexus(url, 2000),
+        new InjectionDetector(),
+        BOT,
+        earlyJob,
+      );
       expect((await store.get(earlyUri))?.quota_notice).toBeNull();
       await store.mark(earlyUri, "published", { rootUri });
 
       const lastJob = await freshJob(store, lastUri, ASK2);
-      await reasonOne(cannedCfg({ maxTurnsPerUserPerThread: 6 }), store, new Nexus(url, 2000), new InjectionDetector(), BOT, lastJob);
+      await reasonOne(
+        cannedCfg({ maxTurnsPerUserPerThread: 6 }),
+        store,
+        new Nexus(url, 2000),
+        new InjectionDetector(),
+        BOT,
+        lastJob,
+      );
       const lastPub = await store.pool.query<{ content: string }>(
         "SELECT content FROM publish_requests WHERE mention_key = $1",
         [lastUri],
@@ -313,15 +352,34 @@ describe("quota prefix on the last allowed answer", () => {
     try {
       await isolateAuthor(store, ASK3);
       for (let i = 0; i < 3; i++) {
-        await priorPublished(store, ASK3, `QHOURPR${String(i).padStart(6, "0")}`, post(ASK3, `QHOURPR${String(i).padStart(6, "0")}`));
+        await priorPublished(
+          store,
+          ASK3,
+          `QHOURPR${String(i).padStart(6, "0")}`,
+          post(ASK3, `QHOURPR${String(i).padStart(6, "0")}`),
+        );
       }
       const earlyJob = await freshJob(store, earlyUri, ASK3);
-      await reasonOne(cannedCfg({ maxPerUserPerHour: 5 }), store, new Nexus(url, 2000), new InjectionDetector(), BOT, earlyJob);
+      await reasonOne(
+        cannedCfg({ maxPerUserPerHour: 5 }),
+        store,
+        new Nexus(url, 2000),
+        new InjectionDetector(),
+        BOT,
+        earlyJob,
+      );
       expect((await store.get(earlyUri))?.quota_notice).toBeNull();
       await store.mark(earlyUri, "published");
 
       const lastJob = await freshJob(store, lastUri, ASK3);
-      await reasonOne(cannedCfg({ maxPerUserPerHour: 5 }), store, new Nexus(url, 2000), new InjectionDetector(), BOT, lastJob);
+      await reasonOne(
+        cannedCfg({ maxPerUserPerHour: 5 }),
+        store,
+        new Nexus(url, 2000),
+        new InjectionDetector(),
+        BOT,
+        lastJob,
+      );
       const pub = await store.pool.query<{ content: string }>(
         "SELECT content FROM publish_requests WHERE mention_key = $1",
         [lastUri],

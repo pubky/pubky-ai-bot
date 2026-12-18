@@ -478,10 +478,7 @@ export async function runRetrievalEval(pool: pg.Pool, questions: EvalQuestion[])
 }
 
 export function formatRetrievalTable(report: RetrievalEvalReport): string {
-  const lines = [
-    "| Category | Answerable | Hits | Rate |",
-    "| --- | --- | --- | --- |",
-  ];
+  const lines = ["| Category | Answerable | Hits | Rate |", "| --- | --- | --- | --- |"];
   for (const cat of EVAL_CATEGORIES) {
     const s = report.perCategory[cat];
     const pct = (s.rate * 100).toFixed(1);

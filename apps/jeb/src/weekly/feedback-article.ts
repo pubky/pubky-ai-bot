@@ -41,9 +41,11 @@ function feedbackPostKey(uri: string): string {
 export function sundayFeedbackPostKeys(
   items: readonly Pick<FeedbackItem, "post_uri" | "kinds" | "included_in_post_uri">[],
 ): Set<string> {
-  return new Set(items
-    .filter((i) => (i.kinds.length > 0 || i.included_in_post_uri !== null) && tryParsePostUri(i.post_uri))
-    .map((i) => postIdentityKey(i.post_uri)));
+  return new Set(
+    items
+      .filter((i) => (i.kinds.length > 0 || i.included_in_post_uri !== null) && tryParsePostUri(i.post_uri))
+      .map((i) => postIdentityKey(i.post_uri)),
+  );
 }
 
 export interface FeedbackArticle {
@@ -53,9 +55,7 @@ export interface FeedbackArticle {
 }
 
 function itemLine(item: FeedbackItem, appUrl: string, alsoKinds: FeedbackKind[] = []): string {
-  const also = alsoKinds.length
-    ? ` *(also: ${alsoKinds.map((k) => KIND_ALSO_LABEL[k]).join(", ")})*`
-    : "";
+  const also = alsoKinds.length ? ` *(also: ${alsoKinds.map((k) => KIND_ALSO_LABEL[k]).join(", ")})*` : "";
   const post = tryParsePostUri(item.post_uri);
   if (!post) {
     log.warn({ feedback_id: item.id }, "omitting invalid stored feedback link");

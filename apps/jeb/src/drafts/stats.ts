@@ -96,9 +96,7 @@ export async function collectDraftStats(
 }
 
 export function formatStatsLines(rows: FormatStats[]): string[] {
-  const lines = [
-    "format\tgenerated\tapproved\trejected\tpublished\tdeclined\treplies\treposts\tbookmarks\ttags",
-  ];
+  const lines = ["format\tgenerated\tapproved\trejected\tpublished\tdeclined\treplies\treposts\tbookmarks\ttags"];
   for (const r of rows) {
     lines.push(
       `${r.format}\t${r.generated}\t${r.approved}\t${r.rejected}\t${r.published}\t${r.declined}\t${r.reception.replies}\t${r.reception.reposts}\t${r.reception.bookmarks}\t${r.reception.tags}`,

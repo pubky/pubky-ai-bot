@@ -53,7 +53,7 @@ export function setAdminCookies(res: ServerResponse, adminToken: string, csrf: s
 
 function evidenceLinks(row: DraftRow): string {
   const uris = row.evidence.uris ?? [];
-  if (uris.length === 0) return "<p class=\"muted\">No evidence URIs.</p>";
+  if (uris.length === 0) return '<p class="muted">No evidence URIs.</p>';
   return `<ul>${uris
     .map((u) => {
       const safe = safeHref(u);
@@ -174,7 +174,8 @@ export async function handleDraftsPost(opts: {
       return { status: 200, body: `rejected id=${row.id}` };
     }
     const existing = await store.getDraft(id);
-    if (!existing || existing.status !== "draft") return { status: 400, body: `draft ${id} not found or not in draft status` };
+    if (!existing || existing.status !== "draft")
+      return { status: 400, body: `draft ${id} not found or not in draft status` };
     const row = await store.rejectDraft(id, DRAFTS_ADMIN_HANDLE, "regenerate requested");
     const cli = draftsGenerateCli(row.format);
     return {

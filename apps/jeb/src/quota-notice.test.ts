@@ -37,14 +37,18 @@ describe("decideQuotaNotice", () => {
     expect(decideQuotaNotice({ ...base, userTokens: 580_000, typicalCost: 20_000, userDailyCeiling: 600_000 })).toBe(
       "user_daily_budget",
     );
-    expect(decideQuotaNotice({ ...base, userTokens: 560_000, typicalCost: 20_000, userDailyCeiling: 600_000 })).toBeNull();
+    expect(
+      decideQuotaNotice({ ...base, userTokens: 560_000, typicalCost: 20_000, userDailyCeiling: 600_000 }),
+    ).toBeNull();
   });
 
   it("fires global_daily_budget when this estimated spend is the last global slot", () => {
-    expect(decideQuotaNotice({ ...base, globalTokens: 4_980_000, typicalCost: 20_000, globalDailyCeiling: 5_000_000 })).toBe(
-      "global_daily_budget",
-    );
-    expect(decideQuotaNotice({ ...base, globalTokens: 4_960_000, typicalCost: 20_000, globalDailyCeiling: 5_000_000 })).toBeNull();
+    expect(
+      decideQuotaNotice({ ...base, globalTokens: 4_980_000, typicalCost: 20_000, globalDailyCeiling: 5_000_000 }),
+    ).toBe("global_daily_budget");
+    expect(
+      decideQuotaNotice({ ...base, globalTokens: 4_960_000, typicalCost: 20_000, globalDailyCeiling: 5_000_000 }),
+    ).toBeNull();
   });
 
   it("fires user_hourly_cap when this answer makes count == max", () => {

@@ -32,13 +32,23 @@ describe("bot profile object", () => {
     const current = `{"name":"Older name","image":"${avatar}","links":[{"title":"Source code","url":"${link}","weight":42.0}],"future_measurement":1e18}`;
     let stored = new TextEncoder().encode(current);
     const profile = buildBotProfile(BOT, { sourceUrl: link }, { name: "New name" }, "v1");
-    const forbidden = async () => { throw new Error("unexpected storage call"); };
+    const forbidden = async () => {
+      throw new Error("unexpected storage call");
+    };
     const putBytes = vi.fn<Transport["putBytes"]>(async (path: string, body: Uint8Array) => {
       expect(path).toBe(profile.path);
       stored = new Uint8Array(body);
     });
-    const transport: Transport = { botPk: BOT, getBytes: async () => stored, putBytes, getJson: forbidden,
-      putJson: forbidden, deleteJson: forbidden, listPosts: forbidden, reauth: forbidden };
+    const transport: Transport = {
+      botPk: BOT,
+      getBytes: async () => stored,
+      putBytes,
+      getJson: forbidden,
+      putJson: forbidden,
+      deleteJson: forbidden,
+      listPosts: forbidden,
+      reauth: forbidden,
+    };
     await writeV1BotProfile(transport, profile);
     const wire = new TextDecoder().decode(stored);
     expect(wire).toContain('"future_measurement":1e+18');
@@ -47,8 +57,9 @@ describe("bot profile object", () => {
 
     // An extension copied from the original profile also goes through the outbound gate.
     stored = new TextEncoder().encode(current.replace("1e18", '"sk-testfixture123"'));
-    await expect(writeV1BotProfile(transport, profile, { bytesPath: "/avatar", fileUrl: avatar, bytes: new Uint8Array([1]) }))
-      .rejects.toThrow("outbound gate");
+    await expect(
+      writeV1BotProfile(transport, profile, { bytesPath: "/avatar", fileUrl: avatar, bytes: new Uint8Array([1]) }),
+    ).rejects.toThrow("outbound gate");
     expect(putBytes).toHaveBeenCalledTimes(1);
   });
   it("builds and validates via PubkySpecsBuilder.createUser", () => {
@@ -104,7 +115,9 @@ describe("bot profile object", () => {
   });
 
   it("rejects publish under contract mode or the replies/global switches", () => {
-    expect(() => assertProfilePublishAllowed({ contractMode: true, repliesSwitchOn: false })).toThrow(/JEB_CONTRACT_MODE/);
+    expect(() => assertProfilePublishAllowed({ contractMode: true, repliesSwitchOn: false })).toThrow(
+      /JEB_CONTRACT_MODE/,
+    );
     expect(() => assertProfilePublishAllowed({ contractMode: false, repliesSwitchOn: true })).toThrow(/switch/);
     expect(() => assertProfilePublishAllowed({ contractMode: false, repliesSwitchOn: false })).not.toThrow();
   });
@@ -123,14 +136,20 @@ describe("profile script --dry-run", () => {
     delete env.JEB_POLICY_URL;
     const { stdout } = await execFileAsync(
       process.execPath,
-      [path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs"), path.join(repoRoot, "scripts", "profile.ts"), "--dry-run"],
+      [
+        path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs"),
+        path.join(repoRoot, "scripts", "profile.ts"),
+        "--dry-run",
+      ],
       { env: { ...env, JEB_BOT_PK: BOT, JEB_SOURCE_URL: "https://example.com/repo" }, timeout: 30_000 },
     );
     const json = JSON.parse(stdout) as { name: string; bio: string; status: string; links: Array<{ url: string }> };
     expect(json.name).toBe(BOT_PROFILE_NAME);
     expect(json.status).toBe("automated");
     expect(json.links.map((l) => l.url)).toContain("https://example.com/repo");
-    expect(json.links.map((l) => l.url)).toContain("https://github.com/pubky/pubky-ai-bot/blob/main/content/announcement.json");
+    expect(json.links.map((l) => l.url)).toContain(
+      "https://github.com/pubky/pubky-ai-bot/blob/main/content/announcement.json",
+    );
     expect(stdout).not.toMatch(/[0-9a-f]{64}/);
   });
 
@@ -139,7 +158,11 @@ describe("profile script --dry-run", () => {
     await expect(
       execFileAsync(
         process.execPath,
-        [path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs"), path.join(repoRoot, "scripts", "profile.ts"), "--dry-run"],
+        [
+          path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs"),
+          path.join(repoRoot, "scripts", "profile.ts"),
+          "--dry-run",
+        ],
         { env, timeout: 30_000 },
       ),
     ).rejects.toThrow("JEB_CONTRACT_MODE=1");
@@ -154,7 +177,11 @@ describe("profile script --dry-run", () => {
     const uri = `pubky://${BOT}/pub/pubky.app/posts/HOWWORK000001`;
     const { stdout } = await execFileAsync(
       process.execPath,
-      [path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs"), path.join(repoRoot, "scripts", "profile.ts"), "--dry-run"],
+      [
+        path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs"),
+        path.join(repoRoot, "scripts", "profile.ts"),
+        "--dry-run",
+      ],
       { env: { ...env, JEB_BOT_PK: BOT, JEB_HOW_I_WORK_POST_URI: uri }, timeout: 30_000 },
     );
     const json = JSON.parse(stdout) as { links: Array<{ title: string; url: string }> };
@@ -182,9 +209,7 @@ describe("profile script --dry-run", () => {
 
 const pngMagic = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 3]);
 const jpegMagic = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
-const webpMagic = Uint8Array.from([
-  0x52, 0x49, 0x46, 0x46, 0x10, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0, 0, 0, 0,
-]);
+const webpMagic = Uint8Array.from([0x52, 0x49, 0x46, 0x46, 0x10, 0, 0, 0, 0x57, 0x45, 0x42, 0x50, 0, 0, 0, 0]);
 
 describe("avatar magic bytes and size cap", () => {
   it("detects PNG, JPEG, and WebP from magic bytes", () => {

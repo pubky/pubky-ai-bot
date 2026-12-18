@@ -1,7 +1,12 @@
 #!/usr/bin/env npx tsx
 import { writeFileSync } from "node:fs";
 import { Store } from "../apps/jeb/src/db.js";
-import { dashboardJson, formatDashboardMarkdown, parseDashboardArgv, parseSince } from "../apps/jeb/src/dashboard-report.js";
+import {
+  dashboardJson,
+  formatDashboardMarkdown,
+  parseDashboardArgv,
+  parseSince,
+} from "../apps/jeb/src/dashboard-report.js";
 import { configFromProcessEnv } from "../apps/jeb/src/config.js";
 import { Nexus } from "../apps/jeb/src/nexus.js";
 import { fetchJebAccountSnapshot } from "../apps/jeb/src/nexus-account.js";

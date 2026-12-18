@@ -34,7 +34,12 @@ export function endsAtBoundary(text: string): boolean {
   const t = text.trimEnd();
   if (!t) return false;
   if (SENTENCE_END.test(t) || /https?:\/\/\S+$/i.test(t)) return true;
-  const last = (t.split(/\n/).filter((l) => l.trim()).pop() ?? "").trim();
+  const last = (
+    t
+      .split(/\n/)
+      .filter((l) => l.trim())
+      .pop() ?? ""
+  ).trim();
   if (SENTENCE_END.test(last) || /https?:\/\/\S+$/i.test(last)) return true;
   return false;
 }

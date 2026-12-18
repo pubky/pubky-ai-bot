@@ -374,11 +374,7 @@ export async function loadTopAskers(
   return r.rows.map((row) => ({ author: row.author ?? "(unknown)", count: n(row.n) }));
 }
 
-export async function loadCorrections(
-  pool: pg.Pool,
-  since: Date,
-  mentionKeys?: string[],
-): Promise<CorrectionRow[]> {
+export async function loadCorrections(pool: pg.Pool, since: Date, mentionKeys?: string[]): Promise<CorrectionRow[]> {
   const params: unknown[] = [since];
   const extra = mentionFilter("", mentionKeys, params);
   const r = await pool.query<{
@@ -419,11 +415,7 @@ export async function loadTodayGlobalTokens(pool: pg.Pool, mentionKeys?: string[
   return n(r.rows[0]?.total);
 }
 
-export async function loadTopSpendersToday(
-  pool: pg.Pool,
-  limit = 10,
-  mentionKeys?: string[],
-): Promise<TokenSpender[]> {
+export async function loadTopSpendersToday(pool: pg.Pool, limit = 10, mentionKeys?: string[]): Promise<TokenSpender[]> {
   const params: unknown[] = [];
   const extra = mentionFilter("", mentionKeys, params);
   params.push(limit);
@@ -439,9 +431,7 @@ export async function loadTopSpendersToday(
 
 export async function loadActiveOptoutCount(pool: pg.Pool): Promise<number> {
   try {
-    const r = await pool.query<{ n: string }>(
-      `SELECT COUNT(*)::text AS n FROM user_optouts WHERE opted_in_at IS NULL`,
-    );
+    const r = await pool.query<{ n: string }>(`SELECT COUNT(*)::text AS n FROM user_optouts WHERE opted_in_at IS NULL`);
     return n(r.rows[0]?.n);
   } catch {
     return 0;
@@ -461,32 +451,55 @@ export async function collectDashboardFacts(
   const now = Date.now();
   const since7 = new Date(now - 7 * 86_400_000);
   const since30 = new Date(now - 30 * 86_400_000);
-  const [counts, skippedByReason, fallbackByReason, latencyMs, toolUsage, scoutFailures, webSearchFailures, tokenByModel, tokenByDay, securityDeclinedReplies, killSwitch, topAskers, corrections, todayGlobalTokens, topSpendersToday, activeOptouts, w7, w30, evidenceLatencyMs, requestsByIntent, scoutFromTable, tokenCost, repeatCost] =
-    await Promise.all([
-      loadMentionCounts(pool, since, keys),
-      loadSkippedByReason(pool, since, keys),
-      loadFallbackByReason(pool, since, keys),
-      loadReplyLatency(pool, since, keys),
-      loadToolUsageFromEvidence(pool, since, keys),
-      loadScoutFailures(pool, since, keys),
-      loadWebSearchFailures(pool, since, keys),
-      loadTokenByModel(pool, since, keys),
-      loadTokenByDay(pool, since, keys),
-      loadDeclinedEvidence(pool, since, keys),
-      loadKillSwitchState(pool),
-      loadTopAskers(pool, since, 10, keys),
-      loadCorrections(pool, since, keys),
-      loadTodayGlobalTokens(pool, keys),
-      loadTopSpendersToday(pool, 10, keys),
-      loadActiveOptoutCount(pool),
-      loadWindowCounts(pool, since7, keys),
-      loadWindowCounts(pool, since30, keys),
-      loadEvidenceLatency(pool, since, keys),
-      loadIntentCounts(pool, since, keys),
-      loadScoutToolCounts(pool, since, keys),
-      loadTokenCostTotals(pool, since7, keys),
-      loadRepeatUserTokenTotals(pool, since7, keys),
-    ]);
+  const [
+    counts,
+    skippedByReason,
+    fallbackByReason,
+    latencyMs,
+    toolUsage,
+    scoutFailures,
+    webSearchFailures,
+    tokenByModel,
+    tokenByDay,
+    securityDeclinedReplies,
+    killSwitch,
+    topAskers,
+    corrections,
+    todayGlobalTokens,
+    topSpendersToday,
+    activeOptouts,
+    w7,
+    w30,
+    evidenceLatencyMs,
+    requestsByIntent,
+    scoutFromTable,
+    tokenCost,
+    repeatCost,
+  ] = await Promise.all([
+    loadMentionCounts(pool, since, keys),
+    loadSkippedByReason(pool, since, keys),
+    loadFallbackByReason(pool, since, keys),
+    loadReplyLatency(pool, since, keys),
+    loadToolUsageFromEvidence(pool, since, keys),
+    loadScoutFailures(pool, since, keys),
+    loadWebSearchFailures(pool, since, keys),
+    loadTokenByModel(pool, since, keys),
+    loadTokenByDay(pool, since, keys),
+    loadDeclinedEvidence(pool, since, keys),
+    loadKillSwitchState(pool),
+    loadTopAskers(pool, since, 10, keys),
+    loadCorrections(pool, since, keys),
+    loadTodayGlobalTokens(pool, keys),
+    loadTopSpendersToday(pool, 10, keys),
+    loadActiveOptoutCount(pool),
+    loadWindowCounts(pool, since7, keys),
+    loadWindowCounts(pool, since30, keys),
+    loadEvidenceLatency(pool, since, keys),
+    loadIntentCounts(pool, since, keys),
+    loadScoutToolCounts(pool, since, keys),
+    loadTokenCostTotals(pool, since7, keys),
+    loadRepeatUserTokenTotals(pool, since7, keys),
+  ]);
   const d7 = ratesFromCounts(w7, 7);
   const d30 = ratesFromCounts(w30, 30);
   const scoutTools = scoutFromTable.length ? scoutFromTable : filterScoutToolsFromTrace(toolUsage);
@@ -517,8 +530,7 @@ export async function collectDashboardFacts(
     todayGlobalTokens,
     topSpendersToday,
     securityDeclinedReplies,
-    securityNote:
-      "No security_event marker exists. Count is evidence.intent = 'decline' for mentions in the window.",
+    securityNote: "No security_event marker exists. Count is evidence.intent = 'decline' for mentions in the window.",
     killSwitch,
     topAskers,
     corrections,

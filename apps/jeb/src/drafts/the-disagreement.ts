@@ -60,9 +60,7 @@ export async function generateTheDisagreement(opts: {
     throw new DraftRejectedError("the_disagreement", "none: no reply-chain disagreement in the window");
   }
 
-  const notes = top
-    .map((t, i) => `Thread ${i + 1}:\n${formatThreadForPrompt(t, opts.appUrl)}`)
-    .join("\n\n");
+  const notes = top.map((t, i) => `Thread ${i + 1}:\n${formatThreadForPrompt(t, opts.appUrl)}`).join("\n\n");
   const body = await composeDraftProse({
     format: "the_disagreement",
     cfg: opts.cfg,

@@ -36,9 +36,10 @@ describe("scout circuit breaker (D4)", () => {
       }
       expect(scoutBreakerBlocked()).toBe(true);
       const before = stub.calls.length;
-      await expect(
-        client.query({ cypher: "MATCH (n) RETURN n LIMIT 1", tool: "search_posts" }),
-      ).rejects.toMatchObject({ code: "SCOUT_BACKOFF", message: "graph lookup unavailable right now" });
+      await expect(client.query({ cypher: "MATCH (n) RETURN n LIMIT 1", tool: "search_posts" })).rejects.toMatchObject({
+        code: "SCOUT_BACKOFF",
+        message: "graph lookup unavailable right now",
+      });
       expect(stub.calls.length).toBe(before);
     } finally {
       await new Promise<void>((r) => stub.server.close(() => r()));

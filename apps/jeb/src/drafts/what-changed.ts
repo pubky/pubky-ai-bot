@@ -154,7 +154,13 @@ export async function generateWhatChanged(opts: {
     uris,
     appUrl: opts.appUrl,
     tool_trace: [
-      { tool: "knowledge_documents", window, docs: docs.length, commits: commitRows.length, releases: recentRel.length },
+      {
+        tool: "knowledge_documents",
+        window,
+        docs: docs.length,
+        commits: commitRows.length,
+        releases: recentRel.length,
+      },
     ],
   });
 }

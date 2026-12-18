@@ -16,7 +16,8 @@ const WHAT_IS = /\bwhat is\b/i;
 const WHATS_NEW = /\bwhat['’]s new\b/i;
 const STATUS_OF = /\bstatus of\b/i;
 const BOARD_OR_PORTAL = /\b(?:boards?|portals?)\b/i;
-const SMALL_TALK = /^(?:@jeb[\s,]*)?(?:(?:hi|hello|hey)(?:\s+(?:jeb|there))?|thanks|thank you|ok(?:ay)?|got it|good (?:morning|evening))[!.?\s]*$/i;
+const SMALL_TALK =
+  /^(?:@jeb[\s,]*)?(?:(?:hi|hello|hey)(?:\s+(?:jeb|there))?|thanks|thank you|ok(?:ay)?|got it|good (?:morning|evening))[!.?\s]*$/i;
 const EXPLICIT_URL = /\b(?:https?:\/\/|www\.)\S+/i;
 const HOSTNAME_SOURCE = "\\b[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?(?:\\.[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?)+\\b";
 const EXPLICIT_POST =
@@ -50,7 +51,10 @@ function mentionsHostname(text: string): boolean {
 }
 
 function namePattern(name: string): RegExp | null {
-  const parts = name.toLowerCase().split(/[^a-z0-9]+/).filter((part) => part.length >= 2);
+  const parts = name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((part) => part.length >= 2);
   if (parts.join(" ").length < 3) return null;
   const body = parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[^a-z0-9]+");
   return new RegExp(`(?<![a-z0-9])${body}(?![a-z0-9])`, "i");
@@ -59,14 +63,16 @@ function namePattern(name: string): RegExp | null {
 function productPatterns(names: readonly string[]): RegExp[] {
   const unique = new Map<string, RegExp>();
   for (const name of names) {
-    const key = name.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(" ");
+    const key = name
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean)
+      .join(" ");
     if (unique.has(key)) continue;
     const pattern = namePattern(key);
     if (pattern) unique.set(key, pattern);
   }
-  return [...unique.entries()]
-    .sort((a, b) => b[0].length - a[0].length)
-    .map((entry) => entry[1]);
+  return [...unique.entries()].sort((a, b) => b[0].length - a[0].length).map((entry) => entry[1]);
 }
 
 function maskProducts(text: string, patterns: readonly RegExp[]): string {
@@ -92,30 +98,27 @@ export function routeKnowledgeQuestion(
   const patterns = productPatterns(names);
   const namesProduct = patterns.some((pattern) => pattern.test(question));
   const residual = maskProducts(question, patterns);
-  const graphRequest = residual
-    .replace(NEGATED_GRAPH_REQUEST, " ")
-    .replace(CONTEXTUAL_POST_REFERENCE, "context");
+  const graphRequest = residual.replace(NEGATED_GRAPH_REQUEST, " ").replace(CONTEXTUAL_POST_REFERENCE, "context");
   const allowGraphTools =
-    EXPLICIT_POST.test(graphRequest)
-    || EXPLICIT_TAGGER.test(graphRequest)
-    || EXPLICIT_PEOPLE.test(graphRequest)
-    || EXPLICIT_NETWORK.test(graphRequest)
-    || intent === "evidence_map"
-    || intent === "find";
+    EXPLICIT_POST.test(graphRequest) ||
+    EXPLICIT_TAGGER.test(graphRequest) ||
+    EXPLICIT_PEOPLE.test(graphRequest) ||
+    EXPLICIT_NETWORK.test(graphRequest) ||
+    intent === "evidence_map" ||
+    intent === "find";
   const intentRequiresKnowledge =
-    intent === "answer"
-    || intent === "explain_pubky"
-    || intent === "research_pubky"
-    || intent === "compare";
-  const requireKnowledge = intent !== "translate" && !SMALL_TALK.test(question) && !allowGraphTools && (
-    intentRequiresKnowledge
-    || namesProduct
-    || mentionsHostname(question)
-    || BOARD_OR_PORTAL.test(question)
-    || WHAT_IS.test(question)
-    || WHATS_NEW.test(question)
-    || STATUS_OF.test(question)
-  );
+    intent === "answer" || intent === "explain_pubky" || intent === "research_pubky" || intent === "compare";
+  const requireKnowledge =
+    intent !== "translate" &&
+    !SMALL_TALK.test(question) &&
+    !allowGraphTools &&
+    (intentRequiresKnowledge ||
+      namesProduct ||
+      mentionsHostname(question) ||
+      BOARD_OR_PORTAL.test(question) ||
+      WHAT_IS.test(question) ||
+      WHATS_NEW.test(question) ||
+      STATUS_OF.test(question));
   return { requireKnowledge, allowGraphTools };
 }
 
@@ -124,11 +127,7 @@ export function routeKnowledgeQuestion(
  * it. Grandparents are never eligible; a bot-authored direct parent falls back
  * to the current mention.
  */
-export function contextualKnowledgeQuery(
-  mention: ChainPost,
-  chain: readonly ChainPost[],
-  botPk: string,
-): string {
+export function contextualKnowledgeQuery(mention: ChainPost, chain: readonly ChainPost[], botPk: string): string {
   const current = mention.content.trim();
   if (!PARENT_CONTEXT_REQUEST.test(current) || !mention.replied) return current;
   const parent = chain.find((post) => post.uri === mention.replied);

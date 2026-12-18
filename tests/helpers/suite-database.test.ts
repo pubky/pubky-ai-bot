@@ -35,7 +35,9 @@ describe("suite database URL", () => {
   it("uses an explicit suffix and rejects unsafe suffixes", () => {
     expect(suiteDatabaseName({ JEB_SUITE_DATABASE_SUFFIX: "feature_1" })).toBe("jeb_vitest_feature_1");
     expect(() => suiteDatabaseName({ JEB_SUITE_DATABASE_SUFFIX: "BAD-NAME" })).toThrow(/unsafe suite database suffix/);
-    expect(() => suiteDatabaseName({ JEB_SUITE_DATABASE_SUFFIX: "x".repeat(17) })).toThrow(/unsafe suite database suffix/);
+    expect(() => suiteDatabaseName({ JEB_SUITE_DATABASE_SUFFIX: "x".repeat(17) })).toThrow(
+      /unsafe suite database suffix/,
+    );
   });
 
   it("keeps forbidden database names rejected", () => {
@@ -50,7 +52,9 @@ describe("suite database URL", () => {
 
   it("defaults to a per-worktree name when DATABASE_URL is unset", () => {
     const url = suiteDatabaseUrl({}, "/worktrees/alpha");
-    expect(url).toBe(`postgres://127.0.0.1:5432/${SUITE_DATABASE_NAME}_${defaultSuiteDatabaseSuffix("/worktrees/alpha")}`);
+    expect(url).toBe(
+      `postgres://127.0.0.1:5432/${SUITE_DATABASE_NAME}_${defaultSuiteDatabaseSuffix("/worktrees/alpha")}`,
+    );
     expect(databaseName(DEFAULT_SUITE_DATABASE_URL)).toBe(SUITE_DATABASE_NAME);
   });
 
@@ -85,25 +89,28 @@ describe("knowledge test database URL", () => {
   it("uses the documented default and preserves custom disposable URLs", () => {
     expect(knowledgeTestDatabaseUrl({})).toBe("postgres://127.0.0.1:5432/jeb_knowledge_unit");
     const url = "postgresql://tester@db:5433/worker_1?sslmode=disable&application_name=tests";
-    expect(knowledgeTestDatabaseUrl({
-      DATABASE_URL: "postgres://db/worker_2",
-      JEB_KNOWLEDGE_TEST_DATABASE_URL: `  ${url}  `,
-    })).toBe(url);
+    expect(
+      knowledgeTestDatabaseUrl({
+        DATABASE_URL: "postgres://db/worker_2",
+        JEB_KNOWLEDGE_TEST_DATABASE_URL: `  ${url}  `,
+      }),
+    ).toBe(url);
   });
 
   it.each([
-    "DATABASE_URL", "JEB_EVAL_DATABASE_URL", "JEB_SUITE_DATABASE_URL",
-    "JEB_DATABASE_URL", "PUBCHI_RUNTIME_DATABASE_URL", "PUBCHI_MIGRATOR_DATABASE_URL",
-  ])(
-    "refuses aliases of %s despite credentials, encoding and options",
-    (key) => {
-      const env = {
-        [key]: "postgres://reader@localhost:5432/my_corpus?sslmode=disable",
-        JEB_KNOWLEDGE_TEST_DATABASE_URL: "postgresql://other@[::1]/my%5fcorpus?application_name=test",
-      };
-      expect(() => knowledgeTestDatabaseUrl(env)).toThrow(/separate disposable database/);
-    },
-  );
+    "DATABASE_URL",
+    "JEB_EVAL_DATABASE_URL",
+    "JEB_SUITE_DATABASE_URL",
+    "JEB_DATABASE_URL",
+    "PUBCHI_RUNTIME_DATABASE_URL",
+    "PUBCHI_MIGRATOR_DATABASE_URL",
+  ])("refuses aliases of %s despite credentials, encoding and options", (key) => {
+    const env = {
+      [key]: "postgres://reader@localhost:5432/my_corpus?sslmode=disable",
+      JEB_KNOWLEDGE_TEST_DATABASE_URL: "postgresql://other@[::1]/my%5fcorpus?application_name=test",
+    };
+    expect(() => knowledgeTestDatabaseUrl(env)).toThrow(/separate disposable database/);
+  });
 
   it("keeps the original bot and role names after repeated pins with a separate eval URL", () => {
     const env: NodeJS.ProcessEnv = {
@@ -134,11 +141,21 @@ describe("knowledge test database URL", () => {
   });
 
   it.each([
-    "jeb", "jeb_stage1_test", "pubchi", "postgres", "template0", "template1", "jeb_eval", "jeb_vitest", "jeb_vitest_other",
+    "jeb",
+    "jeb_stage1_test",
+    "pubchi",
+    "postgres",
+    "template0",
+    "template1",
+    "jeb_eval",
+    "jeb_vitest",
+    "jeb_vitest_other",
   ])("refuses reserved database %s even without the corresponding environment variable", (name) => {
-    expect(() => knowledgeTestDatabaseUrl({
-      JEB_KNOWLEDGE_TEST_DATABASE_URL: `postgres://localhost/${name}`,
-    })).toThrow(/separate disposable database/);
+    expect(() =>
+      knowledgeTestDatabaseUrl({
+        JEB_KNOWLEDGE_TEST_DATABASE_URL: `postgres://localhost/${name}`,
+      }),
+    ).toThrow(/separate disposable database/);
   });
 
   it.each([
@@ -151,13 +168,15 @@ describe("knowledge test database URL", () => {
     "postgres://db/jeb%00extra",
     `postgres://db/${"a".repeat(64)}`,
   ])("fails closed on missing or ambiguous targets (%s)", (url) => {
-    expect(() => knowledgeTestDatabaseUrl({ JEB_KNOWLEDGE_TEST_DATABASE_URL: url }))
-      .toThrow(/Cannot verify JEB_KNOWLEDGE_TEST_DATABASE_URL/);
+    expect(() => knowledgeTestDatabaseUrl({ JEB_KNOWLEDGE_TEST_DATABASE_URL: url })).toThrow(
+      /Cannot verify JEB_KNOWLEDGE_TEST_DATABASE_URL/,
+    );
   });
 
   it("fails closed without exposing credentials from malformed protected URLs", () => {
-    expect(() => knowledgeTestDatabaseUrl({ JEB_EVAL_DATABASE_URL: "postgres://user:secret@db:bad/db" }))
-      .toThrow(/^Cannot verify JEB_EVAL_DATABASE_URL[^:]*$/);
+    expect(() => knowledgeTestDatabaseUrl({ JEB_EVAL_DATABASE_URL: "postgres://user:secret@db:bad/db" })).toThrow(
+      /^Cannot verify JEB_EVAL_DATABASE_URL[^:]*$/,
+    );
   });
 });
 
@@ -166,7 +185,9 @@ describe("collision guard", () => {
   const created: string[] = [];
 
   afterAll(async () => {
-    const admin = new pg.Client({ connectionString: adminDatabaseUrl(process.env.DATABASE_URL ?? DEFAULT_SUITE_DATABASE_URL) });
+    const admin = new pg.Client({
+      connectionString: adminDatabaseUrl(process.env.DATABASE_URL ?? DEFAULT_SUITE_DATABASE_URL),
+    });
     await admin.connect();
     try {
       for (const name of created) {

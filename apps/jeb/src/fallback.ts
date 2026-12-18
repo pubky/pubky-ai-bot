@@ -20,7 +20,10 @@ export interface FallbackContext {
   toolsInvolved?: boolean;
 }
 
-const TEMPLATES: Record<FallbackClass, (ctx: Required<Pick<FallbackContext, "task" | "narrower" | "toolsInvolved">>) => string> = {
+const TEMPLATES: Record<
+  FallbackClass,
+  (ctx: Required<Pick<FallbackContext, "task" | "narrower" | "toolsInvolved">>) => string
+> = {
   timeout: ({ task, narrower, toolsInvolved }) =>
     toolsInvolved
       ? `I couldn't finish pulling ${task} in time. Ask me a narrower cut and I'll get it — for example: ${narrower}`
@@ -140,7 +143,10 @@ export async function queueFallbackReply(opts: {
   });
   if (inserted) {
     await opts.store.mark(opts.mentionKey, "processing", { fallbackReason: opts.reason });
-    log.warn({ mention_key: opts.mentionKey, fallback_reason: opts.reason, kind: FALLBACK_KIND }, "fallback reply queued");
+    log.warn(
+      { mention_key: opts.mentionKey, fallback_reason: opts.reason, kind: FALLBACK_KIND },
+      "fallback reply queued",
+    );
   }
   return inserted;
 }

@@ -37,8 +37,13 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function schedulingPaused(store: Store): Promise<boolean> {
-  return envSwitchOn("weekly") || envSwitchOn("weekly_schedule") || envSwitchOn("global")
-    || await store.switchOn("weekly") || await store.switchOn("weekly_schedule");
+  return (
+    envSwitchOn("weekly") ||
+    envSwitchOn("weekly_schedule") ||
+    envSwitchOn("global") ||
+    (await store.switchOn("weekly")) ||
+    (await store.switchOn("weekly_schedule"))
+  );
 }
 
 async function latchSkippedSlot(store: Store, series: WeeklySeries, weekKey: string): Promise<void> {
@@ -62,7 +67,7 @@ export async function weeklyTick(opts: {
   composeRetryMs?: number;
 }): Promise<{ lastTagCollectMs: number | null }> {
   const now = opts.now ?? new Date();
-  if (!opts.cfg.weeklyEnabled || await schedulingPaused(opts.store)) {
+  if (!opts.cfg.weeklyEnabled || (await schedulingPaused(opts.store))) {
     return { lastTagCollectMs: opts.lastTagCollectMs };
   }
   const cutoff = startOfZonedDay(now, opts.cfg.weeklyTz);
@@ -124,7 +129,13 @@ export async function weeklyTick(opts: {
           now,
         });
         log.info(
-          { series: fire.series, week: fire.weekKey, published: result.published, skipped: result.skipped, retried: true },
+          {
+            series: fire.series,
+            week: fire.weekKey,
+            published: result.published,
+            skipped: result.skipped,
+            retried: true,
+          },
           "weekly series tick",
         );
       }
@@ -152,10 +163,12 @@ export function startWeeklyLoop(
     () => log.info({ skipped: true, reason: "in_flight" }, "weekly tick skipped"),
   );
   const scheduleTick = () => {
-    void tick().then((s) => {
-      if (!s) return;
-      lastTagCollectMs = s.lastTagCollectMs;
-    }).catch((e) => log.warn({ err: String(e) }, "weekly tick failed"));
+    void tick()
+      .then((s) => {
+        if (!s) return;
+        lastTagCollectMs = s.lastTagCollectMs;
+      })
+      .catch((e) => log.warn({ err: String(e) }, "weekly tick failed"));
   };
   scheduleTick();
   const timer = setInterval(scheduleTick, WEEKLY_SCHEDULER_INTERVAL_MS);

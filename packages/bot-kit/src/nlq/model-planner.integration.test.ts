@@ -56,7 +56,9 @@ function options(brain: Brain) {
     client: {
       query: async () => ({
         envelope: {
-          results: [{ pubky: USER, name: "Alice", tags_received: 7, tags_applied: 2, posts: 3, followers: 4, following: 1 }],
+          results: [
+            { pubky: USER, name: "Alice", tags_received: 7, tags_applied: 2, posts: 3, followers: 4, following: 1 },
+          ],
           truncated: false,
           notes: [],
         },
@@ -106,10 +108,7 @@ describe("Pubchi model planner fallback", () => {
   it("(b) calls once, dispatches rank_users, and returns execution evidence", async () => {
     const calls = { count: 0 };
     const brain = testBrain('{"tool":"rank_users","args":{"metric":"tags_received"},"confidence":0.9}', calls);
-    const out = await queryNlq(
-      { question: "zxqv", pubchiMode: true },
-      options(brain),
-    );
+    const out = await queryNlq({ question: "zxqv", pubchiMode: true }, options(brain));
     expect(calls.count).toBe(1);
     expect(out).toMatchObject({
       outcome: "ok",
@@ -129,7 +128,9 @@ describe("Pubchi model planner fallback", () => {
         scope: { graph_scope: { pubky: USER } },
         pubchiMode: true,
       },
-      options(testBrain(`{"tool":"get_emerging_topics","args":{"graph_scope":{"pubky":"${foreign}"}},"confidence":1}`, calls)),
+      options(
+        testBrain(`{"tool":"get_emerging_topics","args":{"graph_scope":{"pubky":"${foreign}"}},"confidence":1}`, calls),
+      ),
     );
     expect(out.outcome).toBe("ok");
     expect(out.planned).toEqual([{ tool: "get_emerging_topics", args: { asker: USER } }]);
@@ -141,18 +142,27 @@ describe("Pubchi model planner fallback", () => {
     const info = vi.spyOn(log, "warn");
     const out = await queryNlq(
       { question: "zxqv", asker: USER, pubchiMode: true },
-      options(testBrain(`{"tool":"profile_card","args":{"pubky":"${USER}","asker":"${foreign}"},"confidence":1}`, calls)),
+      options(
+        testBrain(`{"tool":"profile_card","args":{"pubky":"${USER}","asker":"${foreign}"},"confidence":1}`, calls),
+      ),
     );
     expect(out.outcome).toBe("ok");
     expect(out.planned[0]).toMatchObject({ tool: "profile_card", args: { pubky: USER, asker: USER } });
-    expect(info.mock.calls.some(([value]) => (value as { event?: string }).event === "tenant_param_rejected")).toBe(true);
+    expect(info.mock.calls.some(([value]) => (value as { event?: string }).event === "tenant_param_rejected")).toBe(
+      true,
+    );
   });
 
   it("does not offer the C3 tool to the model planner", async () => {
     const calls = { count: 0 };
     const out = await queryNlq(
       { question: "zxqv", asker: USER, pubchiMode: true },
-      options(testBrain('{"tool":"get_what_did_i_miss","args":{"owner":"1111111111111111111111111111111111111111111111111111","since":1,"until":2},"confidence":1}', calls)),
+      options(
+        testBrain(
+          '{"tool":"get_what_did_i_miss","args":{"owner":"1111111111111111111111111111111111111111111111111111","since":1,"until":2},"confidence":1}',
+          calls,
+        ),
+      ),
     );
     expect(out.outcome).toBe("unsupported");
     expect(out.planned).toEqual([]);
@@ -169,7 +179,7 @@ describe("Pubchi model planner fallback", () => {
     if (out.ok) {
       const planned = out.planned[0].args;
       expect(planned.until).toBeGreaterThanOrEqual(Date.now() - 2_000);
-      expect(planned.since).toBe(planned.until as number - 30 * 24 * 60 * 60 * 1000);
+      expect(planned.since).toBe((planned.until as number) - 30 * 24 * 60 * 60 * 1000);
     }
   });
 
@@ -182,7 +192,12 @@ describe("Pubchi model planner fallback", () => {
         scope: { graph_scope: { pubky: USER } },
         pubchiMode: true,
       },
-      options(testBrain('{"tool":"get_topic_brief","args":{"topic":"bitcoin","graph_scope":{"pubky":"2222222222222222222222222222222222222222222222222222"}},"confidence":1}', calls)),
+      options(
+        testBrain(
+          '{"tool":"get_topic_brief","args":{"topic":"bitcoin","graph_scope":{"pubky":"2222222222222222222222222222222222222222222222222222"}},"confidence":1}',
+          calls,
+        ),
+      ),
     );
     expect(publicOut.planned).toEqual([{ tool: "get_topic_brief", args: { topic: "bitcoin" } }]);
 
@@ -227,10 +242,7 @@ describe("Pubchi model planner fallback", () => {
       '{"tool":"query_graph","args":{"cypher":"MATCH (n) RETURN n"},"confidence":1}',
     ]) {
       const calls = { count: 0 };
-      const out = await queryNlq(
-        { question: "zxqv", pubchiMode: true },
-        options(testBrain(text, calls)),
-      );
+      const out = await queryNlq({ question: "zxqv", pubchiMode: true }, options(testBrain(text, calls)));
       expect(out.outcome).toBe("unsupported");
       expect(out.results).toEqual([]);
       expect(out.planned).toEqual([]);
@@ -258,13 +270,13 @@ describe("Pubchi model planner fallback", () => {
       { question: "zxqv", pubchiMode: true },
       options(testBrain('{"tool":"rank_users","args":{"metric":"tags_received"},"confidence":1}', calls)),
     );
-    await queryNlq(
-      { question: "why does this exist", pubchiMode: true },
-      options(testBrain('{"tool":null}', calls)),
-    );
+    await queryNlq({ question: "why does this exist", pubchiMode: true }, options(testBrain('{"tool":null}', calls)));
     const routes = info.mock.calls
       .map(([value]) => value)
-      .filter((value): value is Record<string, unknown> => typeof value === "object" && value !== null && "route_source" in value);
+      .filter(
+        (value): value is Record<string, unknown> =>
+          typeof value === "object" && value !== null && "route_source" in value,
+      );
     expect(routes.map((value) => value.route_source)).toEqual(["regex", "model", "none"]);
     expect(JSON.stringify(info.mock.calls)).not.toContain("why does this exist");
   });

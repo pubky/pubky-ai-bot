@@ -1,7 +1,10 @@
 const URL_IN_TEXT = /https?:\/\/[^\s)>\]]+/gi;
 
 export function normalizeHref(raw: string): string {
-  return raw.trim().replace(/[.,;:!?]+$/, "").replace(/\/$/, "");
+  return raw
+    .trim()
+    .replace(/[.,;:!?]+$/, "")
+    .replace(/\/$/, "");
 }
 
 export function hrefAllowed(href: string, allowed: Set<string>): boolean {

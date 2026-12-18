@@ -25,7 +25,12 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildUri, decodeObject } from "pubky-social-specs";
 import { allocateUniquePostId } from "@pubky/bot-kit/crockford";
-import { buildV1NewPost, prepareWrite, writePrepared, type PostWrite } from "../apps/jeb/src/engine/publish/post-write.js";
+import {
+  buildV1NewPost,
+  prepareWrite,
+  writePrepared,
+  type PostWrite,
+} from "../apps/jeb/src/engine/publish/post-write.js";
 import { writerConfigFromEnv } from "../apps/jeb/src/writer-config.js";
 import { Store } from "../apps/jeb/src/db.js";
 import { assertSigningKeyMatchesBotPk, getWriterEpoch, openTransport } from "../apps/jeb/src/homeserver.js";

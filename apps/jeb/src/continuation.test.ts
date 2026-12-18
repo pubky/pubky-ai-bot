@@ -146,7 +146,11 @@ describe("ambient references are ignored at ingest", () => {
       );
       expect(queued.rows).toHaveLength(1);
 
-      for (const ambient of [FIXTURES.tagNotification(), FIXTURES.followNotification(), FIXTURES.newPostNotification()]) {
+      for (const ambient of [
+        FIXTURES.tagNotification(),
+        FIXTURES.followNotification(),
+        FIXTURES.newPostNotification(),
+      ]) {
         const before = await store.pool.query("SELECT COUNT(*)::int AS n FROM work_queue");
         await ingestOne(store, BOT, ambient);
         const after = await store.pool.query("SELECT COUNT(*)::int AS n FROM work_queue");

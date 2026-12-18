@@ -12,15 +12,18 @@ describe("appBaseUrl", () => {
 });
 
 describe("rewritePubkyCitations", () => {
-  it.each(["pubky.app", "social/v1"])("links a post with URL suffixes and leaves its child paths alone (%s)", (root) => {
-    const uri = `pubky://${PK}/pub/${root}/posts/00363DRJZP1EC`;
-    const link = `https://pubky.app/post/${PK}/00363DRJZP1EC`;
-    for (const suffix of ["/", "?source=reply", "#thread", "/?q=1", "."]) {
-      expect(rewritePubkyCitations(`(${uri}${suffix})`)).toBe(`(${link}${suffix})`);
-    }
-    const revision = `${uri}/00363DRJZP1ED.json`;
-    expect(rewritePubkyCitations(revision)).toBe(revision);
-  });
+  it.each(["pubky.app", "social/v1"])(
+    "links a post with URL suffixes and leaves its child paths alone (%s)",
+    (root) => {
+      const uri = `pubky://${PK}/pub/${root}/posts/00363DRJZP1EC`;
+      const link = `https://pubky.app/post/${PK}/00363DRJZP1EC`;
+      for (const suffix of ["/", "?source=reply", "#thread", "/?q=1", "."]) {
+        expect(rewritePubkyCitations(`(${uri}${suffix})`)).toBe(`(${link}${suffix})`);
+      }
+      const revision = `${uri}/00363DRJZP1ED.json`;
+      expect(rewritePubkyCitations(revision)).toBe(revision);
+    },
+  );
 
   it("rewrites mixed posts, profiles, bare ids, and leaves https alone", () => {
     const text = [

@@ -64,10 +64,7 @@ export function githubHeaders(env: NodeJS.ProcessEnv = process.env): Record<stri
   return token ? { ...UA, Authorization: `Bearer ${token}` } : { ...UA };
 }
 
-export function githubRateLimited(
-  status: number,
-  headers: { get(name: string): string | null },
-): boolean {
+export function githubRateLimited(status: number, headers: { get(name: string): string | null }): boolean {
   if (status === 403 || status === 429) return true;
   return headers.get("x-ratelimit-remaining") === "0";
 }
@@ -160,8 +157,9 @@ export async function fetchGithubCommitsSince(
       const sha = typeof o.sha === "string" ? o.sha : "";
       const html = typeof o.html_url === "string" ? o.html_url : "";
       const commit = o.commit && typeof o.commit === "object" ? (o.commit as Record<string, unknown>) : {};
-      const message = typeof commit.message === "string" ? commit.message.split("\n")[0] ?? "" : "";
-      const author = commit.author && typeof commit.author === "object" ? (commit.author as Record<string, unknown>) : {};
+      const message = typeof commit.message === "string" ? (commit.message.split("\n")[0] ?? "") : "";
+      const author =
+        commit.author && typeof commit.author === "object" ? (commit.author as Record<string, unknown>) : {};
       const date = typeof author.date === "string" ? author.date : null;
       if (!sha || !html) continue;
       out.push({ repo: `${owner}/${repo}`, sha, html_url: html, message: message.slice(0, 200), date });

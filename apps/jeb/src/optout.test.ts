@@ -5,12 +5,7 @@ import type { Config } from "./config.js";
 import { Store } from "./db.js";
 import { InjectionDetector } from "./injection-detector.js";
 import { Nexus } from "./nexus.js";
-import {
-  classifyOptoutRequest,
-  OPTIN_CONFIRM_TEXT,
-  OPTOUT_CONFIRM_KIND,
-  OPTOUT_CONFIRM_TEXT,
-} from "./optout.js";
+import { classifyOptoutRequest, OPTIN_CONFIRM_TEXT, OPTOUT_CONFIRM_KIND, OPTOUT_CONFIRM_TEXT } from "./optout.js";
 import { isSilentSkip } from "./policy.js";
 import { reasonOne } from "./reason.js";
 import type { PostView } from "./types.js";
@@ -237,10 +232,9 @@ describe("opt-out confirmation is once", () => {
       expect(pubs1.rows).toHaveLength(1);
       expect(pubs1.rows[0]?.content).toBe(OPTOUT_CONFIRM_TEXT);
       expect(pubs1.rows[0]?.categories).toEqual(["answer"]);
-      const ev = await store.pool.query<{ kind: string | null }>(
-        "SELECT kind FROM evidence WHERE mention_key = $1",
-        [uri1],
-      );
+      const ev = await store.pool.query<{ kind: string | null }>("SELECT kind FROM evidence WHERE mention_key = $1", [
+        uri1,
+      ]);
       expect(ev.rows[0]?.kind).toBe(OPTOUT_CONFIRM_KIND);
 
       const job2 = await freshJob(store, uri2, USER);

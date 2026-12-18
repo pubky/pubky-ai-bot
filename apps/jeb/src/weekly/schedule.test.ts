@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { weeklyFiresDue, shouldCollectTags } from "./schedule.js";
-import { feedbackWindow, isoWeekKey, isoWeekKeyFromYmd, mondayOfIsoWeek, nextIssueWeekKey, previousIsoWeekKey, updatesWindow, zonedParts } from "./week-key.js";
+import {
+  feedbackWindow,
+  isoWeekKey,
+  isoWeekKeyFromYmd,
+  mondayOfIsoWeek,
+  nextIssueWeekKey,
+  previousIsoWeekKey,
+  updatesWindow,
+  zonedParts,
+} from "./week-key.js";
 import { parseWeekKey } from "./types.js";
 
 describe("iso week_key", () => {

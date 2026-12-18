@@ -34,10 +34,9 @@ describe("reason-work reaper (R-01)", () => {
   }
 
   async function ageClaim(k: string): Promise<void> {
-    await store.pool.query(
-      `UPDATE work_queue SET claimed_at = now() - interval '10 minutes' WHERE mention_key = $1`,
-      [k],
-    );
+    await store.pool.query(`UPDATE work_queue SET claimed_at = now() - interval '10 minutes' WHERE mention_key = $1`, [
+      k,
+    ]);
   }
 
   it("requeues a stale claimed row after a crash; the mention publishes exactly once", async () => {
@@ -65,8 +64,12 @@ describe("reason-work reaper (R-01)", () => {
     // Next tick picks it up and finishes; the publish request dedupes.
     const job2 = await store.claimWork();
     expect(job2?.id).toBe(job?.id);
-    expect(await store.insertPublishRequest({ mentionKey: k, parentUri: k, content: "a", evidenceId: null })).toBe(true);
-    expect(await store.insertPublishRequest({ mentionKey: k, parentUri: k, content: "b", evidenceId: null })).toBe(false);
+    expect(await store.insertPublishRequest({ mentionKey: k, parentUri: k, content: "a", evidenceId: null })).toBe(
+      true,
+    );
+    expect(await store.insertPublishRequest({ mentionKey: k, parentUri: k, content: "b", evidenceId: null })).toBe(
+      false,
+    );
     await store.finishWork(job2!.id, "done");
     const pubs = await store.pool.query<{ n: number }>(
       `SELECT COUNT(*)::int AS n FROM publish_requests WHERE mention_key = $1 AND status IN ('queued', 'retry', 'publishing', 'published')`,
@@ -85,10 +88,7 @@ describe("reason-work reaper (R-01)", () => {
     expect(await store.hasActiveWork(k, STALE_MS)).toBe(true);
     const reaped = await store.reapStaleWork(STALE_MS, MAX_ATTEMPTS);
     expect(reaped).toEqual({ requeued: 0, failed: 0, exhaustedKeys: [] });
-    const row = await store.pool.query<{ status: string }>(
-      "SELECT status FROM work_queue WHERE mention_key = $1",
-      [k],
-    );
+    const row = await store.pool.query<{ status: string }>("SELECT status FROM work_queue WHERE mention_key = $1", [k]);
     expect(row.rows[0]?.status).toBe("claimed");
     await store.finishWork(job!.id, "done");
   });
@@ -107,10 +107,7 @@ describe("reason-work reaper (R-01)", () => {
     expect(reaped.requeued).toBe(0);
     expect(reaped.failed).toBe(1);
     expect(reaped.exhaustedKeys).toEqual([k]);
-    const row = await store.pool.query<{ status: string }>(
-      "SELECT status FROM work_queue WHERE mention_key = $1",
-      [k],
-    );
+    const row = await store.pool.query<{ status: string }>("SELECT status FROM work_queue WHERE mention_key = $1", [k]);
     expect(row.rows[0]?.status).toBe("failed");
     // Mention stays processing so the reason tick can insert a fallback reply.
     expect((await store.get(k))?.status).toBe("processing");
@@ -125,7 +122,9 @@ describe("reason-work reaper (R-01)", () => {
       await wipe(k);
       expect(await store.claim(k, USER, BOT)).toBe("claimed");
     }
-    expect(await store.insertPublishRequest({ mentionKey: withPub, parentUri: withPub, content: "x", evidenceId: null })).toBe(true);
+    expect(
+      await store.insertPublishRequest({ mentionKey: withPub, parentUri: withPub, content: "x", evidenceId: null }),
+    ).toBe(true);
     await store.enqueueWork(withWork, USER, "mention", { mentionKey: withWork });
     await store.pool.query(
       `UPDATE handled_mentions SET updated_at = now() - interval '10 minutes' WHERE mention_key = ANY($1)`,

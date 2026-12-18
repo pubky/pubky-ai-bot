@@ -78,11 +78,15 @@ describe("announcement article", () => {
   });
 
   it("npm run content:check exits 0 against the generated file", async () => {
-    const { stdout } = await execFileAsync(process.execPath, [
-      path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs"),
-      path.join(repoRoot, "scripts", "announcement.ts"),
-      "--check",
-    ], { cwd: repoRoot, timeout: 30_000 });
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      [
+        path.join(repoRoot, "node_modules", "tsx", "dist", "cli.mjs"),
+        path.join(repoRoot, "scripts", "announcement.ts"),
+        "--check",
+      ],
+      { cwd: repoRoot, timeout: 30_000 },
+    );
     expect(stdout).toMatch(/matches generated/);
   });
 });

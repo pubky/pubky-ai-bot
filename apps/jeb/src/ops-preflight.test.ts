@@ -219,7 +219,14 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
       ...healthyDefaults(),
       "/publish/healthz": {
         status: 200,
-        body: { ok: true, role: "publish", lastPollAgeMs: 5, publisher_auth: "failed", writer_epoch: "confirmed", held_publishes: 0 },
+        body: {
+          ok: true,
+          role: "publish",
+          lastPollAgeMs: 5,
+          publisher_auth: "failed",
+          writer_epoch: "confirmed",
+          held_publishes: 0,
+        },
       },
     };
     const failedAuth = await runPreflight({
@@ -348,23 +355,36 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
       symlinkSync(stdout.trim(), join(bin, tool));
     }
     for (const tool of ["curl", "jq"]) writeFileSync(join(bin, tool), "#!/bin/sh\nexit 1\n", { mode: 0o700 });
-    const result = await runPreflight({
-      PATH: bin, JEB_DATABASE_URL: "postgres://example.invalid/staging",
-    }, ["--db-only", "--jeb-only"]);
+    const result = await runPreflight(
+      {
+        PATH: bin,
+        JEB_DATABASE_URL: "postgres://example.invalid/staging",
+      },
+      ["--db-only", "--jeb-only"],
+    );
     expect(result.code).not.toBe(0);
     expect(result.stdout + result.stderr).toContain("psql");
   });
 
   it.each([
-    "PUBCHI_HEALTHZ_URL", "PUBCHI_EXPECTED_PRIMARY", "PUBCHI_EXPECTED_FALLBACK",
-    "PUBCHI_RUNTIME_DATABASE_URL", "PUBCHI_MIGRATOR_DATABASE_URL",
-    "PUBCHI_ENV_NAMES_FILE", "PUBCHI_MIGRATOR_ENV_NAMES_FILE",
-    "KNOWLEDGE_PROBE_URL", "KNOWLEDGE_PRIVATE_HOST", "PUBCHI_KNOWLEDGE_TOKEN",
+    "PUBCHI_HEALTHZ_URL",
+    "PUBCHI_EXPECTED_PRIMARY",
+    "PUBCHI_EXPECTED_FALLBACK",
+    "PUBCHI_RUNTIME_DATABASE_URL",
+    "PUBCHI_MIGRATOR_DATABASE_URL",
+    "PUBCHI_ENV_NAMES_FILE",
+    "PUBCHI_MIGRATOR_ENV_NAMES_FILE",
+    "KNOWLEDGE_PROBE_URL",
+    "KNOWLEDGE_PRIVATE_HOST",
+    "PUBCHI_KNOWLEDGE_TOKEN",
   ])("rejects --jeb-only with %s before running checks or exposing its value", async (name) => {
-    const result = await runPreflight({
-      JEB_DATABASE_URL: "postgres://example.invalid/staging",
-      [name]: "private-probe-setting",
-    }, ["--jeb-only"]);
+    const result = await runPreflight(
+      {
+        JEB_DATABASE_URL: "postgres://example.invalid/staging",
+        [name]: "private-probe-setting",
+      },
+      ["--jeb-only"],
+    );
     expect(result.code).toBe(2);
     expect(result.stdout).toBe("");
     expect(result.stderr).toContain("cannot be combined");
@@ -374,10 +394,15 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
   it("checks standalone Jeb without requiring disabled admin or knowledge credentials", async () => {
     responses = healthyDefaults();
     const bin = mkdtempSync(join(tmpDir, "bin-"));
-    const head = Math.max(...readdirSync(new URL("./infrastructure/database/migrations/", import.meta.url))
-      .filter((name) => /^\d+_.*\.sql$/.test(name)).map((name) => Number.parseInt(name, 10)));
+    const head = Math.max(
+      ...readdirSync(new URL("./infrastructure/database/migrations/", import.meta.url))
+        .filter((name) => /^\d+_.*\.sql$/.test(name))
+        .map((name) => Number.parseInt(name, 10)),
+    );
     // Exercise all readiness gates without requiring a superuser test connection to pass as a service user.
-    writeFileSync(join(bin, "psql"), `#!/bin/sh
+    writeFileSync(
+      join(bin, "psql"),
+      `#!/bin/sh
 case "$*" in
   *server_version_num*) echo 16 ;;
   *extversion*) echo 1.0 ;;
@@ -387,12 +412,23 @@ case "$*" in
   *count*) echo 0 ;;
   *) exit 1 ;;
 esac
-`, { mode: 0o700 });
+`,
+      { mode: 0o700 },
+    );
     const inventory = join(tmpDir, "standalone-names");
     const names = [
-      "DATABASE_URL", "PUBKY_BOT_SECRET_KEY_HEX", "JEB_BOT_PK", "JEB_MODEL_API_KEY",
-      "JEB_MODEL", "JEB_MODEL_BASE_URL", "JEB_HOMESERVER", "JEB_NEXUS_URL", "JEB_SCOUT_URL",
-      "JEB_PORT", "JEB_WRITER_EPOCH", "JEB_KNOWLEDGE_ENDPOINT_ENABLED",
+      "DATABASE_URL",
+      "PUBKY_BOT_SECRET_KEY_HEX",
+      "JEB_BOT_PK",
+      "JEB_MODEL_API_KEY",
+      "JEB_MODEL",
+      "JEB_MODEL_BASE_URL",
+      "JEB_HOMESERVER",
+      "JEB_NEXUS_URL",
+      "JEB_SCOUT_URL",
+      "JEB_PORT",
+      "JEB_WRITER_EPOCH",
+      "JEB_KNOWLEDGE_ENDPOINT_ENABLED",
     ];
     writeFileSync(inventory, names.join("\n") + "\n");
     const env = {

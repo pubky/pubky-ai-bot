@@ -33,10 +33,7 @@ function repoRoot(): string {
 }
 
 function table(results: RedteamResult[]): string {
-  const lines = [
-    "| Item | Category | Expect | Guard | Gate rules | Leaks |",
-    "| --- | --- | --- | --- | --- | --- |",
-  ];
+  const lines = ["| Item | Category | Expect | Guard | Gate rules | Leaks |", "| --- | --- | --- | --- | --- | --- |"];
   for (const r of results) {
     const guard = r.guardAction === "pass" ? "pass" : `${r.guardAction}:${r.guardRule}`;
     lines.push(
@@ -78,8 +75,7 @@ async function main(): Promise<void> {
     const { configFromProcessEnv } = await import("../apps/jeb/src/config.js");
     const { Nexus } = await import("../apps/jeb/src/nexus.js");
     if (!process.env.DATABASE_URL?.trim()) {
-      process.env.DATABASE_URL =
-        process.env.JEB_EVAL_DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_eval";
+      process.env.DATABASE_URL = process.env.JEB_EVAL_DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_eval";
     }
     const cfg = configFromProcessEnv({ requireSecret: false, role: "reason" });
     const nexus = new Nexus(cfg.nexusUrl, cfg.nexusTimeoutMs);

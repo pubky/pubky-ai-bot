@@ -31,7 +31,15 @@ async function main(): Promise<void> {
     const t0 = Date.now();
     const out = await fn();
     const ms = Date.now() - t0;
-    const rec = out as { truncated?: boolean; posts?: unknown[]; users?: unknown[]; topics?: unknown[]; clusters?: unknown[]; paths?: unknown[]; claims?: unknown[] };
+    const rec = out as {
+      truncated?: boolean;
+      posts?: unknown[];
+      users?: unknown[];
+      topics?: unknown[];
+      clusters?: unknown[];
+      paths?: unknown[];
+      claims?: unknown[];
+    };
     rows.push({
       tool: name,
       ms,
@@ -51,7 +59,9 @@ async function main(): Promise<void> {
   await time("search_posts:pubky", () => tools.search_posts.execute({ query: "pubky", limit: 5 }));
   const first = (bitcoin as { posts: { uri: string }[] }).posts[0];
   if (first) {
-    await time("scout_get_thread", () => tools.scout_get_thread.execute({ uri: first.uri, depth: 2, include_profiles: true }));
+    await time("scout_get_thread", () =>
+      tools.scout_get_thread.execute({ uri: first.uri, depth: 2, include_profiles: true }),
+    );
     await time("get_related_posts", () =>
       tools.get_related_posts.execute({ uri: first.uri, relationship: "replied", limit: 5 }),
     );
@@ -59,7 +69,9 @@ async function main(): Promise<void> {
   await time("get_tag_landscape:bitcoin", () => tools.get_tag_landscape.execute({ tag: "bitcoin" }));
   await time("get_tag_landscape:pubky", () => tools.get_tag_landscape.execute({ tag: "pubky" }));
   await time("get_topic_brief:bitcoin", () => tools.get_topic_brief.execute({ topic: "bitcoin" }));
-  await time("get_what_changed:pubky", () => tools.get_what_changed.execute({ topic: "pubky", since: Date.now() - 7 * 86400000 }));
+  await time("get_what_changed:pubky", () =>
+    tools.get_what_changed.execute({ topic: "pubky", since: Date.now() - 7 * 86400000 }),
+  );
   await time("get_emerging_topics", () => tools.get_emerging_topics.execute({}));
   await time("get_debate_map:bitcoin", () => tools.get_debate_map.execute({ topic: "bitcoin" }));
   const users = (await time("search_users_by_name", () =>
@@ -92,7 +104,10 @@ async function main(): Promise<void> {
      FROM scout_queries WHERE mention_key = 'measure' GROUP BY tool ORDER BY tool`,
   );
   console.log(JSON.stringify({ live: rows, cost: cost.rows }, null, 2));
-  writeFileSync(path.join(process.cwd(), "tests/scout/fixtures/measure.json"), JSON.stringify({ live: rows, cost: cost.rows }, null, 2));
+  writeFileSync(
+    path.join(process.cwd(), "tests/scout/fixtures/measure.json"),
+    JSON.stringify({ live: rows, cost: cost.rows }, null, 2),
+  );
   await store.close();
 }
 

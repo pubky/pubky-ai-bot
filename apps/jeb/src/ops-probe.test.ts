@@ -261,7 +261,12 @@ describe("scripts/ops/pubchi-probe evaluation helpers", () => {
       };
       const after = await fetchHealthRouting(base);
       const check = buildRoutingCheck(before, after);
-      expect(check).toMatchObject({ fallbackDelta: 0, primaryDelta: 1, totalAnsweredDelta: 1, lastAnsweredRole: "primary" });
+      expect(check).toMatchObject({
+        fallbackDelta: 0,
+        primaryDelta: 1,
+        totalAnsweredDelta: 1,
+        lastAnsweredRole: "primary",
+      });
 
       // Missing answeredByModel -> null snapshot -> undefined routingCheck -> inconclusive.
       body = { ok: true, model_routing: { primary: "kimi-k3.1-pro", fallbackCount: 0 } };

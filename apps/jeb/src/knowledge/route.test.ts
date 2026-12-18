@@ -112,11 +112,13 @@ describe("knowledge routing", () => {
   });
 
   it("does not mistake a request to reread the original user post for graph work", () => {
-    expect(routeKnowledgeQuestion(
-      "@Jeb bro no one asked for graph work. please reread the request and the original user post about his keys.",
-      undefined,
-      "research_pubky",
-    )).toEqual({
+    expect(
+      routeKnowledgeQuestion(
+        "@Jeb bro no one asked for graph work. please reread the request and the original user post about his keys.",
+        undefined,
+        "research_pubky",
+      ),
+    ).toEqual({
       requireKnowledge: true,
       allowGraphTools: false,
     });

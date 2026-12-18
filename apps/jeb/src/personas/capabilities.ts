@@ -3,10 +3,7 @@ import type { CapabilityId, PersonaPack } from "./schema.js";
 
 export type PersonaToolName = AllowedTool | "search_knowledge";
 
-export type CapabilitySurface =
-  | "model_tool"
-  | "reason_workflow"
-  | "response_metadata";
+export type CapabilitySurface = "model_tool" | "reason_workflow" | "response_metadata";
 
 export interface CapabilityDefinition {
   id: CapabilityId;
@@ -99,9 +96,7 @@ export function resolveCapabilities(
   pack: Pick<PersonaPack, "capabilities">,
   deploymentAvailable: ReadonlySet<CapabilityId> = new Set(Object.keys(CAPABILITY_CATALOGUE) as CapabilityId[]),
 ): ResolvedCapabilities {
-  const enabled = new Set(
-    pack.capabilities.allow.filter((id) => deploymentAvailable.has(id)),
-  );
+  const enabled = new Set(pack.capabilities.allow.filter((id) => deploymentAvailable.has(id)));
   const tools = new Set<PersonaToolName>();
   for (const id of enabled) {
     for (const tool of CAPABILITY_CATALOGUE[id].tools) tools.add(tool);
@@ -119,9 +114,7 @@ export function selectPersonaToolNames(
   capabilities: ResolvedCapabilities,
 ): string[] {
   return availableTools.filter(
-    (tool) =>
-      capabilities.tools.has(tool as PersonaToolName) &&
-      (intentTools.has(tool) || tool === "search_knowledge"),
+    (tool) => capabilities.tools.has(tool as PersonaToolName) && (intentTools.has(tool) || tool === "search_knowledge"),
   );
 }
 

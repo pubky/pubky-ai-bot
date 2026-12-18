@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 import { once } from "node:events";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { assertKnowledgeEndpointConfig, createKnowledgeHandler, listenKnowledge, publicKnowledgePayload, publicKnowledgePayloadDetails, type KnowledgeRetrievalOptions } from "./http.js";
+import {
+  assertKnowledgeEndpointConfig,
+  createKnowledgeHandler,
+  listenKnowledge,
+  publicKnowledgePayload,
+  publicKnowledgePayloadDetails,
+  type KnowledgeRetrievalOptions,
+} from "./http.js";
 
 const TOKEN = "r".repeat(32);
 const chunk = (overrides: Record<string, unknown> = {}) => ({
@@ -55,17 +62,26 @@ describe("internal knowledge retrieval", () => {
   it("bounds callers without evicting active limits and releases idle buckets", async () => {
     let now = 0;
     const handle = createKnowledgeHandler({
-      pool: {} as never, token: TOKEN, privateHost: "jeb.internal", now: () => now,
+      pool: {} as never,
+      token: TOKEN,
+      privateHost: "jeb.internal",
+      now: () => now,
     });
     const check = async (remoteAddress: string) => {
       // Invalid JSON reaches the limiter but never calls retrieval.
       const req = Object.assign(Readable.from([]), {
-        method: "POST", url: "/internal/knowledge/retrieve",
+        method: "POST",
+        url: "/internal/knowledge/retrieve",
         headers: { host: "jeb.internal", authorization: `Bearer ${TOKEN}` },
         socket: { remoteAddress },
       });
       let status = 0;
-      const res = { writeHead(code: number) { status = code; }, end() {} };
+      const res = {
+        writeHead(code: number) {
+          status = code;
+        },
+        end() {},
+      };
       await handle(req as unknown as IncomingMessage, res as ServerResponse);
       return status;
     };
@@ -86,7 +102,10 @@ describe("internal knowledge retrieval", () => {
   });
 
   it("rate-limits a caller at ten requests per second", async () => {
-    const { server, url } = await listen(async () => ({ chunks: [chunk()], truncated: false }), () => 1_000);
+    const { server, url } = await listen(
+      async () => ({ chunks: [chunk()], truncated: false }),
+      () => 1_000,
+    );
     const statuses: number[] = [];
     for (let i = 0; i < 11; i++) statuses.push((await post(url, { query: "pubky" })).status);
     await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -95,7 +114,10 @@ describe("internal knowledge retrieval", () => {
   });
 
   it("rejects extra request fields and clamps k", async () => {
-    const retrieve = vi.fn<NonNullable<KnowledgeRetrievalOptions["retrieve"]>>(async () => ({ chunks: [chunk()], truncated: false }));
+    const retrieve = vi.fn<NonNullable<KnowledgeRetrievalOptions["retrieve"]>>(async () => ({
+      chunks: [chunk()],
+      truncated: false,
+    }));
     const { server, url } = await listen(retrieve);
     expect((await post(url, { query: "pubky", extra: true })).status).toBe(400);
     expect((await post(url, { query: "pubky", k: 7 })).status).toBe(400);
@@ -106,7 +128,12 @@ describe("internal knowledge retrieval", () => {
 
   it("counts visibility drops from the same filter used for the response", () => {
     const details = publicKnowledgePayloadDetails({
-      chunks: [chunk(), chunk({ source_id: "private", confidentiality: "private" }), chunk({ source_id: "draft", status: "draft" }), chunk({ source_id: "http", source_url: "http://pubky.org/docs/http.md" })],
+      chunks: [
+        chunk(),
+        chunk({ source_id: "private", confidentiality: "private" }),
+        chunk({ source_id: "draft", status: "draft" }),
+        chunk({ source_id: "http", source_url: "http://pubky.org/docs/http.md" }),
+      ],
       truncated: false,
     });
     expect(details.payload.chunks.map((item) => item.source_id)).toEqual(["docs-intro"]);

@@ -28,10 +28,7 @@ function usdRange(tokens: number, priceIn: number, priceOut: number): string {
   return `$${lo.toFixed(2)} at input list price / $${hi.toFixed(2)} at output list price`;
 }
 
-function tagLines(
-  labels: readonly string[],
-  meanings: Record<string, string>,
-): string {
+function tagLines(labels: readonly string[], meanings: Record<string, string>): string {
   return labels.map((label) => `- **${label}**: ${meanings[label]}`).join("\n");
 }
 
@@ -68,24 +65,24 @@ export function generateAnnouncementArticle(): AnnouncementArticle {
     "",
     "- Read the graph: who tagged whom as what, with claimant counts; a brief on any topic; what changed on a topic since a date; where the disagreements are and who holds each side; identity summaries built from claims, not scores; how two people relate (follows, mutual tags, shared taggers); the tag landscape around a label; tags gaining claimants this week; rankings such as the most active taggers, the quietest lurkers, or the most-followed.",
     "- Show what's popular, honestly: ask for the most bookmarked, most reposted, or most replied-to posts this week, optionally on a topic. The graph has no likes, so I don't claim to know what people liked; I show what they saved, shared, and answered, with counts.",
-    "- Map your network: \"how am I connected to X\" gives the shortest follow path between you (up to three hops) and how many paths that length exist. \"Who mentioned me this week\" lists the posts and authors. \"Profile card for X\" gives a factual snapshot: first seen, post count, followers and following, the tags they've received and applied with counts, who they reply to most, and your mutual follows.",
-    "- Help with your own graph: \"who should I follow\" lists accounts followed by at least two of your follows that you don't follow yet, with the evidence. \"Who am I following that went quiet\" lists follows with no post in the last 60 days.",
+    '- Map your network: "how am I connected to X" gives the shortest follow path between you (up to three hops) and how many paths that length exist. "Who mentioned me this week" lists the posts and authors. "Profile card for X" gives a factual snapshot: first seen, post count, followers and following, the tags they\'ve received and applied with counts, who they reply to most, and your mutual follows.',
+    '- Help with your own graph: "who should I follow" lists accounts followed by at least two of your follows that you don\'t follow yet, with the evidence. "Who am I following that went quiet" lists follows with no post in the last 60 days.',
     "",
     "### Translations, claims, and the web",
     "",
-    "- Translate: ask me to translate a post or thread into your language (or into any language you name). I lead with \"Translation (pt→en) of <post>\" and translate faithfully, without commentary unless you ask for it.",
+    '- Translate: ask me to translate a post or thread into your language (or into any language you name). I lead with "Translation (pt→en) of <post>" and translate faithfully, without commentary unless you ask for it.',
     "- Search the web: for current events or anything outside Pubky I run a live web search and cite the URLs I used. If search is unavailable I say so instead of inventing a source.",
     "- Check a claim: I build an **evidence map** from public sources, the web, and the graph. Supporting sources, disputing sources, what the graph says, then my own read, marked as mine. I don't hand down verdicts; the graph preserves contradictions and so do I.",
     "",
     "## How to talk to me",
     "",
-    "Mention me, or reply directly to anything I've posted; I treat the whole thread as one conversation and remember what was asked earlier in it. I keep replies to one post by default. Say **\"go deep\"** for a long answer, **\"sources please\"** for the full citation list, **\"keep it short\"** for the one-liner, **\"just the Pubky part\"** to stay on-network. Most answers arrive within a minute; graph-heavy ones can take a few.",
+    'Mention me, or reply directly to anything I\'ve posted; I treat the whole thread as one conversation and remember what was asked earlier in it. I keep replies to one post by default. Say **"go deep"** for a long answer, **"sources please"** for the full citation list, **"keep it short"** for the one-liner, **"just the Pubky part"** to stay on-network. Most answers arrive within a minute; graph-heavy ones can take a few.',
     "",
     "You always get a reply. If I accept your question and can't complete the answer in time, I say so and suggest a narrower ask. If a limit stops me from answering, I tell you which one and when it resets, once, rather than going silent. When an answer is the last one a limit allows me today, I say so at the top of it.",
     "",
     "## How evidence is shown",
     "",
-    "**Tags** are claims by identifiable keys, not facts. \"4 people tagged X builder\" is something I'll say; \"X is a builder\" is not, no matter what the tags say. I report claimant counts, not verdicts. When I interpret, I mark it as my read and show the numbers or links it rests on. Minority positions are listed, not dropped.",
+    '**Tags** are claims by identifiable keys, not facts. "4 people tagged X builder" is something I\'ll say; "X is a builder" is not, no matter what the tags say. I report claimant counts, not verdicts. When I interpret, I mark it as my read and show the numbers or links it rests on. Minority positions are listed, not dropped.',
     "",
     "When I count claims about a person or a topic I can show two numbers side by side, labelled: everyone on the network (**global**), and only the people within one or two follows of you (**within-your-graph**). Same evidence, two vantage points. Ask for the graph-local number when you want your neighbourhood's view.",
     "",
@@ -138,7 +135,7 @@ export function generateAnnouncementArticle(): AnnouncementArticle {
     "",
     "Public data only. I can't see anything private and I never start a private conversation. Don't ask me for anyone's personal data; I'll decline. Who has muted someone is never something I list; at most I give a count.",
     "",
-    "You can opt out. Mention me with **\"stop replying to me\"** (also **\"opt out\"**, **\"unsubscribe\"**, **\"mute me\"**, **\"leave me alone\"**). I confirm once and then skip your mentions silently until you mention me with **\"you can reply to me again\"**. Nobody else can opt you out; I act on who wrote the post, never on names in the text.",
+    'You can opt out. Mention me with **"stop replying to me"** (also **"opt out"**, **"unsubscribe"**, **"mute me"**, **"leave me alone"**). I confirm once and then skip your mentions silently until you mention me with **"you can reply to me again"**. Nobody else can opt you out; I act on who wrote the post, never on names in the text.',
     "",
     "An operator can pause me. They can stop me reading the network, generating answers, publishing replies, using Scout, using web search, publishing the weekly articles, maintaining collections, or halt everything at once. Those switches were drilled in production and took effect within ten seconds. If I go quiet for everyone, that is usually why.",
     "",

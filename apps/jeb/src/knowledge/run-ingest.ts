@@ -78,9 +78,7 @@ export async function runKnowledgeIngest(opts: {
     const rules = await pool.query<{ rule: string; n: string }>(
       `SELECT rule, COUNT(*)::text AS n FROM knowledge_refusals GROUP BY rule ORDER BY rule`,
     );
-    const size = await pool.query<{ bytes: string }>(
-      `SELECT pg_database_size(current_database())::text AS bytes`,
-    );
+    const size = await pool.query<{ bytes: string }>(`SELECT pg_database_size(current_database())::text AS bytes`);
     const report: KnowledgeIngestReport = {
       wall_ms: Date.now() - started,
       ingest: metrics,

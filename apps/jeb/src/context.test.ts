@@ -31,7 +31,10 @@ describe("thread-order assembly", () => {
     const chain = Array.from({ length: 20 }, (_, i) => p(`u${i}`, i, "z".repeat(600)));
     const text = assemblePrompt("botpk", mention, chain);
     expect(text).not.toMatch(/z{601}/);
-    const body = text.split("\n").filter((l) => l.includes(": z")).join("");
+    const body = text
+      .split("\n")
+      .filter((l) => l.includes(": z"))
+      .join("");
     const zs = (body.match(/z/g) ?? []).length;
     expect(zs).toBeLessThanOrEqual(4000);
     expect((text.match(/\[/g) ?? []).length).toBeLessThanOrEqual(20);
@@ -68,9 +71,7 @@ describe("thread-order assembly", () => {
     };
     const pan = p("pubky://pan", 3, "pubkybbbb: What material is this frying pan?");
     const text = assemblePrompt(bot, pan, [etf, etfReply, pan], undefined, new Set([etf.uri]));
-    expect(text).toContain(
-      "user n [previously answered mention; context only] (a): How many BTC did the ETFs buy?",
-    );
+    expect(text).toContain("user n [previously answered mention; context only] (a): How many BTC did the ETFs buy?");
     expect(text).toContain("Current mention to answer (only): pubkybbbb: What material is this frying pan?");
     expect(text).toContain("do not answer, enumerate, or recap ancestor questions");
     expect(text.match(/Current mention to answer \(only\):/g)).toHaveLength(1);

@@ -127,7 +127,14 @@ describe("guaranteed fallback reply", () => {
     await store.migrate();
     try {
       const job = await freshJob(store, uri, USER);
-      await reasonOne(modelCfg({ modelApiKey: "sk-test", modelBaseUrl: fake.url }), store, new Nexus(url, 2000), new InjectionDetector(), BOT, job);
+      await reasonOne(
+        modelCfg({ modelApiKey: "sk-test", modelBaseUrl: fake.url }),
+        store,
+        new Nexus(url, 2000),
+        new InjectionDetector(),
+        BOT,
+        job,
+      );
       const pubs = await store.pool.query<{ content: string; n: number }>(
         `SELECT content, COUNT(*) OVER ()::int AS n FROM publish_requests WHERE mention_key = $1 AND status IN ('queued', 'retry', 'publishing', 'published')`,
         [uri],
@@ -159,7 +166,12 @@ describe("guaranteed fallback reply", () => {
     const fake = await startFakeOpenAI({
       handler: () => ({
         status,
-        json: { error: { message: status === 401 ? "bad key" : "overloaded", type: status === 401 ? "invalid_authentication_error" : "engine_overloaded_error" } },
+        json: {
+          error: {
+            message: status === 401 ? "bad key" : "overloaded",
+            type: status === 401 ? "invalid_authentication_error" : "engine_overloaded_error",
+          },
+        },
       }),
     });
     const { server, url } = await listen((u, res) => {
@@ -193,7 +205,11 @@ describe("guaranteed fallback reply", () => {
         [uri],
       );
       // The weekly feedback classifier calls the model (without tools) before the answer does.
-      return { models: fake.bodies.filter((b) => Boolean(b.tools)).map((b) => b.model), pubs: pubs.rows[0]?.n ?? 0, reason: (await store.get(uri))?.fallback_reason };
+      return {
+        models: fake.bodies.filter((b) => Boolean(b.tools)).map((b) => b.model),
+        pubs: pubs.rows[0]?.n ?? 0,
+        reason: (await store.get(uri))?.fallback_reason,
+      };
     } finally {
       await closeServer(server);
       await new Promise<void>((r) => fake.server.close(() => r()));

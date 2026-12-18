@@ -2,7 +2,13 @@ import type { Config } from "../config.js";
 import { profileAppUrl } from "../links.js";
 import { composeDraftProse, type DraftCompleteFn } from "./compose.js";
 import { filterEvidenceUris } from "./evidence-uri.js";
-import { DraftRejectedError, finishDraft, isToolError, sanitizeDraftLabel, sanitizeUntrustedDraftText } from "./finish.js";
+import {
+  DraftRejectedError,
+  finishDraft,
+  isToolError,
+  sanitizeDraftLabel,
+  sanitizeUntrustedDraftText,
+} from "./finish.js";
 import { asPosts, postLink } from "./scout-util.js";
 import type { ScoutTools } from "./scout-util.js";
 import type { Draft } from "./types.js";

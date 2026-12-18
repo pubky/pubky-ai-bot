@@ -101,11 +101,7 @@ export function isAllowedPubkyEvidenceUri(uri: string): boolean {
  * Collection-time evidence URI gate: https-only web URLs on the generator
  * allowlist, or a canonical pubky post/profile URI with a 13-char post id.
  */
-export function isAllowedEvidenceUri(
-  uri: string,
-  appUrl = appBaseUrl(),
-  extraHosts?: Iterable<string>,
-): boolean {
+export function isAllowedEvidenceUri(uri: string, appUrl = appBaseUrl(), extraHosts?: Iterable<string>): boolean {
   const u = uri.trim();
   if (!u) return false;
   if (u.startsWith("pubky://")) return isAllowedPubkyEvidenceUri(u);

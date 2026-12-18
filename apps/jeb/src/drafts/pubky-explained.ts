@@ -16,7 +16,8 @@ export interface KnowledgeHit {
 }
 
 const QUESTION_TAGS = ["ask-pubky", "pubky-questions"] as const;
-const QUESTIONISH = /\?|(?:\b(?:what|how|why|when|where|who|is|are|does|can|should)\b.+\b(?:pubky|homeserver|pkarr|pkdns|nexus|scout|ring)\b)/i;
+const QUESTIONISH =
+  /\?|(?:\b(?:what|how|why|when|where|who|is|are|does|can|should)\b.+\b(?:pubky|homeserver|pkarr|pkdns|nexus|scout|ring)\b)/i;
 
 export interface ExplainedQuestion {
   uri: string;
@@ -45,7 +46,8 @@ export async function generatePubkyExplained(opts: {
 
   const result = await opts.searchKnowledge(picked.content.slice(0, 240));
   const chunks = result.chunks.filter((c) => c.source_url && isAllowedEvidenceUri(c.source_url, opts.appUrl));
-  if (chunks.length === 0) throw new DraftRejectedError("pubky_explained", "none: knowledge unavailable for that question");
+  if (chunks.length === 0)
+    throw new DraftRejectedError("pubky_explained", "none: knowledge unavailable for that question");
   const uris = filterEvidenceUris(
     [...chunks.map((c) => c.source_url).filter((u): u is string => Boolean(u)), picked.uri],
     opts.appUrl,
@@ -81,9 +83,7 @@ export async function generatePubkyExplained(opts: {
     body,
     uris,
     appUrl: opts.appUrl,
-    tool_trace: [
-      { tool: "search_knowledge", question: picked.content.slice(0, 120), hits: chunks.length, window },
-    ],
+    tool_trace: [{ tool: "search_knowledge", question: picked.content.slice(0, 120), hits: chunks.length, window }],
   });
 }
 

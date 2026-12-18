@@ -82,8 +82,6 @@ export async function generateThreadWorthReading(opts: {
     body,
     uris,
     appUrl: opts.appUrl,
-    tool_trace: [
-      { tool: "top_posts", metric: "replies", window, seeds: seeds.length, scored: scored.length },
-    ],
+    tool_trace: [{ tool: "top_posts", metric: "replies", window, seeds: seeds.length, scored: scored.length }],
   });
 }

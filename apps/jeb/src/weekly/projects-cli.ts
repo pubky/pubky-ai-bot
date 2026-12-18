@@ -69,7 +69,11 @@ export async function runProjectsCli(cfg: Config, argv = process.argv): Promise<
     }
     if (cmd === "add") {
       const name = argValue("--name", after) ?? argValue("--name", argv);
-      if (!name) return { ok: false, lines: ["usage: --role projects add --name <name> [--aliases a,b] [--tags t] [--pubky pk]"] };
+      if (!name)
+        return {
+          ok: false,
+          lines: ["usage: --role projects add --name <name> [--aliases a,b] [--tags t] [--pubky pk]"],
+        };
       let pubkys: string[];
       try {
         pubkys = parsePubkys(csv("--pubky", [...after, ...argv]));

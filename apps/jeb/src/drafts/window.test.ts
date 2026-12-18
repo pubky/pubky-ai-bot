@@ -43,8 +43,18 @@ describe("7-day window filter", () => {
   const staleId = encodePostIdMs(now - 21 * 86400000);
 
   it("keeps a 2-day-old post and drops a 21-day-old one when only the id is present", () => {
-    const fresh = { uri: `pubky://${USER}/pub/pubky.app/posts/${freshId}`, author_id: USER, post_id: freshId, content: "homeserver notes" };
-    const stale = { uri: `pubky://${USER}/pub/pubky.app/posts/${staleId}`, author_id: USER, post_id: staleId, content: "how old are you?" };
+    const fresh = {
+      uri: `pubky://${USER}/pub/pubky.app/posts/${freshId}`,
+      author_id: USER,
+      post_id: freshId,
+      content: "homeserver notes",
+    };
+    const stale = {
+      uri: `pubky://${USER}/pub/pubky.app/posts/${staleId}`,
+      author_id: USER,
+      post_id: staleId,
+      content: "how old are you?",
+    };
     expect(inWindow(fresh, window)).toBe(true);
     expect(inWindow(stale, window)).toBe(false);
     const kept = filterWindowPosts([fresh, stale], { window });

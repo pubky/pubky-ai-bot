@@ -19,7 +19,7 @@ describe("image observability isolation", () => {
         "reserved",
         { target_estimated_tokens: 123, duration_ms: 4 },
         "image reservation completed",
-      )
+      ),
     ).not.toThrow();
     logger.mockRestore();
     counter.mockRestore();

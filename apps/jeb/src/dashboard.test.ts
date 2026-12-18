@@ -91,7 +91,12 @@ describe("dashboard report", () => {
         keys.pub1,
         keys.pub2,
         JSON.stringify([
-          { toolCalls: [{ name: "search_knowledge", args: {} }, { name: "search_web", args: {} }] },
+          {
+            toolCalls: [
+              { name: "search_knowledge", args: {} },
+              { name: "search_web", args: {} },
+            ],
+          },
           { toolCalls: [{ name: "search_posts", args: {} }] },
         ]),
       ],
@@ -132,9 +137,7 @@ describe("dashboard report", () => {
   it("parses --since and argv", () => {
     const w = parseSince("24h", new Date("2026-09-04T12:00:00.000Z"));
     expect(w.since.toISOString()).toBe("2026-09-03T12:00:00.000Z");
-    expect(parseSince("7d", new Date("2026-09-08T00:00:00.000Z")).since.toISOString()).toBe(
-      "2026-09-01T00:00:00.000Z",
-    );
+    expect(parseSince("7d", new Date("2026-09-08T00:00:00.000Z")).since.toISOString()).toBe("2026-09-01T00:00:00.000Z");
     expect(parseSince("2026-01-01T00:00:00.000Z").since.toISOString()).toBe("2026-01-01T00:00:00.000Z");
     const argv = parseDashboardArgv(["--since", "7d", "--json", "--markdown-file", "/tmp/d.md"]);
     expect(argv.json).toBe(true);
@@ -216,19 +219,22 @@ describe("dashboard report", () => {
     expect(md).toContain("Top spenders today");
     expect(md).toContain("User opt-outs");
     expect(facts.activeOptouts).toBeGreaterThanOrEqual(0);
-    const json = dashboardJson(facts, policySummary({
-      maxRepliesPerThread: 12,
-      maxTurnsPerUserPerThread: 6,
-      maxPerUserPerHour: 5,
-      dailyTokenBudget: 2_000_000,
-      userDailyTokenBudget: 600_000,
-      modelTimeoutMs: 30_000,
-      answerBudgetMs: 180_000,
-      replyDeadlineMs: 240_000,
-      pollMs: 3_000,
-      knownBots: new Set(),
-      blocklist: new Set(),
-    }));
+    const json = dashboardJson(
+      facts,
+      policySummary({
+        maxRepliesPerThread: 12,
+        maxTurnsPerUserPerThread: 6,
+        maxPerUserPerHour: 5,
+        dailyTokenBudget: 2_000_000,
+        userDailyTokenBudget: 600_000,
+        modelTimeoutMs: 30_000,
+        answerBudgetMs: 180_000,
+        replyDeadlineMs: 240_000,
+        pollMs: 3_000,
+        knownBots: new Set(),
+        blocklist: new Set(),
+      }),
+    );
     expect(json).toMatchObject({ mentionsReceived: facts.mentionsReceived, published: facts.published });
   });
 });

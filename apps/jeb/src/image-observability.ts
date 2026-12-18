@@ -1,9 +1,5 @@
 import { log } from "./log.js";
-import {
-  metrics,
-  type ImageEventOutcome,
-  type ImageEventStage,
-} from "./metrics.js";
+import { metrics, type ImageEventOutcome, type ImageEventStage } from "./metrics.js";
 
 type ImageEventName =
   | "image_discovery"

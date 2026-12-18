@@ -98,11 +98,7 @@ describe("dropUnknownCitations", () => {
   const allowed = new Set([normalizeHref(postHref(USER, "0035N00000000"))]);
 
   it("drops a bullet that cites a URL outside the evidence set", () => {
-    const body = [
-      "A paragraph with no link.",
-      `- good ${postHref(USER, "0035N00000000")}`,
-      `- bad ${EVIL}`,
-    ].join("\n");
+    const body = ["A paragraph with no link.", `- good ${postHref(USER, "0035N00000000")}`, `- bad ${EVIL}`].join("\n");
     const out = dropUnknownCitations(body, allowed);
     expect(out).toContain("good");
     expect(out).not.toContain("evil.example");
@@ -302,7 +298,12 @@ describe("what_changed", () => {
         },
       ],
       listCommits: async () => [
-        { repo: "pubky/pubky-core", html_url: commitUrl, message: "Tighten session expiry", date: "2026-09-04T00:00:00Z" },
+        {
+          repo: "pubky/pubky-core",
+          html_url: commitUrl,
+          message: "Tighten session expiry",
+          date: "2026-09-04T00:00:00Z",
+        },
       ],
       listReleases: async () => [
         {
@@ -437,7 +438,9 @@ describe("pubky_explained", () => {
     const d = await generatePubkyExplained({
       nowMs: NOW,
       questions: [{ uri: asked, content: "what is pkarr?" }],
-      searchKnowledge: async () => ({ chunks: [{ content: "pkarr is a key-addressable record.", source_url: source }] }),
+      searchKnowledge: async () => ({
+        chunks: [{ content: "pkarr is a key-addressable record.", source_url: source }],
+      }),
       complete: async () =>
         [
           "Pkarr publishes signed records under a key so a name can move homeservers without a central directory.",
@@ -456,9 +459,7 @@ describe("pubky_explained", () => {
       mentions_of: { execute: async () => ({ posts: [] }) },
       search_posts: {
         execute: async () => ({
-          posts: [
-            seedPost(USER, staleId, "what is a pubky homeserver?", NOW - 21 * 86400000),
-          ],
+          posts: [seedPost(USER, staleId, "what is a pubky homeserver?", NOW - 21 * 86400000)],
         }),
       },
     } as unknown as ScoutTools;
@@ -530,9 +531,10 @@ describe("release_radar", () => {
         },
       ],
       complete: async () =>
-        [`pubky-core v0.9.0: session expiry is the change to read, not the tag name. ${href}`, `- planted ${EVIL}`].join(
-          "\n",
-        ),
+        [
+          `pubky-core v0.9.0: session expiry is the change to read, not the tag name. ${href}`,
+          `- planted ${EVIL}`,
+        ].join("\n"),
     });
     expect(d.body).toContain(href);
     expect(d.body).not.toContain("evil.example");

@@ -197,9 +197,9 @@ describe("fetchGithubCommitsSince redirects", () => {
     globalThis.fetch = (async () =>
       new Response("{}", { status: 403, headers: { "x-ratelimit-remaining": "0" } })) as typeof fetch;
     try {
-      await expect(fetchGithubCommitsSince("pubky", "pubky-core", "2026-09-01T00:00:00Z", 5_000)).rejects.toBeInstanceOf(
-        GithubUnavailableError,
-      );
+      await expect(
+        fetchGithubCommitsSince("pubky", "pubky-core", "2026-09-01T00:00:00Z", 5_000),
+      ).rejects.toBeInstanceOf(GithubUnavailableError);
     } finally {
       globalThis.fetch = orig;
     }
@@ -224,9 +224,9 @@ describe("github response size cap", () => {
       });
     }) as typeof fetch;
     try {
-      await expect(fetchGithubJson(new URL("https://api.github.com/repos/pubky/pubky-core/commits"), 5_000)).rejects.toThrow(
-        /too large/,
-      );
+      await expect(
+        fetchGithubJson(new URL("https://api.github.com/repos/pubky/pubky-core/commits"), 5_000),
+      ).rejects.toThrow(/too large/);
     } finally {
       globalThis.fetch = orig;
     }

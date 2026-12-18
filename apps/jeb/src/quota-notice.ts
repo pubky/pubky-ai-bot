@@ -59,10 +59,7 @@ export function minutesUntilHourlyAgeOut(oldest: Date, now: Date): number {
   return Math.max(0, Math.floor((ageOut - now.getTime()) / 60_000));
 }
 
-export function quotaNoticeSentence(
-  rule: QuotaNoticeRule,
-  opts: { now: Date; oldestHourly?: Date | null },
-): string {
+export function quotaNoticeSentence(rule: QuotaNoticeRule, opts: { now: Date; oldestHourly?: Date | null }): string {
   const raw = rawQuotaNoticeSentence(rule, opts);
   const linted = lintVoice(raw);
   if (linted.violations.length) {
@@ -71,10 +68,7 @@ export function quotaNoticeSentence(
   return linted.text;
 }
 
-export function rawQuotaNoticeSentence(
-  rule: QuotaNoticeRule,
-  opts: { now: Date; oldestHourly?: Date | null },
-): string {
+export function rawQuotaNoticeSentence(rule: QuotaNoticeRule, opts: { now: Date; oldestHourly?: Date | null }): string {
   const { h, m } = wholeHoursMinutes(msUntilUtcMidnight(opts.now));
   switch (rule) {
     case "user_daily_budget":
@@ -82,8 +76,7 @@ export function rawQuotaNoticeSentence(
     case "global_daily_budget":
       return `This is my last reply for today; my budget resets at 00:00 UTC (in about ${h}h ${m}m).`;
     case "user_hourly_cap": {
-      const mins =
-        opts.oldestHourly instanceof Date ? minutesUntilHourlyAgeOut(opts.oldestHourly, opts.now) : 60;
+      const mins = opts.oldestHourly instanceof Date ? minutesUntilHourlyAgeOut(opts.oldestHourly, opts.now) : 60;
       return `This is my last reply to you this hour; I'll pick up again in about ${mins} minutes.`;
     }
     case "user_turn_cap":

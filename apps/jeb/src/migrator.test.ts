@@ -10,10 +10,7 @@ import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
 import { Store } from "./db.js";
 
 function findPgBinary(name: "pg_dump" | "pg_restore", major: number): string {
-  const candidates = [
-    `/opt/homebrew/opt/postgresql@${major}/bin/${name}`,
-    `/usr/lib/postgresql/${major}/bin/${name}`,
-  ];
+  const candidates = [`/opt/homebrew/opt/postgresql@${major}/bin/${name}`, `/usr/lib/postgresql/${major}/bin/${name}`];
   const bin = candidates.find((candidate) => fs.existsSync(candidate)) ?? name;
   let version: string;
   try {
@@ -81,7 +78,9 @@ describe("DatabaseMigrator advisory lock", () => {
     try {
       await admin.query(`CREATE DATABASE ${name}`);
       created.push(name);
-    } finally { await admin.end(); }
+    } finally {
+      await admin.end();
+    }
     const pool = new pg.Pool({ connectionString: new URL(`/${name}`, adminConnection()).href });
     try {
       await pool.query(`
@@ -97,9 +96,15 @@ describe("DatabaseMigrator advisory lock", () => {
         `);
       }
       await expect(new DatabaseMigrator(pool).runMigrations()).rejects.toThrow(/legacy|001_initial_schema/i);
-      expect((await pool.query("SELECT * FROM token_usage")).rows).toEqual([{ mention_id: "legacy", total_tokens: 42 }]);
-      expect((await pool.query("SELECT to_regclass('public.handled_mentions') AS new_table")).rows[0].new_table).toBeNull();
-    } finally { await pool.end(); }
+      expect((await pool.query("SELECT * FROM token_usage")).rows).toEqual([
+        { mention_id: "legacy", total_tokens: 42 },
+      ]);
+      expect(
+        (await pool.query("SELECT to_regclass('public.handled_mentions') AS new_table")).rows[0].new_table,
+      ).toBeNull();
+    } finally {
+      await pool.end();
+    }
   });
 
   it("two concurrent migrate calls on a fresh database both succeed", async () => {
@@ -147,9 +152,7 @@ describe("DatabaseMigrator advisory lock", () => {
       const preflightSql = fs
         .readFileSync(path.join(docsDir, "persona-migration-preflight.sql"), "utf8")
         .replace(/^\\set ON_ERROR_STOP on\s*/m, "");
-      await a.pool.query(
-        `SET jeb.bot_pk = '9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y';\n${preflightSql}`,
-      );
+      await a.pool.query(`SET jeb.bot_pk = '9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y';\n${preflightSql}`);
       const verifySql = fs
         .readFileSync(path.join(docsDir, "persona-migration-verify.sql"), "utf8")
         .replace(/^\\set ON_ERROR_STOP on\s*/m, "");
@@ -277,7 +280,10 @@ describe("DatabaseMigrator advisory lock", () => {
           `INSERT INTO work_queue (mention_key, author, kind, payload, status) VALUES ($1, 'a', 'mention', '{}'::jsonb, 'queued')`,
           [dupWork],
         ),
-      ).rejects.toMatchObject({ code: "23505", constraint: expect.stringMatching(/^work_queue_active_(?:mention_key|persona_mention)$/) });
+      ).rejects.toMatchObject({
+        code: "23505",
+        constraint: expect.stringMatching(/^work_queue_active_(?:mention_key|persona_mention)$/),
+      });
     } finally {
       await store.close();
     }
@@ -343,18 +349,14 @@ describe("DatabaseMigrator advisory lock", () => {
       await store.pool.query(
         "INSERT INTO work_queue (mention_key, author, kind, payload, status) VALUES ('legacy-work', 'author', 'mention', '{}'::jsonb, 'done')",
       );
-      await store.pool.query(
-        "INSERT INTO evidence (mention_key, intent) VALUES ('legacy-evidence', 'answer')",
-      );
+      await store.pool.query("INSERT INTO evidence (mention_key, intent) VALUES ('legacy-evidence', 'answer')");
       await store.pool.query(
         "INSERT INTO publish_requests (mention_key, parent_uri, content, status) VALUES ('legacy-publish', 'pubky://parent', 'answer', 'published')",
       );
       await store.pool.query(
         "INSERT INTO token_usage (mention_key, public_key, phase, total_tokens) VALUES ('legacy-token', 'author', 'answer', 10)",
       );
-      await store.pool.query(
-        "INSERT INTO routing_audit (mention_key, intent) VALUES ('legacy-routing', 'answer')",
-      );
+      await store.pool.query("INSERT INTO routing_audit (mention_key, intent) VALUES ('legacy-routing', 'answer')");
       await store.pool.query(
         "INSERT INTO web_queries (provider, query_hash, ok, duration_ms, mention_key) VALUES ('kimi', 'hash', true, 1, 'legacy-web')",
       );
@@ -397,12 +399,8 @@ describe("DatabaseMigrator advisory lock", () => {
           persona_id: string;
           persona_version: string;
           target_bot_pk: string;
-        }>(
-          `SELECT DISTINCT persona_id, persona_version, target_bot_pk FROM ${table}`,
-        );
-        expect(identity.rows).toEqual([
-          { persona_id: "jeb", persona_version: "1.0.0", target_bot_pk: stagingBotPk },
-        ]);
+        }>(`SELECT DISTINCT persona_id, persona_version, target_bot_pk FROM ${table}`);
+        expect(identity.rows).toEqual([{ persona_id: "jeb", persona_version: "1.0.0", target_bot_pk: stagingBotPk }]);
       }
       const verifySql = fs
         .readFileSync(path.join(docsDir, "persona-migration-verify.sql"), "utf8")
@@ -447,10 +445,9 @@ describe("DatabaseMigrator advisory lock", () => {
         target_bot_pk: stagingBotPk,
       });
       await expect(
-        store.pool.query(
-          "UPDATE routing_audit SET target_bot_pk = $1 WHERE mention_key = 'post-migration-default'",
-          ["b".repeat(52)],
-        ),
+        store.pool.query("UPDATE routing_audit SET target_bot_pk = $1 WHERE mention_key = 'post-migration-default'", [
+          "b".repeat(52),
+        ]),
       ).rejects.toMatchObject({ code: "23503", constraint: "routing_audit_persona_identity_fk" });
 
       const constraints = await store.pool.query<{ n: number }>(
@@ -491,10 +488,9 @@ describe("DatabaseMigrator advisory lock", () => {
          WHERE persona_id = 'jeb' AND version = '1.2.0'`,
         [nextHash],
       );
-      await store.pool.query(
-        "UPDATE personas SET current_version = '1.3.0', manifest_hash = $1 WHERE id = 'jeb'",
-        [nextHash],
-      );
+      await store.pool.query("UPDATE personas SET current_version = '1.3.0', manifest_hash = $1 WHERE id = 'jeb'", [
+        nextHash,
+      ]);
       const rolledDefault = await store.pool.query<{ persona_version: string; persona_manifest_hash: string }>(
         `INSERT INTO routing_audit (mention_key, intent)
          VALUES ('post-version-default', 'answer')
@@ -553,10 +549,9 @@ describe("DatabaseMigrator advisory lock", () => {
     process.env.JEB_BOT_PK = currentBot;
     try {
       await new DatabaseMigrator(store.pool, legacyMigrations).runMigrations();
-      await store.pool.query(
-        "INSERT INTO cursor_state (bot_id, nexus_url) VALUES ($1, 'https://nexus.example')",
-        [currentBot],
-      );
+      await store.pool.query("INSERT INTO cursor_state (bot_id, nexus_url) VALUES ($1, 'https://nexus.example')", [
+        currentBot,
+      ]);
       await store.pool.query(
         "INSERT INTO handled_mentions (mention_key, status, bot_id) VALUES ('rogue-history', 'failed', $1)",
         ["c".repeat(52)],
@@ -638,8 +633,8 @@ describe("DatabaseMigrator advisory lock", () => {
         await proofClient.query("SET lock_timeout = '500ms'");
         await expect(
           proofClient.query(
-          "INSERT INTO handled_mentions (mention_key, status, bot_id) VALUES ('lock-release-proof', 'processing', $1)",
-          ["a".repeat(52)],
+            "INSERT INTO handled_mentions (mention_key, status, bot_id) VALUES ('lock-release-proof', 'processing', $1)",
+            ["a".repeat(52)],
           ),
         ).resolves.toBeDefined();
       } finally {
@@ -676,8 +671,7 @@ describe("DatabaseMigrator advisory lock", () => {
       await admin.end();
     }
     const u = new URL(adminUrl.replace(/^postgres(ql)?:\/\//, "http://"));
-    const makeUrl = (name: string) =>
-      `postgres://${u.username}${u.password ? `:${u.password}` : ""}@${u.host}/${name}`;
+    const makeUrl = (name: string) => `postgres://${u.username}${u.password ? `:${u.password}` : ""}@${u.host}/${name}`;
     const previousBotPk = process.env.JEB_BOT_PK;
     process.env.JEB_BOT_PK = "a".repeat(52);
     const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "jeb-mig-116-122-"));
@@ -715,8 +709,12 @@ describe("DatabaseMigrator advisory lock", () => {
       await upgradeStore.pool.query(
         "INSERT INTO public.switches (name, on_flag) VALUES ('proactive', TRUE) ON CONFLICT (name) DO UPDATE SET on_flag = TRUE",
       );
-      await upgradeStore.pool.query(await fs.promises.readFile(path.join(opsSqlDir, "maintenance-pause-drain.sql"), "utf8"));
-      await upgradeStore.pool.query(await fs.promises.readFile(path.join(opsSqlDir, "maintenance-global-pause.sql"), "utf8"));
+      await upgradeStore.pool.query(
+        await fs.promises.readFile(path.join(opsSqlDir, "maintenance-pause-drain.sql"), "utf8"),
+      );
+      await upgradeStore.pool.query(
+        await fs.promises.readFile(path.join(opsSqlDir, "maintenance-global-pause.sql"), "utf8"),
+      );
 
       await new DatabaseMigrator(upgradeStore.pool, dir122).runMigrations();
       expect(
@@ -734,10 +732,10 @@ describe("DatabaseMigrator advisory lock", () => {
         [legacy, social, other, id],
       );
       // Ambiguous request links must abort the whole migration, including any alias repair.
-      await expect(new DatabaseMigrator(upgradeStore.pool).runMigrations())
-        .rejects.toMatchObject({ code: "23505" });
-      expect((await upgradeStore.pool.query("SELECT uri FROM published WHERE publish_request_id = 42")).rows)
-        .toHaveLength(3);
+      await expect(new DatabaseMigrator(upgradeStore.pool).runMigrations()).rejects.toMatchObject({ code: "23505" });
+      expect(
+        (await upgradeStore.pool.query("SELECT uri FROM published WHERE publish_request_id = 42")).rows,
+      ).toHaveLength(3);
       await upgradeStore.pool.query("DELETE FROM published WHERE uri = $1", [other]);
       await new DatabaseMigrator(upgradeStore.pool).runMigrations();
       const upHead = await upgradeStore.pool.query<{ id: number; filename: string }>(
@@ -745,14 +743,23 @@ describe("DatabaseMigrator advisory lock", () => {
       );
       expect(upHead.rows[0]).toEqual({ id: 124, filename: "124_published_request_id.sql" });
 
-      expect((await upgradeStore.pool.query(
-        "SELECT uri, publish_request_id::int AS request FROM published ORDER BY content",
-      )).rows).toEqual([{ uri: legacy, request: null }, { uri: social, request: 42 }]);
-      const insert = "INSERT INTO published (uri, post_id, kind, content, publish_request_id) VALUES ($1, $2, 'long', '', $3)";
+      expect(
+        (
+          await upgradeStore.pool.query(
+            "SELECT uri, publish_request_id::int AS request FROM published ORDER BY content",
+          )
+        ).rows,
+      ).toEqual([
+        { uri: legacy, request: null },
+        { uri: social, request: 42 },
+      ]);
+      const insert =
+        "INSERT INTO published (uri, post_id, kind, content, publish_request_id) VALUES ($1, $2, 'long', '', $3)";
       await expect(upgradeStore.pool.query(insert, [other, id, 42])).rejects.toMatchObject({ code: "23505" });
       await upgradeStore.pool.query(insert, [other, id, null]);
-      expect((await upgradeStore.pool.query("SELECT uri FROM published WHERE publish_request_id IS NULL")).rows)
-        .toHaveLength(2);
+      expect(
+        (await upgradeStore.pool.query("SELECT uri FROM published WHERE publish_request_id IS NULL")).rows,
+      ).toHaveLength(2);
 
       await upgradeStore.pool.query(
         await fs.promises.readFile(path.join(opsSqlDir, "maintenance-restore-switches.sql"), "utf8"),
@@ -812,8 +819,7 @@ describe("DatabaseMigrator advisory lock", () => {
     }
 
     const u = new URL(adminUrl.replace(/^postgres(ql)?:\/\//, "http://"));
-    const makeUrl = (name: string) =>
-      `postgres://${u.username}${u.password ? `:${u.password}` : ""}@${u.host}/${name}`;
+    const makeUrl = (name: string) => `postgres://${u.username}${u.password ? `:${u.password}` : ""}@${u.host}/${name}`;
 
     const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "jeb-noacl-test-"));
     const dumpFile = path.join(tmpDir, "head124.dump");
@@ -829,7 +835,9 @@ describe("DatabaseMigrator advisory lock", () => {
 
       // 2. Dump source and restore into destination with --no-owner --no-acl (exact Stage C3 / Rollback flags).
       // Newer clients can emit settings the target server rejects, e.g. transaction_timeout on PG16.
-      const { rows: [{ major }] } = await dstStore.pool.query<{ major: number }>(
+      const {
+        rows: [{ major }],
+      } = await dstStore.pool.query<{ major: number }>(
         "SELECT current_setting('server_version_num')::int / 10000 AS major",
       );
       const dump = findPgBinary("pg_dump", major);
@@ -849,7 +857,9 @@ describe("DatabaseMigrator advisory lock", () => {
       await dstStore.pool.query(
         `GRANT SELECT, INSERT, UPDATE ON public.cursor_state, public.handled_mentions, public.work_queue TO ${ingestRole}`,
       );
-      await dstStore.pool.query(`GRANT SELECT ON public.switches, public.kill_switch, public.publish_requests TO ${ingestRole}`);
+      await dstStore.pool.query(
+        `GRANT SELECT ON public.switches, public.kill_switch, public.publish_requests TO ${ingestRole}`,
+      );
 
       const allowed = (count: Promise<number>) => expect(count).resolves.toBeGreaterThanOrEqual(0);
       const denied = (count: Promise<number>) => expect(count).rejects.toThrow(/permission denied/i);
@@ -858,7 +868,8 @@ describe("DatabaseMigrator advisory lock", () => {
         try {
           await client.query(`SET ROLE ${ingestRole}`);
           for (const tbl of ["maintenance_windows", "publisher_history_cutover"]) {
-            const count = client.query<{ n: number }>(`SELECT count(*)::int AS n FROM public.${tbl}`)
+            const count = client
+              .query<{ n: number }>(`SELECT count(*)::int AS n FROM public.${tbl}`)
               .then((result) => Number(result.rows[0]?.n));
             await check(count);
           }

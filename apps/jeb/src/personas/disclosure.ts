@@ -4,8 +4,7 @@ export const AI_ROLE_PROFILE_DISCLOSURE =
 export const AI_PORTRAYAL_PROFILE_DISCLOSURE =
   "AI portrayal operated by Synonym; not the real person and not an authority or endorsement. Sources and policy are linked below.";
 
-export const AI_ROLE_IDENTITY_DISCLOSURE =
-  "I am an AI role operated by Synonym, not a person or an authority.";
+export const AI_ROLE_IDENTITY_DISCLOSURE = "I am an AI role operated by Synonym, not a person or an authority.";
 
 export const AI_PORTRAYAL_IDENTITY_DISCLOSURE =
   "I am an AI portrayal operated by Synonym, not the real person and not an authority or endorsement.";

@@ -5,13 +5,12 @@ import { awaitWithGrace, SHUTDOWN_GRACE_MS } from "./shutdown.js";
 type WatchRole = (role: "ingest" | "reason" | "publish", child: ChildProcess) => void;
 
 /** The three roles form one service. The first unexpected exit stops the whole group. */
-export async function superviseRoles(
-  start: (watch: WatchRole) => void,
-  graceMs = SHUTDOWN_GRACE_MS,
-): Promise<0 | 1> {
+export async function superviseRoles(start: (watch: WatchRole) => void, graceMs = SHUTDOWN_GRACE_MS): Promise<0 | 1> {
   const running = new Set<ChildProcess>();
   let finish!: (code: 0 | 1) => void;
-  const stopped = new Promise<0 | 1>((resolve) => { finish = resolve; });
+  const stopped = new Promise<0 | 1>((resolve) => {
+    finish = resolve;
+  });
   let stopping = false;
   function stop(failure?: { role?: string; code?: number | string | null; signal?: NodeJS.Signals | null }) {
     if (stopping) return;
@@ -43,9 +42,9 @@ export async function superviseRoles(
     }
 
     const exitCode = await stopped;
-    const drained = Promise.all([...running].map((child) =>
-      new Promise<void>((resolve) => child.once("exit", () => resolve())),
-    ));
+    const drained = Promise.all(
+      [...running].map((child) => new Promise<void>((resolve) => child.once("exit", () => resolve()))),
+    );
     for (const child of running) child.kill("SIGTERM");
     await awaitWithGrace(drained, graceMs);
     if (running.size) {

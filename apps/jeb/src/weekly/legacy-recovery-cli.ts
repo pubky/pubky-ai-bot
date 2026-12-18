@@ -17,7 +17,10 @@ export async function runLegacyRecoveryCli(
   const dryRun = argv.includes("--dry-run");
   const apply = argv.includes("--apply");
   if (!seriesRaw || !weekRaw || dryRun === apply) {
-    return { ok: false, lines: ["usage: --recover-legacy-post-ids --series <feedback|updates> --week 2026-W36 --dry-run|--apply"] };
+    return {
+      ok: false,
+      lines: ["usage: --recover-legacy-post-ids --series <feedback|updates> --week 2026-W36 --dry-run|--apply"],
+    };
   }
   let series;
   let weekKey;

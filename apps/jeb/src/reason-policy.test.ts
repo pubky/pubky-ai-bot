@@ -37,13 +37,7 @@ function closeServer(server: Server): Promise<void> {
   return new Promise((r) => server.close(() => r()));
 }
 
-function view(
-  author: string,
-  id: string,
-  replied: string | null,
-  content = "hi",
-  mentioned?: string[],
-): PostView {
+function view(author: string, id: string, replied: string | null, content = "hi", mentioned?: string[]): PostView {
   const uri = post(author, id);
   return {
     details: { content, id, indexed_at: 1, author, kind: "short", uri },
@@ -309,7 +303,14 @@ describe("reason policy: addressed follow-ups", () => {
     await store.migrate();
     try {
       const job = await freshJob(store, followUri, USER);
-      await reasonOne(cannedCfg({ maxRepliesPerThread: 12 }), store, new Nexus(url, 2000), new InjectionDetector(), BOT, job);
+      await reasonOne(
+        cannedCfg({ maxRepliesPerThread: 12 }),
+        store,
+        new Nexus(url, 2000),
+        new InjectionDetector(),
+        BOT,
+        job,
+      );
       expect((await store.get(followUri))?.skip_reason).toBe("bot_loop");
     } finally {
       await closeServer(server);
@@ -386,7 +387,11 @@ describe("reason policy: addressed follow-ups", () => {
 
   it.each([
     { kind: "a model key", mentionId: "SCRUBREAS0001", leak: syntheticModelKey },
-    { kind: "a search key fragment", mentionId: "SCRUBREAS0002", leak: syntheticBraveKey.slice(-ENV_SECRET_PARTIAL_MIN_LEN) },
+    {
+      kind: "a search key fragment",
+      mentionId: "SCRUBREAS0002",
+      leak: syntheticBraveKey.slice(-ENV_SECRET_PARTIAL_MIN_LEN),
+    },
   ])("blocks $kind before tag proposals and enqueue", async ({ mentionId, leak }) => {
     const mentionUri = post(USER, mentionId);
     const leaf = view(USER, mentionId, null, "How does Pubky work?", [BOT]);

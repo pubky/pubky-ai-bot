@@ -153,9 +153,6 @@ export function isOwnPost(post: WindowPost, botPk: string | undefined): boolean 
   return false;
 }
 
-export function filterWindowPosts<T extends WindowPost>(
-  posts: T[],
-  opts: { window: TimeWindow; botPk?: string },
-): T[] {
+export function filterWindowPosts<T extends WindowPost>(posts: T[], opts: { window: TimeWindow; botPk?: string }): T[] {
   return posts.filter((p) => inWindow(p, opts.window) && !isEmptyOrDeleted(p) && !isOwnPost(p, opts.botPk));
 }

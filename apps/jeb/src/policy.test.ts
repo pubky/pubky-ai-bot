@@ -65,13 +65,7 @@ describe("policy", () => {
   });
 
   it("counts Jeb turns with a given asker, not every Jeb post in the thread", () => {
-    const chain = [
-      { author: USER2 },
-      { author: BOT },
-      { author: USER },
-      { author: BOT },
-      { author: USER },
-    ];
+    const chain = [{ author: USER2 }, { author: BOT }, { author: USER }, { author: BOT }, { author: USER }];
     expect(jebTurnsWithAsker(chain, BOT, USER)).toBe(2);
     expect(jebTurnsWithAsker(chain, BOT, USER2)).toBe(0);
     expect(jebTurnsWithAsker([{ author: BOT }, { author: USER2 }], BOT, USER2)).toBe(1);

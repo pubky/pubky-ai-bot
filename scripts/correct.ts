@@ -44,7 +44,9 @@ try {
     correctedBy: args.by,
     correctAnswer: args.correctAnswer,
   });
-  console.log(JSON.stringify({ ...row, created_at: row.created_at.toISOString(), exported_at: row.exported_at }, null, 2));
+  console.log(
+    JSON.stringify({ ...row, created_at: row.created_at.toISOString(), exported_at: row.exported_at }, null, 2),
+  );
 } catch (e) {
   console.error(e instanceof Error ? e.message : String(e));
   process.exit(1);

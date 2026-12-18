@@ -18,7 +18,13 @@ describe("cost bounds copy", () => {
     expect(text).toContain(`$${DEFAULT_MODEL_PRICE_PER_MTOK_OUT}/1M`);
     expect(text).toContain(SKIP_NOTICE_TEXT.budget);
     expect(text).toMatch(/Top-ups are not yet available \(plan 9\.1\)/);
-    const dailyOut = tokensToUsd(0, DEFAULT_DAILY_TOKEN_BUDGET, DEFAULT_DAILY_TOKEN_BUDGET, DEFAULT_MODEL_PRICE_PER_MTOK_IN, DEFAULT_MODEL_PRICE_PER_MTOK_OUT);
+    const dailyOut = tokensToUsd(
+      0,
+      DEFAULT_DAILY_TOKEN_BUDGET,
+      DEFAULT_DAILY_TOKEN_BUDGET,
+      DEFAULT_MODEL_PRICE_PER_MTOK_IN,
+      DEFAULT_MODEL_PRICE_PER_MTOK_OUT,
+    );
     expect(text).toContain(`$${dailyOut.toFixed(2)}`);
     expect(text).not.toMatch(/\b5000000\b/);
   });

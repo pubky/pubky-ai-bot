@@ -64,9 +64,7 @@ export function composeReply(
   }
   const linted = lintVoice(body, {
     citationCap: sourcesMode ? SOURCES_MODE_CITATION_CAP : SHORT_REPLY_CITATION_CAP,
-    lengthTarget: modes.has("deep")
-      ? undefined
-      : { min: SHORT_LENGTH_TARGET_MIN, max: SHORT_LENGTH_TARGET_MAX },
+    lengthTarget: modes.has("deep") ? undefined : { min: SHORT_LENGTH_TARGET_MIN, max: SHORT_LENGTH_TARGET_MAX },
   });
   body = linted.text;
   if (modes.has("deep") && body.length > SHORT_LIMIT) {

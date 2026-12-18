@@ -53,20 +53,14 @@ export async function queueSkipNotice(opts: {
       skipReason: opts.reason,
       noticeSuppressed: true,
     });
-    log.info(
-      { mention_key: opts.mentionKey, skip_reason: opts.reason, notice_suppressed: true },
-      "notice_suppressed",
-    );
+    log.info({ mention_key: opts.mentionKey, skip_reason: opts.reason, notice_suppressed: true }, "notice_suppressed");
     return "suppressed";
   }
   const content = skipNoticeText(opts.reason);
   const evidenceId = await opts.store.insertEvidence({
     mentionKey: opts.mentionKey,
     intent: "decline",
-    toolTrace: [
-      ...personaSnapshotTrace(opts.persona),
-      { kind: POLICY_NOTICE_KIND, fallback_reason: opts.reason },
-    ],
+    toolTrace: [...personaSnapshotTrace(opts.persona), { kind: POLICY_NOTICE_KIND, fallback_reason: opts.reason }],
     sources: [],
     model: null,
     tokens: 0,
@@ -88,6 +82,9 @@ export async function queueSkipNotice(opts: {
     skipReason: opts.reason,
     noticeSuppressed: false,
   });
-  log.info({ mention_key: opts.mentionKey, skip_reason: opts.reason, kind: POLICY_NOTICE_KIND }, "policy skip notice queued");
+  log.info(
+    { mention_key: opts.mentionKey, skip_reason: opts.reason, kind: POLICY_NOTICE_KIND },
+    "policy skip notice queued",
+  );
   return "sent";
 }

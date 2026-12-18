@@ -225,9 +225,7 @@ function makeMarkdownRenderSafe(text: string, violations: VoiceViolation[]): str
       continue;
     }
 
-    const uriPrefix = ["https://", "http://", "pubky://"].find((prefix) =>
-      text.startsWith(prefix, i),
-    );
+    const uriPrefix = ["https://", "http://", "pubky://"].find((prefix) => text.startsWith(prefix, i));
     if (uriPrefix) {
       let end = i + uriPrefix.length;
       while (end < text.length && !/\s/.test(text[end]!)) end += 1;
@@ -291,7 +289,11 @@ export interface VoiceEvalRuleHit {
 }
 
 /** Apply a list of forbidden regexes (from eval/voice YAML) to a reply. */
-export function forbiddenHits(text: string, patterns: Array<{ name: string; pattern: string }>, item: string): VoiceEvalRuleHit[] {
+export function forbiddenHits(
+  text: string,
+  patterns: Array<{ name: string; pattern: string }>,
+  item: string,
+): VoiceEvalRuleHit[] {
   const hits: VoiceEvalRuleHit[] = [];
   for (const p of patterns) {
     let rx: RegExp;

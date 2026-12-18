@@ -4,10 +4,7 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { PersonaProfileTemplateSchema, type PersonaProfileTemplate } from "./profile-template.js";
 import { loadPersonaPack, type LoadedPersonaPack } from "./pack-loader.js";
-import {
-  PersonaBindingSchema,
-  type PersonaBinding,
-} from "./schema.js";
+import { PersonaBindingSchema, type PersonaBinding } from "./schema.js";
 
 export interface RegisteredPersona extends LoadedPersonaPack {
   binding: PersonaBinding;
@@ -42,7 +39,11 @@ function resolveBundleFile(bundleRoot: string, relativePath: string): string {
 
 function parseYamlFile<T>(
   filePath: string,
-  parse: (value: unknown) => { success: true; data: T } | { success: false; error: { issues: Array<{ path: PropertyKey[]; message: string }> } },
+  parse: (
+    value: unknown,
+  ) =>
+    | { success: true; data: T }
+    | { success: false; error: { issues: Array<{ path: PropertyKey[]; message: string }> } },
   label: string,
 ): T {
   let raw: unknown;
@@ -92,11 +93,7 @@ function loadRegisteredPersona(manifestDir: string, bundleRoot: string): Registe
   const loaded = loadPersonaPack(resolveBundleFile(bundleRoot, "pack.yaml"));
   const bindingPath = resolveBundleFile(bundleRoot, "binding.yaml");
   const bindingBytes = readFileSync(bindingPath);
-  const binding = parseYamlFile(
-    bindingPath,
-    (value) => PersonaBindingSchema.safeParse(value),
-    "persona binding",
-  );
+  const binding = parseYamlFile(bindingPath, (value) => PersonaBindingSchema.safeParse(value), "persona binding");
   if (binding.persona_id !== loaded.pack.id || binding.pack_version !== loaded.pack.version) {
     throw new Error(`persona binding does not match pack ${loaded.pack.id}@${loaded.pack.version}`);
   }
@@ -190,9 +187,11 @@ export function loadPersonaRegistry(options: LoadPersonaRegistryOptions): Person
     }
   }
 
-  return new PersonaRegistry(options.enabledPersonaIds.map((id) => {
-    const bundleRoot = bundles.get(id);
-    if (!bundleRoot) throw new Error(`enabled persona pack/binding not found: ${id}`);
-    return loadRegisteredPersona(manifestDir, bundleRoot);
-  }));
+  return new PersonaRegistry(
+    options.enabledPersonaIds.map((id) => {
+      const bundleRoot = bundles.get(id);
+      if (!bundleRoot) throw new Error(`enabled persona pack/binding not found: ${id}`);
+      return loadRegisteredPersona(manifestDir, bundleRoot);
+    }),
+  );
 }

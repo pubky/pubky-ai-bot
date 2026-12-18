@@ -1,12 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { log } from "./log.js";
-import {
-  filterNewer,
-  mentionKey,
-  nextCursor,
-  skipStaleFirstBoot,
-  type Notification,
-} from "./types.js";
+import { filterNewer, mentionKey, nextCursor, skipStaleFirstBoot, type Notification } from "./types.js";
 
 const n = (ts: number, body: Record<string, unknown>): Notification => ({ timestamp: ts, body });
 

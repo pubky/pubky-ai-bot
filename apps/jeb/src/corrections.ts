@@ -103,7 +103,12 @@ export async function insertCorrection(
   }
   const found = await pool.query<{ mention_key: string }>(
     `SELECT mention_key FROM handled_mentions WHERE reply_uri = ANY($1::text[]) LIMIT 1`,
-    [[`pubky://${parsed.author}/pub/pubky.app/posts/${parsed.postId}`, `pubky://${parsed.author}/pub/social/v1/posts/${parsed.postId}`]],
+    [
+      [
+        `pubky://${parsed.author}/pub/pubky.app/posts/${parsed.postId}`,
+        `pubky://${parsed.author}/pub/social/v1/posts/${parsed.postId}`,
+      ],
+    ],
   );
   const mentionKey = found.rows[0]?.mention_key;
   if (!mentionKey) {
@@ -198,11 +203,7 @@ export async function exportUnexportedCorrections(
     const item = correctionToEvalQuestion(row, question);
     const filename = `corr-${row.id}.yaml`;
     const full = path.join(dir, filename);
-    writeFileSync(
-      full,
-      stringifyYaml({ questions: [item] }, { lineWidth: 0 }),
-      "utf8",
-    );
+    writeFileSync(full, stringifyYaml({ questions: [item] }, { lineWidth: 0 }), "utf8");
     await pool.query(`UPDATE corrections SET exported_at = now() WHERE id = $1 AND exported_at IS NULL`, [row.id]);
     files.push(full);
     exportedIds.push(row.id);
