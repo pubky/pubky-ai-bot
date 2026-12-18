@@ -11,7 +11,7 @@ import {
 import type { Brain } from "@pubky/bot-kit/brain/types";
 import type { ServiceErrorCode } from "./codes.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";
-import { estimateBrainTokens, reportedUsageTokens } from "@pubky/bot-kit/brain/usage";
+import { estimateBrainTokens, generationBreakdown } from "@pubky/bot-kit/brain/usage";
 import { pubchiFeedProposalV2Enabled } from "./env.js";
 
 type FeedProposal = Extract<ReturnType<typeof parseFeedProposal>, { ok: true }>["value"];
@@ -163,12 +163,13 @@ export async function runFeed(opts: {
   const generate = async (content: string): Promise<{ ok: true; text: string } | { ok: false }> => {
     const remaining = Math.floor(deadline - performance.now());
     if (remaining <= 0) return { ok: false };
+    const messages = [
+      { role: "system" as const, content: systemPrompt },
+      { role: "user" as const, content },
+    ];
     try {
       const generated = opts.brain.generate({
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content },
-        ],
+        messages,
         temperature: opts.brain.temperature,
         abortSignal: AbortSignal.timeout(remaining),
         maxOutputTokens: Math.min(FEED_MAX_OUTPUT_TOKENS, opts.tenant.budgets.per_request_output_tokens),
@@ -178,30 +179,18 @@ export async function runFeed(opts: {
         generated,
         new Promise<never>((_, reject) => setTimeout(() => reject(new Error("feed_wall_clock")), remaining)),
       ]);
-      const reported = reportedUsageTokens(timed.usage);
-      const counters = reported === undefined ? undefined : timed.usage;
-      const promptTokens = counters?.promptTokens ?? Math.max(1, Math.ceil((systemPrompt.length + content.length) / 4));
-      const completionTokens = counters?.completionTokens ?? Math.max(1, Math.ceil(timed.text.length / 4));
+      const attempt = generationBreakdown(messages, timed);
       usage = {
-        promptTokens: usage.promptTokens + promptTokens,
-        completionTokens: usage.completionTokens + completionTokens,
-        estimated: usage.estimated || counters?.promptTokens === undefined || counters?.completionTokens === undefined,
+        promptTokens: usage.promptTokens + attempt.promptTokens,
+        completionTokens: usage.completionTokens + attempt.completionTokens,
+        estimated: usage.estimated || attempt.estimated,
       };
-      consumedTokens +=
-        reported ??
-        estimateBrainTokens(
-          [
-            { role: "system", content: systemPrompt },
-            { role: "user", content },
-          ],
-          timed.text,
-        );
+      consumedTokens += attempt.tokens;
       return { ok: true, text: timed.text };
     } catch {
-      consumedTokens += estimateBrainTokens([
-        { role: "system", content: systemPrompt },
-        { role: "user", content },
-      ]);
+      const promptTokens = estimateBrainTokens(messages);
+      consumedTokens += promptTokens;
+      usage = { ...usage, promptTokens: usage.promptTokens + promptTokens, estimated: true };
       return { ok: false };
     }
   };
@@ -354,17 +343,17 @@ export async function runFeed(opts: {
     }
     return { ok: true, result: checked.value };
   };
-  const first =
-    opts.internalDraft !== undefined && proposalVersion
-      ? {
-          ok: true as const,
-          text: JSON.stringify({
-            ...opts.internalDraft,
-            mapping: { status: "exact", unmapped: [] },
-            warnings: [],
-          }),
-        }
-      : await generate(userContent);
+  const reuseDraft = opts.internalDraft !== undefined && proposalVersion;
+  const first = reuseDraft
+    ? {
+        ok: true as const,
+        text: JSON.stringify({
+          ...opts.internalDraft,
+          mapping: { status: "exact", unmapped: [] },
+          warnings: [],
+        }),
+      }
+    : await generate(userContent);
   if (!first.ok) {
     return {
       ok: false,
@@ -426,7 +415,8 @@ export async function runFeed(opts: {
     ok: true,
     result: checked.result,
     timings: { brain_ms: brainMs },
-    settlementTokens: Math.max(1, consumedTokens),
+    // A nested feed draft already shares the ask reservation and its minimum charge.
+    settlementTokens: reuseDraft ? consumedTokens : Math.max(1, consumedTokens),
     usage,
   };
 }
