@@ -33,3 +33,16 @@ export function generationTokens(messages: BrainMessage[], result: ToolLoopGener
   }
   return reportedUsageTokens(result.usage) ?? estimateBrainTokens(messages, result.text);
 }
+
+/** The total drives settlement. Prompt and completion counts are telemetry and may be estimates. */
+export function generationBreakdown(messages: BrainMessage[], result: ToolLoopGenerateResult) {
+  const usage = result.fallbackUsage ?? result.usage;
+  const counters = reportedUsageTokens(usage) === undefined ? undefined : usage;
+  const lostPrompt = result.fallbackUsage ? estimateBrainTokens(messages) : 0;
+  return {
+    tokens: generationTokens(messages, result),
+    promptTokens: lostPrompt + (counters?.promptTokens ?? estimateBrainTokens(messages)),
+    completionTokens: counters?.completionTokens ?? Math.ceil(result.text.length / 4),
+    estimated: lostPrompt > 0 || counters?.promptTokens === undefined || counters?.completionTokens === undefined,
+  };
+}
