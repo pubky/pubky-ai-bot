@@ -12,12 +12,8 @@ import {
 } from "../publish/publisher.js";
 import { StoppingError } from "../../bot-kit/shutdown.js";
 import { parsePostUri, postIdentityKey } from "../../bot-kit/types.js";
-import {
-  AUTO_ARTIFACT_APPROVER,
-  filterOpenTags,
-  isValidOpenTagLabel,
-  rejectOpenTagReason,
-} from "../../bot-kit/tags/policy.js";
+import { filterOpenTags, isValidOpenTagLabel, rejectOpenTagReason } from "../../bot-kit/tags/policy.js";
+import { AUTO_ARTIFACT_APPROVER } from "./approval.js";
 import type { TagStore } from "./tag-store.js";
 
 export type ApplyTagsMode = "self" | "artifact";

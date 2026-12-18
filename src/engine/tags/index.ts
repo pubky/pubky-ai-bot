@@ -2,18 +2,20 @@ export { MAX_REPLY_TAGS, isValidTagLabel, toolsUsedInTrace, suggestTags, type Su
 export { proposeOpenTags, type ProposeOpenTagsInput } from "./propose.js";
 export {
   MAX_OPEN_TAGS,
-  AUTO_ARTIFACT_APPROVER,
-  AUTO_INTERACTION_APPROVER_PREFIX,
-  interactionArtifactApprover,
-  autoArtifactSourceMention,
   filterOpenTags,
   isValidOpenTagLabel,
   rejectOpenTagReason,
   recordOpenTagDenial,
   preferExistingTags,
-  isAutoArtifactApprover,
   tagLabelMaxChars,
 } from "../../bot-kit/tags/policy.js";
+export {
+  AUTO_ARTIFACT_APPROVER,
+  autoArtifactSourceMention,
+  interactionArtifactApprover,
+  isAutoArtifactApprover,
+  AUTO_INTERACTION_APPROVER_PREFIX,
+} from "./approval.js";
 export {
   TAG_SLUR_DENYLIST,
   TAG_PERSON_DENYLIST,

@@ -41,13 +41,8 @@ import {
   type Queryable,
 } from "./publish-store.js";
 import { requireValidPersistedPostId, reuseValidPersistedPostId } from "./persisted-post-id.js";
-import {
-  MAX_OPEN_TAGS,
-  autoArtifactSourceMention,
-  isAutoArtifactApprover,
-  recordOpenTagDenial,
-  rejectOpenTagReason,
-} from "../../bot-kit/tags/policy.js";
+import { MAX_OPEN_TAGS, recordOpenTagDenial, rejectOpenTagReason } from "../../bot-kit/tags/policy.js";
+import { autoArtifactSourceMention, isAutoArtifactApprover } from "../tags/approval.js";
 
 export { ARTIFACT_TAG_UNANSWERED_BACKOFF_MS };
 export { PersistedPostIdError } from "./persisted-post-id.js";

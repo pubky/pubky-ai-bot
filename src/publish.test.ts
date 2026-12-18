@@ -26,7 +26,7 @@ import type { Config } from "./config.js";
 import type { Transport } from "./homeserver.js";
 import { log } from "./log.js";
 import { timestampMsFromPostId } from "./bot-kit/crockford.js";
-import { interactionArtifactApprover } from "./bot-kit/tags/policy.js";
+import { interactionArtifactApprover } from "./engine/tags/approval.js";
 import {
   applyArtifactTagOne as engineApplyArtifactTagOne,
   publishOne as enginePublishOne,
