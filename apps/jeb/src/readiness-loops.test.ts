@@ -1,25 +1,61 @@
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runIngest, type IngestDeps, type IngestStore } from "./engine/ingest.js";
-import type { Transport } from "./engine/publish/homeserver.js";
-import { runPublish, type PublishHooks, type PublishStore } from "./engine/publish/publisher.js";
+import { SessionTransport, type Transport } from "./engine/publish/homeserver.js";
+import {
+  runPublish,
+  type PublishHooks,
+  type PublishStore,
+  type PublishClaimRow,
+  WRITER_EPOCH_PROBE_MS,
+} from "./engine/publish/publisher.js";
 import { createReadiness } from "./readiness.js";
+import * as health from "./health.js";
+import * as reasonLoop from "./engine/queue/reason-loop.js";
+import { runReason } from "./reason.js";
+import { Store } from "./db.js";
+import type { Config } from "./config.js";
+import type { HandledMentionRow } from "./engine/ingest.js";
+import * as reservations from "./visual-token-reservation.js";
+
+const bot = "a".repeat(52);
+const parent = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/0000000000012`;
+const reply = `pubky://${bot}/pub/pubky.app/posts/0000000000013`;
+const address = { address: "127.0.0.1", family: "IPv4", port: 8080 };
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
 
 async function startLoop(role: "ingest" | "publish") {
   vi.useFakeTimers();
-  const cfg = { botPk: "test", port: 8080, disabledEnv: false, databaseUrl: "", nexusUrl: "http://test.invalid" };
+  const cfg = { botPk: bot, port: 8080, disabledEnv: false, databaseUrl: "", nexusUrl: "http://test.invalid" };
   let probe!: ReturnType<typeof createReadiness>;
   const listenHealth: IngestDeps["listenHealth"] = (_port, lastPoll, _host, extra) => {
     if (!extra) throw new Error("Missing role health details");
-    probe = createReadiness(lastPoll, extra, false);
+    probe = createReadiness(lastPoll, extra, false, role);
     return createServer();
   };
   const switches = new Set(["proactive"]);
-  const hooks: Partial<PublishHooks> = { envSwitchOn: () => false };
+  const reauth = vi.fn<Transport["reauth"]>().mockResolvedValue(undefined);
+  const transport: Partial<Transport> = { botPk: bot, reauth };
+  const hooks: Partial<PublishHooks> = {
+    envSwitchOn: () => false,
+    tagVocabulary: [],
+    isArtifactTagLabel: () => true,
+    incrementAuthFailed: vi.fn<PublishHooks["incrementAuthFailed"]>(),
+    scanOutboundText: () => ({ clean: true, hits: [] }),
+  };
   const poll = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
   const store: Partial<IngestStore & PublishStore> = {
     migrate: async () => {},
@@ -30,6 +66,11 @@ async function startLoop(role: "ingest" | "publish") {
     setCursor: async () => {},
     countHeldPublishes: async () => 0,
     failExhaustedPublishes: async () => 0,
+    failExhaustedArtifactTags: async () => 0,
+    claimPendingTags: vi.fn<PublishStore["claimPendingTags"]>().mockResolvedValue(null),
+    claimPendingArtifactTag: vi.fn<PublishStore["claimPendingArtifactTag"]>().mockResolvedValue(null),
+    markTagRetry: vi.fn<PublishStore["markTagRetry"]>().mockResolvedValue(undefined),
+    markArtifactTagRetry: vi.fn<PublishStore["markArtifactTagRetry"]>().mockResolvedValue(undefined),
     claimPublish: async () => {
       await poll();
       return null;
@@ -55,11 +96,11 @@ async function startLoop(role: "ingest" | "publish") {
           },
         )
       : await runPublish(
-          { ...cfg, writerEpoch: "v0", maxPublishAttempts: 5, selfTags: false },
+          { ...cfg, writerEpoch: "v0", maxPublishAttempts: 5, selfTags: true },
           {
             ...common,
             createStore: () => store as PublishStore,
-            transport: { botPk: cfg.botPk } as Transport,
+            transport: transport as Transport,
             hooks: hooks as PublishHooks,
             listenAdmin: () => {
               throw new Error("Unexpected admin listener");
@@ -67,21 +108,44 @@ async function startLoop(role: "ingest" | "publish") {
           },
         );
   await vi.advanceTimersByTimeAsync(0);
-  const ready = async () => (await probe({ address: "127.0.0.1", family: "IPv4", port: cfg.port })).ok;
+  const ready = async () => (await probe(address)).ok;
   async function stallNextPoll() {
-    let release!: () => void;
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    poll.mockClear().mockReturnValueOnce(blocked);
+    const blocked = deferred<void>();
+    poll.mockClear().mockReturnValueOnce(blocked.promise);
     await vi.advanceTimersToNextTimerAsync();
     expect(poll).toHaveBeenCalledOnce();
-    return release;
+    return blocked.resolve;
   }
-  return { ready, stop, switches, stallNextPoll };
+  return { ready, stop, switches, stallNextPoll, probe, store, transport, hooks, reauth };
 }
 
 describe.each(["ingest", "publish"] as const)("%s readiness", (role) => {
+  it("observes a pause that arrives during a database probe", async () => {
+    const { store, probe, stop, switches } = await startLoop(role);
+    const gate = deferred<void>();
+    if (role === "ingest")
+      store.ping = async () => {
+        await gate.promise;
+        return true;
+      };
+    else
+      store.countHeldPublishes = async () => {
+        await gate.promise;
+        return 0;
+      };
+    try {
+      const checking = probe(address);
+      await vi.advanceTimersByTimeAsync(0);
+      switches.add(role === "ingest" ? "consumption" : "replies");
+      await vi.advanceTimersToNextTimerAsync();
+      gate.resolve();
+      expect(await checking).toEqual({ ok: false, roles: { [role]: "paused" } });
+    } finally {
+      gate.resolve();
+      await stop();
+    }
+  });
+
   it("requires a completed poll after a short pause", async () => {
     const { ready, stop, switches, stallNextPoll } = await startLoop(role);
     const pause = role === "ingest" ? "consumption" : "replies";
@@ -114,4 +178,167 @@ describe.each(["ingest", "publish"] as const)("%s readiness", (role) => {
       await drained;
     }
   });
+});
+
+it.each(["starting", "stale"])("keeps reason unready on a %s poll paused during a database probe", async (initial) => {
+  vi.useFakeTimers();
+  vi.stubEnv("JEB_CONTRACT_MODE", "1");
+  vi.stubEnv("JEB_EMBED_PROVIDER", "openai-compatible");
+  const ping = deferred<boolean>();
+  vi.spyOn(Store.prototype, "migrate").mockResolvedValue();
+  vi.spyOn(reservations, "cleanStaleVisualReservations").mockResolvedValue(0);
+  vi.spyOn(Store.prototype, "ping").mockReturnValue(ping.promise);
+  const runLoop = vi.spyOn(reasonLoop, "runReasonLoop").mockResolvedValue(async () => {});
+  const healthSpy = vi.spyOn(health, "listenHealth").mockReturnValue(createServer());
+  const stop = await runReason({
+    botPk: bot,
+    port: 8080,
+    databaseUrl: process.env.DATABASE_URL,
+    appUrl: "https://pubky.app",
+    nexusUrl: "https://nexus.test.invalid",
+    scoutUrl: "https://scout.test.invalid",
+    answerBudgetMs: 10_000,
+    replyDeadlineMs: 10_000,
+  } as Config);
+  try {
+    const tick = runLoop.mock.calls[0]![0].onTickSuccess!;
+    const [, , lastPoll, , details] = healthSpy.mock.calls[0]!;
+    const check = createReadiness(lastPoll, details!, false, "reason");
+    if (initial === "stale") {
+      tick(false);
+      await vi.advanceTimersByTimeAsync(30_001);
+    }
+    const pending = check(address);
+    await vi.advanceTimersByTimeAsync(0);
+    tick(true);
+    ping.resolve(true);
+    expect(await pending).toEqual({ ok: false, roles: { reason: "paused" } });
+    expect(lastPoll()).toBeNull();
+    tick(false);
+    expect((await check(address)).ok).toBe(true);
+  } finally {
+    await stop();
+  }
+});
+
+it.each(["reply", "artifact"])(
+  "marks failed auth on %s tag PUT and renews before claiming more work",
+  async (scope) => {
+    const { hooks, reauth, store, stop, probe, switches } = await startLoop("publish");
+    switches.delete("proactive");
+    const artifact = {
+      id: 2,
+      post_uri: parent,
+      label: "news",
+      approved_by: "operator",
+      attempts: 1,
+      claim_token: 9,
+      created_at: new Date(),
+    };
+    if (scope === "reply") {
+      vi.mocked(store.claimPendingTags!).mockResolvedValueOnce({
+        id: 1,
+        mention_key: parent,
+        reply_uri: reply,
+        categories: ["news"],
+      });
+      hooks.putReplyTags = vi.fn<PublishHooks["putReplyTags"]>().mockRejectedValue({ data: { statusCode: 401 } });
+    } else {
+      vi.mocked(store.claimPendingArtifactTag!).mockResolvedValueOnce(artifact);
+      store.withArtifactTag = async (_uri, _label, fn) =>
+        fn({
+          ...artifact,
+          source_uris: [],
+          tag_uri: null,
+          status: "publishing",
+          switchOn: async () => false,
+          personaSwitchOn: async () => false,
+          beginRevocation: async () => {},
+          finishRevocation: async () => {},
+          markPublished: async () => 1,
+        });
+      hooks.putArtifactTag = vi.fn<PublishHooks["putArtifactTag"]>().mockRejectedValue({ status: 403 });
+    }
+    try {
+      await vi.advanceTimersToNextTimerAsync();
+      expect(scope === "reply" ? store.markTagRetry : store.markArtifactTagRetry).toHaveBeenCalledOnce();
+      expect(await probe(address)).toEqual({ ok: false, roles: { publish: "publisher_auth" } });
+      expect(hooks.incrementAuthFailed).toHaveBeenCalledOnce();
+      expect(store.claimPendingArtifactTag).toHaveBeenCalledTimes(scope === "reply" ? 0 : 1);
+      await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS - 1);
+      expect(reauth).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(reauth).toHaveBeenCalledOnce();
+      expect((await probe(address)).ok).toBe(true);
+    } finally {
+      await stop();
+    }
+  },
+);
+
+it.each(["history", "write verification"])("tracks progress during %s and detects a stalled read", async (step) => {
+  const { store, transport, stop, ready } = await startLoop("publish");
+  const read = deferred<void>();
+  const slowOperation = () => new Promise<void>((resolve) => setTimeout(resolve, 20_000));
+  const waitForRead = vi.fn<() => Promise<void>>(() => read.promise);
+  if (step === "history") {
+    const getJson = vi
+      .fn<Transport["getJson"]>()
+      .mockImplementationOnce(async () => {
+        await slowOperation();
+        return {};
+      })
+      .mockImplementationOnce(async () => {
+        await waitForRead();
+        return { parent };
+      });
+    type SessionArgs = ConstructorParameters<typeof SessionTransport>;
+    const home = new SessionTransport(
+      bot,
+      {} as SessionArgs[1],
+      { publicStorage: { list: async () => [reply.slice(0, -1) + "4", reply], getJson } } as unknown as SessionArgs[2],
+      {} as SessionArgs[3],
+      { writerEpoch: "v0", nexusUrl: "https://nexus.test.invalid" },
+    );
+    transport.listPosts = home.listPosts.bind(home);
+  } else {
+    let written: unknown;
+    transport.getJson = async () => {
+      if (!written) return null;
+      await waitForRead();
+      return written;
+    };
+    transport.putJson = async (_path, body) => {
+      await slowOperation();
+      written = body;
+    };
+    store.reserveWriteTarget = async (_id, _attempt, target) => target;
+  }
+  store.claimPublish = vi
+    .fn<PublishStore["claimPublish"]>()
+    .mockResolvedValueOnce({
+      id: 1,
+      mention_key: parent,
+      parent_uri: parent,
+      content: "reply",
+      attempts: 1,
+      check_history: step === "history",
+    } as PublishClaimRow)
+    .mockResolvedValue(null);
+  store.get = async () => ({ status: "processing" }) as HandledMentionRow;
+  store.markPublishDone = vi.fn<PublishStore["markPublishDone"]>().mockResolvedValue(false);
+  try {
+    await vi.advanceTimersByTimeAsync(40_000);
+    expect(waitForRead).toHaveBeenCalledOnce();
+    expect(await ready()).toBe(true);
+    await vi.advanceTimersByTimeAsync(11_000);
+    expect(await ready()).toBe(false);
+    read.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.markPublishDone).toHaveBeenCalledOnce();
+    expect(await ready()).toBe(true);
+  } finally {
+    read.resolve();
+    await stop();
+  }
 });

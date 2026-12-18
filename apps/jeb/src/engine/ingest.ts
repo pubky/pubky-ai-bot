@@ -146,11 +146,10 @@ export async function runIngest(cfg: IngestConfig, deps: IngestDeps): Promise<()
           cfg.port,
           () => (stopped ? null : lastPollAt),
           cfg.bind,
-          async (readiness) => ({
-            role: "ingest",
-            paused,
-            ...(readiness ? { database: await store.ping() } : {}),
-          }),
+          async (readiness) => {
+            const database = readiness ? await store.ping() : undefined;
+            return { role: "ingest", paused, database };
+          },
         )
       : null;
 
