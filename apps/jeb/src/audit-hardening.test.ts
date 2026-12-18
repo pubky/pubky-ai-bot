@@ -295,6 +295,7 @@ describe("admin / health surface (F2 / F-12)", () => {
 
   it("health extra includes publisher_auth and never returns a stack", async () => {
     const server = listenHealth(
+      "publish",
       0,
       () => Date.now(),
       "127.0.0.1",

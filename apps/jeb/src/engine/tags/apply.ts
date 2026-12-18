@@ -64,7 +64,7 @@ export async function putReplyTags(
   transport: Transport,
   replyUri: string,
   labels: string[],
-  opts?: { stopping?: () => boolean; vocab?: readonly string[] },
+  opts?: { stopping?: () => boolean; vocab?: readonly string[]; onProgress?: () => void },
 ): Promise<string[]> {
   const { author } = parsePostUri(replyUri);
   if (author.toLowerCase() !== transport.botPk.toLowerCase()) {
@@ -84,6 +84,7 @@ export async function putReplyTags(
     const tag = artifactTagObject(transport.botPk, replyUri, label, opts?.vocab, epoch);
     if (opts?.stopping?.()) throw new StoppingError();
     await transport.putJson(tag.path, tag.json);
+    opts?.onProgress?.();
     uris.push(tag.url);
   }
   return uris;

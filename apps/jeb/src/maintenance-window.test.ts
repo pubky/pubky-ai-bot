@@ -1279,7 +1279,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
         {
           createStore: () => ingestStore,
           createNexus: () => ({ notificationsStrict: async () => [] }),
-          listenHealth,
+          listenHealth: listenHealth.bind(null, "ingest"),
           closeServer,
           envSwitchOn: () => false,
           assertNoKeyMaterial: () => undefined,

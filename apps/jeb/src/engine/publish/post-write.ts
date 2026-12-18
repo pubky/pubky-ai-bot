@@ -362,10 +362,12 @@ export async function writePrepared(
   target: WriteTarget,
   verifyOnly = false,
   moveUnusedTarget?: (target: WriteTarget) => Promise<WriteTarget>,
+  onProgress?: () => void,
 ): Promise<Published> {
   if (target.owner !== t.botPk || (target.epoch !== "v0" && target.epoch !== "v1"))
     throw new Error("invalid publish identity or epoch");
   const epoch = await getWriterEpoch(t);
+  onProgress?.();
   let base: PostHead | null = null;
   if (target.base !== null) {
     const at = parseUri(`pubky://${t.botPk}${target.base}`);
@@ -379,6 +381,7 @@ export async function writePrepared(
   if (digest !== target.digest) throw new Error("prepared publish no longer matches the approved content");
   const version = target.epoch === "v1" ? await readVersion(t, pub.path) : null;
   const there = target.epoch === "v1" ? version?.json : await readMaybe(t, pub.path);
+  onProgress?.();
   if (epoch !== target.epoch) {
     if (epoch === "v1" && target.epoch === "v0") {
       // The official migration writes the original revision at <id>/<id>.json. A later edit
@@ -410,7 +413,8 @@ export async function writePrepared(
         !(await t.listPostVersions(target.id, "private")).length
       ) {
         const candidate = await prepareWrite(t, op, epoch, target.id);
-        if (!candidate.base) return writePrepared(t, op, await moveUnusedTarget(candidate));
+        if (!candidate.base)
+          return writePrepared(t, op, await moveUnusedTarget(candidate), false, undefined, onProgress);
       }
     }
     throw new PublishReconciliationRequired(
@@ -430,6 +434,7 @@ export async function writePrepared(
     // Post ids and revision ids share their identity across both roots, including private drafts.
     if (!t.listPostVersions) throw new Error("transport cannot check the private versions of this post");
     const privatePaths = await t.listPostVersions(target.id, "private");
+    onProgress?.();
     if (!base && privatePaths.length) throw new Error("reserved post id belongs to a private draft");
     if (
       privatePaths.some((path) => {
@@ -446,6 +451,7 @@ export async function writePrepared(
   }
   if (pub.body && t.getBytes) await t.putBytes(pub.path, pub.body);
   else await t.putJson(pub.path, pub.json);
+  onProgress?.();
   if (target.epoch === "v1") {
     const stored = await readVersion(t, pub.path);
     if (!stored || !matches(stored)) throw new Error("published version did not match readback");

@@ -100,18 +100,27 @@ a held reply.
 {"ok":false,"roles":{"ingest":"ready","reason":"ready","publish":"writer_epoch"}}
 ```
 
-- Each worker checks its database and must have completed a polling cycle
-  in the last 30 seconds. Idle cycles count. `JEB_MAX_POLL_AGE_MS` changes
-  the ingest threshold only. Allow 1 second for each local database probe
-  and 1.5 seconds for each sibling request. The probes run concurrently.
-- `starting` means there is no usable poll yet. `stale` means the last poll
+- Each worker checks its database and must complete a poll after startup
+  or resume. Idle polls count. The default freshness window is 30 seconds.
+  During a long publish cycle, completed history reads and write verification
+  steps refresh the publisher's progress timestamp. A stalled operation
+  still becomes stale after 30 seconds without progress.
+- `JEB_MAX_POLL_AGE_MS` changes the ingest threshold only. Use the same
+  positive decimal integer for ingest and preflight. Omit the variable to
+  use the default. An empty value, leading zero or invalid number fails
+  the check.
+- Allow 1 second for each local database probe and 1.5 seconds for each
+  sibling request. Concurrent checks share pending probes.
+- `starting` means there is no usable poll yet. `stale` means progress
   is outside the allowed window. `database` indicates a failed query and
   `unavailable` includes timeouts and unexpected worker responses.
 - `paused` is expected when intake, generation or replies are suspended.
   The default proactive, collections and weekly pauses do not block replies.
 - `publish` also needs a signed-in session, a confirmed Social writer epoch
   and zero held requests. Inspect `/healthz` on the publish port for
-  `publisher_auth`, `writer_epoch` or `held_publishes` failures. The probe
+  `publisher_auth`, `writer_epoch` or `held_publishes` failures. A 401 or 403
+  on a tag write marks authentication as failed and schedules session
+  renewal before the publisher claims more work. The probe
   uses the worker's current session and epoch state without signing in,
   calling the model or posting a reply. The publisher normally checks the
   writer epoch every 30 seconds while idle.
@@ -139,7 +148,7 @@ Unset all Pubchi and knowledge probe inputs, including model expectations,
 the private host and the token. Optionally pass `JEB_ENV_NAMES_FILE` with
 one variable name per line. During normal operation require
 HTTP 200, `ok` and the correct role on each endpoint, ingest
-`lastPollAgeMs <= 30000`, publish `publisher_auth=ok`,
+`lastPollAgeMs <= JEB_MAX_POLL_AGE_MS` (default 30000), publish `publisher_auth=ok`,
 `writer_epoch=confirmed` and `held_publishes=0`.
 
 Record 21 samples over roughly 11 minutes, the revision, start times and

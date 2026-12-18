@@ -120,6 +120,15 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
     rmSync(tmpDir, { recursive: true, force: true });
   });
 
+  it.each(["", "0", "5e4", " 50000", "+50000", "9007199254740992"])(
+    "rejects invalid ingest age limit %j",
+    async (value) => {
+      const result = await runPreflight({ JEB_MAX_POLL_AGE_MS: value });
+      expect(result.code).toBe(2);
+      expect(result.stderr).toContain("JEB_MAX_POLL_AGE_MS");
+    },
+  );
+
   it("passes when all three Jeb roles, publisher_auth:ok, writer_epoch:confirmed, and held_publishes=0 are healthy", async () => {
     responses = healthyDefaults();
     const res = await runPreflight({

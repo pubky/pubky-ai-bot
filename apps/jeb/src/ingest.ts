@@ -58,7 +58,8 @@ export async function runIngest(cfg: Config, aggregateReadiness = false): Promis
     {
       createStore: (url) => new Store(url),
       createNexus: (url, timeoutMs) => new Nexus(url, timeoutMs),
-      listenHealth: (port, lastPoll, host, extra) => listenHealth(port, lastPoll, host, extra, aggregateReadiness),
+      listenHealth: (port, lastPoll, host, extra) =>
+        listenHealth("ingest", port, lastPoll, host, extra, aggregateReadiness),
       closeServer,
       envSwitchOn,
       personaIngestBlocked: personaIngestGate(persona.snapshot.pack.id),

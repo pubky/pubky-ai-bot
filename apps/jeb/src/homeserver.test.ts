@@ -103,6 +103,28 @@ describe("Social v1 homeserver recovery", () => {
   const owner = "8kkppkmiubfq4pxn6f73nqrhhhgkb5xyfprntc9si3np9ydbotto";
   const author = "dzswkfy7ek3bqnoc89jxuqqfbzhjrj6mi8qthgbxxcqkdugm3rio";
 
+  it("reports progress for each advancing page of migrated replies even if all v0 reads are skipped", async () => {
+    const posts = [buildPost(owner, { content: "First" }), buildPost(owner, { content: "Second" })];
+    const files = new Map(posts.map((post) => [post.path, post.body]));
+    const pages = [
+      posts.map((post) => `pubky://${owner}${post.path}`),
+      [],
+      ...posts.map((post) => [`pubky://${owner}${POSTS_PREFIX}${post.id}`]),
+      [],
+    ];
+    const home = new SessionTransport(
+      owner,
+      { storage: { getBytes: (path: string) => files.get(path) } } as never,
+      { publicStorage: { list: () => pages.shift() } } as never,
+      {} as never,
+      { writerEpoch: "v1", nexusUrl: "http://localhost" },
+    );
+    const onProgress = vi.fn<() => void>();
+    expect(await home.listPosts({ epoch: "v1", onProgress })).toHaveLength(2);
+    // Two GETs and three nonempty LIST pages, including the two v0 mirrors.
+    expect(onProgress).toHaveBeenCalledTimes(5);
+  });
+
   it("follows a capped listing, reads only the newest slugged version and verifies the parent alias", async () => {
     const parent = buildPost(author, { content: "Parent" });
     const original = buildPost(owner, { content: "No longer the head" });

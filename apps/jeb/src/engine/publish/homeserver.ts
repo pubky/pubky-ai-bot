@@ -14,6 +14,8 @@ export interface Published {
   json: Record<string, unknown>;
 }
 
+type ListPostsOptions = { untilParent?: string; epoch?: WriterEpoch; onProgress?: () => void };
+
 export interface Transport {
   botPk: string;
   putJson(path: string, json: unknown): Promise<void>;
@@ -23,7 +25,7 @@ export interface Transport {
   getBytes?(path: string): Promise<Uint8Array>;
   /** Delete a homeserver path (tag revoke). */
   deleteJson(path: string): Promise<void>;
-  listPosts(opts?: { untilParent?: string; epoch?: WriterEpoch }): Promise<Array<{ parent?: string; uri: string }>>;
+  listPosts(opts?: ListPostsOptions): Promise<Array<{ parent?: string; uri: string }>>;
   writerEpoch?(): Promise<WriterEpoch>;
   postHead?(id: string): Promise<PostHead | null>;
   listPostVersions?(id: string, root?: "public" | "private"): Promise<string[]>;
@@ -125,7 +127,7 @@ export class SessionTransport implements Transport {
     return resolveWriterEpoch(this, this.writerConfig.writerEpoch, this.writerConfig.nexusUrl);
   }
 
-  private async *listPaths(prefix: string): AsyncGenerator<string> {
+  private async *listPaths(prefix: string, onProgress?: () => void): AsyncGenerator<string> {
     const origin = `pubky://${this.botPk}`;
     const address = `pubky${this.botPk}${prefix}`;
     let cursor: string | null = null;
@@ -150,6 +152,7 @@ export class SessionTransport implements Transport {
       const next = urls[urls.length - 1]!;
       if (next === cursor) throw new Error("homeserver post cursor did not advance");
       cursor = next;
+      onProgress?.();
     }
   }
 
@@ -175,17 +178,14 @@ export class SessionTransport implements Transport {
     return { path, json: JSON.parse(new TextDecoder().decode(body)), body };
   }
 
-  async listPosts(opts?: {
-    untilParent?: string;
-    epoch?: WriterEpoch;
-  }): Promise<Array<{ parent?: string; uri: string }>> {
+  async listPosts(opts?: ListPostsOptions): Promise<Array<{ parent?: string; uri: string }>> {
     const out: Array<{ parent?: string; uri: string }> = [];
     const matches = (parent: string | undefined) =>
       !!parent && !!opts?.untilParent && (parent === opts.untilParent || samePost(parent, opts.untilParent));
     const socialIds = new Set<string>();
     let unreadable: string | undefined;
     if (opts?.epoch === "v1") {
-      for await (const path of this.listPaths("/pub/social/v1/posts/")) {
+      for await (const path of this.listPaths("/pub/social/v1/posts/", opts?.onProgress)) {
         let at;
         try {
           at = parseUri(`pubky://${this.botPk}${path}`);
@@ -197,6 +197,7 @@ export class SessionTransport implements Transport {
         if (at.kind !== "post" || !at.editId || socialIds.has(at.id)) continue;
         socialIds.add(at.id);
         const bytes = await this.getBytes(path);
+        opts?.onProgress?.();
         let current;
         try {
           current = decodeObject(`pubky://${this.botPk}${path}`, bytes, "post");
@@ -209,10 +210,11 @@ export class SessionTransport implements Transport {
         if (matches(parent)) return out;
       }
     }
-    for await (const path of this.listPaths(POSTS_PREFIX)) {
+    for await (const path of this.listPaths(POSTS_PREFIX, opts?.onProgress)) {
       if (socialIds.has(path.slice(POSTS_PREFIX.length))) continue;
       const uri = `pubky://${this.botPk}${path}`;
       const json = (await this.pubky.publicStorage.getJson(uri as never)) as { parent?: string };
+      opts?.onProgress?.();
       out.push({ parent: json.parent, uri });
       if (matches(json.parent)) {
         if (opts?.epoch === "v1")
@@ -292,8 +294,9 @@ export async function existingReply(
   t: Transport,
   parentUri: string,
   epoch: WriterEpoch = "v0",
+  onProgress?: () => void,
 ): Promise<string | null> {
-  const posts = await t.listPosts({ untilParent: parentUri, epoch });
+  const posts = await t.listPosts({ untilParent: parentUri, epoch, onProgress });
   return posts.find((p) => p.parent === parentUri || (!!p.parent && samePost(p.parent, parentUri)))?.uri ?? null;
 }
 
