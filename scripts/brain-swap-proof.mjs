@@ -23,7 +23,12 @@ if (a !== "moonshot" || b !== "ollama") {
 
 const result = spawnSync(
   join(root, "node_modules/.bin/vitest"),
-  ["run", "packages/bot-kit/src/brain/brain.test.ts", "src/pubchi/brain-swap.test.ts"],
+  [
+    "run",
+    "packages/bot-kit/src/brain/brain.test.ts",
+    "src/engine/answer/tool-loop.test.ts",
+    "src/pubchi/brain-swap.test.ts",
+  ],
   { cwd: root, stdio: "inherit", env: process.env },
 );
 process.exit(result.status ?? 1);
