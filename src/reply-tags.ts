@@ -90,9 +90,7 @@ export function deriveCategories(opts: {
   nexusTags?: string[];
   personTokens?: string[];
 }): string[] {
-  const products = (opts.products ?? [])
-    .map((p) => productCategory(p))
-    .filter((x): x is string => x !== null);
+  const products = (opts.products ?? []).map((p) => productCategory(p)).filter((x): x is string => x !== null);
   if (opts.proposed?.length || opts.nexusTags?.length) {
     return proposeOpenTags({
       intent: opts.intent,
@@ -131,7 +129,12 @@ export function artifactTagObject(
   return engineArtifactTagObject(botPk, postUri, label);
 }
 
-export async function putArtifactTag(transport: Transport, postUri: string, label: string, beforePut?: () => Promise<void>): Promise<string> {
+export async function putArtifactTag(
+  transport: Transport,
+  postUri: string,
+  label: string,
+  beforePut?: () => Promise<void>,
+): Promise<string> {
   return enginePutArtifactTag(transport, postUri, label, undefined, beforePut);
 }
 
@@ -140,7 +143,13 @@ export async function deleteArtifactTag(transport: Transport, postUri: string, l
 }
 
 export async function applyTags(
-  input: { targetUri: string; labels: string[]; mode: "self" | "artifact"; approvedBy?: string; personTokens?: string[] },
+  input: {
+    targetUri: string;
+    labels: string[];
+    mode: "self" | "artifact";
+    approvedBy?: string;
+    personTokens?: string[];
+  },
   deps: Omit<ApplyTagsDeps, "selfVocab" | "artifactVocab">,
 ): Promise<ApplyTagsResult> {
   return engineApplyTags(input, deps);

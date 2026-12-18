@@ -88,17 +88,10 @@ export async function retryWork(db: Queryable, id: number): Promise<void> {
 
 /** Refresh the claim lease so a long handle is not reaped mid-flight. */
 export async function heartbeatWork(db: Queryable, id: number): Promise<void> {
-  await db.query(
-    `UPDATE work_queue SET claimed_at = now() WHERE id = $1 AND status = 'claimed'`,
-    [id],
-  );
+  await db.query(`UPDATE work_queue SET claimed_at = now() WHERE id = $1 AND status = 'claimed'`, [id]);
 }
 
-export async function reapStaleWork(
-  db: Queryable,
-  staleMs: number,
-  maxAttempts: number,
-): Promise<ReapResult> {
+export async function reapStaleWork(db: Queryable, staleMs: number, maxAttempts: number): Promise<ReapResult> {
   const stale = `status = 'claimed' AND claimed_at < now() - ($1::text || ' milliseconds')::interval`;
   const failed = await db.query(
     `UPDATE work_queue SET status = 'failed'

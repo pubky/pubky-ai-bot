@@ -91,13 +91,12 @@ describe("ingest notification pagination", () => {
     "notifications_page_boundary_changed",
     "notifications_invalid_range",
     "notifications_page_overflow",
-  ])(
-    "keeps the saved cursor and health stale on %s",
-    async (failure) => {
-      const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-      const newest = Date.now();
-      let calls = 0;
-      const result = await poll(async (_bot, _end, limit = 20, { start = newest } = {}) => {
+  ])("keeps the saved cursor and health stale on %s", async (failure) => {
+    const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
+    const newest = Date.now();
+    let calls = 0;
+    const result = await poll(
+      async (_bot, _end, limit = 20, { start = newest } = {}) => {
         calls++;
         if (calls > 1) {
           if (failure === "notifications_invalid_entry_at_1") throw new Error(failure);
@@ -106,20 +105,25 @@ describe("ingest notification pagination", () => {
           if (failure === "notifications_page_overflow") limit++;
         }
         return Array.from({ length: limit }, (_, i) => mention(start - i));
-      }, { lastTs: newest - 60_000, firstBootDone: true }, 100);
-      expect(calls).toBe(2);
-      expect(warn).toHaveBeenCalledWith({ event: "ingest_poll_failed", reason: failure }, expect.any(String));
-      expect(result.setCursor).not.toHaveBeenCalled();
-      expect(result.enqueueWork).not.toHaveBeenCalled();
-      expect(result.lastPoll).toBeNull();
-    },
-  );
+      },
+      { lastTs: newest - 60_000, firstBootDone: true },
+      100,
+    );
+    expect(calls).toBe(2);
+    expect(warn).toHaveBeenCalledWith({ event: "ingest_poll_failed", reason: failure }, expect.any(String));
+    expect(result.setCursor).not.toHaveBeenCalled();
+    expect(result.enqueueWork).not.toHaveBeenCalled();
+    expect(result.lastPoll).toBeNull();
+  });
 
   it("keeps raw fetch errors out of ingest warnings", async () => {
     const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    await poll(async () => {
-      throw new Error("notifications_invalid_entry_at_1: private response body");
-    }, { lastTs: 0, firstBootDone: true });
+    await poll(
+      async () => {
+        throw new Error("notifications_invalid_entry_at_1: private response body");
+      },
+      { lastTs: 0, firstBootDone: true },
+    );
     expect(warn).toHaveBeenCalledWith({ event: "ingest_poll_failed", reason: "unknown" }, expect.any(String));
     expect(JSON.stringify(warn.mock.calls)).not.toContain("private response body");
   });
@@ -127,10 +131,15 @@ describe("ingest notification pagination", () => {
   it("does not refresh health or immediately repoll if paused while processing a page", async () => {
     let paused = false;
     const gate = vi.fn<IngestStore["switchOn"]>(async () => paused);
-    const result = await poll(async () => {
-      paused = true;
-      return [mention(Date.now())];
-    }, { lastTs: 0, firstBootDone: true }, 100, gate);
+    const result = await poll(
+      async () => {
+        paused = true;
+        return [mention(Date.now())];
+      },
+      { lastTs: 0, firstBootDone: true },
+      100,
+      gate,
+    );
     expect(result.lastPoll).toBeNull();
     expect(result.enqueueWork).not.toHaveBeenCalled();
     expect(gate).toHaveBeenCalledTimes(2);
@@ -139,12 +148,17 @@ describe("ingest notification pagination", () => {
   it("does not keep health fresh by replaying the same 20 pages before a persistent failure", async () => {
     const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
     const newest = Date.now();
-    const result = await poll(async (_bot, _end, limit = 20, { start = newest } = {}) => {
-      if (start === newest - 1_980) throw new Error("notifications_invalid_entry_at_1");
-      return Array.from({ length: limit }, (_, i) => ({
-        timestamp: start - i, body: { type: "follow", followed_by: author },
-      }));
-    }, { lastTs: newest - 5_000, firstBootDone: true }, 31_000);
+    const result = await poll(
+      async (_bot, _end, limit = 20, { start = newest } = {}) => {
+        if (start === newest - 1_980) throw new Error("notifications_invalid_entry_at_1");
+        return Array.from({ length: limit }, (_, i) => ({
+          timestamp: start - i,
+          body: { type: "follow", followed_by: author },
+        }));
+      },
+      { lastTs: newest - 5_000, firstBootDone: true },
+      31_000,
+    );
     expect(warn).toHaveBeenCalledTimes(4);
     expect(result.setCursor).not.toHaveBeenCalled();
     expect(result.lastPoll).toBe(Date.now() - 31_000);
@@ -152,17 +166,18 @@ describe("ingest notification pagination", () => {
 
   it("recognizes the overlapping notification even if Nexus reorders JSON fields", async () => {
     const newest = Date.now();
-    const result = await poll(async (_bot, _end, limit = 20, { start } = {}) => {
-      if (start === undefined) {
-        return Array.from({ length: limit }, (_, i) => ({
-          timestamp: newest - i, body: { type: "follow", followed_by: author },
-        }));
-      }
-      return [
-        { timestamp: start, body: { followed_by: author, type: "follow" } },
-        mention(start - 1),
-      ];
-    }, { lastTs: newest - 1_000, firstBootDone: true });
+    const result = await poll(
+      async (_bot, _end, limit = 20, { start } = {}) => {
+        if (start === undefined) {
+          return Array.from({ length: limit }, (_, i) => ({
+            timestamp: newest - i,
+            body: { type: "follow", followed_by: author },
+          }));
+        }
+        return [{ timestamp: start, body: { followed_by: author, type: "follow" } }, mention(start - 1)];
+      },
+      { lastTs: newest - 1_000, firstBootDone: true },
+    );
     expect(result.setCursor).toHaveBeenCalledWith(bot, nexusUrl, newest, true);
     expect(result.enqueueWork).toHaveBeenCalledTimes(1);
   });
@@ -192,8 +207,11 @@ describe("ingest notification pagination", () => {
 
   it("does not enqueue the newest stale mention on the next inclusive poll", async () => {
     const stale = mention(Date.now() - 3_600_000);
-    const result = await poll(async (_bot, end) => stale.timestamp >= (end ?? 0) ? [stale] : [],
-      { lastTs: 0, firstBootDone: false }, 10_000);
+    const result = await poll(
+      async (_bot, end) => (stale.timestamp >= (end ?? 0) ? [stale] : []),
+      { lastTs: 0, firstBootDone: false },
+      10_000,
+    );
     expect(result.setCursor).toHaveBeenCalledTimes(2);
     expect(result.enqueueWork).not.toHaveBeenCalled();
   });
@@ -204,22 +222,37 @@ describe("ingest notification pagination", () => {
     const peer = { ...mention(ts - 1), timestamp: ts };
     const seen = (key: string) => key.endsWith(postIdFromUnixMs(ts));
     const failed = {
-      status: "failed" as const, reply_uri: null, root_uri: null, updated_at: new Date(), author,
-      skip_reason: null, fallback_reason: null, notice_suppressed: false, quota_notice: null,
+      status: "failed" as const,
+      reply_uri: null,
+      root_uri: null,
+      updated_at: new Date(),
+      author,
+      skip_reason: null,
+      fallback_reason: null,
+      notice_suppressed: false,
+      quota_notice: null,
     };
     let polls = 0;
-    const result = await poll(async () => ++polls === 1 ? [exhausted, peer] : [{ ...exhausted, timestamp: ts + 1 }],
-      { lastTs: ts, firstBootDone: true }, 10_000, undefined, async key => seen(key) ? failed : null);
+    const result = await poll(
+      async () => (++polls === 1 ? [exhausted, peer] : [{ ...exhausted, timestamp: ts + 1 }]),
+      { lastTs: ts, firstBootDone: true },
+      10_000,
+      undefined,
+      async (key) => (seen(key) ? failed : null),
+    );
     expect(result.enqueueWork.mock.calls.map(([key]) => seen(key))).toEqual([false, true]);
   });
 
   it("stops at the first-boot cutoff even when stale history fills the page", async () => {
     const newest = Date.now();
     let calls = 0;
-    const result = await poll(async (_bot, _end, limit = 20) => {
-      calls++;
-      return [mention(newest), ...Array.from({ length: limit - 1 }, (_, i) => mention(newest - 3_600_000 - i))];
-    }, { lastTs: 0, firstBootDone: false });
+    const result = await poll(
+      async (_bot, _end, limit = 20) => {
+        calls++;
+        return [mention(newest), ...Array.from({ length: limit - 1 }, (_, i) => mention(newest - 3_600_000 - i))];
+      },
+      { lastTs: 0, firstBootDone: false },
+    );
     expect(calls).toBe(1);
     expect(result.enqueueWork).toHaveBeenCalledTimes(1);
     expect(result.setCursor).toHaveBeenCalledWith(bot, nexusUrl, newest, true);

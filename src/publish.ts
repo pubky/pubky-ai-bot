@@ -4,13 +4,7 @@ import { closeServer, listenAdmin, listenHealth } from "./health.js";
 import { metrics } from "./metrics.js";
 import { log } from "./log.js";
 import { envSwitchOn } from "./switches.js";
-import {
-  deleteArtifactTag,
-  isArtifactTagLabel,
-  putArtifactTag,
-  putReplyTags,
-  TAG_MAX_ATTEMPTS,
-} from "./reply-tags.js";
+import { deleteArtifactTag, isArtifactTagLabel, putArtifactTag, putReplyTags, TAG_MAX_ATTEMPTS } from "./reply-tags.js";
 import { scanOutboundText } from "./outbound-gate.js";
 import { SECRET_DECLINE_REPLY } from "./secret-scrub.js";
 import type { Transport } from "./homeserver.js";
@@ -29,11 +23,7 @@ import { appendPublishedToCollections, reconcileCollections, retryPendingCollect
 import { JEB_PUBKY } from "./weekly/types.js";
 import { listTrackedProjectsSafe } from "./weekly/store.js";
 import { assertKnowledgeEndpointConfig, listenKnowledge } from "./knowledge/http.js";
-import {
-  loadRuntimePersona,
-  matchesPersonaSnapshot,
-  type RuntimePersona,
-} from "./personas/runtime.js";
+import { loadRuntimePersona, matchesPersonaSnapshot, type RuntimePersona } from "./personas/runtime.js";
 
 export {
   validatePublishShape,
@@ -191,10 +181,7 @@ export async function publishOne(
   return enginePublishOne(store, transport, cfg, row, hooks ?? storePublishHooks(store));
 }
 
-export function createRunPublishHooks(
-  getStore: () => Store | null,
-  persona?: RuntimePersona,
-): PublishHooks {
+export function createRunPublishHooks(getStore: () => Store | null, persona?: RuntimePersona): PublishHooks {
   return {
     ...publishHooks(),
     ...(persona
@@ -284,8 +271,12 @@ export async function runPublish(cfg: Config, opts?: { transport?: Transport }):
   const retryTimer = setInterval(() => {
     if (!loopStore || retrying) return;
     retrying = retryPendingCollections(loopStore)
-      .catch((error) => { log.warn({ err: String(error) }, "collection retry failed"); })
-      .finally(() => { retrying = undefined; });
+      .catch((error) => {
+        log.warn({ err: String(error) }, "collection retry failed");
+      })
+      .finally(() => {
+        retrying = undefined;
+      });
   }, 60_000);
   retryTimer.unref();
   return async () => {

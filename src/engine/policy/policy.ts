@@ -158,7 +158,8 @@ export function conversationDecision(args: {
  * paired with explicit self-declaration matching on free-form bios so human
  * bios discussing bots, robotics, or automation tools are not silently ignored.
  */
-const NAME_AUTOMATION_DECLARATION = /\b(?:bots?|robot|automated)\b|\(\s*(?:automated|bot)\s*\)|\[\s*(?:automated|bot)\s*\]/i;
+const NAME_AUTOMATION_DECLARATION =
+  /\b(?:bots?|robot|automated)\b|\(\s*(?:automated|bot)\s*\)|\[\s*(?:automated|bot)\s*\]/i;
 const BIO_AUTOMATION_DECLARATION =
   /(?:^|[.!?\n]\s*)(?:(?:an?\s+)?automated\s+(?:account|bot|replier|poster|feed)\b|auto[\s-]?post(?:er|ing)\b|(?:news|alert|mirror|relay|repost|rss|feed)\s+bot\b)|\b(?:i\s*(?:am|'m)\s+(?:a|an)\s+(?:automated\s+)?(?:account|bot|robot)|this\s+(?:account|profile)\s+is\s+(?:a\s+bot|automated)|automated\s+(?:account|bot|replier|poster|feed)\s+(?:run|operated|maintained)\s+by)\b|\(\s*(?:automated|bot)\s*\)|\[\s*(?:automated|bot)\s*\]/i;
 

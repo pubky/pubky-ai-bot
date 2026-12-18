@@ -64,7 +64,8 @@ class FakeTransport implements Transport {
     this.files.set(_path, json);
     this.puts += 1;
     this.lastPath = _path;
-    const parent = typeof json === "object" && json && "parent" in json ? String((json as { parent?: string }).parent) : undefined;
+    const parent =
+      typeof json === "object" && json && "parent" in json ? String((json as { parent?: string }).parent) : undefined;
     const id = _path.split("/").pop() ?? "0000000000001";
     const uri = `pubky://${this.botPk}/pub/pubky.app/posts/${id}`;
     const rec = { parent, uri };
@@ -108,25 +109,42 @@ describe("publisher hard pause during authentication", () => {
     vi.useFakeTimers();
     const polls: number[] = [];
     const store = {
-      migrate: async () => {}, close: async () => {}, switchOn: async () => false,
+      migrate: async () => {},
+      close: async () => {},
+      switchOn: async () => false,
       reclaimUnstartedStalePublishes: vi.fn<Store["reclaimUnstartedStalePublishes"]>(async () => 0),
       reclaimUnstartedStaleArtifactTags: vi.fn<Store["reclaimUnstartedStaleArtifactTags"]>(async () => 0),
       failExhaustedPublishes: vi.fn<PublishStore["failExhaustedPublishes"]>(async () => 0),
       failExhaustedArtifactTags: vi.fn<PublishStore["failExhaustedArtifactTags"]>(async () => 0),
-      claimPublish: async () => { polls.push(Date.now()); return null; },
+      claimPublish: async () => {
+        polls.push(Date.now());
+        return null;
+      },
       claimPendingTags: vi.fn<PublishStore["claimPendingTags"]>().mockResolvedValue(null),
       markTagsDone: vi.fn<PublishStore["markTagsDone"]>(),
       claimPendingArtifactTag: async () => null,
     };
-    const stop = await runPublishLoop({
-      databaseUrl: url, disabledEnv: false, maxPublishAttempts: 5, nexusUrl: "http://localhost", writerEpoch: "v0",
-    }, {
-      createStore: () => store as unknown as PublishStore, hooks: createRunPublishHooks(() => null),
-      transport: new FakeTransport(),
-      listenHealth: () => { throw new Error("unexpected health listener"); },
-      listenAdmin: () => { throw new Error("unexpected admin listener"); },
-      closeServer: async () => {},
-    });
+    const stop = await runPublishLoop(
+      {
+        databaseUrl: url,
+        disabledEnv: false,
+        maxPublishAttempts: 5,
+        nexusUrl: "http://localhost",
+        writerEpoch: "v0",
+      },
+      {
+        createStore: () => store as unknown as PublishStore,
+        hooks: createRunPublishHooks(() => null),
+        transport: new FakeTransport(),
+        listenHealth: () => {
+          throw new Error("unexpected health listener");
+        },
+        listenAdmin: () => {
+          throw new Error("unexpected admin listener");
+        },
+        closeServer: async () => {},
+      },
+    );
     try {
       await vi.advanceTimersByTimeAsync(PUBLISH_REAP_INTERVAL_MS - 1);
       expect(polls.at(-1)! - polls.at(-2)!).toBe(PUBLISH_IDLE_MAX_MS);
@@ -148,18 +166,26 @@ describe("publisher hard pause during authentication", () => {
 
   const pauseModes = ["disabled", "global env", "global DB", "kill switch", "before signup"] as const;
 
-  async function startPausedPublisher(mode: typeof pauseModes[number]) {
+  async function startPausedPublisher(mode: (typeof pauseModes)[number]) {
     vi.useFakeTimers();
     let paused = mode !== "before signup";
     const hooks = createRunPublishHooks(() => null);
     hooks.envSwitchOn = (name) => paused && mode === "global env" && name === "global";
     const loopCfg = {
-      databaseUrl: url, disabledEnv: mode === "disabled", maxPublishAttempts: 5, port: 1,
-      nexusUrl: "http://localhost", writerEpoch: "v0" as const, secretKeyHex: "55".repeat(32),
-      homeserverPk: "homeserver", signupToken: "unused",
+      databaseUrl: url,
+      disabledEnv: mode === "disabled",
+      maxPublishAttempts: 5,
+      port: 1,
+      nexusUrl: "http://localhost",
+      writerEpoch: "v0" as const,
+      secretKeyHex: "55".repeat(32),
+      homeserverPk: "homeserver",
+      signupToken: "unused",
     };
     const store = {
-      migrate: async () => {}, close: async () => {}, countHeldPublishes: async () => 0,
+      migrate: async () => {},
+      close: async () => {},
+      countHeldPublishes: async () => 0,
       killSwitchOn: async () => paused && mode === "kill switch",
       globalSwitchOn: async () => paused && (mode === "global DB" || mode === "before signup"),
       switchOn: async () => false,
@@ -179,49 +205,66 @@ describe("publisher hard pause during authentication", () => {
     const signup = vi.fn<homeserver.SigninSigner["signup"]>().mockResolvedValue(undefined);
     if (mode === "before signup") {
       open.mockImplementationOnce(async (opts) => {
-        const signin = async () => { paused = true; throw new Error("not registered"); };
+        const signin = async () => {
+          paused = true;
+          throw new Error("not registered");
+        };
         await homeserver.signinOrSignup({ signin, signup }, opts, home.botPk, (pk) => pk);
         return home;
       });
     }
     let health!: () => Record<string, unknown> | Promise<Record<string, unknown>>;
     const stop = await runPublishLoop(loopCfg, {
-      createStore: () => store as unknown as PublishStore, hooks,
-      listenHealth: (_port, _lastPoll, _host, extra) => { health = extra!; return createServer(); },
-      listenAdmin: () => { throw new Error("unexpected admin listener"); },
+      createStore: () => store as unknown as PublishStore,
+      hooks,
+      listenHealth: (_port, _lastPoll, _host, extra) => {
+        health = extra!;
+        return createServer();
+      },
+      listenAdmin: () => {
+        throw new Error("unexpected admin listener");
+      },
       closeServer: async () => {},
     });
     return {
-      stop, open, home, signup, writerEpoch, store, health,
-      pause: () => { paused = true; },
-      resume: () => { paused = false; loopCfg.disabledEnv = false; },
+      stop,
+      open,
+      home,
+      signup,
+      writerEpoch,
+      store,
+      health,
+      pause: () => {
+        paused = true;
+      },
+      resume: () => {
+        paused = false;
+        loopCfg.disabledEnv = false;
+      },
     };
   }
 
-  it.each(pauseModes)(
-    "defers authentication under %s and opens one session after resume",
-    async (mode) => {
-      const { stop, open, signup, writerEpoch, store, health, resume } = await startPausedPublisher(mode);
-      try {
-        await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS * 2);
-        expect(open).toHaveBeenCalledTimes(mode === "before signup" ? 1 : 0);
-        expect(signup).not.toHaveBeenCalled();
-        expect(writerEpoch).not.toHaveBeenCalled();
-        expect(store.claimPublish).not.toHaveBeenCalled();
-        expect(store.reclaimUnstartedStalePublishes).toHaveBeenCalled();
-        expect(store.reclaimUnstartedStaleArtifactTags).toHaveBeenCalled();
-        expect(await health()).toMatchObject({ publisher_auth: "paused", writer_epoch: "paused", held_publishes: 0 });
-        resume();
-        await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS * 2);
-        expect(open).toHaveBeenCalledTimes(mode === "before signup" ? 2 : 1);
-        expect(writerEpoch).toHaveBeenCalledTimes(1);
-        expect(store.claimPublish).toHaveBeenCalledTimes(2);
-        expect(await health()).toMatchObject({ publisher_auth: "ok", writer_epoch: "confirmed" });
-      } finally {
-        await stop();
-      }
-    },
-  );
+  it.each(pauseModes)("defers authentication under %s and opens one session after resume", async (mode) => {
+    const { stop, open, signup, writerEpoch, store, health, resume } = await startPausedPublisher(mode);
+    try {
+      await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS * 2);
+      expect(open).toHaveBeenCalledTimes(mode === "before signup" ? 1 : 0);
+      expect(signup).not.toHaveBeenCalled();
+      expect(writerEpoch).not.toHaveBeenCalled();
+      expect(store.claimPublish).not.toHaveBeenCalled();
+      expect(store.reclaimUnstartedStalePublishes).toHaveBeenCalled();
+      expect(store.reclaimUnstartedStaleArtifactTags).toHaveBeenCalled();
+      expect(await health()).toMatchObject({ publisher_auth: "paused", writer_epoch: "paused", held_publishes: 0 });
+      resume();
+      await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS * 2);
+      expect(open).toHaveBeenCalledTimes(mode === "before signup" ? 2 : 1);
+      expect(writerEpoch).toHaveBeenCalledTimes(1);
+      expect(store.claimPublish).toHaveBeenCalledTimes(2);
+      expect(await health()).toMatchObject({ publisher_auth: "ok", writer_epoch: "confirmed" });
+    } finally {
+      await stop();
+    }
+  });
 
   it("rechecks the global DB pause when deferred sign-in finishes", async () => {
     const { stop, open, home, writerEpoch, store, health, pause, resume } = await startPausedPublisher("global DB");
@@ -252,36 +295,70 @@ describe("publisher hard pause during authentication", () => {
 
   function failedFirstSignIn(phase: "startup" | "resume") {
     vi.useFakeTimers();
-    const exit = vi.spyOn(process, "exit").mockImplementation(() => { throw new Error("publisher exited"); });
+    const exit = vi.spyOn(process, "exit").mockImplementation(() => {
+      throw new Error("publisher exited");
+    });
     const error = vi.spyOn(log, "error").mockImplementation(() => {});
     const hooks = createRunPublishHooks(() => null);
     hooks.incrementAuthFailed = vi.fn<typeof hooks.incrementAuthFailed>();
     let paused = phase === "resume";
     const store = {
-      migrate: async () => {}, close: async () => {}, countHeldPublishes: async () => 0,
-      globalSwitchOn: async () => paused, switchOn: async () => false,
-      failExhaustedPublishes: async () => 0, failExhaustedArtifactTags: async () => 0,
-      claimPublish: vi.fn<PublishStore["claimPublish"]>(async () => null), claimPendingTags: async () => null,
+      migrate: async () => {},
+      close: async () => {},
+      countHeldPublishes: async () => 0,
+      globalSwitchOn: async () => paused,
+      switchOn: async () => false,
+      failExhaustedPublishes: async () => 0,
+      failExhaustedArtifactTags: async () => 0,
+      claimPublish: vi.fn<PublishStore["claimPublish"]>(async () => null),
+      claimPendingTags: async () => null,
       claimPendingArtifactTag: async () => null,
     };
     const home = new FakeTransport();
     const renew = vi.spyOn(home, "reauth");
     const outage = new Error("ENOTFOUND private-host");
-    const open = vi.spyOn(homeserver, "openTransport")
-      .mockRejectedValueOnce(outage).mockRejectedValueOnce(outage).mockResolvedValue(home);
+    const open = vi
+      .spyOn(homeserver, "openTransport")
+      .mockRejectedValueOnce(outage)
+      .mockRejectedValueOnce(outage)
+      .mockResolvedValue(home);
     let health!: () => Record<string, unknown> | Promise<Record<string, unknown>>;
-    const start = () => runPublishLoop({
-      databaseUrl: url, disabledEnv: false, maxPublishAttempts: 5, port: 1,
-      nexusUrl: "http://localhost", writerEpoch: "v0", secretKeyHex: "55".repeat(32),
-    }, {
-      createStore: () => store as unknown as PublishStore, hooks,
-      listenHealth: (_port, _lastPoll, _host, extra) => { health = extra!; return createServer(); },
-      listenAdmin: () => { throw new Error("unexpected admin listener"); },
-      closeServer: async () => {},
-    });
+    const start = () =>
+      runPublishLoop(
+        {
+          databaseUrl: url,
+          disabledEnv: false,
+          maxPublishAttempts: 5,
+          port: 1,
+          nexusUrl: "http://localhost",
+          writerEpoch: "v0",
+          secretKeyHex: "55".repeat(32),
+        },
+        {
+          createStore: () => store as unknown as PublishStore,
+          hooks,
+          listenHealth: (_port, _lastPoll, _host, extra) => {
+            health = extra!;
+            return createServer();
+          },
+          listenAdmin: () => {
+            throw new Error("unexpected admin listener");
+          },
+          closeServer: async () => {},
+        },
+      );
     return {
-      start, exit, open, error, renew, hooks, store, health: () => health(),
-      setPaused: (value: boolean) => { paused = value; },
+      start,
+      exit,
+      open,
+      error,
+      renew,
+      hooks,
+      store,
+      health: () => health(),
+      setPaused: (value: boolean) => {
+        paused = value;
+      },
     };
   }
 
@@ -337,11 +414,26 @@ describe("publisher hard pause during authentication", () => {
       paused = mode !== "during renewal";
       throw { data: { statusCode: 401 } };
     });
-    const renew = vi.spyOn(home, "reauth").mockImplementation(async () => { paused = true; });
+    const renew = vi.spyOn(home, "reauth").mockImplementation(async () => {
+      paused = true;
+    });
     const parent = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/0000000000002`;
-    await expect(enginePublishOne(store, home, cfg, {
-      id: 1, mention_key: parent, parent_uri: parent, content: "hello", attempts: 1, fail_first_attempt: false,
-    }, hooks)).rejects.toBeInstanceOf(PublishBlockedError);
+    await expect(
+      enginePublishOne(
+        store,
+        home,
+        cfg,
+        {
+          id: 1,
+          mention_key: parent,
+          parent_uri: parent,
+          content: "hello",
+          attempts: 1,
+          fail_first_attempt: false,
+        },
+        hooks,
+      ),
+    ).rejects.toBeInstanceOf(PublishBlockedError);
     expect(renew).toHaveBeenCalledTimes(mode === "during renewal" ? 1 : 0);
     expect(list).toHaveBeenCalledTimes(1);
     expect(home.puts).toBe(0);
@@ -369,9 +461,20 @@ describe("publisher hard pause during authentication", () => {
       throw { data: { statusCode: 401 } };
     });
     const parent = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/0000000000003`;
-    const attempt = enginePublishOne(store, home, cfg, {
-      id: 1, mention_key: parent, parent_uri: parent, content: "hello", attempts: 1, fail_first_attempt: false,
-    }, hooks);
+    const attempt = enginePublishOne(
+      store,
+      home,
+      cfg,
+      {
+        id: 1,
+        mention_key: parent,
+        parent_uri: parent,
+        content: "hello",
+        attempts: 1,
+        fail_first_attempt: false,
+      },
+      hooks,
+    );
     const [result] = await Promise.allSettled([attempt]);
     const blocked = { status: "rejected", reason: expect.any(PublishBlockedError) };
     expect(result).toMatchObject(mode === "global" ? blocked : { status: "fulfilled" });
@@ -469,7 +572,9 @@ describe("publisher auth re-signin (F3 / F-01)", () => {
     const hooks = createRunPublishHooks(() => store);
     let paused = false;
     hooks.envSwitchOn = (name) => paused && name === "replies";
-    t.reauth = async () => { paused = true; };
+    t.reauth = async () => {
+      paused = true;
+    };
     try {
       await store.claim(key, "author", "bot");
       await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
@@ -499,10 +604,9 @@ describe("publisher auth re-signin (F3 / F-01)", () => {
     await store.markPublishFailedAuth(row!.id, "forbidden", row!.attempts);
     const again = await store.claimPublish(JEB_PUBKY, 5);
     expect(again).toBeNull();
-    const st = await store.pool.query(
-      "SELECT status, write_target FROM publish_requests WHERE mention_key = $1",
-      [key],
-    );
+    const st = await store.pool.query("SELECT status, write_target FROM publish_requests WHERE mention_key = $1", [
+      key,
+    ]);
     expect(st.rows[0]).toEqual({ status: "failed_auth", write_target: null });
     expect(t.puts).toBe(0);
   });
@@ -671,7 +775,12 @@ describe("publisher skips mentions no longer processing (F-12)", () => {
     await store.pool.query("DELETE FROM publish_requests WHERE mention_key = $1", [failedKey]);
     await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [failedKey]);
     expect(await store.claim(failedKey, "author", "bot")).toBe("claimed");
-    await store.insertPublishRequest({ mentionKey: failedKey, parentUri: failedKey, content: "hello", evidenceId: null });
+    await store.insertPublishRequest({
+      mentionKey: failedKey,
+      parentUri: failedKey,
+      content: "hello",
+      evidenceId: null,
+    });
     await store.mark(failedKey, "failed");
     const t = new FakeTransport();
     const row = await store.claimPublish(JEB_PUBKY, 5);
@@ -717,7 +826,8 @@ class TagAwareTransport implements Transport {
       this.tagPuts.push({ path, json: json as { uri?: string; label?: string } });
       return;
     }
-    const parent = typeof json === "object" && json && "parent" in json ? String((json as { parent?: string }).parent) : undefined;
+    const parent =
+      typeof json === "object" && json && "parent" in json ? String((json as { parent?: string }).parent) : undefined;
     const id = path.split("/").pop() ?? "00000000000T1";
     const uri = `pubky://${this.botPk}/pub/pubky.app/posts/${id}`;
     const rec = { parent, uri };
@@ -766,16 +876,39 @@ describe("publisher waits for a confirmed writer epoch", () => {
     home.writerEpoch = writerEpoch;
     let stop: (() => Promise<void>) | undefined;
     try {
-      stop = await runPublishLoop({ databaseUrl: url, disabledEnv: false, maxPublishAttempts: 1, nexusUrl: "http://localhost", writerEpoch: "v0", port: 1 }, {
-        transport: home, createStore: () => store, hooks: createRunPublishHooks(() => null),
-        listenHealth: (_port, _lastPoll, _host, extra) => { health = extra!; return createServer(); },
-        listenAdmin: () => { throw new Error("unexpected admin listener"); }, closeServer: async () => {},
-      });
+      stop = await runPublishLoop(
+        {
+          databaseUrl: url,
+          disabledEnv: false,
+          maxPublishAttempts: 1,
+          nexusUrl: "http://localhost",
+          writerEpoch: "v0",
+          port: 1,
+        },
+        {
+          transport: home,
+          createStore: () => store,
+          hooks: createRunPublishHooks(() => null),
+          listenHealth: (_port, _lastPoll, _host, extra) => {
+            health = extra!;
+            return createServer();
+          },
+          listenAdmin: () => {
+            throw new Error("unexpected admin listener");
+          },
+          closeServer: async () => {},
+        },
+      );
       await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS * 3);
       expect(writerEpoch).toHaveBeenCalledTimes(outage === "session" ? 1 : 4);
       expect(reauth).toHaveBeenCalledTimes(outage === "session" ? 4 : 0);
-      expect(await health()).toMatchObject({ publisher_auth: outage === "session" ? "failed" : "ok", writer_epoch: "paused" });
-      expect(warning.mock.calls.filter(([, message]) => String(message).includes("writer epoch unavailable"))).toHaveLength(1);
+      expect(await health()).toMatchObject({
+        publisher_auth: outage === "session" ? "failed" : "ok",
+        writer_epoch: "paused",
+      });
+      expect(
+        warning.mock.calls.filter(([, message]) => String(message).includes("writer epoch unavailable")),
+      ).toHaveLength(1);
       expect(posts).not.toHaveBeenCalled();
       expect(tags).not.toHaveBeenCalled();
       expect(artifacts).not.toHaveBeenCalled();
@@ -784,63 +917,95 @@ describe("publisher waits for a confirmed writer epoch", () => {
       expect(posts).toHaveBeenCalledTimes(1);
       expect(tags).toHaveBeenCalledTimes(1);
       expect(artifacts).toHaveBeenCalledTimes(1);
-      expect(await health()).toMatchObject({ publisher_auth: "ok", writer_epoch: "confirmed", held_publishes: expect.any(Number) });
+      expect(await health()).toMatchObject({
+        publisher_auth: "ok",
+        writer_epoch: "confirmed",
+        held_publishes: expect.any(Number),
+      });
     } finally {
-      if (stop) await stop(); else await store.close();
+      if (stop) await stop();
+      else await store.close();
       warning.mockRestore();
       vi.useRealTimers();
     }
   });
 
-  it.each(["first PUT readback", "final verification"])("holds a reserved post when %s cannot authenticate", async (phase) => {
-    const observer = new Store(url);
-    const transport = new TagAwareTransport();
-    transport.botPk = JEB_PUBKY;
-    const key = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/003641VSSK0KH`;
-    try {
-      await observer.migrate();
-      await failQueuedPublish(observer);
-      await observer.claim(key, "author", transport.botPk);
-      await observer.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
-      const put = vi.spyOn(transport, "putJson");
-      const lostResponse = new Error("lost response");
-      let firstError: unknown;
-      if (phase === "final verification") {
-        const first = (await observer.claimPublish(JEB_PUBKY, 1))!;
-        put.mockRejectedValueOnce(lostResponse);
-        firstError = await publishOne(observer, transport, cfg, first).catch((error: unknown) => error);
-        await observer.pool.query("UPDATE publish_requests SET updated_at=now()-interval '5 minutes' WHERE id=$1", [first.id]);
-      }
-      expect(firstError).toEqual(phase === "final verification" ? lostResponse : undefined);
-      const forbidden = vi.fn<Transport["getJson"]>().mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }));
-      const get = transport.getJson.bind(transport);
-      transport.getJson = (path) => {
-        if (phase === "final verification" || transport.posts.length > 0) return forbidden(path);
-        return get(path);
-      };
-      const stop = await runPublishLoop({ databaseUrl: url, maxPublishAttempts: 1, selfTags: false, disabledEnv: false }, {
-        transport, createStore: () => new Store(url), hooks: createRunPublishHooks(() => observer),
-        listenHealth: () => { throw new Error("unexpected health listener"); },
-        listenAdmin: () => { throw new Error("unexpected admin listener"); }, closeServer: async () => {},
-      });
+  it.each(["first PUT readback", "final verification"])(
+    "holds a reserved post when %s cannot authenticate",
+    async (phase) => {
+      const observer = new Store(url);
+      const transport = new TagAwareTransport();
+      transport.botPk = JEB_PUBKY;
+      const key = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/003641VSSK0KH`;
       try {
-        await vi.waitFor(async () => {
-          const { rows } = await observer.pool.query(
-            "SELECT status, recovery_action, write_target FROM publish_requests WHERE mention_key=$1", [key],
+        await observer.migrate();
+        await failQueuedPublish(observer);
+        await observer.claim(key, "author", transport.botPk);
+        await observer.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
+        const put = vi.spyOn(transport, "putJson");
+        const lostResponse = new Error("lost response");
+        let firstError: unknown;
+        if (phase === "final verification") {
+          const first = (await observer.claimPublish(JEB_PUBKY, 1))!;
+          put.mockRejectedValueOnce(lostResponse);
+          firstError = await publishOne(observer, transport, cfg, first).catch((error: unknown) => error);
+          await observer.pool.query("UPDATE publish_requests SET updated_at=now()-interval '5 minutes' WHERE id=$1", [
+            first.id,
+          ]);
+        }
+        expect(firstError).toEqual(phase === "final verification" ? lostResponse : undefined);
+        const forbidden = vi
+          .fn<Transport["getJson"]>()
+          .mockRejectedValue(Object.assign(new Error("forbidden"), { status: 403 }));
+        const get = transport.getJson.bind(transport);
+        transport.getJson = (path) => {
+          if (phase === "final verification" || transport.posts.length > 0) return forbidden(path);
+          return get(path);
+        };
+        const stop = await runPublishLoop(
+          { databaseUrl: url, maxPublishAttempts: 1, selfTags: false, disabledEnv: false },
+          {
+            transport,
+            createStore: () => new Store(url),
+            hooks: createRunPublishHooks(() => observer),
+            listenHealth: () => {
+              throw new Error("unexpected health listener");
+            },
+            listenAdmin: () => {
+              throw new Error("unexpected admin listener");
+            },
+            closeServer: async () => {},
+          },
+        );
+        try {
+          await vi.waitFor(
+            async () => {
+              const { rows } = await observer.pool.query(
+                "SELECT status, recovery_action, write_target FROM publish_requests WHERE mention_key=$1",
+                [key],
+              );
+              expect(rows[0]).toMatchObject({
+                status: "held",
+                recovery_action: "hold",
+                write_target: { id: expect.any(String) },
+              });
+            },
+            { timeout: 2000 },
           );
-          expect(rows[0]).toMatchObject({ status: "held", recovery_action: "hold", write_target: { id: expect.any(String) } });
-        }, { timeout: 2000 });
-      } finally { await stop(); }
-      expect(forbidden).toHaveBeenCalledTimes(2);
-      expect(put).toHaveBeenCalledTimes(1);
-      expect(transport.posts).toHaveLength(phase === "first PUT readback" ? 1 : 0);
-      expect(await observer.hasActivePublish(key)).toBe(true);
-    } finally {
-      await observer.pool.query("DELETE FROM publish_requests WHERE mention_key=$1", [key]);
-      await observer.pool.query("DELETE FROM handled_mentions WHERE mention_key=$1", [key]);
-      await observer.close();
-    }
-  });
+        } finally {
+          await stop();
+        }
+        expect(forbidden).toHaveBeenCalledTimes(2);
+        expect(put).toHaveBeenCalledTimes(1);
+        expect(transport.posts).toHaveLength(phase === "first PUT readback" ? 1 : 0);
+        expect(await observer.hasActivePublish(key)).toBe(true);
+      } finally {
+        await observer.pool.query("DELETE FROM publish_requests WHERE mention_key=$1", [key]);
+        await observer.pool.query("DELETE FROM handled_mentions WHERE mention_key=$1", [key]);
+        await observer.close();
+      }
+    },
+  );
 
   it("preserves a prepared request and both tag queues across outages longer than their retry limit", async () => {
     const observer = new Store(url);
@@ -848,14 +1013,22 @@ describe("publisher waits for a confirmed writer epoch", () => {
     const home = new TagAwareTransport();
     home.botPk = JEB_PUBKY;
     const transport: Transport = home;
-    const cfg = { databaseUrl: url, disabledEnv: false, selfTags: true, maxPublishAttempts: 1, nexusUrl: "http://localhost", writerEpoch: "v0" as const };
+    const cfg = {
+      databaseUrl: url,
+      disabledEnv: false,
+      selfTags: true,
+      maxPublishAttempts: 1,
+      nexusUrl: "http://localhost",
+      writerEpoch: "v0" as const,
+    };
     const hooks = { ...createRunPublishHooks(() => observer), validatePersonaSnapshot: undefined, tagMaxAttempts: 1 };
     const snapshot = async () => {
       const { rows } = await observer.pool.query(
         `SELECT p.status, p.attempts, p.tag_attempts, p.tag_uris, p.write_target,
            a.status AS artifact_status, a.attempts AS artifact_attempts
          FROM publish_requests p JOIN artifact_tags a ON p.mention_key = a.post_uri
-         WHERE p.mention_key = $1 AND a.label = 'release'`, [key],
+         WHERE p.mention_key = $1 AND a.label = 'release'`,
+        [key],
       );
       return rows[0];
     };
@@ -879,13 +1052,21 @@ describe("publisher waits for a confirmed writer epoch", () => {
         return "v0";
       };
       const stop = await runPublishLoop(cfg, {
-        transport, createStore: () => loopStore,
-        listenHealth: () => { throw new Error("unexpected health listener"); },
-        listenAdmin: () => { throw new Error("unexpected admin listener"); },
+        transport,
+        createStore: () => loopStore,
+        listenHealth: () => {
+          throw new Error("unexpected health listener");
+        },
+        listenAdmin: () => {
+          throw new Error("unexpected admin listener");
+        },
         closeServer: async () => {},
         hooks: {
           ...hooks,
-          putReplyTags: async (...args) => { phase = "self"; return hooks.putReplyTags(...args); },
+          putReplyTags: async (...args) => {
+            phase = "self";
+            return hooks.putReplyTags(...args);
+          },
           putArtifactTag: async (...args) => {
             phase = "artifact";
             const uri = await hooks.putArtifactTag(...args);
@@ -894,16 +1075,30 @@ describe("publisher waits for a confirmed writer epoch", () => {
           },
         },
       });
-      try { await vi.waitFor(() => expect(reached).toBe(true), { timeout: 3_000, interval: 5 }); } finally { await stop(); }
+      try {
+        await vi.waitFor(() => expect(reached).toBe(true), { timeout: 3_000, interval: 5 });
+      } finally {
+        await stop();
+      }
       return { claim, claimSelf, claimArtifact };
     };
     try {
       await observer.migrate();
       await failQueuedPublish(observer);
-      await observer.pool.query("UPDATE publish_requests SET tag_uris = '[]' WHERE status = 'published' AND tag_uris IS NULL");
-      await observer.pool.query("UPDATE artifact_tags SET status = 'failed' WHERE status IN ('queued', 'retry', 'publishing')");
+      await observer.pool.query(
+        "UPDATE publish_requests SET tag_uris = '[]' WHERE status = 'published' AND tag_uris IS NULL",
+      );
+      await observer.pool.query(
+        "UPDATE artifact_tags SET status = 'failed' WHERE status IN ('queued', 'retry', 'publishing')",
+      );
       await observer.claim(key, "b".repeat(52), home.botPk);
-      await observer.insertPublishRequest({ mentionKey: key, parentUri: key, content: "Hello", evidenceId: null, categories: ["answer"] });
+      await observer.insertPublishRequest({
+        mentionKey: key,
+        parentUri: key,
+        content: "Hello",
+        evidenceId: null,
+        categories: ["answer"],
+      });
       await observer.insertArtifactTag({ postUri: key, label: "release", approvedBy: "operator" });
 
       await cycle("post");
@@ -921,7 +1116,13 @@ describe("publisher waits for a confirmed writer epoch", () => {
 
       await observer.pool.query("UPDATE publish_requests SET next_attempt_at = now() WHERE mention_key = $1", [key]);
       await cycle("self");
-      expect(await snapshot()).toMatchObject({ status: "published", attempts: 1, tag_attempts: 0, tag_uris: null, write_target: prepared.write_target });
+      expect(await snapshot()).toMatchObject({
+        status: "published",
+        attempts: 1,
+        tag_attempts: 0,
+        tag_uris: null,
+        write_target: prepared.write_target,
+      });
       expect(home.tagPuts).toHaveLength(0);
       await cycle("artifact");
       expect(await snapshot()).toMatchObject({ artifact_status: "retry", artifact_attempts: 0, tag_attempts: 0 });
@@ -929,7 +1130,13 @@ describe("publisher waits for a confirmed writer epoch", () => {
 
       await observer.pool.query("UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1", [key]);
       await cycle("none");
-      expect(await snapshot()).toMatchObject({ status: "published", tag_attempts: 0, tag_uris: [expect.any(String)], artifact_status: "published", artifact_attempts: 1 });
+      expect(await snapshot()).toMatchObject({
+        status: "published",
+        tag_attempts: 0,
+        tag_uris: [expect.any(String)],
+        artifact_status: "published",
+        artifact_attempts: 1,
+      });
       expect(home.posts).toHaveLength(1);
       expect(home.tagPuts).toHaveLength(2);
     } finally {
@@ -954,7 +1161,13 @@ describe("publisher category self-tags (ticket 12c)", () => {
     await store.pool.query("DELETE FROM publish_requests WHERE mention_key = $1", [key]);
     await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [key]);
     expect(await store.claim(key, "author", "bot")).toBe("claimed");
-    await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null, categories });
+    await store.insertPublishRequest({
+      mentionKey: key,
+      parentUri: key,
+      content: "hello",
+      evidenceId: null,
+      categories,
+    });
     const transport = new TagAwareTransport();
     const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
@@ -1122,13 +1335,15 @@ describe("publisher stop awaits in-flight tick before ending the pool", () => {
     const evidenceId = await store.insertEvidence({
       mentionKey: key,
       intent: "answer",
-      toolTrace: [{
-        persona_snapshot: {
-          id: "jeb",
-          version: "1.2.0",
-          hash: "a2be94e2b6f2fe1f65bc5b67f2598cebafa33e407103f7a5cbb17a0ffbeee7b0",
+      toolTrace: [
+        {
+          persona_snapshot: {
+            id: "jeb",
+            version: "1.2.0",
+            hash: "a2be94e2b6f2fe1f65bc5b67f2598cebafa33e407103f7a5cbb17a0ffbeee7b0",
+          },
         },
-      }],
+      ],
       sources: [],
       model: "test",
       tokens: 1,
@@ -1229,16 +1444,26 @@ describe("rejected tag logging", () => {
     const store = {
       // The artifact path checks policy first. Rotate the test token between
       // that check and the independent final check at the signing boundary.
-      switchOn: async () => { vi.stubEnv("JEB_SIGNUP_TOKEN", label); return false; },
-      markTagsDone: vi.fn<PublishStore["markTagsDone"]>(), markArtifactTagFailed: vi.fn<PublishStore["markArtifactTagFailed"]>(),
+      switchOn: async () => {
+        vi.stubEnv("JEB_SIGNUP_TOKEN", label);
+        return false;
+      },
+      markTagsDone: vi.fn<PublishStore["markTagsDone"]>(),
+      markArtifactTagFailed: vi.fn<PublishStore["markArtifactTagFailed"]>(),
     };
     return { store, home, label, uri, hooks, warn };
   }
 
   it("keeps the rejected reply label out of warnings", async () => {
     const { store, home, label, uri, hooks, warn } = rejectedTag();
-    await engineTagOne(store as unknown as PublishStore, home, cfg,
-      { id: 1, mention_key: uri, reply_uri: uri, categories: [label] }, { tagVocabulary: [] }, hooks);
+    await engineTagOne(
+      store as unknown as PublishStore,
+      home,
+      cfg,
+      { id: 1, mention_key: uri, reply_uri: uri, categories: [label] },
+      { tagVocabulary: [] },
+      hooks,
+    );
     expect(store.markTagsDone).toHaveBeenCalledWith(1, []);
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "secret-scrubber" }), expect.any(String));
     expect(JSON.stringify(warn.mock.calls)).not.toContain(label);
@@ -1247,8 +1472,13 @@ describe("rejected tag logging", () => {
 
   it("keeps the rejected artifact label out of warnings", async () => {
     const { store, home, label, uri, hooks, warn } = rejectedTag();
-    await engineApplyArtifactTagOne(store as unknown as PublishStore, home, cfg,
-      { id: 1, post_uri: uri, label, approved_by: "op" }, hooks);
+    await engineApplyArtifactTagOne(
+      store as unknown as PublishStore,
+      home,
+      cfg,
+      { id: 1, post_uri: uri, label, approved_by: "op" },
+      hooks,
+    );
     expect(store.markArtifactTagFailed).toHaveBeenCalled();
     expect(warn).toHaveBeenCalledWith(expect.objectContaining({ rules: ["signup_token"] }), expect.any(String));
     expect(JSON.stringify(warn.mock.calls)).not.toContain(label);
@@ -1303,9 +1533,10 @@ describe("publisher secret scrubber (last gate before the PUT)", () => {
     expect(t.contents[0]).toBe("I don't share configuration or credentials, mine or anyone's.");
     expect((await store.get(scrubKey))?.status).toBe("published");
     // security_event recorded in evidence (rule ids only) and categories downgraded.
-    const ev = await store.pool.query<{ voice_violations: unknown }>("SELECT voice_violations FROM evidence WHERE id = $1", [
-      evidenceId,
-    ]);
+    const ev = await store.pool.query<{ voice_violations: unknown }>(
+      "SELECT voice_violations FROM evidence WHERE id = $1",
+      [evidenceId],
+    );
     expect(JSON.stringify(ev.rows[0]?.voice_violations)).toContain("security_event");
     expect(JSON.stringify(ev.rows[0]?.voice_violations)).toMatch(/env_secret|key_material/);
     expect(JSON.stringify(ev.rows[0]?.voice_violations)).not.toContain(HEX);
@@ -1381,7 +1612,6 @@ describe("publisher secret scrubber (last gate before the PUT)", () => {
     expect(t.contents[0]).toBe("Pubky homeservers keep your data portable.");
   });
 });
-
 
 describe("publisher in-place replace", () => {
   let store: Store;
@@ -1476,7 +1706,9 @@ describe("standalone posts, collections, and artifact tags", () => {
     store = new Store(url);
     await store.migrate();
     await failQueuedPublish(store);
-    await store.pool.query("UPDATE publish_requests SET tag_uris = '[]' WHERE status = 'published' AND tag_uris IS NULL");
+    await store.pool.query(
+      "UPDATE publish_requests SET tag_uris = '[]' WHERE status = 'published' AND tag_uris IS NULL",
+    );
   });
   afterAll(async () => {
     delete process.env.JEB_SWITCH_PROACTIVE;
@@ -1521,14 +1753,18 @@ describe("standalone posts, collections, and artifact tags", () => {
     await store.pool.query(
       `WITH removed AS (DELETE FROM published WHERE publish_request_id = $1 RETURNING uri)
        UPDATE collection_rules SET pending_items = array_remove(pending_items, removed.uri)
-       FROM removed WHERE removed.uri = ANY(pending_items)`, [id],
+       FROM removed WHERE removed.uri = ANY(pending_items)`,
+      [id],
     );
     await store.pool.query("DELETE FROM publish_requests WHERE id=$1", [id]);
   }
 
   it("reconciles one PUT after a failed transaction without losing draft, weekly or collection state", async () => {
     const queued = await enqueueStandalonePost(store, {
-      content: "Weekly issue with a collection.", kind: "long", approvedBy: "weekly", categories: ["pubky-weekly"],
+      content: "Weekly issue with a collection.",
+      kind: "long",
+      approvedBy: "weekly",
+      categories: ["pubky-weekly"],
     });
     const row = (await store.claimPublish(JEB_PUBKY, 5))!;
     const t = new FakeTransport();
@@ -1542,12 +1778,16 @@ describe("standalone posts, collections, and artifact tags", () => {
         "INSERT INTO drafts (format, body, status, decided_by, publish_request_id) VALUES ('explain', 'demo', 'approved', 'op', $1)",
         [row.id],
       );
-      const state = async () => (await store.pool.query(
-        `SELECT p.status, d.status AS draft, w.status AS weekly, w.post_uri, a.uri
+      const state = async () =>
+        (
+          await store.pool.query(
+            `SELECT p.status, d.status AS draft, w.status AS weekly, w.post_uri, a.uri
            FROM publish_requests p JOIN drafts d ON d.publish_request_id = p.id
            JOIN weekly_posts w ON w.mention_key = p.mention_key
-           LEFT JOIN published a ON a.publish_request_id = p.id WHERE p.id = $1`, [row.id],
-      )).rows[0];
+           LEFT JOIN published a ON a.publish_request_id = p.id WHERE p.id = $1`,
+            [row.id],
+          )
+        ).rows[0];
       await expect(publishOne(store, t, cfg, row)).rejects.toThrow("storage interrupted");
       expect(t.puts).toBe(1);
       expect(await state()).toMatchObject({ status: "publishing", draft: "approved", weekly: "queued", uri: null });
@@ -1555,8 +1795,16 @@ describe("standalone posts, collections, and artifact tags", () => {
       await publishOne(store, t, cfg, (await store.claimPublish(JEB_PUBKY, 5))!);
       const uri = `pubky://${t.botPk}${t.lastPath}`;
       expect(t.puts).toBe(1);
-      expect(await state()).toEqual({ status: "published", draft: "published", weekly: "published", post_uri: uri, uri });
-      const rule = await store.pool.query("SELECT pending_items FROM collection_rules WHERE collection_key='pubky-weekly'");
+      expect(await state()).toEqual({
+        status: "published",
+        draft: "published",
+        weekly: "published",
+        post_uri: uri,
+        uri,
+      });
+      const rule = await store.pool.query(
+        "SELECT pending_items FROM collection_rules WHERE collection_key='pubky-weekly'",
+      );
       expect(rule.rows[0].pending_items).toContain(uri);
       expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS)).toMatchObject({ id: row.id, reply_uri: uri });
     } finally {
@@ -1570,7 +1818,10 @@ describe("standalone posts, collections, and artifact tags", () => {
   it("tags a recovered standalone once, keeping the complete routing list and signing only five unique labels", async () => {
     const categories = ["pubky-weekly", "alpha", "alpha", "beta", "gamma", "delta", "release-radar"];
     const queued = await enqueueStandalonePost(store, {
-      content: "Recovered weekly.", kind: "long", approvedBy: "weekly", categories,
+      content: "Recovered weekly.",
+      kind: "long",
+      approvedBy: "weekly",
+      categories,
     });
     const key = `weekly-recovery:${queued.mentionKey}`;
     await store.pool.query("UPDATE publish_requests SET mention_key=$2 WHERE mention_key=$1", [queued.mentionKey, key]);
@@ -1582,20 +1833,29 @@ describe("standalone posts, collections, and artifact tags", () => {
       await store.pool.query(
         `INSERT INTO weekly_legacy_recoveries
          (series,week_key,old_post_uri,old_mention_key,old_publish_request_id,replacement_mention_key)
-         VALUES ('updates','2026-W36','original','old',$1,$2)`, [row.id, key],
+         VALUES ('updates','2026-W36','original','old',$1,$2)`,
+        [row.id, key],
       );
       await publishOne(store, t, cfg, row);
       const uri = `pubky://${t.botPk}${t.lastPath}`;
       const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
       expect(pending).toEqual({ id: row.id, mention_key: key, reply_uri: uri, categories });
       const recovery = await store.pool.query(
-        "SELECT status, replacement_post_uri FROM weekly_legacy_recoveries WHERE replacement_mention_key=$1", [key],
+        "SELECT status, replacement_post_uri FROM weekly_legacy_recoveries WHERE replacement_mention_key=$1",
+        [key],
       );
       expect(recovery.rows[0]).toEqual({ status: "published", replacement_post_uri: uri });
       await engineTagOne(store, t, cfg, pending!, { tagVocabulary: [] }, hooks);
-      expect(hooks.putReplyTags).toHaveBeenCalledWith(t, uri, ["pubky-weekly", "alpha", "beta", "gamma", "delta"], expect.anything());
+      expect(hooks.putReplyTags).toHaveBeenCalledWith(
+        t,
+        uri,
+        ["pubky-weekly", "alpha", "beta", "gamma", "delta"],
+        expect.anything(),
+      );
       expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS)).toBeNull();
-      const rule = await store.pool.query("SELECT pending_items FROM collection_rules WHERE collection_key='release-radar'");
+      const rule = await store.pool.query(
+        "SELECT pending_items FROM collection_rules WHERE collection_key='release-radar'",
+      );
       expect(rule.rows[0].pending_items).toContain(uri);
     } finally {
       await store.pool.query("DELETE FROM weekly_legacy_recoveries WHERE replacement_mention_key=$1", [key]);
@@ -1653,7 +1913,12 @@ describe("standalone posts, collections, and artifact tags", () => {
     await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [replyKey]);
     await store.pool.query("DELETE FROM artifact_tags");
     expect(await store.claim(replyKey, "author", "bot")).toBe("claimed");
-    await store.insertPublishRequest({ mentionKey: replyKey, parentUri: replyKey, content: "reply ok", evidenceId: null });
+    await store.insertPublishRequest({
+      mentionKey: replyKey,
+      parentUri: replyKey,
+      content: "reply ok",
+      evidenceId: null,
+    });
     await enqueueStandalonePost(store, { content: "proactive post", kind: "short", approvedBy: "op" });
     await enqueuePostTag(store, { postUri: foreign, label: "debate", approvedBy: "op" });
     process.env.JEB_SWITCH_PROACTIVE = "1";
@@ -1993,7 +2258,11 @@ describe("standalone posts, collections, and artifact tags", () => {
       `INSERT INTO handled_mentions (mention_key, status, reply_uri, author)
        VALUES ($1, 'published', $2, $3)
        ON CONFLICT (mention_key) DO UPDATE SET status = 'published', reply_uri = EXCLUDED.reply_uri`,
-      [foreign, "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000061", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+      [
+        foreign,
+        "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000061",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      ],
     );
     const later = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     expect(later).not.toBeNull();
@@ -2029,7 +2298,11 @@ describe("standalone posts, collections, and artifact tags", () => {
       `INSERT INTO handled_mentions (mention_key, status, reply_uri, author)
        VALUES ($1, 'published', $2, $3)
        ON CONFLICT (mention_key) DO UPDATE SET status = 'published', reply_uri = EXCLUDED.reply_uri`,
-      [foreign, "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000001", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+      [
+        foreign,
+        "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000001",
+        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      ],
     );
     await enqueuePostTag(store, { postUri: foreign, label: "homeserver", approvedBy: "jeb-answered" });
     const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
@@ -2039,42 +2312,45 @@ describe("standalone posts, collections, and artifact tags", () => {
     expect(t.puts).toBe(1);
   });
 
-  it.each(["pubky.app", "social/v1"])("allows an interacted parent tag only after the %s source mention is published", async (path) => {
-    const author = "a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko";
-    const sourceMention = `pubky://${author}/pub/${path}/posts/00363DRJZP1EC`;
-    const mentionKey = `pubky://${author}/pub/pubky.app/posts/00363DRJZP1EC`;
-    await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
-    await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [mentionKey]);
-    await enqueuePostTag(store, {
-      postUri: foreign,
-      label: "frying-pan",
-      approvedBy: interactionArtifactApprover(sourceMention),
-    });
-    const first = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
-    expect(first).not.toBeNull();
-    const t = new FakeTransport();
-    await applyArtifactTagOne(store, t, cfg, first!);
-    expect(t.puts).toBe(0);
+  it.each(["pubky.app", "social/v1"])(
+    "allows an interacted parent tag only after the %s source mention is published",
+    async (path) => {
+      const author = "a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko";
+      const sourceMention = `pubky://${author}/pub/${path}/posts/00363DRJZP1EC`;
+      const mentionKey = `pubky://${author}/pub/pubky.app/posts/00363DRJZP1EC`;
+      await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
+      await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [mentionKey]);
+      await enqueuePostTag(store, {
+        postUri: foreign,
+        label: "frying-pan",
+        approvedBy: interactionArtifactApprover(sourceMention),
+      });
+      const first = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
+      expect(first).not.toBeNull();
+      const t = new FakeTransport();
+      await applyArtifactTagOne(store, t, cfg, first!);
+      expect(t.puts).toBe(0);
 
-    await store.pool.query(
-      `INSERT INTO handled_mentions (mention_key, status, reply_uri, author)
+      await store.pool.query(
+        `INSERT INTO handled_mentions (mention_key, status, reply_uri, author)
        VALUES ($1, 'published', $2, $3)
        ON CONFLICT (mention_key) DO UPDATE SET status = 'published', reply_uri = EXCLUDED.reply_uri`,
-      [
-        mentionKey,
-        "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000002",
-        author,
-      ],
-    );
-    await store.pool.query(
-      "UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1 AND label = 'frying-pan'",
-      [foreign],
-    );
-    const second = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
-    expect(second).not.toBeNull();
-    await applyArtifactTagOne(store, t, cfg, second!);
-    expect(t.puts).toBe(1);
-  });
+        [
+          mentionKey,
+          "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000002",
+          author,
+        ],
+      );
+      await store.pool.query(
+        "UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1 AND label = 'frying-pan'",
+        [foreign],
+      );
+      const second = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
+      expect(second).not.toBeNull();
+      await applyArtifactTagOne(store, t, cfg, second!);
+      expect(t.puts).toBe(1);
+    },
+  );
 
   it("keeps the same bounded artifact-tag set across requeues with disjoint labels", async () => {
     await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
@@ -2159,11 +2435,21 @@ describe("standalone posts, collections, and artifact tags", () => {
     const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
     const t = new FakeTransport();
     let putStarted!: () => void, releasePut!: () => void;
-    const started = new Promise<void>((resolve) => { putStarted = resolve; });
-    const released = new Promise<void>((resolve) => { releasePut = resolve; });
+    const started = new Promise<void>((resolve) => {
+      putStarted = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      releasePut = resolve;
+    });
     const writes: string[] = [];
-    t.putJson = async (path) => { putStarted(); await released; writes.push(`put ${path}`); };
-    t.deleteJson = async (path) => { writes.push(`delete ${path}`); };
+    t.putJson = async (path) => {
+      putStarted();
+      await released;
+      writes.push(`put ${path}`);
+    };
+    t.deleteJson = async (path) => {
+      writes.push(`delete ${path}`);
+    };
     const putting = applyArtifactTagOne(store, t, cfg, pending!);
     await started;
     const revoking = revokePostTag(store, t, { postUri: foreign, label: "debate", approvedBy: "op" });
@@ -2201,7 +2487,10 @@ describe("standalone posts, collections, and artifact tags", () => {
 
   it("rechecks the signing switch after the inline writer finishes its epoch lookup", async () => {
     await checkSwitchDuringEpochLookup(async (t) => {
-      const result = await applyTags({ mode: "artifact", targetUri: foreign, labels: ["debate"], approvedBy: "op" }, { store, transport: t });
+      const result = await applyTags(
+        { mode: "artifact", targetUri: foreign, labels: ["debate"], approvedBy: "op" },
+        { store, transport: t },
+      );
       expect(result.uris).toEqual([]);
     });
   });
@@ -2211,11 +2500,17 @@ describe("standalone posts, collections, and artifact tags", () => {
     const opts = { postUri: foreign, label: "debate", approvedBy: "op" };
     await enqueuePostTag(store, opts);
     const t = new FakeTransport();
-    const del = vi.fn<Transport["deleteJson"]>().mockRejectedValueOnce(new Error("homeserver delete failed")).mockResolvedValue(undefined);
+    const del = vi
+      .fn<Transport["deleteJson"]>()
+      .mockRejectedValueOnce(new Error("homeserver delete failed"))
+      .mockResolvedValue(undefined);
     t.deleteJson = del;
     await expect(revokePostTag(store, t, opts)).rejects.toThrow("homeserver delete failed");
     expect((await store.getArtifactTag(foreign, "debate"))?.status).toBe("revoking");
-    await store.pool.query("UPDATE artifact_tags SET attempts = 9, updated_at = now() - interval '1 hour' WHERE post_uri = $1", [foreign]);
+    await store.pool.query(
+      "UPDATE artifact_tags SET attempts = 9, updated_at = now() - interval '1 hour' WHERE post_uri = $1",
+      [foreign],
+    );
     await store.failExhaustedArtifactTags(JEB_PUBKY, 3, 120_000);
     expect((await store.getArtifactTag(foreign, "debate"))?.status).toBe("revoking");
     expect((await enqueuePostTag(store, opts)).inserted).toBe(false);
@@ -2243,20 +2538,27 @@ describe("standalone posts, collections, and artifact tags", () => {
           ($1, 'release', 'op', 'publishing'), ($2, 'release', 'op', 'published'), ($3, 'release', 'op', 'queued')`,
         [padded, v1, bom],
       );
-      const migration = await readFile(new URL("./infrastructure/database/migrations/120_artifact_tag_identity.sql", import.meta.url), "utf8");
+      const migration = await readFile(
+        new URL("./infrastructure/database/migrations/120_artifact_tag_identity.sql", import.meta.url),
+        "utf8",
+      );
       await client.query(migration);
       // The revoke command needs every source spelling after the merge.
       const { getArtifactTag } = await import("./engine/publish/publish-store.js");
       const approval = await getArtifactTag(client, v0, "release");
       expect((await getArtifactTag(client, padded, "release"))?.id).toBe(approval?.id);
-      expect((await client.query("SELECT approve_artifact_tag($1,'release','op',5) AS inserted", [bom]))
-        .rows[0]?.inserted).toBe(false);
+      expect(
+        (await client.query("SELECT approve_artifact_tag($1,'release','op',5) AS inserted", [bom])).rows[0]?.inserted,
+      ).toBe(false);
       expect(approval?.post_uri).toBe(v1);
       expect(approval?.source_uris.sort()).toEqual([padded, v1, bom].sort());
       expect(approval?.status).toBe("published");
-      expect((await client.query("SELECT status FROM artifact_tags WHERE post_uri = $1", [padded])).rows[0]?.status).toBe("superseded");
-      await expect(client.query("INSERT INTO artifact_tags (post_uri, label, approved_by) VALUES ($1, 'release','op')", [v0]))
-        .rejects.toThrow(/artifact_tags_active_post_key_label/);
+      expect(
+        (await client.query("SELECT status FROM artifact_tags WHERE post_uri = $1", [padded])).rows[0]?.status,
+      ).toBe("superseded");
+      await expect(
+        client.query("INSERT INTO artifact_tags (post_uri, label, approved_by) VALUES ($1, 'release','op')", [v0]),
+      ).rejects.toThrow(/artifact_tags_active_post_key_label/);
     } finally {
       await client.query("ROLLBACK");
       client.release();
@@ -2272,18 +2574,27 @@ describe("standalone posts, collections, and artifact tags", () => {
       expect((await enqueuePostTag(store, { postUri: v1, ...opts })).inserted).toBe(true);
       expect((await enqueuePostTag(store, { postUri: v0, ...opts })).inserted).toBe(false);
       const t = new FakeTransport();
-      const applied = await applyTags({ mode: "artifact", targetUri: v0, labels: [opts.label], approvedBy: "op" },
-        { store, transport: t });
+      const applied = await applyTags(
+        { mode: "artifact", targetUri: v0, labels: [opts.label], approvedBy: "op" },
+        { store, transport: t },
+      );
       const path = t.lastPath;
       expect(applied.uris).toHaveLength(1);
       expect((await t.getJson(path)) as object).toHaveProperty("uri", v1);
       const labels = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
-      const results = await Promise.all(labels.map((label, i) =>
-        enqueuePostTag(store, { postUri: i % 2 === 0 ? v0 : v1, label, approvedBy: "op" })));
-      expect(results.filter(r => r.inserted)).toHaveLength(4);
+      const results = await Promise.all(
+        labels.map((label, i) => enqueuePostTag(store, { postUri: i % 2 === 0 ? v0 : v1, label, approvedBy: "op" })),
+      );
+      expect(results.filter((r) => r.inserted)).toHaveLength(4);
       // Inline tag writes must respect a refused approval too.
-      expect((await applyTags({ mode: "artifact", targetUri: v1, labels: ["nine"], approvedBy: "op" },
-        { store, transport: t })).uris).toEqual([]);
+      expect(
+        (
+          await applyTags(
+            { mode: "artifact", targetUri: v1, labels: ["nine"], approvedBy: "op" },
+            { store, transport: t },
+          )
+        ).uris,
+      ).toEqual([]);
       const del = vi.fn<Transport["deleteJson"]>().mockResolvedValue(undefined);
       t.deleteJson = del;
       await revokePostTag(store, t, { postUri: v0, ...opts });
@@ -2494,8 +2805,9 @@ describe("persona replies and tags switches at the publish boundaries", () => {
     const hooks = createRunPublishHooks(() => store, persona);
     const t = new FakeTransport();
     await store.setPersonaSwitch("jeb", "replies", true, "publish-test");
-    await expect(enginePublishOne(store, t, cfg, { ...row!, persona_snapshot: snapshot() }, hooks))
-      .rejects.toThrow(/replies switch on/);
+    await expect(enginePublishOne(store, t, cfg, { ...row!, persona_snapshot: snapshot() }, hooks)).rejects.toThrow(
+      /replies switch on/,
+    );
     expect(t.puts).toBe(0);
     await store.setPersonaSwitch("jeb", "replies", false, "publish-test");
     await enginePublishOne(store, t, cfg, { ...row!, persona_snapshot: snapshot() }, hooks);
@@ -2512,7 +2824,13 @@ describe("persona replies and tags switches at the publish boundaries", () => {
       "UPDATE publish_requests SET tag_uris = '[]'::jsonb WHERE status = 'published' AND tag_uris IS NULL",
     );
     expect(await store.claim(key, "author", "bot")).toBe("claimed");
-    await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null, categories: ["answer"] });
+    await store.insertPublishRequest({
+      mentionKey: key,
+      parentUri: key,
+      content: "hello",
+      evidenceId: null,
+      categories: ["answer"],
+    });
     const hooks = createRunPublishHooks(() => store, persona);
     const transport = new TagAwareTransport();
     const row = await store.claimPublish(JEB_PUBKY, 5);
@@ -2520,8 +2838,9 @@ describe("persona replies and tags switches at the publish boundaries", () => {
     const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
     expect(pending?.mention_key).toBe(key);
     await store.setPersonaSwitch("jeb", "tags", true, "publish-test");
-    await expect(engineTagOne(store, transport, tagCfg, pending!, { tagVocabulary: [] }, hooks))
-      .rejects.toBeInstanceOf(TagsBlockedError);
+    await expect(engineTagOne(store, transport, tagCfg, pending!, { tagVocabulary: [] }, hooks)).rejects.toBeInstanceOf(
+      TagsBlockedError,
+    );
     expect(transport.tagPuts).toHaveLength(0);
     const blocked = await store.pool.query<{ tag_uris: unknown; tag_attempts: number }>(
       "SELECT tag_uris, tag_attempts FROM publish_requests WHERE mention_key = $1",
@@ -2790,7 +3109,12 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       expect(getCalls).toBe(0);
       expect(t.puts).toBe(0);
       expect(
-        await store.markPublishDeferred(row.id, row.attempts, "PublishBlockedError: replies switch on", row.claim_token),
+        await store.markPublishDeferred(
+          row.id,
+          row.attempts,
+          "PublishBlockedError: replies switch on",
+          row.claim_token,
+        ),
       ).toBe(1);
       const after = await store.pool.query<{
         status: string;
@@ -2814,7 +3138,8 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
 
   it("replies-only soft pause confirms an already-PUT write_target read-only without another PUT, and defers if absent", async () => {
     await failQueuedPublish(store);
-    const confirmedKey = "pubky://wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww/pub/pubky.app/posts/SOFTCONFIRM01";
+    const confirmedKey =
+      "pubky://wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww/pub/pubky.app/posts/SOFTCONFIRM01";
     const absentKey = "pubky://wwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwwww/pub/pubky.app/posts/SOFTABSENT001";
     for (const k of [confirmedKey, absentKey]) {
       await store.pool.query("DELETE FROM publish_requests WHERE mention_key = $1", [k]);
@@ -2824,10 +3149,19 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
     const { buildReplyPost } = await import("./engine/publish/post.js");
 
     expect(await store.claim(confirmedKey, "author", "bot")).toBe("claimed");
-    await store.insertPublishRequest({ mentionKey: confirmedKey, parentUri: confirmedKey, content: "already sent", evidenceId: null });
+    await store.insertPublishRequest({
+      mentionKey: confirmedKey,
+      parentUri: confirmedKey,
+      content: "already sent",
+      evidenceId: null,
+    });
     const row1 = (await store.claimPublish(JEB_PUBKY, 5))!;
     const tConfirmed = new FakeTransport();
-    const target1 = await prepareWrite(tConfirmed, { type: "reply", parent: confirmedKey, content: "already sent" }, "v0");
+    const target1 = await prepareWrite(
+      tConfirmed,
+      { type: "reply", parent: confirmedKey, content: "already sent" },
+      "v0",
+    );
     await store.reserveWriteTarget(row1.id, row1.attempts, target1, undefined, row1.claim_token);
     const built1 = buildReplyPost(tConfirmed.botPk, confirmedKey, "already sent", target1.id);
     tConfirmed.getJson = async (p?: string) => (p === built1.path ? built1.json : null);
@@ -2846,7 +3180,12 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       expect(mention?.reply_uri).toBe(`pubky://${tConfirmed.botPk}/pub/pubky.app/posts/${target1.id}`);
 
       expect(await store.claim(absentKey, "author", "bot")).toBe("claimed");
-      await store.insertPublishRequest({ mentionKey: absentKey, parentUri: absentKey, content: "never sent", evidenceId: null });
+      await store.insertPublishRequest({
+        mentionKey: absentKey,
+        parentUri: absentKey,
+        content: "never sent",
+        evidenceId: null,
+      });
       const row2 = (await store.claimPublish(JEB_PUBKY, 5))!;
       const tAbsent = new FakeTransport();
       tAbsent.getJson = async () => {
@@ -2858,11 +3197,18 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
         PublishBlockedError,
       );
       expect(tAbsent.puts).toBe(0);
-      await store.markPublishDeferred(row2.id, row2.attempts, "PublishBlockedError: replies switch on", row2.claim_token);
-      const afterAbsent = await store.pool.query<{ status: string; attempts: number; reserving_claims: number; write_target: unknown }>(
-        "SELECT status, attempts, reserving_claims, write_target FROM publish_requests WHERE id = $1",
-        [row2.id],
+      await store.markPublishDeferred(
+        row2.id,
+        row2.attempts,
+        "PublishBlockedError: replies switch on",
+        row2.claim_token,
       );
+      const afterAbsent = await store.pool.query<{
+        status: string;
+        attempts: number;
+        reserving_claims: number;
+        write_target: unknown;
+      }>("SELECT status, attempts, reserving_claims, write_target FROM publish_requests WHERE id = $1", [row2.id]);
       expect(afterAbsent.rows[0]).toEqual({
         status: "retry",
         attempts: 0,
@@ -2883,17 +3229,15 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
     const wrongPk = publicBotPk("66".repeat(32));
     let storeCreated = false;
     await expect(
-      runPublish(
-        {
-          disabledEnv: false,
-          maxPublishAttempts: 5,
-          databaseUrl: url,
-          nexusUrl: "https://nexus.staging.pubky.app",
-          writerEpoch: "v0" as const,
-          secretKeyHex: secretHex,
-          botPk: wrongPk,
-        } as Config,
-      ),
+      runPublish({
+        disabledEnv: false,
+        maxPublishAttempts: 5,
+        databaseUrl: url,
+        nexusUrl: "https://nexus.staging.pubky.app",
+        writerEpoch: "v0" as const,
+        secretKeyHex: secretHex,
+        botPk: wrongPk,
+      } as Config),
     ).rejects.toThrow(/JEB_BOT_PK/);
 
     const { runPublish: engineRunPublishDirect } = await import("./engine/publish/publisher.js");
@@ -2998,14 +3342,12 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
     try {
       const deadline = Date.now() + 5_000;
       while (Date.now() < deadline) {
-        const pub = await store.pool.query<{ status: string }>(
-          "SELECT status FROM publish_requests WHERE id = $1",
-          [claimedPub.id],
-        );
-        const tag = await store.pool.query<{ status: string }>(
-          "SELECT status FROM artifact_tags WHERE id = $1",
-          [claimedTag.id],
-        );
+        const pub = await store.pool.query<{ status: string }>("SELECT status FROM publish_requests WHERE id = $1", [
+          claimedPub.id,
+        ]);
+        const tag = await store.pool.query<{ status: string }>("SELECT status FROM artifact_tags WHERE id = $1", [
+          claimedTag.id,
+        ]);
         if (pub.rows[0]?.status === "published" && tag.rows[0]?.status === "published") break;
         await new Promise((r) => setTimeout(r, 25));
       }
@@ -3050,11 +3392,13 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       expect(workerB.claim_token).not.toBe(workerA.claim_token);
 
       // Worker A's late results must not overwrite worker B's active claim.
-      expect(await store.markPublishDone(workerA.id, {
-        attempt: workerA.attempts,
-        replyUri: "stale",
-        claimToken: workerA.claim_token,
-      })).toBe(false);
+      expect(
+        await store.markPublishDone(workerA.id, {
+          attempt: workerA.attempts,
+          replyUri: "stale",
+          claimToken: workerA.claim_token,
+        }),
+      ).toBe(false);
       expect((await store.get(key))?.reply_uri).toBeNull();
       await store.markPublishRetry(workerA.id, "late retry", workerA.attempts, workerA.claim_token);
       await store.markPublishFailed(workerA.id, "late failure", workerA.attempts, workerA.claim_token);
@@ -3088,13 +3432,19 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       expect(await store.reclaimUnstartedStaleArtifactTags(JEB_PUBKY, 60_000)).toBe(1);
       const tagB = (await store.claimPendingArtifactTag(JEB_PUBKY, TAG_MAX_ATTEMPTS, 60_000))!;
       expect(tagB.claim_token).not.toBe(tagA.claim_token);
-      await expect(store.markArtifactTagSendStarted(tagA.id, tagA.attempts, tagA.claim_token))
-        .rejects.toThrow("claim was superseded");
+      await expect(store.markArtifactTagSendStarted(tagA.id, tagA.attempts, tagA.claim_token)).rejects.toThrow(
+        "claim was superseded",
+      );
       expect(await store.markArtifactTagDone(tagA.id, "stale", tagA.claim_token)).toBe(0);
       await store.markArtifactTagRetry(tagA.id, "late retry", tagA.attempts, tagA.claim_token);
       await store.markArtifactTagFailed(tagA.id, "late failure", tagA.claim_token);
       expect(
-        await store.markArtifactTagDeferUnanswered(tagA.id, "TagsBlockedError: replies switch on", tagA.attempts, tagA.claim_token),
+        await store.markArtifactTagDeferUnanswered(
+          tagA.id,
+          "TagsBlockedError: replies switch on",
+          tagA.attempts,
+          tagA.claim_token,
+        ),
       ).toBe(0);
       const curTag = await store.pool.query<{ status: string; attempts: number }>(
         "SELECT status, attempts FROM artifact_tags WHERE id = $1",
@@ -3154,10 +3504,9 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       const deadline = Date.now() + 5_000;
       let markedFailed = false;
       while (Date.now() < deadline) {
-        const cur = await store.pool.query<{ status: string }>(
-          "SELECT status FROM artifact_tags WHERE post_uri = $1",
-          [key],
-        );
+        const cur = await store.pool.query<{ status: string }>("SELECT status FROM artifact_tags WHERE post_uri = $1", [
+          key,
+        ]);
         if (cur.rows[0]?.status === "failed") {
           markedFailed = true;
           break;

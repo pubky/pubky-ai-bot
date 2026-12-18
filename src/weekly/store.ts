@@ -143,16 +143,9 @@ export async function listUnincludedFeedbackSinceSafe(
   }
 }
 
-export async function markFeedbackIncluded(
-  db: WeeklyQueryable,
-  ids: number[],
-  postUri: string,
-): Promise<void> {
+export async function markFeedbackIncluded(db: WeeklyQueryable, ids: number[], postUri: string): Promise<void> {
   if (ids.length === 0) return;
-  await db.query(`UPDATE feedback_items SET included_in_post_uri = $2 WHERE id = ANY($1::bigint[])`, [
-    ids,
-    postUri,
-  ]);
+  await db.query(`UPDATE feedback_items SET included_in_post_uri = $2 WHERE id = ANY($1::bigint[])`, [ids, postUri]);
 }
 
 export async function getWeeklyPost(
@@ -214,10 +207,7 @@ export async function finishWeeklySlot(
   );
 }
 
-export async function listTrackedProjects(
-  db: WeeklyQueryable,
-  status?: ProjectStatus,
-): Promise<TrackedProject[]> {
+export async function listTrackedProjects(db: WeeklyQueryable, status?: ProjectStatus): Promise<TrackedProject[]> {
   const r = status
     ? await db.query(
         `SELECT id, name, aliases, tags, pubky_ids, status FROM tracked_projects WHERE status = $1 ORDER BY name`,
@@ -227,10 +217,7 @@ export async function listTrackedProjects(
   return r.rows.map(mapProject);
 }
 
-export async function listTrackedProjectsSafe(
-  db: WeeklyQueryable,
-  status?: ProjectStatus,
-): Promise<TrackedProject[]> {
+export async function listTrackedProjectsSafe(db: WeeklyQueryable, status?: ProjectStatus): Promise<TrackedProject[]> {
   try {
     return await listTrackedProjects(db, status);
   } catch (e) {
@@ -242,10 +229,9 @@ export async function listTrackedProjectsSafe(
 }
 
 export async function getTrackedProject(db: WeeklyQueryable, id: string): Promise<TrackedProject | null> {
-  const r = await db.query(
-    `SELECT id, name, aliases, tags, pubky_ids, status FROM tracked_projects WHERE id = $1`,
-    [id],
-  );
+  const r = await db.query(`SELECT id, name, aliases, tags, pubky_ids, status FROM tracked_projects WHERE id = $1`, [
+    id,
+  ]);
   return r.rows[0] ? mapProject(r.rows[0]) : null;
 }
 
@@ -350,10 +336,7 @@ export async function authorExcluded(
 }
 
 /** Queued rows created before the start of today in `timeZone` (fire day has ended). */
-export async function reapStaleWeeklyQueued(
-  db: WeeklyQueryable,
-  cutoff: Date,
-): Promise<number> {
+export async function reapStaleWeeklyQueued(db: WeeklyQueryable, cutoff: Date): Promise<number> {
   const r = await db.query(
     `UPDATE weekly_posts SET status = 'skipped'
      WHERE status = 'queued' AND post_uri IS NULL AND created_at < $1`,
@@ -396,9 +379,7 @@ export async function markWeeklyPublished(
 }
 
 /** Latest skipped unpublished week per series (operator health). */
-export async function lastSkippedWeeklyBySeries(
-  db: WeeklyQueryable,
-): Promise<Partial<Record<WeeklySeries, string>>> {
+export async function lastSkippedWeeklyBySeries(db: WeeklyQueryable): Promise<Partial<Record<WeeklySeries, string>>> {
   const r = await db.query<{ series: WeeklySeries; week_key: string }>(
     `SELECT DISTINCT ON (series) series, week_key
      FROM weekly_posts
@@ -495,9 +476,10 @@ export async function recoverLegacyWeeklyPost(
     }
     const replacementId = buildStandalonePost(opts.botPk, old.content, "long").id;
     const replacementMentionKey = `weekly-recovery:${standaloneMentionKey({ content: old.content, kind: "long" })}`;
-    const replacementUri = writerConfigFromEnv().writerEpoch === "v1"
-      ? buildUri(opts.botPk, "post", replacementId)
-      : `pubky://${opts.botPk}/pub/pubky.app/posts/${replacementId}`;
+    const replacementUri =
+      writerConfigFromEnv().writerEpoch === "v1"
+        ? buildUri(opts.botPk, "post", replacementId)
+        : `pubky://${opts.botPk}/pub/pubky.app/posts/${replacementId}`;
     if (opts.dryRun) {
       await c.query("ROLLBACK");
       return { status: "dry-run", oldUri, replacementUri };

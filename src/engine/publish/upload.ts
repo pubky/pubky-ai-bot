@@ -168,7 +168,9 @@ export function ownMediaReference(raw: string, botPk: string): string {
   try {
     const parsed = parseUri(uri);
     if (parsed.owner === botPk && parsed.kind === "file" && parsed.root === "public") return uri;
-  } catch { /* Fall through to the operator-facing error. */ }
+  } catch {
+    /* Fall through to the operator-facing error. */
+  }
   throw new Error("Expected a public file URI under the bot key");
 }
 
@@ -178,9 +180,11 @@ export async function putMedia(transport: Transport, media: MediaUpload): Promis
 }
 
 export function describeMedia(botPk: string, media: MediaUpload): string {
-  return [
-    ...(media.metadata ? [`blob path: ${media.bytesPath}`, `blob uri: pubky://${botPk}${media.bytesPath}`] : []),
-    `file path: ${media.metadata?.path ?? media.bytesPath}`,
-    `file uri: ${media.fileUrl}`,
-  ].join("\n") + "\n";
+  return (
+    [
+      ...(media.metadata ? [`blob path: ${media.bytesPath}`, `blob uri: pubky://${botPk}${media.bytesPath}`] : []),
+      `file path: ${media.metadata?.path ?? media.bytesPath}`,
+      `file uri: ${media.fileUrl}`,
+    ].join("\n") + "\n"
+  );
 }

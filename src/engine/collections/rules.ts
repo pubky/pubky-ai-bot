@@ -143,11 +143,17 @@ export function ruleMatchesPost(rule: CollectionRule, post: PublishedPost): bool
   return false;
 }
 
-export function matchingCollectionKeys(post: PublishedPost, rules: readonly CollectionRule[] = JEB_COLLECTION_RULES): string[] {
+export function matchingCollectionKeys(
+  post: PublishedPost,
+  rules: readonly CollectionRule[] = JEB_COLLECTION_RULES,
+): string[] {
   return rules.filter((r) => ruleMatchesPost(r, post)).map((r) => r.collection_key);
 }
 
-export function ruleByKey(key: string, rules: readonly CollectionRule[] = JEB_COLLECTION_RULES): CollectionRule | undefined {
+export function ruleByKey(
+  key: string,
+  rules: readonly CollectionRule[] = JEB_COLLECTION_RULES,
+): CollectionRule | undefined {
   return rules.find((r) => r.collection_key === key);
 }
 

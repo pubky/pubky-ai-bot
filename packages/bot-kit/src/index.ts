@@ -15,12 +15,7 @@ export * from "./nexus/tools.js";
 // policy
 export type { Queryable } from "./queue/queryable.js";
 export * from "./policy/switches.js";
-export {
-  killSwitchOn,
-  switchOn,
-  setSwitch,
-  type SwitchStore,
-} from "./queue/switch-store.js";
+export { killSwitchOn, switchOn, setSwitch, type SwitchStore } from "./queue/switch-store.js";
 // end policy
 
 // security

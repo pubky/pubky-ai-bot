@@ -52,7 +52,16 @@ import {
   type PersonaWorkSnapshot,
 } from "../src/personas/runtime.js";
 
-export const DRILL_SWITCHES = ["global", "replies", "generation", "consumption", "scout", "web", "proactive", "weekly"] as const;
+export const DRILL_SWITCHES = [
+  "global",
+  "replies",
+  "generation",
+  "consumption",
+  "scout",
+  "web",
+  "proactive",
+  "weekly",
+] as const;
 export type DrillSwitchName = (typeof DRILL_SWITCHES)[number];
 
 export const DEFAULT_DEADLINE_MS = 60_000;
@@ -116,9 +125,7 @@ export class DbSwitchController implements SwitchController {
   constructor(private readonly store: Store) {}
 
   async snapshot(): Promise<SwitchSnapshot> {
-    const r = await this.store.pool.query<{ name: string; on_flag: boolean }>(
-      "SELECT name, on_flag FROM switches",
-    );
+    const r = await this.store.pool.query<{ name: string; on_flag: boolean }>("SELECT name, on_flag FROM switches");
     const switches: Record<string, boolean> = {};
     for (const row of r.rows) switches[row.name] = row.on_flag === true;
     return { switches, killSwitch: await this.store.killSwitchOn() };
@@ -139,9 +146,7 @@ export class DbSwitchController implements SwitchController {
         await this.store.setSwitch(n, false);
       }
     }
-    await this.store.pool.query("UPDATE kill_switch SET disabled = $1 WHERE id = 1", [
-      snapshot.killSwitch,
-    ]);
+    await this.store.pool.query("UPDATE kill_switch SET disabled = $1 WHERE id = 1", [snapshot.killSwitch]);
   }
 }
 
@@ -241,7 +246,9 @@ export class PublishRefusalProbe implements Probe {
        SELECT mention_key, mention_key, $4, (SELECT id FROM proof), '[]'::jsonb FROM mention
        RETURNING id`,
       [
-        key, DRILL_SUBJECT_PK, this.persona ? JSON.stringify(personaSnapshotTrace(this.persona)) : null,
+        key,
+        DRILL_SUBJECT_PK,
+        this.persona ? JSON.stringify(personaSnapshotTrace(this.persona)) : null,
         "kill-switch drill probe (safe to delete)",
       ],
     );
@@ -358,7 +365,9 @@ class StandalonePublishRefusalProbe implements Probe {
     }
     if (status === "failed") return false;
     if (attempts > 0) {
-      throw new ProbeViolationError(`standalone publish burned attempt (attempts=${attempts}) while ${this.gate} switch on`);
+      throw new ProbeViolationError(
+        `standalone publish burned attempt (attempts=${attempts}) while ${this.gate} switch on`,
+      );
     }
     if (status === "retry" && lastError !== null && lastError.includes(`${this.gate} switch on`)) {
       return true;
@@ -449,11 +458,7 @@ export class WorkSuppressionProbe implements Probe {
     await this.db.query(
       `INSERT INTO work_queue (mention_key, author, kind, payload, status)
        VALUES ($1, $2, 'mention', $3::jsonb, 'queued')`,
-      [
-        key,
-        DRILL_SUBJECT_PK,
-        JSON.stringify({ mentionKey: key, ...(this.persona ? { persona: this.persona } : {}) }),
-      ],
+      [key, DRILL_SUBJECT_PK, JSON.stringify({ mentionKey: key, ...(this.persona ? { persona: this.persona } : {}) })],
     );
   }
 
@@ -730,14 +735,14 @@ export function formatTable(results: DrillResult[], meta: DrillMeta): string {
   const lines: string[] = [];
   lines.push(`kill-switch drill  target=${meta.target}  deadline=${meta.deadlineMs} ms  started=${meta.startedAt}`);
   lines.push("");
-  lines.push(`${"switch".padEnd(13)}${"time-to-effect".padStart(17)}${"time-to-recover".padStart(18)}${"result".padStart(9)}`);
+  lines.push(
+    `${"switch".padEnd(13)}${"time-to-effect".padStart(17)}${"time-to-recover".padStart(18)}${"result".padStart(9)}`,
+  );
   lines.push(`${"-".repeat(12)} ${"-".repeat(16)} ${"-".repeat(17)} ${"-".repeat(6)}`);
   for (const r of results) {
     const eff = r.effectMs === null ? "-" : `${r.effectMs} ms`;
     const rec = r.recoverMs === null ? "-" : `${r.recoverMs} ms`;
-    lines.push(
-      `${r.switch.padEnd(13)}${eff.padStart(17)}${rec.padStart(18)}${(r.ok ? "pass" : "FAIL").padStart(9)}`,
-    );
+    lines.push(`${r.switch.padEnd(13)}${eff.padStart(17)}${rec.padStart(18)}${(r.ok ? "pass" : "FAIL").padStart(9)}`);
   }
   const failed = results.filter((r) => !r.ok);
   for (const f of failed) lines.push(`error ${f.switch}: ${f.error ?? "unknown"}`);
@@ -933,8 +938,7 @@ export function buildProbes(
     else if (name === "web") probes.web = new WebToolProbe(store, probeConfigs().webCfg);
     else if (name === "proactive")
       probes.proactive = new ProactivePublishRefusalProbe(querier, seq, clock, args.suppressMs);
-    else if (name === "weekly")
-      probes.weekly = new WeeklyPublishRefusalProbe(querier, seq, clock, args.suppressMs);
+    else if (name === "weekly") probes.weekly = new WeeklyPublishRefusalProbe(querier, seq, clock, args.suppressMs);
   }
   return probes;
 }

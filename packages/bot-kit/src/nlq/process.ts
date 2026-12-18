@@ -5,7 +5,14 @@ import { ScoutClient } from "../scout/client.js";
 import { ensureScoutSchemaCache, refreshScoutSchema, stopScoutSchemaCache } from "../scout/schema-cache.js";
 import type { ScoutToolsConfig } from "../scout/scout-config.js";
 import type { IntentRegexTables } from "./intent.js";
-import { assertNlqBindAllowed, isLoopbackBind, listenNlq, nlqBind, parseNlqDailyQueries, parseNlqPort } from "./http.js";
+import {
+  assertNlqBindAllowed,
+  isLoopbackBind,
+  listenNlq,
+  nlqBind,
+  parseNlqDailyQueries,
+  parseNlqPort,
+} from "./http.js";
 
 export type NlqProcessConfig = ScoutToolsConfig & {
   nexusUrl?: string;

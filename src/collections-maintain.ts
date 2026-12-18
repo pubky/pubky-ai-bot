@@ -67,17 +67,23 @@ export async function recordPublishedStandalone(
   db?: Queryable,
 ): Promise<void> {
   const keys = matchingCollectionKeys({ uri: row.uri, kind: row.kind, self_tags: row.selfTags, series: row.series });
-  await store.seedCollectionRules(JEB_COLLECTION_RULES.filter((rule) => keys.includes(rule.collection_key)), db);
-  await store.upsertPublished({
-    collectionKeys: keys,
-    uri: row.uri,
-    postId: row.postId,
-    kind: row.kind,
-    content: row.content,
-    selfTags: row.selfTags,
-    series: row.series ?? null,
-    publishRequestId: row.publishRequestId,
-  }, db);
+  await store.seedCollectionRules(
+    JEB_COLLECTION_RULES.filter((rule) => keys.includes(rule.collection_key)),
+    db,
+  );
+  await store.upsertPublished(
+    {
+      collectionKeys: keys,
+      uri: row.uri,
+      postId: row.postId,
+      kind: row.kind,
+      content: row.content,
+      selfTags: row.selfTags,
+      series: row.series ?? null,
+      publishRequestId: row.publishRequestId,
+    },
+    db,
+  );
 }
 
 export async function appendPublishedToCollections(store: Store, post: PublishedPost): Promise<string[]> {
@@ -125,13 +131,15 @@ async function updateCollection(store: Store, key: string, action: CollectionAct
     let items: string[];
     if (action === "rebuild") {
       const published = await store.listPublished(client);
-      items = distinctCollectionItems(published.filter((post) => matchingCollectionKeys(post, [rule]).length).map((p) => p.uri));
+      items = distinctCollectionItems(
+        published.filter((post) => matchingCollectionKeys(post, [rule]).length).map((p) => p.uri),
+      );
     } else {
       const current = await store.listCollectionItemUris(key, client);
       const additions = typeof action === "object" ? [...pending, action.append] : pending;
       items = distinctCollectionItems([...current, ...additions]);
       const unchanged = items.length === current.length && items.every((uri, index) => uri === current[index]);
-      if (unchanged && (action !== "reconcile" || await hasActivePublish(client, mentionKey))) {
+      if (unchanged && (action !== "reconcile" || (await hasActivePublish(client, mentionKey)))) {
         return { items: current, queued: false };
       }
     }

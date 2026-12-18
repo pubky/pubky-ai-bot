@@ -32,8 +32,14 @@ class TagFakeTransport implements Transport {
 
 class FakeTagStore implements TagStore {
   events: TagEvent[] = [];
-  queued: Array<{ postUri: string; label: string; approvedBy: string; id: number; status: string; tag_uri: string | null }> =
-    [];
+  queued: Array<{
+    postUri: string;
+    label: string;
+    approvedBy: string;
+    id: number;
+    status: string;
+    tag_uri: string | null;
+  }> = [];
   nextId = 1;
   repliesOn = false;
   proactiveOn = false;
@@ -49,7 +55,10 @@ class FakeTagStore implements TagStore {
   }
   async insertArtifactTag(row: { postUri: string; label: string; approvedBy: string }): Promise<boolean> {
     const exists = this.queued.some(
-      (q) => q.postUri === row.postUri && q.label === row.label && ["queued", "retry", "publishing", "published"].includes(q.status),
+      (q) =>
+        q.postUri === row.postUri &&
+        q.label === row.label &&
+        ["queued", "retry", "publishing", "published"].includes(q.status),
     );
     if (exists) return false;
     this.queued.push({ ...row, id: this.nextId++, status: "queued", tag_uri: null });
@@ -60,16 +69,26 @@ class FakeTagStore implements TagStore {
     if (!row) return null;
     return { id: row.id, post_uri: row.postUri, source_uris: [row.postUri], status: row.status, tag_uri: row.tag_uri };
   }
-  async withArtifactTag<T>(postUri: string, label: string, run: (tag: LockedArtifactTag | null) => Promise<T>): Promise<T> {
+  async withArtifactTag<T>(
+    postUri: string,
+    label: string,
+    run: (tag: LockedArtifactTag | null) => Promise<T>,
+  ): Promise<T> {
     const row = await this.getArtifactTag(postUri, label);
-    return run(row && {
-      ...row,
-      switchOn: (name) => this.switchOn(name),
-      personaSwitchOn: async () => false,
-      markPublished: (uri) => this.markArtifactTagDone(row.id, uri),
-      beginRevocation: async () => { throw new Error("unexpected revoke"); },
-      finishRevocation: async () => { throw new Error("unexpected revoke"); },
-    });
+    return run(
+      row && {
+        ...row,
+        switchOn: (name) => this.switchOn(name),
+        personaSwitchOn: async () => false,
+        markPublished: (uri) => this.markArtifactTagDone(row.id, uri),
+        beginRevocation: async () => {
+          throw new Error("unexpected revoke");
+        },
+        finishRevocation: async () => {
+          throw new Error("unexpected revoke");
+        },
+      },
+    );
   }
   selfTagUris: Array<{ replyUri: string; tagUris: string[] }> = [];
 
@@ -132,10 +151,7 @@ describe("applyTags capability gates", () => {
   it("artifact mode with empty approvedBy is refused", async () => {
     const store = new FakeTagStore();
     await expect(
-      applyTags(
-        { targetUri: FOREIGN_URI, labels: ["debate"], mode: "artifact", approvedBy: "   " },
-        { store },
-      ),
+      applyTags({ targetUri: FOREIGN_URI, labels: ["debate"], mode: "artifact", approvedBy: "   " }, { store }),
     ).rejects.toThrow(/approvedBy is required/);
     expect(store.queued).toHaveLength(0);
   });
@@ -152,10 +168,7 @@ describe("applyTags capability gates", () => {
   it("denylisted person label is refused (artifact)", async () => {
     const store = new FakeTagStore();
     await expect(
-      applyTags(
-        { targetUri: FOREIGN_URI, labels: ["john-carvalho"], mode: "artifact", approvedBy: "op" },
-        { store },
-      ),
+      applyTags({ targetUri: FOREIGN_URI, labels: ["john-carvalho"], mode: "artifact", approvedBy: "op" }, { store }),
     ).rejects.toThrow(/invalid tag label/);
     expect(store.queued).toHaveLength(0);
   });

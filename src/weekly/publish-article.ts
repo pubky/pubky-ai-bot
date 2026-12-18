@@ -57,8 +57,8 @@ export async function enqueueWeeklyArticle(
     // snapshot-and-drain so it either sees this request or prevents it.
     await client.query("SELECT pg_advisory_xact_lock($1)", [JEB_MAINTENANCE_SWITCH_LOCK]);
     if (
-      await switchOnSql(client, "weekly_schedule", { cacheTtlMs: 0 }) ||
-      await switchOnSql(client, "weekly", { cacheTtlMs: 0 })
+      (await switchOnSql(client, "weekly_schedule", { cacheTtlMs: 0 })) ||
+      (await switchOnSql(client, "weekly", { cacheTtlMs: 0 }))
     ) {
       await client.query("ROLLBACK");
       return { markdown, inserted: false };
@@ -71,15 +71,28 @@ export async function enqueueWeeklyArticle(
       );
       await client.query("COMMIT");
       const row = existing.rows[0];
-      return { markdown, mentionKey: row?.mention_key ?? mentionKey, postUri: row?.post_uri ?? undefined, inserted: false };
+      return {
+        markdown,
+        mentionKey: row?.mention_key ?? mentionKey,
+        postUri: row?.post_uri ?? undefined,
+        inserted: false,
+      };
     }
 
     const botPk = cfg.botPk;
     const queued = await enqueueStandalonePost(store, {
-      content, kind: "long", botPk, approvedBy: WEEKLY_APPROVED_BY, categories: tags, client,
+      content,
+      kind: "long",
+      botPk,
+      approvedBy: WEEKLY_APPROVED_BY,
+      categories: tags,
+      client,
     });
-    let postUri = botPk ? (epoch === "v1" ? buildUri(botPk, "post", queued.postId)
-      : `pubky://${botPk}/pub/pubky.app/posts/${queued.postId}`) : null;
+    let postUri = botPk
+      ? epoch === "v1"
+        ? buildUri(botPk, "post", queued.postId)
+        : `pubky://${botPk}/pub/pubky.app/posts/${queued.postId}`
+      : null;
     let published = false;
     if (!queued.inserted) {
       const current = await client.query(
@@ -99,7 +112,10 @@ export async function enqueueWeeklyArticle(
       );
     }
     await finishWeeklySlot(client, opts.series, opts.weekKey, {
-      status: published ? "published" : "queued", postUri, mentionKey: queued.mentionKey, tags,
+      status: published ? "published" : "queued",
+      postUri,
+      mentionKey: queued.mentionKey,
+      tags,
     });
     if (opts.article.feedbackIds?.length && postUri) {
       await markFeedbackIncluded(client, opts.article.feedbackIds, postUri);

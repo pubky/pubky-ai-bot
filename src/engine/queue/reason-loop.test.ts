@@ -56,9 +56,7 @@ class MemoryWorkStore implements WorkStore {
   }
 
   async claimWork(): Promise<WorkItem | null> {
-    const queued = [...this.rows.values()]
-      .filter((r) => r.status === "queued")
-      .sort((a, b) => a.id - b.id);
+    const queued = [...this.rows.values()].filter((r) => r.status === "queued").sort((a, b) => a.id - b.id);
     const row = queued[0];
     if (!row) return null;
     row.status = "claimed";

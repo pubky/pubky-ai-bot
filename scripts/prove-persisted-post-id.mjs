@@ -16,11 +16,7 @@ const BUILT = postIdFromUnixMs(Date.UTC(2025, 5, 1));
 assert.equal(timestampMsFromPostId(LEGACY_HEX_ID), null, "incident hex must not decode as a timestamp id");
 
 const reused = reuseValidPersistedPostId(LEGACY_HEX_ID, BUILT);
-assert.equal(
-  reused,
-  BUILT,
-  `legacy hex persisted id must fall back to builder id; got ${reused}`,
-);
+assert.equal(reused, BUILT, `legacy hex persisted id must fall back to builder id; got ${reused}`);
 assert.notEqual(timestampMsFromPostId(reused), null);
 
 assert.equal(reuseValidPersistedPostId(null, BUILT), BUILT);

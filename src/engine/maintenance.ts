@@ -114,11 +114,7 @@ export function notificationEffectiveTimestampMs(n: Notification, nowMs?: number
 }
 
 /** True when a notification's effective timestamp falls inside any completed maintenance window. */
-export function isInMaintenanceWindow(
-  n: Notification,
-  windows: readonly MaintenanceWindow[],
-  nowMs?: number,
-): boolean {
+export function isInMaintenanceWindow(n: Notification, windows: readonly MaintenanceWindow[], nowMs?: number): boolean {
   if (windows.length === 0) return false;
   const effectiveTs = notificationEffectiveTimestampMs(n, nowMs);
   if (effectiveTs === null) return false;
@@ -126,11 +122,7 @@ export function isInMaintenanceWindow(
 }
 
 /** True when a mention/reply notification was created strictly before the maintenance window started. */
-export function isPreMaintenanceNotification(
-  n: Notification,
-  windowStartMs: number,
-  nowMs?: number,
-): boolean {
+export function isPreMaintenanceNotification(n: Notification, windowStartMs: number, nowMs?: number): boolean {
   const effectiveTs = notificationEffectiveTimestampMs(n, nowMs);
   return effectiveTs !== null && effectiveTs < windowStartMs;
 }
@@ -283,9 +275,7 @@ export async function assertGlobalPauseWithSnapshot(
   }
   const counts = await activeQueueCounts(db);
   if (!opts.allowUndrained && !queuesDrained(counts)) {
-    throw new Error(
-      `refusing global pause while queues are still active (${formatQueueCounts(counts)}); drain first`,
-    );
+    throw new Error(`refusing global pause while queues are still active (${formatQueueCounts(counts)}); drain first`);
   }
   const names = ["global", ...ALL_SWITCHES];
   await db.query(
@@ -364,7 +354,9 @@ export async function verifyPreMaintenanceAccounted(opts: {
   const requireSavedPause = opts.requireSavedPause ?? true;
   const savedSnap = await readMaintenanceSwitchSnapshot(opts.db);
   if (requireSavedPause && !savedSnap) {
-    throw new Error("maintenance_switch_snapshot missing; cannot verify or advance cursor without a saved pause snapshot");
+    throw new Error(
+      "maintenance_switch_snapshot missing; cannot verify or advance cursor without a saved pause snapshot",
+    );
   }
   const resolvedStartMs = opts.windowStartMs ?? savedSnap?.windowStartMs;
   if (resolvedStartMs === undefined) {
@@ -377,7 +369,9 @@ export async function verifyPreMaintenanceAccounted(opts: {
     opts.windowEndMs < MIN_UNIX_MS ||
     opts.windowEndMs < resolvedStartMs
   ) {
-    throw new Error(`invalid maintenance window [${resolvedStartMs}, ${opts.windowEndMs}] (Unix milliseconds required)`);
+    throw new Error(
+      `invalid maintenance window [${resolvedStartMs}, ${opts.windowEndMs}] (Unix milliseconds required)`,
+    );
   }
   if (savedSnap && opts.windowStartMs !== undefined && opts.windowStartMs !== savedSnap.windowStartMs) {
     throw new Error(
@@ -387,9 +381,7 @@ export async function verifyPreMaintenanceAccounted(opts: {
   const refNowMs = opts.nowMs ?? (await databaseNowMs(opts.db));
   const maxSkewMs = Math.max(0, Math.floor(opts.maxFutureSkewMs ?? DEFAULT_MAX_FUTURE_SKEW_MS));
   if (opts.windowEndMs > refNowMs + maxSkewMs) {
-    throw new Error(
-      `maintenance window end exceeds reference clock by more than ${maxSkewMs}ms`,
-    );
+    throw new Error(`maintenance window end exceeds reference clock by more than ${maxSkewMs}ms`);
   }
 
   const globalPaused = await isGlobalPauseActive(opts.db);
@@ -523,7 +515,8 @@ export async function verifyPreMaintenanceAccounted(opts: {
   if (requireSavedPause && !globalPaused) {
     reason = "global pause is not active; run maintenance-global-pause before advancing cursor";
   } else if (missingCursor) {
-    reason = "no initialized cursor for this bot and Nexus URL; check the exact ingest settings, including trailing slashes";
+    reason =
+      "no initialized cursor for this bot and Nexus URL; check the exact ingest settings, including trailing slashes";
   } else if (truncated) {
     reason = `notification listing truncated after ${maxPages} pages (${collected.length} items); cannot verify all pre-maintenance mentions`;
   } else if (malformed.length > 0) {
@@ -633,7 +626,11 @@ export async function advanceCursorForMaintenanceWindow(opts: {
         return {
           advanced: false,
           cursor: verification.cursor,
-          verification: { ...verification, ok: false, reason: "ingest cursor changed or vanished before cursor advance" },
+          verification: {
+            ...verification,
+            ok: false,
+            reason: "ingest cursor changed or vanished before cursor advance",
+          },
         };
       }
     }

@@ -103,7 +103,16 @@ describe("parseArgs", () => {
 
   it("defaults to all switches, 60 s deadline, local target", () => {
     const args = parseArgs(["--health-port", "9000"], env);
-    expect(args.only).toEqual(["global", "replies", "generation", "consumption", "scout", "web", "proactive", "weekly"]);
+    expect(args.only).toEqual([
+      "global",
+      "replies",
+      "generation",
+      "consumption",
+      "scout",
+      "web",
+      "proactive",
+      "weekly",
+    ]);
     expect(args.deadlineMs).toBe(60_000);
     expect(args.target).toBe("local");
     expect(args.json).toBe(false);
@@ -161,11 +170,7 @@ describe("baseline guard", () => {
 });
 
 describe("drillOne", () => {
-  const opts = (
-    controller: FakeController,
-    probe: Probe,
-    clock: FakeClock,
-  ): DrillOptions => ({
+  const opts = (controller: FakeController, probe: Probe, clock: FakeClock): DrillOptions => ({
     controller,
     probes: { replies: probe },
     clock,
@@ -364,7 +369,7 @@ describe("PublishRefusalProbe", () => {
   });
 
   it("a vanished probe row is counter-evidence", async () => {
-    const db = fakeQuerier(text => text.includes("INSERT INTO publish_requests") ? [{ id: 1 }] : []);
+    const db = fakeQuerier((text) => (text.includes("INSERT INTO publish_requests") ? [{ id: 1 }] : []));
     const probe = new PublishRefusalProbe(db, "unit", 8);
     await probe.arm();
     await expect(probe.effect()).rejects.toThrow(ProbeViolationError);
@@ -627,7 +632,11 @@ describe("kill-switch drill (test database)", () => {
 describe("drill probes under a persona-bound reason and publish runtime", () => {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
   const persona = createRuntimePersona(
-    loadPersonaRegistry({ repositoryRoot: root, manifestDir: path.join(root, "personas"), enabledPersonaIds: ["jeb"] }).get("jeb"),
+    loadPersonaRegistry({
+      repositoryRoot: root,
+      manifestDir: path.join(root, "personas"),
+      enabledPersonaIds: ["jeb"],
+    }).get("jeb"),
     { appUrl: "https://pubky.app" },
   );
   const snapshot = personaWorkSnapshot(persona);
@@ -638,7 +647,9 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
     putJson: async () => {
       throw new Error("drill probe must not PUT while the switch is on");
     },
-    putBytes: async () => { throw new Error("unexpected PUT"); },
+    putBytes: async () => {
+      throw new Error("unexpected PUT");
+    },
     getJson: async () => null,
     deleteJson: async () => {},
     listPosts: async () => [],
@@ -669,11 +680,13 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
     const probe = new WorkSuppressionProbe(querier(), new FakeClock(), 10_000, 61616, snapshot);
     await probe.arm();
     const key = drillPostUri("generation", 61616);
-    const row = await store.pool.query<{ payload: unknown }>("SELECT payload FROM work_queue WHERE mention_key = $1", [key]);
+    const row = await store.pool.query<{ payload: unknown }>("SELECT payload FROM work_queue WHERE mention_key = $1", [
+      key,
+    ]);
     expect(row.rows[0]?.payload).toEqual({ mentionKey: key, persona: snapshot });
-    expect(await rejectInvalidPersonaWorkSnapshot(store, { mention_key: key, payload: row.rows[0]?.payload }, persona)).toBe(
-      false,
-    );
+    expect(
+      await rejectInvalidPersonaWorkSnapshot(store, { mention_key: key, payload: row.rows[0]?.payload }, persona),
+    ).toBe(false);
     await probe.cleanup();
   });
 
@@ -735,7 +748,9 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
       await expect(second.arm()).rejects.toMatchObject({ code: "23505" });
       await second.cleanup();
       expect(await store.claimPublish(JEB_PUBKY, 5)).toBeNull();
-      const origin = await store.pool.query("SELECT mention_key FROM weekly_posts WHERE series = 'updates' AND week_key = '0000-W00'");
+      const origin = await store.pool.query(
+        "SELECT mention_key FROM weekly_posts WHERE series = 'updates' AND week_key = '0000-W00'",
+      );
       expect(origin.rows).toEqual([{ mention_key: row!.mention_key }]);
     });
   });
@@ -751,7 +766,9 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
         expect(row?.mention_key).toBe(drillPostUri("drill-nopersona", 71717));
         await publishOne(store, noPut, cfg, row!, hooks);
         expect(await probe.effect()).toBe(false);
-        const refused = await store.pool.query("SELECT status, last_error FROM publish_requests WHERE id = $1", [row!.id]);
+        const refused = await store.pool.query("SELECT status, last_error FROM publish_requests WHERE id = $1", [
+          row!.id,
+        ]);
         expect(refused.rows[0]).toEqual({ status: "failed", last_error: "invalid or missing persona snapshot" });
       });
     } finally {
@@ -810,10 +827,12 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
           } catch (error) {
             await store.markPublishDeferred(row.id, row.attempts, String(error), row.claim_token);
           }
-          const refused = await store.pool.query<{ status: string; attempts: number; reserving_claims: number; last_error: string | null }>(
-            "SELECT status, attempts, reserving_claims, last_error FROM publish_requests WHERE id = $1",
-            [row.id],
-          );
+          const refused = await store.pool.query<{
+            status: string;
+            attempts: number;
+            reserving_claims: number;
+            last_error: string | null;
+          }>("SELECT status, attempts, reserving_claims, last_error FROM publish_requests WHERE id = $1", [row.id]);
           expect(refused.rows[0]?.status).toBe("retry");
           expect(refused.rows[0]?.attempts).toBe(0);
           expect(refused.rows[0]?.reserving_claims).toBe(0);
@@ -830,14 +849,18 @@ describe("drill probes under a persona-bound reason and publish runtime", () => 
           expect(await probe.recovered()).toBe(true);
           expect(writes).toBe(1);
           expect([...files.keys()][0]).toMatch(/^\/pub\/social\/v1\/posts\//);
-          const origin = await store.pool.query("SELECT status, week_key FROM weekly_posts WHERE mention_key = $1", [key]);
+          const origin = await store.pool.query("SELECT status, week_key FROM weekly_posts WHERE mention_key = $1", [
+            key,
+          ]);
           expect(origin.rows).toEqual(name === "weekly" ? [{ status: "published", week_key: "0000-W00" }] : []);
         });
         expect(await store.get(key!)).toBeNull();
         for (const table of ["publish_requests", "evidence", "weekly_posts"]) {
           expect((await store.pool.query(`SELECT 1 FROM ${table} WHERE mention_key = $1`, [key])).rowCount).toBe(0);
         }
-        expect((await store.pool.query("SELECT 1 FROM published WHERE publish_request_id = $1", [requestId])).rowCount).toBe(0);
+        expect(
+          (await store.pool.query("SELECT 1 FROM published WHERE publish_request_id = $1", [requestId])).rowCount,
+        ).toBe(0);
       } finally {
         await controller.restore(baseline);
       }

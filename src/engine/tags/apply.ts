@@ -3,10 +3,21 @@ import { getWriterEpoch } from "../publish/homeserver.js";
 import { isStorageNotFound, type WriterEpoch } from "../publish/writer-epoch.js";
 import { PubkySpecsBuilder } from "pubky-app-specs";
 import type { Transport } from "../publish/homeserver.js";
-import { enqueuePostTag, proactiveBlocked, repliesBlocked, TagsBlockedError, type PublishGateConfig } from "../publish/publisher.js";
+import {
+  enqueuePostTag,
+  proactiveBlocked,
+  repliesBlocked,
+  TagsBlockedError,
+  type PublishGateConfig,
+} from "../publish/publisher.js";
 import { StoppingError } from "../../bot-kit/shutdown.js";
 import { parsePostUri, postIdentityKey } from "../../bot-kit/types.js";
-import { AUTO_ARTIFACT_APPROVER, filterOpenTags, isValidOpenTagLabel, rejectOpenTagReason } from "../../bot-kit/tags/policy.js";
+import {
+  AUTO_ARTIFACT_APPROVER,
+  filterOpenTags,
+  isValidOpenTagLabel,
+  rejectOpenTagReason,
+} from "../../bot-kit/tags/policy.js";
 import type { TagStore } from "./tag-store.js";
 
 export type ApplyTagsMode = "self" | "artifact";
@@ -136,8 +147,11 @@ export async function deleteArtifactTag(
   }
   paths.add(built.path);
   for (const path of paths) {
-    try { await transport.deleteJson(path); }
-    catch (error) { if (!isStorageNotFound(error)) throw error; }
+    try {
+      await transport.deleteJson(path);
+    } catch (error) {
+      if (!isStorageNotFound(error)) throw error;
+    }
   }
   return built.path;
 }
@@ -199,7 +213,11 @@ export async function applyTags(input: ApplyTagsInput, deps: ApplyTagsDeps): Pro
   for (const label of input.labels) {
     if (seen.has(label)) continue;
     seen.add(label);
-    const queued = await enqueuePostTag(deps.store, { postUri: input.targetUri, label, approvedBy }, isValidOpenTagLabel);
+    const queued = await enqueuePostTag(
+      deps.store,
+      { postUri: input.targetUri, label, approvedBy },
+      isValidOpenTagLabel,
+    );
     if (queued.inserted) inserted = true;
   }
 
@@ -214,7 +232,12 @@ export async function applyTags(input: ApplyTagsInput, deps: ApplyTagsDeps): Pro
 
   const uris: string[] = [];
   for (const label of seen) {
-    if (rejectOpenTagReason(label, { personTokens: input.personTokens, incrementSecurityEvent: deps.incrementSecurityEvent })) {
+    if (
+      rejectOpenTagReason(label, {
+        personTokens: input.personTokens,
+        incrementSecurityEvent: deps.incrementSecurityEvent,
+      })
+    ) {
       const row = await deps.store.getArtifactTag(input.targetUri, label);
       if (row) await deps.store.markArtifactTagFailed(row.id, "tag policy dropped outbound tag label");
       continue;
@@ -226,7 +249,7 @@ export async function applyTags(input: ApplyTagsInput, deps: ApplyTagsDeps): Pro
         return;
       }
       const checkGates = async () => {
-        if (await repliesBlocked(tag, cfg, envSwitchOn) || await proactiveBlocked(tag, cfg, envSwitchOn)) {
+        if ((await repliesBlocked(tag, cfg, envSwitchOn)) || (await proactiveBlocked(tag, cfg, envSwitchOn))) {
           throw new TagsBlockedError("artifact tag writes paused");
         }
       };

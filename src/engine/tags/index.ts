@@ -1,10 +1,4 @@
-export {
-  MAX_REPLY_TAGS,
-  isValidTagLabel,
-  toolsUsedInTrace,
-  suggestTags,
-  type SuggestTagsInput,
-} from "./suggest.js";
+export { MAX_REPLY_TAGS, isValidTagLabel, toolsUsedInTrace, suggestTags, type SuggestTagsInput } from "./suggest.js";
 export { proposeOpenTags, type ProposeOpenTagsInput } from "./propose.js";
 export {
   MAX_OPEN_TAGS,
@@ -20,7 +14,12 @@ export {
   isAutoArtifactApprover,
   tagLabelMaxChars,
 } from "../../bot-kit/tags/policy.js";
-export { TAG_SLUR_DENYLIST, TAG_PERSON_DENYLIST, isDeniedPersonTag, isDeniedSlurTag } from "../../bot-kit/tags/denylist.js";
+export {
+  TAG_SLUR_DENYLIST,
+  TAG_PERSON_DENYLIST,
+  isDeniedPersonTag,
+  isDeniedSlurTag,
+} from "../../bot-kit/tags/denylist.js";
 export {
   applyTags,
   putReplyTags,

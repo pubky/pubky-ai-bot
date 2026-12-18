@@ -5,7 +5,14 @@ import type { WriterEpoch } from "./engine/publish/writer-epoch.js";
 import { postAppUrl } from "./links.js";
 import { parsePostUri } from "./bot-kit/types.js";
 import { getValidationLimits, PubkySpecsBuilder } from "pubky-app-specs";
-import { detectImageContentType, planFileUpload, putMedia, type FileUploadPlan, type ImageContentType, type MediaUpload } from "./upload.js";
+import {
+  detectImageContentType,
+  planFileUpload,
+  putMedia,
+  type FileUploadPlan,
+  type ImageContentType,
+  type MediaUpload,
+} from "./upload.js";
 import { AI_ROLE_PROFILE_DISCLOSURE } from "./personas/disclosure.js";
 
 export const PROFILE_PATH = "/pub/pubky.app/profile.json";
@@ -72,20 +79,26 @@ export interface BuiltProfile {
 }
 
 /** Update operator-owned fields while preserving migrated media and extension values in the SDK's wire format. */
-export async function writeV1BotProfile(transport: Transport, profile: BuiltProfile, avatar?: MediaUpload): Promise<void> {
+export async function writeV1BotProfile(
+  transport: Transport,
+  profile: BuiltProfile,
+  avatar?: MediaUpload,
+): Promise<void> {
   if (!transport.getBytes) throw new Error("v1 profile updates require raw storage reads");
   const previous = decodeObject(profile.url, await transport.getBytes(profile.path), "user");
   const updated = profile.user;
   if (!updated) throw new Error("expected a v1 profile");
-  const links = updated.links?.map((link) => {
-    const prior = previous.links?.find((existing) => existing.url === link.url && existing.title === link.title);
-    return { ...prior, ...link };
-  }) ?? null;
+  const links =
+    updated.links?.map((link) => {
+      const prior = previous.links?.find((existing) => existing.url === link.url && existing.title === link.title);
+      return { ...prior, ...link };
+    }) ?? null;
   const body = encodeObject(profile.url, { ...previous, ...updated, links, image: updated.image ?? previous.image });
   assertOutboundClean(new TextDecoder().decode(body));
   if (avatar) await putMedia(transport, avatar);
   await transport.putBytes(profile.path, body);
-  if (!Buffer.from(body).equals(await transport.getBytes(profile.path))) throw new Error("profile readback did not match the update");
+  if (!Buffer.from(body).equals(await transport.getBytes(profile.path)))
+    throw new Error("profile readback did not match the update");
 }
 
 /** Operator-facing gate: the profile writer obeys the same write-path
@@ -155,7 +168,12 @@ export function planAvatarUpload(botPk: string, bytes: Uint8Array, filename: str
  * (PubkySpecsBuilder.createUser). Throws if the spec validation rejects
  * the object, so an invalid profile can never reach the homeserver.
  */
-export function buildBotProfile(botPk: string, links: BotProfileLinks, fields: BotProfileFields = {}, epoch: WriterEpoch = "v0"): BuiltProfile {
+export function buildBotProfile(
+  botPk: string,
+  links: BotProfileLinks,
+  fields: BotProfileFields = {},
+  epoch: WriterEpoch = "v0",
+): BuiltProfile {
   const name = fields.name ?? BOT_PROFILE_NAME;
   const bio = fields.bio ?? BOT_PROFILE_BIO;
   const status = fields.status === undefined ? BOT_STATUS : fields.status;
@@ -173,7 +191,9 @@ export function buildBotProfile(botPk: string, links: BotProfileLinks, fields: B
   }
   for (const link of linkList) {
     if (link.title.length > lim.linkTitleMax) {
-      throw new Error(`profile link title exceeds spec userLinkTitleMaxLength (${link.title.length} > ${lim.linkTitleMax})`);
+      throw new Error(
+        `profile link title exceeds spec userLinkTitleMaxLength (${link.title.length} > ${lim.linkTitleMax})`,
+      );
     }
     if (link.url.length > lim.linkUrlMax) {
       throw new Error(`profile link URL exceeds spec userLinkUrlMaxLength (${link.url.length} > ${lim.linkUrlMax})`);
@@ -187,7 +207,12 @@ export function buildBotProfile(botPk: string, links: BotProfileLinks, fields: B
       return { ...link, url: postAppUrl(author, postId) };
     });
     const profile = buildUser(botPk, { name, bio, image, status, links: publicLinks.length ? publicLinks : null });
-    return { path: profile.path, url: profile.url, json: JSON.parse(new TextDecoder().decode(profile.body)), user: profile.object };
+    return {
+      path: profile.path,
+      url: profile.url,
+      json: JSON.parse(new TextDecoder().decode(profile.body)),
+      user: profile.object,
+    };
   }
   const specs = new PubkySpecsBuilder(botPk);
   const { user, meta } = specs.createUser(name, bio, image, linkList.length ? linkList : null, status);

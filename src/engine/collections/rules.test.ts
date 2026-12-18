@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { appendItemIdempotent, JEB_COLLECTION_RULES, matchingCollectionKeys, ruleByKey, ruleMatchesPost } from "./rules.js";
+import {
+  appendItemIdempotent,
+  JEB_COLLECTION_RULES,
+  matchingCollectionKeys,
+  ruleByKey,
+  ruleMatchesPost,
+} from "./rules.js";
 
 describe("collection rule matching", () => {
   it("seeds the operator-requested collections", () => {

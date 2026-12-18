@@ -69,9 +69,7 @@ export interface TagStore extends ArtifactTagWriter {
 }
 
 export async function listArtifactTags(db: Queryable): Promise<ArtifactTagListRow[]> {
-  const r = await db.query(
-    `SELECT post_uri, label, status, tag_uri, approved_by FROM artifact_tags ORDER BY id`,
-  );
+  const r = await db.query(`SELECT post_uri, label, status, tag_uri, approved_by FROM artifact_tags ORDER BY id`);
   return r.rows.map((row) => ({
     post_uri: String(row.post_uri),
     label: String(row.label),

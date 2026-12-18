@@ -92,12 +92,7 @@ export function assemblePrompt(
     lines.push(`[${p.createdAt}] ${role} (${p.author}): ${content}`);
     if (used >= TOTAL_CONTEXT_CHARS) break;
   }
-  return [
-    identity.introLine(botPk),
-    "Thread (newest first):",
-    ...lines,
-    `Mention URI: ${mention.uri}`,
-  ].join("\n");
+  return [identity.introLine(botPk), "Thread (newest first):", ...lines, `Mention URI: ${mention.uri}`].join("\n");
 }
 
 export function asChainPost(view: PostView, user?: UserDetails | null): ChainPost {

@@ -1,9 +1,27 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { buildFile, buildPost, buildUri, decodeContent, decodeObject, editPost, encodeContent, encodeObject, parseUri, planPublish, type Post } from "pubky-social-specs";
+import {
+  buildFile,
+  buildPost,
+  buildUri,
+  decodeContent,
+  decodeObject,
+  editPost,
+  encodeContent,
+  encodeObject,
+  parseUri,
+  planPublish,
+  type Post,
+} from "pubky-social-specs";
 import { allocateUniquePostId, PUBKY_POST_ID_RE } from "../../bot-kit/crockford.js";
 import { parsePostUri, samePost } from "../../bot-kit/types.js";
-import { buildCollectionPost, buildReplyPost, buildStandalonePost, type CollectionLayout, type StandalonePostKind } from "./post.js";
+import {
+  buildCollectionPost,
+  buildReplyPost,
+  buildStandalonePost,
+  type CollectionLayout,
+  type StandalonePostKind,
+} from "./post.js";
 import { getWriterEpoch, type Published, type Transport } from "./homeserver.js";
 import { detectImageContentType, MAX_ATTACHMENT_BYTES } from "./upload.js";
 import { isStorageNotFound, type WriterEpoch } from "./writer-epoch.js";
@@ -11,7 +29,14 @@ import { isStorageNotFound, type WriterEpoch } from "./writer-epoch.js";
 type Collection = { title: string; description: string; itemUris: string[]; layout?: CollectionLayout };
 export type PostWrite =
   | { type: "reply"; parent: string; content: string; id?: string }
-  | { type: "standalone"; kind: StandalonePostKind; content: string; attachments: string[] | null; id: string; edit?: boolean }
+  | {
+      type: "standalone";
+      kind: StandalonePostKind;
+      content: string;
+      attachments: string[] | null;
+      id: string;
+      edit?: boolean;
+    }
   | { type: "collection"; collection: Collection; id: string };
 
 /** Only placement and fingerprints survive a retry. The signer rebuilds bytes from the approved row. */
@@ -32,17 +57,19 @@ type PreparedPost = Published & { body?: Uint8Array };
 const bytes = (json: unknown) => new TextEncoder().encode(JSON.stringify(json));
 const fingerprint = (json: unknown): string => {
   // The SDK and Postgres may order JSON keys differently.
-  const sort = (_: string, value: unknown) => value && typeof value === "object" && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
-    : value;
+  const sort = (_: string, value: unknown) =>
+    value && typeof value === "object" && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)))
+      : value;
   return createHash("sha256").update(JSON.stringify(json, sort)).digest("hex");
 };
 
 // v0 WASM bindings differ on whether empty optional fields are absent, null or undefined.
 function legacyFields(value: unknown): unknown {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
-  return Object.fromEntries(Object.entries(value).filter(([k, v]) =>
-    v != null || (k !== "embed" && k !== "attachments" && k !== "parent")));
+  return Object.fromEntries(
+    Object.entries(value).filter(([k, v]) => v != null || (k !== "embed" && k !== "attachments" && k !== "parent")),
+  );
 }
 
 function matchesLegacy(stored: unknown, expected: unknown): boolean {
@@ -71,8 +98,9 @@ async function readVersion(t: Transport, path: string, migrating = false): Promi
     if (isStorageNotFound(error)) return null;
     throw error;
   }
-  try { return { path, json: JSON.parse(new TextDecoder().decode(body)), body }; }
-  catch (error) {
+  try {
+    return { path, json: JSON.parse(new TextDecoder().decode(body)), body };
+  } catch (error) {
     if (migrating) throw new PublishReconciliationRequired(`cannot decode migrated revision: ${path}`);
     throw error;
   }
@@ -84,15 +112,28 @@ function decodeHead(owner: string, head: PostHead): Post {
 
 function v1Reference(uri: string): string {
   let parsed;
-  try { parsed = parsePostUri(uri); } catch { return uri; }
+  try {
+    parsed = parsePostUri(uri);
+  } catch {
+    return uri;
+  }
   return buildUri(parsed.author, "post", parsed.postId);
 }
 
 function articleText(content: string): { title: string; body: string } {
   let value;
-  try { value = JSON.parse(content); } catch { /* Legacy long replies are plain text. */ }
-  if (typeof value?.title === "string" && typeof value.body === "string") return { title: value.title, body: value.body };
-  const line = content.split("\n").find((s) => s.trim())?.trim() || "Reply";
+  try {
+    value = JSON.parse(content);
+  } catch {
+    /* Legacy long replies are plain text. */
+  }
+  if (typeof value?.title === "string" && typeof value.body === "string")
+    return { title: value.title, body: value.body };
+  const line =
+    content
+      .split("\n")
+      .find((s) => s.trim())
+      ?.trim() || "Reply";
   return { title: Array.from(line).slice(0, 100).join(""), body: content };
 }
 
@@ -100,7 +141,10 @@ export function buildV1NewPost(owner: string, input: PostWrite) {
   if (input.type === "collection") {
     const c = input.collection;
     return buildPost(owner, {
-      kind: "collection", name: c.title, description: c.description, layout: c.layout,
+      kind: "collection",
+      name: c.title,
+      description: c.description,
+      layout: c.layout,
       items: [...new Set(c.itemUris.map(v1Reference))].map((uri) => ({ uri })),
     });
   }
@@ -123,19 +167,30 @@ function preserveVersion(previous: Post, next: Post): Post {
     });
     content = encodeContent({ ...old, ...newEnvelope.content, items, cover_image: old.cover_image });
   } else if (oldEnvelope?.kind === "article" && newEnvelope?.kind === "article") {
-    content = encodeContent({ ...oldEnvelope.content, ...newEnvelope.content, cover_image: oldEnvelope.content.cover_image });
+    content = encodeContent({
+      ...oldEnvelope.content,
+      ...newEnvelope.content,
+      cover_image: oldEnvelope.content.cover_image,
+    });
   }
   const attachments = next.attachments.map((a) => previous.attachments.find((p) => p.uri === a.uri) ?? a);
   return { ...previous, content, kind: next.kind, parent: previous.parent, attachments };
 }
 
-function build(t: Transport, op: PostWrite, target: Pick<WriteTarget, "epoch" | "id" | "editId">, base: PostHead | null): PreparedPost {
+function build(
+  t: Transport,
+  op: PostWrite,
+  target: Pick<WriteTarget, "epoch" | "id" | "editId">,
+  base: PostHead | null,
+): PreparedPost {
   const { epoch, id, editId } = target;
   if (!/^[A-Z0-9]{13}$/.test(id) || (op.id && id !== op.id)) throw new Error("invalid reserved post id");
   if (epoch === "v0") {
     if (op.type === "reply") return buildReplyPost(t.botPk, op.parent, op.content, id);
-    const post = op.type === "collection" ? buildCollectionPost(t.botPk, op.collection, id)
-      : buildStandalonePost(t.botPk, op.content, op.kind, op.attachments, id);
+    const post =
+      op.type === "collection"
+        ? buildCollectionPost(t.botPk, op.collection, id)
+        : buildStandalonePost(t.botPk, op.content, op.kind, op.attachments, id);
     return { path: post.path, uri: post.url, json: post.json };
   }
   let post = buildV1NewPost(t.botPk, op).object;
@@ -151,7 +206,12 @@ function build(t: Transport, op: PostWrite, target: Pick<WriteTarget, "epoch" | 
   const slug = baseAt?.kind === "post" && baseAt.editId === editId ? baseAt.slug : undefined;
   const { put, copies } = planPublish(t.botPk, { id, editId, post, slug });
   if (copies.length) throw new Error("cannot publish a private attachment");
-  return { path: put.path, uri: buildUri(t.botPk, "post", id), json: JSON.parse(new TextDecoder().decode(put.body)), body: put.body };
+  return {
+    path: put.path,
+    uri: buildUri(t.botPk, "post", id),
+    json: JSON.parse(new TextDecoder().decode(put.body)),
+    body: put.body,
+  };
 }
 
 async function head(t: Transport, id: string): Promise<PostHead | null> {
@@ -168,12 +228,24 @@ async function migratedImage(t: Transport, uri: string): Promise<{ uri: string; 
   if (!metadata || typeof metadata !== "object") return null;
   const { name, src, size, content_type } = metadata as Record<string, unknown>;
   const blobs = origin + "/pub/pubky.app/blobs/";
-  if (typeof name !== "string" || typeof src !== "string" || !src.startsWith(blobs)
-    || !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(src.slice(blobs.length))
-    || typeof size !== "number" || !Number.isSafeInteger(size) || size <= 0 || size > MAX_ATTACHMENT_BYTES) return null;
+  if (
+    typeof name !== "string" ||
+    typeof src !== "string" ||
+    !src.startsWith(blobs) ||
+    !/^[0-9A-HJKMNP-TV-Z]{26}$/.test(src.slice(blobs.length)) ||
+    typeof size !== "number" ||
+    !Number.isSafeInteger(size) ||
+    size <= 0 ||
+    size > MAX_ATTACHMENT_BYTES
+  )
+    return null;
   let media: Uint8Array;
-  try { media = await t.getBytes(src.slice(origin.length)); }
-  catch (error) { if (isStorageNotFound(error)) return null; throw error; }
+  try {
+    media = await t.getBytes(src.slice(origin.length));
+  } catch (error) {
+    if (isStorageNotFound(error)) return null;
+    throw error;
+  }
   if (media.length !== size) return null;
   const type = detectImageContentType(media);
   if (type !== content_type) return null;
@@ -183,7 +255,11 @@ async function migratedImage(t: Transport, uri: string): Promise<{ uri: string; 
 
 async function matchesMigratedPost(t: Transport, op: PostWrite, stored: Post): Promise<boolean> {
   const expected = buildV1NewPost(t.botPk, op).object;
-  if (stored.parent !== expected.parent && !(stored.parent && expected.parent && samePost(stored.parent, expected.parent))) return false;
+  if (
+    stored.parent !== expected.parent &&
+    !(stored.parent && expected.parent && samePost(stored.parent, expected.parent))
+  )
+    return false;
   expected.parent = stored.parent;
   const article = decodeContent(expected);
   const filePrefix = `pubky://${t.botPk}/pub/pubky.app/files/`;
@@ -191,7 +267,11 @@ async function matchesMigratedPost(t: Transport, op: PostWrite, stored: Post): P
   if (article?.kind === "article" && op.type !== "collection") {
     // An explicit v0 cover wins over the first attached image.
     let legacy;
-    try { legacy = JSON.parse(op.content); } catch { /* A plain-text long post has no explicit cover. */ }
+    try {
+      legacy = JSON.parse(op.content);
+    } catch {
+      /* A plain-text long post has no explicit cover. */
+    }
     if (typeof legacy?.cover_image === "string") {
       cover = legacy.cover_image;
       if (legacy.cover_image.startsWith(filePrefix)) {
@@ -213,11 +293,17 @@ async function matchesMigratedPost(t: Transport, op: PostWrite, stored: Post): P
     else attachments.push({ ...item, ...image });
   }
   expected.attachments = attachments;
-  if (cover && article?.kind === "article") expected.content = encodeContent({ ...article.content, cover_image: cover });
+  if (cover && article?.kind === "article")
+    expected.content = encodeContent({ ...article.content, cover_image: cover });
   return isDeepStrictEqual(stored, expected);
 }
 
-export async function prepareWrite(t: Transport, op: PostWrite, epoch: WriterEpoch, id = op.id ?? allocateUniquePostId()): Promise<WriteTarget> {
+export async function prepareWrite(
+  t: Transport,
+  op: PostWrite,
+  epoch: WriterEpoch,
+  id = op.id ?? allocateUniquePostId(),
+): Promise<WriteTarget> {
   let editId = id;
   let base: PostHead | null = null;
   const legacyPath = `/pub/pubky.app/posts/${id}`;
@@ -230,7 +316,8 @@ export async function prepareWrite(t: Transport, op: PostWrite, epoch: WriterEpo
       if (op.type === "reply" && (!current.parent || !samePost(current.parent, op.parent))) {
         throw new Error("replacement reply belongs to a different parent");
       }
-      if (op.type === "collection" && current.kind !== "collection") throw new Error("reserved collection id belongs to a different post");
+      if (op.type === "collection" && current.kind !== "collection")
+        throw new Error("reserved collection id belongs to a different post");
       const intended = preserveVersion(current, buildV1NewPost(t.botPk, op).object);
       if (isDeepStrictEqual(current, intended)) {
         const at = parseUri(baseUrl);
@@ -240,27 +327,44 @@ export async function prepareWrite(t: Transport, op: PostWrite, epoch: WriterEpo
         if (!op.id || (op.type === "standalone" && !op.edit)) throw new Error("reserved post id is already in use");
         editId = editPost(t.botPk, baseUrl, intended).editId;
       }
-    } else if (op.id && ((op.type === "reply" || (op.type === "standalone" && op.edit)) || await readMaybe(t, legacyPath) != null)) {
+    } else if (
+      op.id &&
+      (op.type === "reply" || (op.type === "standalone" && op.edit) || (await readMaybe(t, legacyPath)) != null)
+    ) {
       throw new PublishReconciliationRequired("existing post has no migrated v1 head; reconcile before publishing");
     }
   } else {
     before = await readMaybe(t, legacyPath);
     if (before && op.type === "reply" && op.id) {
       const parent = (before as { parent?: unknown }).parent;
-      if (typeof parent !== "string" || !samePost(parent, op.parent)) throw new Error("replacement reply belongs to a different parent");
+      if (typeof parent !== "string" || !samePost(parent, op.parent))
+        throw new Error("replacement reply belongs to a different parent");
     }
   }
   const pub = build(t, op, { epoch, id, editId }, base);
   if (before != null && !matchesLegacy(before, pub.json) && (!op.id || (op.type === "standalone" && !op.edit))) {
     throw new Error("reserved post id is already in use");
   }
-  return { owner: t.botPk, epoch, id, editId, base: base?.path ?? null, before: before == null ? null : fingerprint(legacyFields(before)), digest: pub.body ? createHash("sha256").update(pub.body).digest("hex") : fingerprint(legacyFields(pub.json)) };
+  return {
+    owner: t.botPk,
+    epoch,
+    id,
+    editId,
+    base: base?.path ?? null,
+    before: before == null ? null : fingerprint(legacyFields(before)),
+    digest: pub.body ? createHash("sha256").update(pub.body).digest("hex") : fingerprint(legacyFields(pub.json)),
+  };
 }
 
-export async function writePrepared(t: Transport, op: PostWrite, target: WriteTarget, verifyOnly = false,
+export async function writePrepared(
+  t: Transport,
+  op: PostWrite,
+  target: WriteTarget,
+  verifyOnly = false,
   moveUnusedTarget?: (target: WriteTarget) => Promise<WriteTarget>,
 ): Promise<Published> {
-  if (target.owner !== t.botPk || (target.epoch !== "v0" && target.epoch !== "v1")) throw new Error("invalid publish identity or epoch");
+  if (target.owner !== t.botPk || (target.epoch !== "v0" && target.epoch !== "v1"))
+    throw new Error("invalid publish identity or epoch");
   const epoch = await getWriterEpoch(t);
   let base: PostHead | null = null;
   if (target.base !== null) {
@@ -282,23 +386,36 @@ export async function writePrepared(t: Transport, op: PostWrite, target: WriteTa
       const migrated = await readVersion(t, `/pub/social/v1/posts/${target.id}/${target.id}.json`, true);
       if (migrated && (there == null || matchesLegacy(there, pub.json))) {
         let content: Post;
-        try { content = decodeHead(t.botPk, migrated); }
-        catch { throw new PublishReconciliationRequired(`cannot decode migrated revision: ${migrated.path}`); }
+        try {
+          content = decodeHead(t.botPk, migrated);
+        } catch {
+          throw new PublishReconciliationRequired(`cannot decode migrated revision: ${migrated.path}`);
+        }
         if (await matchesMigratedPost(t, op, content)) {
           return { path: migrated.path, uri: buildUri(t.botPk, "post", target.id), json: migrated.json };
         }
       }
       // An operator may resume a held NEW post, under the very same id, after draining old writers.
       // Never turn a missing replacement, a private draft or an unreadable object into a fresh reply.
-      if (!verifyOnly && moveUnusedTarget && target.before === null && there == null && !migrated &&
-          !(op.type === "reply" && op.id) && !(op.type === "standalone" && op.edit) &&
-          t.listPostVersions && !(await t.listPostVersions(target.id)).length &&
-          !(await t.listPostVersions(target.id, "private")).length) {
+      if (
+        !verifyOnly &&
+        moveUnusedTarget &&
+        target.before === null &&
+        there == null &&
+        !migrated &&
+        !(op.type === "reply" && op.id) &&
+        !(op.type === "standalone" && op.edit) &&
+        t.listPostVersions &&
+        !(await t.listPostVersions(target.id)).length &&
+        !(await t.listPostVersions(target.id, "private")).length
+      ) {
         const candidate = await prepareWrite(t, op, epoch, target.id);
         if (!candidate.base) return writePrepared(t, op, await moveUnusedTarget(candidate));
       }
     }
-    throw new PublishReconciliationRequired("writer epoch changed with a pending publish; reconcile the prepared write");
+    throw new PublishReconciliationRequired(
+      "writer epoch changed with a pending publish; reconcile the prepared write",
+    );
   }
   const matches = (stored: PostHead) => {
     const encoded = encodeObject(`pubky://${t.botPk}${stored.path}`, decodeHead(t.botPk, stored));
@@ -308,16 +425,23 @@ export async function writePrepared(t: Transport, op: PostWrite, target: WriteTa
   // A worker can die after its final allowed PUT. Its successor only verifies that write.
   if (verifyOnly) throw new Error("publish attempts exhausted without a matching stored post");
   if (target.epoch === "v1") {
-    if (there != null || (await head(t, target.id))?.path !== base?.path) throw new Error("post head changed before publish");
+    if (there != null || (await head(t, target.id))?.path !== base?.path)
+      throw new Error("post head changed before publish");
     // Post ids and revision ids share their identity across both roots, including private drafts.
     if (!t.listPostVersions) throw new Error("transport cannot check the private versions of this post");
     const privatePaths = await t.listPostVersions(target.id, "private");
     if (!base && privatePaths.length) throw new Error("reserved post id belongs to a private draft");
-    if (privatePaths.some((path) => {
-      const at = parseUri(`pubky://${t.botPk}${path}`);
-      return at.kind === "post" && at.editId === target.editId;
-    })) throw new Error("prepared revision id is already used in the private tree");
-  } else if ((there == null ? null : fingerprint(legacyFields(there))) !== target.before && (there == null ? null : fingerprint(there)) !== target.before) {
+    if (
+      privatePaths.some((path) => {
+        const at = parseUri(`pubky://${t.botPk}${path}`);
+        return at.kind === "post" && at.editId === target.editId;
+      })
+    )
+      throw new Error("prepared revision id is already used in the private tree");
+  } else if (
+    (there == null ? null : fingerprint(legacyFields(there))) !== target.before &&
+    (there == null ? null : fingerprint(there)) !== target.before
+  ) {
     throw new Error("legacy post changed before publish");
   }
   if (pub.body && t.getBytes) await t.putBytes(pub.path, pub.body);

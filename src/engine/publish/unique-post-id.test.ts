@@ -81,7 +81,11 @@ describe("same-millisecond post id allocation", () => {
   it("enqueueStandalonePost does not share replace_post_id across distinct payloads", async () => {
     const store = stubStore();
     const first = await enqueueStandalonePost(store, { content: "first unique body", kind: "short", approvedBy: "op" });
-    const second = await enqueueStandalonePost(store, { content: "second unique body", kind: "short", approvedBy: "op" });
+    const second = await enqueueStandalonePost(store, {
+      content: "second unique body",
+      kind: "short",
+      approvedBy: "op",
+    });
     expect(first.postId).not.toBe(second.postId);
     expect(store.ids).toEqual([first.postId, second.postId]);
   });
