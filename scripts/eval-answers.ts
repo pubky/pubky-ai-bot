@@ -1,11 +1,11 @@
 #!/usr/bin/env npx tsx
 import fs from "node:fs";
 import path from "node:path";
-import { answerMention } from "../src/answer.js";
-import { configFromProcessEnv } from "../src/config.js";
-import type { ChainPost } from "../src/context.js";
-import { tokensToUsd } from "../src/metrics-db.js";
-import { Nexus } from "../src/nexus.js";
+import { answerMention } from "../apps/jeb/src/answer.js";
+import { configFromProcessEnv } from "../apps/jeb/src/config.js";
+import type { ChainPost } from "../apps/jeb/src/context.js";
+import { tokensToUsd } from "../apps/jeb/src/metrics-db.js";
+import { Nexus } from "../apps/jeb/src/nexus.js";
 import {
   EVAL_ASKER_PK,
   EVAL_BOT_PK_FALLBACK,

@@ -1,6 +1,6 @@
 # Jeb public limits
 
-These defaults come from `src/config.ts`. Check the running service's
+These defaults come from `apps/jeb/src/config.ts`. Check the running service's
 environment and the reason startup log. `npm run dashboard` reads the
 environment of the shell running the command. Jeb's
 [persona budgets](personas-platform.md#persona-budgets) also apply to answer

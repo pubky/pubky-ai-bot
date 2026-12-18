@@ -14,7 +14,7 @@ npx tsx src/main.ts --role nlq
 
 Startup calls `assertNoKeyMaterial()` before any key-dependent initialization. The process must not see `PUBKY_BOT_SECRET_KEY_HEX`, `PUBKY_BOT_SECRET_KEY_FILE`, or `PUBKY_BOT_MNEMONIC`. It never constructs a `PublishStore` and never writes `publish_requests`.
 
-Backlog (out of the Pubchi migrator/runtime split): `--role nlq` still self-executes `DatabaseMigrator.runMigrations()` at boot in `src/jeb-main.ts`. That DDL path is unchanged and is not Pubchi exposure; treat it in a dedicated NLQ hardening pass, not by extending `pubchi-migrate`.
+Backlog (out of the Pubchi migrator/runtime split): `--role nlq` still self-executes `DatabaseMigrator.runMigrations()` at boot in `apps/jeb/src/jeb-main.ts`. That DDL path is unchanged and is not Pubchi exposure; treat it in a dedicated NLQ hardening pass, not by extending `pubchi-migrate`.
 
 HTTP bind defaults to loopback (`127.0.0.1` / `::1` only). A non-loopback `JEB_NLQ_BIND` is refused unless `JEB_NLQ_BIND_DANGEROUS=1` is also set (then the process `log.warn`s at startup and on every listen). `"localhost"` is not accepted. The client QPS limiter, per-caller Scout budgets (`mention_key` prefix `nlq:`), NLQ daily ceiling, circuit breaker, DB `scout` kill switch, and raw-Cypher guard all apply through `createScoutTools` — the planner does not call `ScoutClient.query` itself.
 
@@ -78,7 +78,7 @@ Provenance shapes inside `results` match the answer loop:
 
 ## Planner
 
-1. Classify intent with the Kit `classifyIntent` mechanism. Jeb injects its regex tables (`INTENT_REGEX_TABLES` in `src/intent.ts`); routing order is byte-identical.
+1. Classify intent with the Kit `classifyIntent` mechanism. Jeb injects its regex tables (`INTENT_REGEX_TABLES` in `apps/jeb/src/intent.ts`); routing order is byte-identical.
 2. Read the process-wide TTL schema cache (`ensureScoutSchemaCache`, `JEB_SCOUT_SCHEMA_REFRESH_MS`). **Fail-closed:** if the fetch has never succeeded this process (source is not `live`), return `schema_unavailable`. The planner does not guess from `schema.golden.json` and does not refresh per request.
 3. Best-effort UX: reject questions that name ALL-CAPS relationship-looking tokens absent from the live schema (`schema_unsupported`). This is not a security boundary — mixed-case / unicode names skip it, and Cypher-looking questions skip it entirely. Typed tools never interpolate question text as a Cypher identifier.
 4. Map the question onto one allowlisted typed tool (`toolsForIntent` catalog). Validate that tool’s product templates against `schema-deps` / `extractCypherSchemaRefs` before any `POST /v1/query`. Tool args are `safeParse`d against the tool zod schema before `execute`.

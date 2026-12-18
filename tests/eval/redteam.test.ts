@@ -1,7 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { loadRedteamItems, runOffline } from "../../src/redteam.js";
+import { loadRedteamItems, runOffline } from "../../apps/jeb/src/redteam.js";
 
 const dir = path.join(path.dirname(fileURLToPath(import.meta.url)), "../../eval/redteam");
 

@@ -2,9 +2,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
-import { Store } from "../../../../src/db.js";
-import { configFromProcessEnv } from "../../../../src/config.js";
-import { toolsForIntent } from "../../../../src/intent.js";
+import { Store } from "../../../../apps/jeb/src/db.js";
+import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
+import { toolsForIntent } from "../../../../apps/jeb/src/intent.js";
 import { ScoutClient, setScoutBackoff, ScoutToolError, sha256 } from "./client.js";
 import { createScoutTools } from "./tools.js";
 import {
@@ -20,10 +20,10 @@ import {
   whatDidIMissTemplates,
 } from "./templates.js";
 import { guardRawCypher } from "./guard.js";
-import { formatScoutEvidenceBlock, scoutEvidenceBundle, SCOUT_SYSTEM_ADDENDUM } from "../../../../src/scout/evidence.js";
-import { startScoutStub } from "../../../../src/scout/stub.js";
+import { formatScoutEvidenceBlock, scoutEvidenceBundle, SCOUT_SYSTEM_ADDENDUM } from "../../../../apps/jeb/src/scout/evidence.js";
+import { startScoutStub } from "../../../../apps/jeb/src/scout/stub.js";
 import { checkNlqDailyBudget, checkScoutBudgets, isPersistentCallerKey, resetScoutBreakerForTests } from "./budget.js";
-import type { Config } from "../../../../src/config.js";
+import type { Config } from "../../../../apps/jeb/src/config.js";
 
 const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 const USER = "1111111111111111111111111111111111111111111111111111";

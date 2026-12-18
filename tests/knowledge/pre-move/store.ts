@@ -1,6 +1,6 @@
 import pg from "pg";
-import { LOCAL_EMBED_DIM, type RetrievalResult, type SourceEntry, type SourceKind, type SourceStatus } from "../../../src/knowledge/types.js";
-import { toSqlVector } from "../../../src/knowledge/embed.js";
+import { LOCAL_EMBED_DIM, type RetrievalResult, type SourceEntry, type SourceKind, type SourceStatus } from "../../../apps/jeb/src/knowledge/types.js";
+import { toSqlVector } from "../../../apps/jeb/src/knowledge/embed.js";
 import { extraTsquery } from "./query.js";
 
 /** Retrieval score multiplier applied to chunks flagged suspect_injection at ingest (F-03). */
@@ -90,7 +90,7 @@ export class KnowledgeStore {
       if (c.embedding.length !== LOCAL_EMBED_DIM) {
         throw new Error(`dimension mismatch: chunk embedding ${c.embedding.length}`);
       }
-      const content = c.content.replace(/\u0000/g, "");
+      const content = c.content.replaceAll("\u0000", "");
       await this.pool.query(
         `INSERT INTO knowledge_chunks (document_id, ordinal, content, embedding, metadata, content_hash)
          VALUES ($1,$2,$3,$4::vector,$5::jsonb,$6)`,

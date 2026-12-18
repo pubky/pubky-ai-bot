@@ -1,7 +1,7 @@
 import pg from "pg";
-import { embedderFromEnv } from "../src/knowledge/embed.js";
-import { retrieveKnowledge } from "../src/knowledge/retrieve.js";
-import { KnowledgeStore } from "../src/knowledge/store.js";
+import { embedderFromEnv } from "../apps/jeb/src/knowledge/embed.js";
+import { retrieveKnowledge } from "../apps/jeb/src/knowledge/retrieve.js";
+import { KnowledgeStore } from "../apps/jeb/src/knowledge/store.js";
 
 const questions = [
   "how does a pubky reply reference its parent",

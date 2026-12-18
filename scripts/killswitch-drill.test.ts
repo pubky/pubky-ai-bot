@@ -1,17 +1,17 @@
-import { JEB_PUBKY } from "../src/weekly/types.js";
+import { JEB_PUBKY } from "../apps/jeb/src/weekly/types.js";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { Store } from "../src/db.js";
-import type { Config } from "../src/config.js";
-import { loadPersonaRegistry } from "../src/personas/registry.js";
-import { createRuntimePersona, personaWorkSnapshot } from "../src/personas/runtime.js";
-import { buildV1NewPost } from "../src/engine/publish/post-write.js";
-import { parseStandalonePostId } from "../src/post.js";
-import { parsePostUri } from "../src/types.js";
-import { createRunPublishHooks, publishOne } from "../src/publish.js";
-import { rejectInvalidPersonaWorkSnapshot } from "../src/reason.js";
-import type { Transport } from "../src/homeserver.js";
+import { Store } from "../apps/jeb/src/db.js";
+import type { Config } from "../apps/jeb/src/config.js";
+import { loadPersonaRegistry } from "../apps/jeb/src/personas/registry.js";
+import { createRuntimePersona, personaWorkSnapshot } from "../apps/jeb/src/personas/runtime.js";
+import { buildV1NewPost } from "../apps/jeb/src/engine/publish/post-write.js";
+import { parseStandalonePostId } from "../apps/jeb/src/post.js";
+import { parsePostUri } from "../apps/jeb/src/types.js";
+import { createRunPublishHooks, publishOne } from "../apps/jeb/src/publish.js";
+import { rejectInvalidPersonaWorkSnapshot } from "../apps/jeb/src/reason.js";
+import type { Transport } from "../apps/jeb/src/homeserver.js";
 import {
   BaselineError,
   DbSwitchController,

@@ -11,7 +11,7 @@ const runtime = role === "pubchi";
 const entry = runtime ? "dist/pubchi-main.js" : "dist/pubchi-migrate.js";
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
 assert.equal(pkg.name, "@pubky/pubchi");
-assert.ok(!readdirSync("node_modules/@pubky").includes("pubchi"), "Stale app workspace link");
+assert.deepEqual(readdirSync("node_modules/@pubky").sort(), ["bot-kit", "pubchi-schemas"]);
 assert.equal(pkg.main, entry);
 assert.equal(pkg.scripts.start, "node " + entry);
 assert.ok(existsSync(entry), `Missing ${entry}`);

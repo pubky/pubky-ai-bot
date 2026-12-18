@@ -8,10 +8,10 @@ import {
   runRetrievalEval,
   sourceFragmentMatches,
 } from "./eval-lib.js";
-import { disposeLocalEmbeddings, embedderFromEnv } from "../src/knowledge/embed.js";
-import { extraTsquery } from "../src/knowledge/query.js";
-import { retrieveKnowledge } from "../src/knowledge/retrieve.js";
-import { KnowledgeStore } from "../src/knowledge/store.js";
+import { disposeLocalEmbeddings, embedderFromEnv } from "../apps/jeb/src/knowledge/embed.js";
+import { extraTsquery } from "../apps/jeb/src/knowledge/query.js";
+import { retrieveKnowledge } from "../apps/jeb/src/knowledge/retrieve.js";
+import { KnowledgeStore } from "../apps/jeb/src/knowledge/store.js";
 import { teardownEvalResources } from "./eval-retrieval-lifecycle.js";
 
 const url = evalDatabaseUrl();

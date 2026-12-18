@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { Client, Keypair, Pubky, PublicKey } from "@synonymdev/pubky";
-import { SessionTransport } from "./dist/engine/publish/homeserver.js";
-import { classifyAuthFailure, isNotRegistered } from "./dist/engine/security/auth-error.js";
+import { SessionTransport } from "./apps/jeb/dist/engine/publish/homeserver.js";
+import { classifyAuthFailure, isNotRegistered } from "./apps/jeb/dist/engine/security/auth-error.js";
 
 const timeout = setTimeout(() => {
   console.error("Timed out testing the packaged Pubky SDK");

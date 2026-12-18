@@ -9,9 +9,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { Store } from "../../dist/db.js";
-import { runPublish } from "../../dist/publish.js";
-import { loadRuntimePersona, personaSnapshotTrace, personaWorkSnapshot } from "../../dist/personas/runtime.js";
+import { Store } from "../../apps/jeb/dist/db.js";
+import { runPublish } from "../../apps/jeb/dist/publish.js";
+import { loadRuntimePersona, personaSnapshotTrace, personaWorkSnapshot } from "../../apps/jeb/dist/personas/runtime.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl, "set DATABASE_URL to a fresh jeb_restart_test database");
@@ -30,7 +30,10 @@ const mentionPrefix = `pubky://${author}/pub/pubky.app/posts/`;
 const script = fileURLToPath(import.meta.url);
 
 function readPuts(journal) {
-  return readFileSync(journal, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  return readFileSync(journal, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
 }
 
 async function runWorker(mode, journal) {
@@ -50,7 +53,12 @@ async function runWorker(mode, journal) {
     },
   };
   const stop = await runPublish(config, { transport });
-  process.once("SIGTERM", stop);
+  process.once("SIGTERM", () => {
+    void stop().catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+  });
 }
 
 async function enqueue(store, parent) {
@@ -128,8 +136,14 @@ async function verifyRestart() {
     await enqueue(store, later);
     const laterUri = await waitForPublication(store, later, restarted);
     const puts = readPuts(journal);
-    assert.deepEqual(puts.map(({ post }) => post.parent), [original, later]);
-    assert.deepEqual([recoveredUri, laterUri], puts.map(({ path }) => `pubky://${botPk}${path}`));
+    assert.deepEqual(
+      puts.map(({ post }) => post.parent),
+      [original, later],
+    );
+    assert.deepEqual(
+      [recoveredUri, laterUri],
+      puts.map(({ path }) => `pubky://${botPk}${path}`),
+    );
   } finally {
     try {
       await stopPublisher(restarted);

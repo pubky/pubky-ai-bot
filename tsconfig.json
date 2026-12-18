@@ -5,25 +5,15 @@
     "moduleResolution": "Node16",
     "outDir": "dist",
     "rootDir": "src",
-    "paths": {
-      "pubky-bot-contract": [
-        "../jeb-contract/types.d.ts"
-      ]
-    },
     "strict": true,
     "skipLibCheck": true,
     "declaration": false,
     "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "types": [
+      "node"
+    ]
   },
-  "references": [
-    {
-      "path": "./packages/bot-kit"
-    },
-    {
-      "path": "./packages/pubchi-schemas"
-    }
-  ],
   "include": [
     "src/**/*.ts"
   ],

@@ -1,7 +1,7 @@
 #!/usr/bin/env npx tsx
-import { Store } from "../src/db.js";
-import { exportUnexportedCorrections, insertCorrection, parseCorrectArgv } from "../src/corrections.js";
-import { Nexus } from "../src/nexus.js";
+import { Store } from "../apps/jeb/src/db.js";
+import { exportUnexportedCorrections, insertCorrection, parseCorrectArgv } from "../apps/jeb/src/corrections.js";
+import { Nexus } from "../apps/jeb/src/nexus.js";
 
 const url = process.env.DATABASE_URL?.trim();
 if (!url) {

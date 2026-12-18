@@ -2,7 +2,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ANNOUNCEMENT_RELATIVE_PATH, generateAnnouncementFileText } from "../src/announcement.js";
+import { ANNOUNCEMENT_RELATIVE_PATH, generateAnnouncementFileText } from "../apps/jeb/src/announcement.js";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outPath = join(root, ANNOUNCEMENT_RELATIVE_PATH);

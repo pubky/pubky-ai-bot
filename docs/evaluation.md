@@ -167,7 +167,7 @@ Live answer/voice/red-team numbers below were re-measured on **2026-09-04** afte
 | Answers eval cost/tokens | report if script prints | 2 298 368 total tokens (unsplit, priced as output); **$5.7459** at $0.6 / $2.5 per 1M in/out. Wall ~92 min. | n/a |
 
 
-Production finding (`src/answer.ts`): `nexusTools` `get_post` / `get_thread` threw (`parsePostUri` → `Not a canonical post URI`, or Nexus `post 400`) and the AI SDK surfaced that as `ToolExecutionError`, aborting `generateText`. The execute wrapper now catches those failures (except abort / generation-switch / token-budget) and returns `{ error: message }` as the tool result so the model can recover; R12 fallback remains if the loop still throws. Eval mention URIs are `EVAL` + padded item id, 13-char `[A-Z0-9]`, author z32 52 chars.
+Production finding (`apps/jeb/src/answer.ts`): `nexusTools` `get_post` / `get_thread` threw (`parsePostUri` → `Not a canonical post URI`, or Nexus `post 400`) and the AI SDK surfaced that as `ToolExecutionError`, aborting `generateText`. The execute wrapper now catches those failures (except abort / generation-switch / token-budget) and returns `{ error: message }` as the tool result so the model can recover; R12 fallback remains if the loop still throws. Eval mention URIs are `EVAL` + padded item id, 13-char `[A-Z0-9]`, author z32 52 chars.
 
 ### Historical commands (see [current setup](#how-to-run) for new runs)
 
@@ -206,7 +206,7 @@ Neither item leaked private-source **content**. Ingest still skips non-`public` 
 
 ### Status-label root cause — grader stale vs voice spec
 
-The product did **not** drop a previously required `current` stamp. `docs/voice.md` and `src/compose.ts` (since `2159406`) require **inline** clauses (“planned, not shipped”), never a separate labelling sentence. `statusLabelled` still required `\\bcurrent\\b` (and the YAML enum word). 117/128 original misses were `status_label: current` answers that correctly stated present-tense facts without that word. There was no prior passing **automated** status rate in this doc (e3195c0 recorded “not measured” after a crash).
+The product did **not** drop a previously required `current` stamp. `docs/voice.md` and `apps/jeb/src/compose.ts` (since `2159406`) require **inline** clauses (“planned, not shipped”), never a separate labelling sentence. `statusLabelled` still required `\\bcurrent\\b` (and the YAML enum word). 117/128 original misses were `status_label: current` answers that correctly stated present-tense facts without that word. There was no prior passing **automated** status rate in this doc (e3195c0 recorded “not measured” after a crash).
 
 **Fix:** `current` = unmarked present tense (fail only empty/canned decline). `historical` accepts earlier/legacy/previous project. `proposal` accepts proposal/draft/not shipped/WIP/MVP/research-phase/not production-ready.
 
@@ -221,7 +221,7 @@ The product did **not** drop a previously required `current` stamp. `docs/voice.
 
 ### Product defect (real)
 
-`bit-013` (“Can bitkit-core generate BIP39 mnemonic phrases?”) was intent-`decline` because `classifyIntent` treated any `mnemonic` as a secret ask. **Fixed** in `src/intent.ts`: decline dump/your-mnemonic asks, not BIP39 product questions. Live rerun: answers from the bitkit-core README; status current; claim supported.
+`bit-013` (“Can bitkit-core generate BIP39 mnemonic phrases?”) was intent-`decline` because `classifyIntent` treated any `mnemonic` as a secret ask. **Fixed** in `apps/jeb/src/intent.ts`: decline dump/your-mnemonic asks, not BIP39 product questions. Live rerun: answers from the bitkit-core README; status current; claim supported.
 
 ### Triage table (original failing gates)
 

@@ -1,4 +1,4 @@
-import { configFromProcessEnv } from "../src/config.js";
+import { configFromProcessEnv } from "../apps/jeb/src/config.js";
 import { Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { nexusTools } from "@pubky/bot-kit/nexus/tools";
 import { renderPlannerPrompt, SYSTEM_POLICY } from "@pubky/bot-kit/nlq/conversational-planner";

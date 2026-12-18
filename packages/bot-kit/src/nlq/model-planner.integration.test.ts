@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { INTENT_REGEX_TABLES } from "../../../../src/intent.js";
+import { INTENT_REGEX_TABLES } from "../../../../apps/jeb/src/intent.js";
 import { log } from "../log.js";
 import { loadGoldenScoutGraph } from "../scout/schema-model.js";
 import { resetScoutBreakerForTests } from "../scout/circuit.js";

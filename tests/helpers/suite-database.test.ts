@@ -1,6 +1,6 @@
 import pg from "pg";
 import { afterAll, describe, expect, it } from "vitest";
-import { Store } from "../../src/db.js";
+import { Store } from "../../apps/jeb/src/db.js";
 import {
   adminDatabaseUrl,
   assertSuiteDatabaseIdle,

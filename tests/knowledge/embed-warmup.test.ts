@@ -5,8 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterEach, describe, expect, it } from "vitest";
-import { skipEmbeddingWarmup } from "../../src/knowledge/embed.js";
-import { createSearchKnowledgeExecute } from "../../src/knowledge/tool.js";
+import { skipEmbeddingWarmup } from "../../apps/jeb/src/knowledge/embed.js";
+import { createSearchKnowledgeExecute } from "../../apps/jeb/src/knowledge/tool.js";
 import { knowledgeTestDatabaseUrl } from "../helpers/suite-database.js";
 
 const url = knowledgeTestDatabaseUrl();

@@ -9,7 +9,7 @@
     {
       "id": "jeb-publisher-recovery",
       "rule": "Check that retries and restarts respect pauses and the writer epoch. A retry after an uncertain write must reconcile the recorded target without creating a duplicate reply.",
-      "scope": ["src/publish.ts", "src/engine/publish/**", "src/engine/queue/**", "packages/bot-kit/src/queue/**"],
+      "scope": ["apps/jeb/src/publish.ts", "apps/jeb/src/engine/publish/**", "apps/jeb/src/engine/queue/**", "packages/bot-kit/src/queue/**"],
       "severity": "high"
     },
     {
@@ -17,11 +17,11 @@
       "rule": "Keep Jeb signing material out of the ingest and reason children and Pubchi. Flag credentials or private request data exposed through logs. Pubchi must remain free of user sessions and homeserver writes.",
       "scope": [
         "src/main.ts",
-        "src/jeb-main.ts",
-        "src/engine/**",
-        "src/signing-key.ts",
-        "src/keys.ts",
-        "src/role-supervisor.ts",
+        "apps/jeb/src/jeb-main.ts",
+        "apps/jeb/src/engine/**",
+        "apps/jeb/src/signing-key.ts",
+        "apps/jeb/src/keys.ts",
+        "apps/jeb/src/role-supervisor.ts",
         "apps/pubchi/src/**",
         "packages/bot-kit/src/**"
       ],
@@ -36,7 +36,7 @@
     {
       "id": "database-isolation",
       "rule": "Check that each service uses its own database, grants and migration history. Flag changes that would make one service depend on the other service's database or invalidate an existing installation.",
-      "scope": ["src/infrastructure/database/**", "apps/pubchi/src/infrastructure/database/**", "apps/pubchi/src/pubchi-database.ts", "ops/sql/**", "docker-compose.yml"],
+      "scope": ["apps/jeb/src/infrastructure/database/**", "apps/pubchi/src/infrastructure/database/**", "apps/pubchi/src/pubchi-database.ts", "ops/sql/**", "docker-compose.yml"],
       "severity": "high"
     }
   ]

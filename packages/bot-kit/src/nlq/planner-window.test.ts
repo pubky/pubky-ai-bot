@@ -3,7 +3,7 @@ import { parseRankingScope, parseRankingWindow, planNlq } from "./planner.js";
 import { rankUsersTemplate } from "../scout/templates.js";
 import { loadGoldenScoutGraph } from "../scout/schema-model.js";
 import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "../scout/schema-cache.js";
-import { INTENT_REGEX_TABLES } from "../../../../src/intent.js";
+import { INTENT_REGEX_TABLES } from "../../../../apps/jeb/src/intent.js";
 
 const NOW = 1_700_000_000_000;
 

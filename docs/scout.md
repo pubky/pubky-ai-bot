@@ -2,7 +2,7 @@
 
 Typed, parametrised Cypher tools against Nexus Scout. Tools return **evidence** (URIs, authors, timestamps, claim counts + claimant ids, scope, `truncated`). They do not return interpretation strings (R1).
 
-Cached: `docs/scout-llms.txt` (fetched 2026-09-03), `src/scout/schema.golden.json`.
+Cached: `docs/scout-llms.txt` (fetched 2026-09-03), `packages/bot-kit/src/scout/schema.golden.json`.
 
 ## Tools
 
@@ -60,7 +60,7 @@ The public Scout still has **F4** (per-IP Caddy limits) commented out upstream; 
 
 ## Write canary (F1)
 
-`src/scout/canary.ts` POSTs write-shaped Cypher (`CREATE`, `MERGE`, `SET`, `DELETE`, `CALL dbms.*`, `LOAD CSV`, `apoc.create.node`) using label `JebCanary` and a per-run nonce, then `MATCH (n:JebCanary) RETURN count(n)`. Every write must be **rejected** (non-2xx or an explicit error envelope). A 2xx success envelope, or a follow-up count > 0, is **acceptance**: log at error, insert `scout_canary`, flip the existing Postgres `switches.scout` row (same switch as the kill-switch drill / `POST /admin/switch/scout`), and expose the snapshot on the reason `/healthz` as `scoutCanary`.
+`apps/jeb/src/scout/canary.ts` POSTs write-shaped Cypher (`CREATE`, `MERGE`, `SET`, `DELETE`, `CALL dbms.*`, `LOAD CSV`, `apoc.create.node`) using label `JebCanary` and a per-run nonce, then `MATCH (n:JebCanary) RETURN count(n)`. Every write must be **rejected** (non-2xx or an explicit error envelope). A 2xx success envelope, or a follow-up count > 0, is **acceptance**: log at error, insert `scout_canary`, flip the existing Postgres `switches.scout` row (same switch as the kill-switch drill / `POST /admin/switch/scout`), and expose the snapshot on the reason `/healthz` as `scoutCanary`.
 
 Network errors and 5xx are **unknown**, not accepted. After `JEB_SCOUT_CANARY_UNKNOWN_THRESHOLD` (default 3) consecutive unknowns the canary logs at error; it does **not** flip the switch. Interval `JEB_SCOUT_CANARY_INTERVAL_MS` (default 1 h). Loop off: `JEB_SCOUT_CANARY_ENABLED=false`. Operator one-shot: `--role scout-canary` (exit 0 pass, 1 accepted write, 2 unknown).
 
@@ -73,7 +73,7 @@ Live production probe (read-only intent): `docs/scout-canary-2026-09-04.txt`.
 
 ## Schema cache, health, and NL planner input
 
-`GET /v1/schema` is fetched when the reason process constructs `ScoutWriteCanary` (reason startup) and every `JEB_SCOUT_SCHEMA_REFRESH_MS` (default 6 hours). The payload is validated with zod against the shape of `src/scout/schema.golden.json`. A failed fetch never crashes reason: Jeb logs at warn, increments `fallbackCount`, and keeps the last good schema or the golden copy.
+`GET /v1/schema` is fetched when the reason process constructs `ScoutWriteCanary` (reason startup) and every `JEB_SCOUT_SCHEMA_REFRESH_MS` (default 6 hours). The payload is validated with zod against the shape of `packages/bot-kit/src/scout/schema.golden.json`. A failed fetch never crashes reason: Jeb logs at warn, increments `fallbackCount`, and keeps the last good schema or the golden copy.
 
 The reason `/healthz` response exposes the schema under `scoutCanary.scoutSchema`.
 
@@ -86,11 +86,11 @@ The reason `/healthz` response exposes the schema under `scoutCanary.scoutSchema
 | `fetched_at` | ISO timestamp of the last successful activate (live or fallback) |
 | `fallbackCount` | How many fetch/validate failures have occurred this process |
 
-**Diff alarm.** After a live fetch, Jeb compares the schema to template dependencies derived mechanically from `allTemplateCyphers()` (`src/scout/schema-deps.ts` — not a hand-typed list). Missing labels, relationship types, or properties log at **error** (`scout_schema_alarm`). Extra live labels are allowed and become usable in `query_graph` after refresh.
+**Diff alarm.** After a live fetch, Jeb compares the schema to template dependencies derived mechanically from `allTemplateCyphers()` (`apps/jeb/src/scout/schema-deps.ts` — not a hand-typed list). Missing labels, relationship types, or properties log at **error** (`scout_schema_alarm`). Extra live labels are allowed and become usable in `query_graph` after refresh.
 
 **Schema-aware guard.** With `JEB_SCOUT_RAW_ENABLED=1`, `guardRawCypher` still applies every existing write/admin/CALL/LIMIT/profiling/MUTED rule, then rejects Cypher that names a label, relationship type, or property absent from the **active** schema (stops probing hidden/internal names). Labels or rel types present in the schema with `private: true` or `denied: true` are also rejected.
 
-**NL query service (Stage 3 §6.3).** `summarizeScoutSchema` in `src/scout/schema-summary.ts` returns a deterministic text + JSON digest (≤ ~2k chars): labels with properties, rel types as `from→to`. The NL query service should inject `summary.text` (or `summary.json`) into the planner prompt as the only graph vocabulary the model may use, then compile to typed tools or guarded Cypher. **Jeb `answer.ts` is not wired to this summary in this change.** Live vs golden snapshot: `docs/scout-schema-2026-09-04.txt`.
+**NL query service (Stage 3 §6.3).** `summarizeScoutSchema` in `apps/jeb/src/scout/schema-summary.ts` returns a deterministic text + JSON digest (≤ ~2k chars): labels with properties, rel types as `from→to`. The NL query service should inject `summary.text` (or `summary.json`) into the planner prompt as the only graph vocabulary the model may use, then compile to typed tools or guarded Cypher. **Jeb `answer.ts` is not wired to this summary in this change.** Live vs golden snapshot: `docs/scout-schema-2026-09-04.txt`.
 
 ## Live measurement (public instance, 2026-09-03)
 
@@ -203,7 +203,7 @@ Live follow-graph query top-3 pubky ids (`recommend_follows` / `stale_follows` o
 
 ## Live measure — production Scout, 2026-09-04
 
-`JEB_SCOUT_URL=https://nexus-scout.pubky.app npx tsx src/scout/measure.ts`; every template returned `ok`, zero guard rejections. Raw output: `scout-measure-2026-09-04.json`.
+`JEB_SCOUT_URL=https://nexus-scout.pubky.app npx tsx apps/jeb/src/scout/measure.ts`; every template returned `ok`, zero guard rejections. Raw output: `scout-measure-2026-09-04.json`.
 
 | tool | avg ms | rows |
 |---|---|---|

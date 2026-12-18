@@ -46,8 +46,8 @@ is valid. Restore the normal restart policy after registration.
 2. Prepare a dedicated PostgreSQL 16+ database with a non-superuser owner.
    [Bootstrap](../../ops/sql/bootstrap-jeb.sql) installs `vector` 0.8+ and
    `pg_trgm` with administrator privileges. Use a direct connection or
-   session pooling for [migration locks](../../src/infrastructure/database/migrator.ts)
-   and [tag writes](../../src/db.ts). Budget for three pools of up to eight
+   session pooling for [migration locks](../../apps/jeb/src/infrastructure/database/migrator.ts)
+   and [tag writes](../../apps/jeb/src/db.ts). Budget for three pools of up to eight
    connections each, plus any simultaneous operator jobs.
 3. Adapt the [staging template](../../ops/env/jeb.staging.env.example).
    Set the actual `JEB_BOT_PK` before migration 110. Match `JEB_HOMESERVER`,

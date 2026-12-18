@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "tsBuildInfoFile": "./tsconfig.build.tsbuildinfo"
+  },
+  "references": [
+    {
+      "path": "../../packages/bot-kit"
+    }
+  ],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/scout/stub.ts",
+    "src/scout/measure.ts",
+    "src/contract-adapter.ts",
+    "src/contract-guard.ts"
+  ]
+}

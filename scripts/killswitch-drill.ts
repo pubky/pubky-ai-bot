@@ -36,21 +36,21 @@
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { allocateUniquePostId, postIdFromUnixUs, PUBKY_POST_ID_MIN_MS } from "@pubky/bot-kit/crockford";
-import { standaloneMentionKey } from "../src/engine/publish/publisher.js";
-import { WEEKLY_APPROVED_BY } from "../src/weekly/types.js";
-import { Store } from "../src/db.js";
-import { log } from "../src/log.js";
-import type { Config } from "../src/config.js";
-import { configFromProcessEnv } from "../src/config.js";
-import { ALL_SWITCHES } from "../src/switches.js";
-import { createScoutTools } from "../src/scout/tools.js";
-import { createSearchWebTool } from "../src/web/tools.js";
+import { standaloneMentionKey } from "../apps/jeb/src/engine/publish/publisher.js";
+import { WEEKLY_APPROVED_BY } from "../apps/jeb/src/weekly/types.js";
+import { Store } from "../apps/jeb/src/db.js";
+import { log } from "../apps/jeb/src/log.js";
+import type { Config } from "../apps/jeb/src/config.js";
+import { configFromProcessEnv } from "../apps/jeb/src/config.js";
+import { ALL_SWITCHES } from "../apps/jeb/src/switches.js";
+import { createScoutTools } from "../apps/jeb/src/scout/tools.js";
+import { createSearchWebTool } from "../apps/jeb/src/web/tools.js";
 import {
   loadRuntimePersona,
   personaSnapshotTrace,
   personaWorkSnapshot,
   type PersonaWorkSnapshot,
-} from "../src/personas/runtime.js";
+} from "../apps/jeb/src/personas/runtime.js";
 
 export const DRILL_SWITCHES = [
   "global",

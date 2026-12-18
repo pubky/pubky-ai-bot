@@ -107,7 +107,7 @@ latest_migration_num() {
     | sed 's/^0*//'
 }
 
-expected_jeb_head="$(latest_migration_num "$here/src/infrastructure/database/migrations")"
+expected_jeb_head="$(latest_migration_num "$here/apps/jeb/src/infrastructure/database/migrations")"
 expected_pubchi_head="$(latest_migration_num "$here/apps/pubchi/src/infrastructure/database/pubchi-migrations")"
 
 if [ -z "$expected_jeb_head" ] || [ -z "$expected_pubchi_head" ]; then

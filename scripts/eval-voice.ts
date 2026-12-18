@@ -19,9 +19,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { z } from "zod";
-import { composeReply } from "../src/compose.js";
-import { parseModes } from "../src/modes.js";
-import { forbiddenHits } from "../src/voice.js";
+import { composeReply } from "../apps/jeb/src/compose.js";
+import { parseModes } from "../apps/jeb/src/modes.js";
+import { forbiddenHits } from "../apps/jeb/src/voice.js";
 import { EVAL_ASKER_PK, EVAL_BOT_PK_FALLBACK, evalMentionUri } from "./eval-lib.js";
 
 const patternSchema = z.object({ name: z.string().min(1), pattern: z.string().min(1) });
@@ -123,9 +123,9 @@ async function main(): Promise<void> {
   console.log(perRuleTable(offline.filter((r) => r.escapes.length || r.missing.length)));
 
   if (process.env.JEB_MODEL_API_KEY?.trim()) {
-    const { answerMention } = await import("../src/answer.js");
-    const { configFromProcessEnv } = await import("../src/config.js");
-    const { Nexus } = await import("../src/nexus.js");
+    const { answerMention } = await import("../apps/jeb/src/answer.js");
+    const { configFromProcessEnv } = await import("../apps/jeb/src/config.js");
+    const { Nexus } = await import("../apps/jeb/src/nexus.js");
     if (!process.env.DATABASE_URL?.trim()) {
       process.env.DATABASE_URL =
         process.env.JEB_EVAL_DATABASE_URL?.trim() || "postgres://127.0.0.1:5432/jeb_eval";

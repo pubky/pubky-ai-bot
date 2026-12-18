@@ -17,10 +17,10 @@ and returns HTTP 429 to new callers while all slots are active.
 ## Layout
 
 - `sources.yaml` — versioned manifest (`git`, `http`, `http-site`, `pubky-collection`, disabled `local`)
-- `src/knowledge/` — gate, chunker, embedders, hybrid retrieval, evidence rows
+- `apps/jeb/src/knowledge/` — gate, chunker, embedders, hybrid retrieval, evidence rows
 - `scripts/ingest.ts` — `npm run ingest -- [--source id] [--full]`
-- `src/infrastructure/database/migrations/020_knowledge.sql` — `vector` + `pg_trgm`
-- Tool: `search_knowledge` in `src/tools.ts`, wired in `src/answer.ts` with citation rules from plan §4.3
+- `apps/jeb/src/infrastructure/database/migrations/020_knowledge.sql` — `vector` + `pg_trgm`
+- Tool: `search_knowledge` in `apps/jeb/src/tools.ts`, wired in `apps/jeb/src/answer.ts` with citation rules from plan §4.3
 
 Setting `enabled: false` or `confidentiality: excluded` in `sources.yaml` removes the source and its indexed documents and chunks on the next ingest of that source, including incremental runs. A missing local directory alone leaves its index intact.
 
