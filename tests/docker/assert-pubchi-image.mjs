@@ -1,0 +1,58 @@
+// Run on stdin from the final image without network access.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { parsePubchiConfigV1 } from "@pubky/pubchi-schemas";
+
+const [, , role, config, ...migrations] = process.argv;
+assert.ok(role === "pubchi" || role === "pubchi-migrate");
+const runtime = role === "pubchi";
+const entry = runtime ? "dist/pubchi-main.js" : "dist/pubchi-migrate.js";
+const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+assert.equal(pkg.main, entry);
+assert.equal(pkg.scripts.start, "node " + entry);
+assert.ok(existsSync(entry), `Missing ${entry}`);
+for (const path of [
+  "src",
+  "personas",
+  "sources.yaml",
+  "dist/main.js",
+  "dist/jeb-main.js",
+  "dist/bot-kit/security/keys.js",
+  "dist/bot-kit/queue/ingest-store.js",
+  "dist/bot-kit/answer",
+  "node_modules/@huggingface/transformers",
+  "node_modules/onnxruntime-node",
+  "node_modules/sharp",
+  "dist/config.js",
+  "dist/db.js",
+  "dist/signing-key.js",
+  "dist/publish.js",
+  "dist/bot-kit/publish",
+  "dist/infrastructure/database/migrations",
+  runtime ? "dist/pubchi-migrate.js" : "dist/pubchi-main.js",
+]) {
+  assert.ok(!existsSync(path), `Unexpected ${path} in ${role} image`);
+}
+assert.equal(existsSync("dist/bot-kit/scout/schema.golden.json"), runtime);
+assert.equal(existsSync("dist/pubchi/process.js"), runtime);
+assert.equal(existsSync("node_modules/ai"), runtime);
+assert.deepEqual(readdirSync("dist/infrastructure/database/pubchi-migrations").sort(), migrations.sort());
+
+// Exercise the pruned workspace link even in the image that never serves requests.
+const result = parsePubchiConfigV1(JSON.parse(config));
+if (!result.ok) throw new Error(result.code);
+
+function expectRejected(args, env, message) {
+  const child = spawnSync(process.execPath, [entry, ...args], {
+    env: { ...process.env, DATABASE_URL: "postgres://test@127.0.0.1:1/pubchi", ...env },
+    timeout: 10_000,
+    encoding: "utf8",
+  });
+  if (child.error) throw child.error;
+  assert.equal(child.status, 1, `Expected ${role} to reject ${args.join(" ")}`);
+  assert.ok(child.stderr.includes(message), `Expected ${role} error containing ${message}`);
+}
+expectRejected(["--role", "all"], {}, `Unexpected arguments for ${role}`);
+expectRejected(["--role", role], { PUBKY_BOT_SECRET_KEY_HEX: "forbidden" }, "forbids PUBKY_BOT_SECRET_KEY_HEX");
+console.log(`PASS: ${role} image contents, keyless startup and role isolation`);

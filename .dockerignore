@@ -2,6 +2,7 @@
 .git
 **/.idea
 **/dist
+**/dist-pubchi*
 **/*.tsbuildinfo
 packages/pubchi-schemas/src/*.js
 .env

@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { PHASE0_BRAIN } from "@pubky/pubchi-schemas";
-import { assertNoKeyMaterial } from "../bot-kit/security/keys.js";
+import { assertNoKeyMaterial } from "../bot-kit/security/keyless.js";
 import { modelRouteSnapshot } from "../bot-kit/brain/fallback.js";
 import type { Brain, BrainId } from "../bot-kit/brain/types.js";
 import { createPubchiBrainServe } from "./brain-serve.js";

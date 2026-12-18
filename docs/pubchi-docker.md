@@ -5,10 +5,17 @@ Docker `--target` setting.
 
 | Service | IaC `dockerfilePath` | Final image default |
 | --- | --- | --- |
-| Public Pubchi runtime | `Dockerfile.pubchi` | `ENTRYPOINT ["node", "dist/main.js"]` `CMD ["--role", "pubchi"]` |
-| Pubchi migrator | `Dockerfile.pubchi-migrate` | `ENTRYPOINT ["node", "dist/main.js"]` `CMD ["--role", "pubchi-migrate"]` |
+| Public Pubchi runtime | `Dockerfile.pubchi` | `node dist/pubchi-main.js` |
+| Pubchi migrator | `Dockerfile.pubchi-migrate` | `node dist/pubchi-migrate.js` |
 
-The root `Dockerfile` defaults to Jeb with `--role all`.
+Use the image defaults. **Remove or update any external startup command that
+calls `dist/main.js` before deployment.** Each image accepts its own legacy
+`--role` argument and rejects other roles. The combined local build keeps
+`node dist/main.js --role pubchi` and `--role pubchi-migrate` as aliases.
+
+The root `Dockerfile` defaults to Jeb with `--role all`. Its optional
+`--target pubchi` builds the same runtime as `Dockerfile.pubchi` without
+compiling Jeb or warming an embedding model.
 
 `railway.pubchi.toml` and `railway.pubchi-migrator.toml` are legacy/dev
 references. Check the actual service build and startup settings against the
@@ -31,26 +38,35 @@ restore procedure.
 
 ## What the images contain
 
-Both files pin every stage to the same verified Node digest as `Dockerfile`.
-The build copies the root manifests and `packages/pubchi-schemas/package.json`
-before `npm ci`. It then copies the sources and replaces the `src/bot-kit`
-and `src/pubchi` symlinks with their source trees. TypeScript builds the
-schema workspace before the application.
+Both builds use the root Node digest, npm lockfile and schema workspace.
+Each TypeScript project starts at one entry point and compiles its imports.
+The final images run as `pubchi` (UID 10001). They include the Pubchi SQL
+files, compiled schemas and pruned dependencies. The runtime checks the SQL
+checksums against the ledger. Only the migrator applies them.
 
-`npm run build` still compiles `src/main.ts`. That file statically imports the
-Jeb ingest/reason/publish/knowledge graph, so omitting those `src/` modules
-would fail the typecheck even though the container default command never
-starts those roles. The build omits the `packages/jeb` stub, `sources.yaml`,
-embedding warmup, kill-switch drill compile and `/app/.cache/jeb-models`.
+Neither image includes Jeb's CLI, signing-key loader, publisher, worker loops,
+personas, SQL migrations or local embedding model. The migrator also omits
+the HTTP gateway, Scout schema and AI SDK.
 
-Runtime stages run as uid `10001` (`jeb`) with `NODE_ENV=production`. They
-include production dependencies, the compiled application and its manifest.
-The schema manifest and compiled output stay under `/app/packages/pubchi-schemas`
-so npm's workspace link in `node_modules` resolves after pruning. The images
-contain no deployment credentials.
+## Verification
 
-Static check (no Docker daemon):
+Run the static checks without a Docker daemon.
 
 ```bash
-node tests/docker/assert-pubchi-dockerfiles.mjs
+npm run test:docker
 ```
+
+Run the isolated builds to inspect the local output.
+
+```bash
+npm run build:pubchi
+npm run build:pubchi-migrate
+```
+
+The outputs are `dist-pubchi/` and `dist-pubchi-migrate/` respectively.
+Each Dockerfile copies its own output into `/app/dist/`.
+
+Run `bash tests/docker/pubchi-app-smoke.sh` to inspect both final images,
+exercise the migration and grants, then verify an App-signed request and
+replay rejection. The SDK writer test uses a disposable build stage. The
+Pubchi reader receives only the test account's public identifier.

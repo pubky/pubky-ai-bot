@@ -1,4 +1,4 @@
-import type { ToolLoopGenerateResult } from "../answer/tool-loop.js";
+import type { ToolLoopGenerateResult } from "./types.js";
 
 export function isTokenCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;

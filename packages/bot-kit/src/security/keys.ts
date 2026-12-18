@@ -1,9 +1,4 @@
-// Keyless processes use these guards. Keep signing-key loading in Jeb.
-export function assertNoKeyMaterial(): void {
-  if (process.env.PUBKY_BOT_SECRET_KEY_HEX || process.env.PUBKY_BOT_MNEMONIC || process.env.PUBKY_BOT_SECRET_KEY_FILE) {
-    throw new Error("key material must not be present in this process");
-  }
-}
+export { assertNoKeyMaterial } from "./keyless.js";
 
 /**
  * Legacy denylist env scrubber. All child spawn paths (`--role all` and the

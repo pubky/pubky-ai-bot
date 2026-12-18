@@ -15,6 +15,8 @@
   },
   "scripts": {
     "build": "tsc -b tsconfig.build.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist",
+    "build:pubchi": "tsc -b tsconfig.pubchi.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist-pubchi",
+    "build:pubchi-migrate": "tsc -b tsconfig.pubchi-migrate.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist-pubchi-migrate",
     "build:schemas": "npm run build --workspace @pubky/pubchi-schemas",
     "check:workspaces": "npm run build:schemas && tsx tests/workspaces/check.ts && tsc -p tests/workspaces && node tests/workspaces/consumer.mts",
     "build:contract": "tsc -p tsconfig.contract.json && node scripts/copy-build-assets.mjs dist-contract",
@@ -44,7 +46,8 @@
     "predrafts": "npm run build:schemas",
     "drafts": "node --preserve-symlinks --preserve-symlinks-main --import tsx src/main.ts --role drafts",
     "prepubchi": "npm run build:schemas",
-    "pubchi": "node --preserve-symlinks --preserve-symlinks-main --import tsx src/main.ts --role pubchi",
+    "pubchi": "node --preserve-symlinks --preserve-symlinks-main --import tsx src/pubchi-main.ts",
+    "pubchi-migrate": "node --preserve-symlinks --preserve-symlinks-main --import tsx src/pubchi-migrate.ts",
     "cost-bounds": "tsx scripts/cost-bounds.ts --write",
     "announcement": "tsx scripts/announcement.ts --write",
     "content:check": "tsx scripts/announcement.ts --check",

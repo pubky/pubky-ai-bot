@@ -1,5 +1,5 @@
 import { ALL_SWITCHES, type SwitchName } from "../policy/switches.js";
-import type { Queryable } from "./ingest-store.js";
+import type { Queryable } from "./queryable.js";
 
 /**
  * Queue subset for named kill switches + the legacy kill_switch row.

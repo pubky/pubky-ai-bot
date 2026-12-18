@@ -6,8 +6,8 @@ This repository runs two services. **Jeb** answers public mentions on Pubky.
 
 | Component | What it does | Where to start |
 | --- | --- | --- |
-| Jeb | Reads Social v0 and v1 mentions from Nexus. Applies conversation policy, prepares a reply and publishes under Jeb’s identity. | [Runtime](src/main.ts) · [Jeb persona](personas/jeb) · [Weekly posts](docs/weekly.md) |
-| Pubchi | Verifies App requests at `/v1/query` and `/v1/feed`. Returns answers, drafts, tag suggestions and feed proposals for the App to use. It holds no bot signing key or user session. | [Gateway](packages/pubchi/README.md) · [Wire schemas](packages/pubchi-schemas/README.md) |
+| Jeb | Reads Social v0 and v1 mentions from Nexus. Applies conversation policy, prepares a reply and publishes under Jeb’s identity. | [Runtime](src/jeb-main.ts) · [Jeb persona](personas/jeb) · [Weekly posts](docs/weekly.md) |
+| Pubchi | Verifies App requests at `/v1/query` and `/v1/feed`. Returns answers, drafts, tag suggestions and feed proposals for the App to use. It holds no bot signing key or user session. | [Runtime](src/pubchi-main.ts) · [Gateway](packages/pubchi/README.md) · [Wire schemas](packages/pubchi-schemas/README.md) |
 | Bot Kit | Provides model adapters, Nexus and Scout clients, query planning, safety checks and knowledge retrieval. Jeb also uses its queue and publisher. | [Shared code](packages/bot-kit/src) · [Knowledge](docs/knowledge.md) |
 
 Pubchi can retrieve public knowledge over an authenticated private HTTP
@@ -69,9 +69,13 @@ in a separate environment without a signing key.
 
 ## Run Pubchi
 
+These commands use the combined local build. For the dedicated images use
+their default commands. Remove any deployment override that invokes
+`dist/main.js` before switching images.
+
 1. Provision the dedicated Pubchi database. For an existing installation, restore its backup before migrating.
-2. Run `node dist/main.js --role pubchi-migrate` with the migrator’s `DATABASE_URL`. Apply the runtime grants after the command succeeds.
-3. Start `node dist/main.js --role pubchi` with the restricted `pubchi_runtime` connection and [Pubchi settings](ops/env/). Check `/healthz` before sending a signed request.
+2. Run `node dist/pubchi-migrate.js` with the migrator’s `DATABASE_URL`. Apply the runtime grants after the command succeeds.
+3. Start `node dist/pubchi-main.js` with the restricted `pubchi_runtime` connection and [Pubchi settings](ops/env/). Check `/healthz` before sending a signed request.
 
 See [Pubchi images and startup order](docs/pubchi-docker.md) for the SQL
 scripts and container commands. For a local end-to-end check, run
@@ -150,7 +154,7 @@ Image understanding is enabled by default for public images attached to or embed
 
 Only `all`, `publish` and `tags` load [Jeb's signing-key reader](src/signing-key.ts) through the shared CLI.
 The post and profile scripts use it directly. Keep signing credentials out of Pubchi, its migrator and NLQ.
-The current Docker images still contain the shared build.
+Both dedicated Pubchi images exclude the signing-key reader and publisher.
 
 - **`PUBKY_BOT_SECRET_KEY_HEX` is preferred** — 32-byte hex.
 - `PUBKY_BOT_SECRET_KEY_FILE` — path to a mode-`0600` file containing the same hex. Used when HEX is unset.

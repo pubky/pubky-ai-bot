@@ -16,14 +16,15 @@ Node base image digest and set `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` during
 `npm ci` so `linux/amd64` builds do not attempt to download the retired CUDA
 tarball. `npm run test:docker` (`tests/docker/assert-pubchi-dockerfiles.mjs`)
 checks the pinned image digest, CUDA-skip setting and dedicated Pubchi image
-defaults. The Pubchi images include the shared compiled entrypoint but omit
-`sources.yaml` and the embedding cache.
+defaults. Each Pubchi image starts its own entry point. Remove legacy
+`dist/main.js` overrides before deploying these images. See the
+[image guide](../pubchi-docker.md) for details.
 
 | Service | Dockerfile | Default command | Role |
 |---|---|---|---|
 | Jeb | `Dockerfile` (final stage `jeb`) | `node dist/main.js --role all` | Single replica spawning `ingest`, `reason` and `publish` children. The knowledge HTTP server and weekly job are optional |
-| Pubchi runtime | `Dockerfile.pubchi` | `node dist/main.js --role pubchi` | Stateless, keyless HTTP gateway serving `/healthz`, `/v1/query`, and `/v1/feed` |
-| Pubchi migrator | `Dockerfile.pubchi-migrate` | `node dist/main.js --role pubchi-migrate` | One-shot migration runner (`restart: never`); applies `pubchi-migrations/*.sql` and exits 0 |
+| Pubchi runtime | `Dockerfile.pubchi` | `node dist/pubchi-main.js` | Stateless, keyless HTTP gateway serving `/healthz`, `/v1/query`, and `/v1/feed` |
+| Pubchi migrator | `Dockerfile.pubchi-migrate` | `node dist/pubchi-migrate.js` | One-shot migration runner (`restart: never`); applies `pubchi-migrations/*.sql` and exits 0 |
 
 By default, the `--role all` parent runs Jeb migrations before spawning the
 children with `JEB_SKIP_MIGRATIONS=1`. An unexpected child exit causes the
@@ -84,7 +85,7 @@ database requires `JEB_BOT_PK` for the persona registry in migration 110.
 
 Jeb migrations 108 and 109 created earlier Pubchi tables in the Jeb schema.
 The dedicated Pubchi service uses its own database and migration ledger.
-Run `--role pubchi-migrate` with only the Pubchi owner's `DATABASE_URL` as
+Run `node dist/pubchi-migrate.js` with only the Pubchi owner's `DATABASE_URL` as
 application configuration. The runtime verifies migration versions,
 filenames, checksums and required tables before listening.
 
@@ -124,7 +125,7 @@ verifies as `current_user`):
 - **Pubchi:** Start with a clean database. To transfer an existing service,
   restore its dedicated Pubchi archive first with
   `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=pubchi_migrator`
-  then run `--role pubchi-migrate`. For a fresh install run the same migrator
+  then run the Pubchi migrator. For a fresh install run the same migrator
   on the empty database. After a successful exit apply
   `ops/sql/bootstrap-pubchi-grants.sql` before starting the runtime.
 

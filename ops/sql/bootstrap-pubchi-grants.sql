@@ -1,5 +1,5 @@
 -- Portable, idempotent least-privilege grants for the Pubchi runtime role
--- (Phase 2: run AFTER `node dist/main.js --role pubchi-migrate` exits 0).
+-- (Phase 2: run AFTER `node dist/pubchi-migrate.js` exits 0).
 --
 -- Connect directly to the Pubchi database as pubchi_migrator (the table owner)
 -- or the server admin:

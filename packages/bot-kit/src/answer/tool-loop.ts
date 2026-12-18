@@ -1,5 +1,7 @@
-import { tool, zodSchema, type ModelMessage, type FilePart, type ImagePart, type ToolSet, type JSONValue } from "ai";
+import { tool, zodSchema, type ModelMessage, type FilePart, type ImagePart, type ToolSet } from "ai";
 import { z } from "zod";
+import type { ToolLoopModel } from "../brain/types.js";
+export type { ToolLoopGenerate, ToolLoopGenerateResult, ToolLoopModel } from "../brain/types.js";
 import { isTokenCount } from "../brain/usage.js";
 import type { ScreenFlag } from "../security/tool-screen.js";
 
@@ -44,46 +46,6 @@ export type ToolLoopSpec = {
   description: string;
   parameters: unknown;
   execute: (args: never) => Promise<unknown>;
-};
-
-type ModelUsage = {
-  totalTokens?: number;
-  promptTokens?: number;
-  completionTokens?: number;
-  reasoningTokens?: number;
-};
-
-export type ToolLoopGenerateResult = {
-  text: string;
-  toolCalls?: Array<{ toolName: string; args: unknown }>;
-  toolResults?: unknown[];
-  finishReason?: string;
-  usage?: ModelUsage;
-  /** Only the fallback attempt, when a lost primary makes the combined usage unknown. */
-  fallbackUsage?: ModelUsage;
-  response: { messages: ModelMessage[] };
-};
-
-export type ToolLoopGenerate = (args: {
-  messages: ModelMessage[];
-  tools?: ToolSet;
-  temperature: number;
-  abortSignal: AbortSignal;
-  maxOutputTokens?: number;
-  providerOptions?: Record<string, Record<string, JSONValue>>;
-  /**
-   * Model routes only: answer from the primary model alone for the whole
-   * caller deadline, with no mid-call switch to the fallback model. Brains
-   * without a fallback route ignore it.
-   */
-  primaryOnly?: boolean;
-  /** Called when the provider may have spent tokens, before decoding or executing tools. */
-  onPossibleSpend?: () => void;
-}) => Promise<ToolLoopGenerateResult>;
-
-export type ToolLoopModel = {
-  generate: ToolLoopGenerate;
-  temperature: number;
 };
 
 export type ToolLoopOutcome = "complete" | "deadline" | "budget";

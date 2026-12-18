@@ -1,10 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
-import type { Config } from "./config.js";
 import { assertPubchiProductionConfig } from "./pubchi-production.js";
 import { envSwitchOn } from "./switches.js";
 import { assertExactAllowedOrigins, parsePubchiPort } from "./pubchi/env.js";
 
-const baseEnv: NodeJS.ProcessEnv = {
+const baseEnv = {
   DATABASE_URL: "postgres://pubchi@db/pubchi",
   JEB_NEXUS_URL: "https://nexus.example",
   JEB_SCOUT_URL: "https://scout.example",
@@ -21,7 +20,7 @@ const baseConfig = {
   nexusUrl: baseEnv.JEB_NEXUS_URL,
   scoutUrl: baseEnv.JEB_SCOUT_URL,
   role: "pubchi",
-} as Config;
+};
 
 afterEach(() => {
   delete process.env.JEB_SWITCH_FEED;
@@ -34,9 +33,9 @@ describe("Pubchi production boot gate", () => {
   });
 
   it("rejects the migration role in the runtime boot gate", () => {
-    expect(() =>
-      assertPubchiProductionConfig({ ...baseConfig, role: "pubchi-migrate" } as Config, { ...baseEnv }),
-    ).toThrow("--role pubchi");
+    expect(() => assertPubchiProductionConfig({ ...baseConfig, role: "pubchi-migrate" }, { ...baseEnv })).toThrow(
+      "--role pubchi",
+    );
   });
 
   it.each([
@@ -50,17 +49,14 @@ describe("Pubchi production boot gate", () => {
     "JEB_GITHUB_TOKEN",
     "GITHUB_TOKEN",
     "GH_TOKEN",
-  ])(
-    "rejects disallowed %s",
-    (name) => {
-      expect(() => assertPubchiProductionConfig(baseConfig, { ...baseEnv, [name]: "present" })).toThrow(name);
-    },
-  );
+  ])("rejects disallowed %s", (name) => {
+    expect(() => assertPubchiProductionConfig(baseConfig, { ...baseEnv, [name]: "present" })).toThrow(name);
+  });
 
   it("rejects a public bind without an exact origin", () => {
-    expect(() =>
-      assertPubchiProductionConfig(baseConfig, { ...baseEnv, PUBCHI_ALLOWED_ORIGINS: "" }),
-    ).toThrow("PUBCHI_ALLOWED_ORIGINS");
+    expect(() => assertPubchiProductionConfig(baseConfig, { ...baseEnv, PUBCHI_ALLOWED_ORIGINS: "" })).toThrow(
+      "PUBCHI_ALLOWED_ORIGINS",
+    );
   });
 
   it("rejects a public bind without explicit opt-in", () => {
@@ -78,8 +74,7 @@ describe("Pubchi production boot gate", () => {
   });
 
   it("rejects a missing model credential", () => {
-    const env = { ...baseEnv };
-    delete env.JEB_MODEL_API_KEY;
+    const env = { ...baseEnv, JEB_MODEL_API_KEY: undefined };
     expect(() => assertPubchiProductionConfig(baseConfig, env)).toThrow("JEB_MODEL_API_KEY");
   });
 
@@ -118,12 +113,11 @@ describe("Pubchi production boot gate", () => {
   });
 
   it("treats JEB_TESTNET as optional but validates it when supplied", () => {
-    const env = { ...baseEnv };
-    delete env.JEB_TESTNET;
+    const env = { ...baseEnv, JEB_TESTNET: undefined };
     expect(() => assertPubchiProductionConfig(baseConfig, env)).not.toThrow();
-    expect(() =>
-      assertPubchiProductionConfig(baseConfig, { ...baseEnv, JEB_TESTNET: "staging" }),
-    ).toThrow("JEB_TESTNET");
+    expect(() => assertPubchiProductionConfig(baseConfig, { ...baseEnv, JEB_TESTNET: "staging" })).toThrow(
+      "JEB_TESTNET",
+    );
   });
 });
 describe("Pubchi feed switch", () => {
@@ -156,4 +150,3 @@ describe("Pubchi production parsing", () => {
     }
   });
 });
-

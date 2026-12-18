@@ -207,6 +207,37 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
     }
   });
 
+  it.each(["pubchi-main", "pubchi-migrate"])("keeps the %s entry point independent of Jeb", (entry) => {
+    const graph = walk([join(appSource, entry + ".ts")]);
+    const runtime = entry === "pubchi-main";
+    const shared = new Set([
+      entry + ".ts",
+      "pubchi-cli.ts",
+      "pubchi-database.ts",
+      "infrastructure/database/pubchi-migrator.ts",
+      "log.ts",
+      "bot-kit/log.ts",
+    ]);
+    if (runtime) {
+      shared.add("pubchi-config.ts");
+      shared.add("pubchi-production.ts");
+    }
+    const unexpected = [...graph].filter((file) => {
+      const path = relative(appSource, file).split(sep).join("/");
+      if (shared.has(path)) return false;
+      if (!runtime) return true;
+      if (file.startsWith(schemasSource + sep) || path.startsWith("pubchi/")) return false;
+      if (!path.startsWith("bot-kit/")) return true;
+      return (
+        /^(?:bot-kit\/(?:security\/keys\.ts|answer\/|queue\/ingest-store\.ts))/.test(path) ||
+        (FORBIDDEN_PATH.test("/" + path) && !ALLOWED_TAG_FILES.test("/" + path))
+      );
+    });
+    expect(unexpected).toEqual([]);
+    expect(graph.has(join(layoutRoot, "process.ts"))).toBe(runtime);
+    expect(graph.has(join(appSource, "infrastructure/database/pubchi-migrator.ts"))).toBe(true);
+  });
+
   it("transitive graph from process/http/index reaches no publish, tags, or session homeserver", () => {
     const entries = ["process.ts", "http.ts", "index.ts"].map((name) => {
       const full = join(layoutRoot, name);

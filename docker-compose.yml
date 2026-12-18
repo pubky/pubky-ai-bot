@@ -180,7 +180,6 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp:mode=1777
-    command: ["--role", "pubchi-migrate"]
     depends_on:
       pubchi-postgres:
         condition: service_healthy
@@ -198,7 +197,6 @@ services:
       - no-new-privileges:true
     tmpfs:
       - /tmp:mode=1777
-    command: ["--role", "pubchi"]
     depends_on:
       pubchi-postgres:
         condition: service_healthy

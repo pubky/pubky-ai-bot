@@ -1,5 +1,5 @@
 # The first FROM supplies the exact Node version for CI and local setup.
-FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS build
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS compiled
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
@@ -9,6 +9,9 @@ RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 COPY packages ./packages
 COPY src ./src
 COPY scripts/copy-build-assets.mjs ./scripts/copy-build-assets.mjs
+RUN npm run build
+
+FROM compiled AS build
 COPY scripts/warm-embeddings.ts ./scripts/warm-embeddings.ts
 COPY scripts/killswitch-drill.ts ./scripts/killswitch-drill.ts
 COPY sources.yaml ./sources.yaml
@@ -16,8 +19,7 @@ COPY personas ./personas
 ENV JEB_MODEL_CACHE=/app/.cache/jeb-models
 ENV JEB_EMBED_DTYPE=q8
 ENV JEB_MODEL_LOCAL_ONLY=0
-RUN npm run build \
-  && npm run build:drill \
+RUN npm run build:drill \
   && npx tsx scripts/warm-embeddings.ts \
   && npm prune --omit=dev
 
@@ -42,24 +44,38 @@ ENV JEB_MODEL_CACHE=/app/.cache/jeb-models
 ENV JEB_EMBED_DTYPE=q8
 ENV JEB_MODEL_LOCAL_ONLY=1
 
+# Keep this target identical to Dockerfile.pubchi for hosts that support build targets.
+FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS pubchi-build
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.json tsconfig.pubchi.json ./
+COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
+COPY packages/pubchi-schemas ./packages/pubchi-schemas
+COPY packages/bot-kit/src ./src/bot-kit
+COPY packages/pubchi/src ./src/pubchi
+COPY src/pubchi-config.ts src/pubchi-production.ts ./src/
+COPY src/pubchi-main.ts src/pubchi-cli.ts src/pubchi-database.ts src/log.ts ./src/
+COPY src/infrastructure/database/pubchi-migrator.ts ./src/infrastructure/database/
+COPY src/infrastructure/database/pubchi-migrations ./src/infrastructure/database/pubchi-migrations
+COPY scripts/copy-build-assets.mjs ./scripts/copy-build-assets.mjs
+RUN npm run build:pubchi \
+  && npm pkg delete scripts devDependencies dependencies.@huggingface/transformers dependencies.sharp dependencies.yaml dependencies.@prometheus-io/client \
+  && npm pkg set main=dist/pubchi-main.js "scripts.start=node dist/pubchi-main.js" \
+  && npm prune --omit=dev --offline
+
 FROM node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f AS pubchi
 WORKDIR /app
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
-  && useradd --system --uid 10001 --home /app jeb \
-  && mkdir -p /app/.cache/jeb-models \
-  && chown -R jeb:jeb /app
-USER jeb
-COPY --from=build --chown=jeb:jeb /app/node_modules ./node_modules
-COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
-COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
-COPY --from=build --chown=jeb:jeb /app/dist ./dist
-COPY --from=build --chown=jeb:jeb /app/package.json ./
-COPY --from=build --chown=jeb:jeb /app/personas ./personas
+  && useradd --system --uid 10001 --home /app pubchi
+USER pubchi
+COPY --from=pubchi-build /app/node_modules ./node_modules
+COPY --from=pubchi-build /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
+COPY --from=pubchi-build /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
+COPY --from=pubchi-build /app/dist-pubchi ./dist
+COPY --from=pubchi-build /app/package.json ./
 ENV NODE_ENV=production
-ENV JEB_MODEL_LOCAL_ONLY=1
-ENTRYPOINT ["node", "dist/main.js"]
-CMD ["--role", "pubchi"]
+ENTRYPOINT ["node", "dist/pubchi-main.js"]
 
 FROM runtime AS jeb
 ENTRYPOINT ["node", "dist/main.js"]

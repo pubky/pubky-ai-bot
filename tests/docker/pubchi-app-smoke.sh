@@ -10,7 +10,7 @@ postgres_image=postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe
 tmp=$(mktemp -d)
 prefix="pubchi-smoke-$$"
 db="$prefix-db"; net="$prefix-net"; testnet="$prefix-testnet"; api="$prefix-api"
-runtime="$prefix-runtime:local"; migrate="$prefix-migrate:local"; client="$prefix-client:local"
+runtime="$prefix-runtime:local"; migrate="$prefix-migrate:local"; client="$prefix-client:local"; compiled="$prefix-compiled:local"
 cleanup() {
   result=$?
   trap - ERR
@@ -25,7 +25,7 @@ cleanup() {
   fi
   docker rm -fv "$api" "$testnet" "$db" >/dev/null 2>&1 || true
   docker network rm "$net" >/dev/null 2>&1 || true
-  docker image rm "$runtime" "$migrate" "$client" >/dev/null 2>&1 || true
+  docker image rm "$runtime" "$migrate" "$client" "$compiled" >/dev/null 2>&1 || true
   rm -rf "$tmp"
   exit "$result"
 }
@@ -70,15 +70,15 @@ cp package-lock.json "$tmp/probe/backend-lock.json"
 
 docker build -q -t "$runtime" -f Dockerfile.pubchi .
 docker build -q -t "$migrate" -f Dockerfile.pubchi-migrate .
-# Exercise the pruned workspace link in both images, even if migrations never load schemas.
-for image in "$runtime" "$migrate"; do
-  docker run --rm -i --network none --entrypoint node "$image" --input-type=module -e '
-    import { readFileSync } from "node:fs";
-    import { parsePubchiConfigV1 } from "@pubky/pubchi-schemas";
-    const result = parsePubchiConfigV1(JSON.parse(readFileSync(0, "utf8")));
-    if (!result.ok) throw new Error(result.code);
-  ' < "$tmp/probe/config.json"
-done
+migrations=(src/infrastructure/database/pubchi-migrations/*.sql)
+check_image() {
+  docker run --rm -i --network none --entrypoint node "$1" --input-type=module - \
+    "$2" "$(cat "$tmp/probe/config.json")" "${migrations[@]##*/}" < tests/docker/assert-pubchi-image.mjs
+}
+check_image "$runtime" pubchi
+check_image "$migrate" pubchi-migrate
+# The SDK writer test needs Jeb's compiled transport, which neither Pubchi image ships.
+docker build -q --target compiled -t "$compiled" .
 # Build the actual App signer and parser on Linux using its lockfile and the backend's pinned bundler.
 node_image=$(awk '$1 == "FROM" {print $2; exit}' Dockerfile.pubchi)
 docker buildx build --load --progress=plain --build-context "nodebase=docker-image://$node_image" --build-context "probe=$tmp/probe" \
@@ -135,7 +135,6 @@ ledger() {
 }
 run_migration
 ledger > "$tmp/first"
-migrations=(src/infrastructure/database/pubchi-migrations/*.sql)
 ledger_rows=$(awk 'END {print NR}' "$tmp/first")
 expect_equal "Migration ledger row count" "${#migrations[@]}" "$ledger_rows"
 run_migration
@@ -158,8 +157,9 @@ docker run -d --name "$testnet" --network "$net" \
   -e "TEST_PUBKY_CONNECTION_STRING=postgres://postgres@${db}/homeserver" "$testnet_image" >/dev/null
 testnet_ready() { docker logs "$testnet" 2>&1 | grep 'Testnet running' >/dev/null; }
 wait_for "the homeserver testnet to start" testnet_ready
-# Exercise the SDK from the backend lockfile in its own short-lived process.
-docker run --rm -i --network "container:$testnet" --entrypoint node "$runtime" --input-type=module < tests/docker/pubky-sdk.mjs
+# Share only the disposable account's public identifier with the packaged Pubchi reader.
+bot_pk=$(docker run --rm -i --network "container:$testnet" --entrypoint node "$compiled" --input-type=module < tests/docker/pubky-sdk.mjs)
+docker run --rm -i --network "container:$testnet" --entrypoint node "$runtime" --input-type=module - "$bot_pk" < tests/docker/pubchi-reader.mjs
 # The SDK's testnet relay uses localhost. All three processes share the same isolated network namespace.
 docker run -d --name "$api" --network "container:$testnet" \
   -e "DATABASE_URL=postgres://pubchi_runtime@${db}/pubchi" -e JEB_TESTNET=1 -e JEB_BRAIN=ollama \

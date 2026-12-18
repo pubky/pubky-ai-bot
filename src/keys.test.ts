@@ -290,7 +290,7 @@ describe("allowlist coverage drift guard", () => {
     expect(() => assertNoPublisherForbiddenEnv({ GH_TOKEN: "" })).toThrow(/GH_TOKEN/);
     expect(() => assertNoPublisherForbiddenEnv({})).not.toThrow();
 
-    const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+    const main = readFileSync(new URL("./jeb-main.ts", import.meta.url), "utf8");
     expect(main).toMatch(/spawnRole\("publish",\s*publishChildEnv\(process\.env\)\)/);
     expect(main).not.toMatch(/spawnRole\("publish",\s*\{\s*\.\.\.process\.env\s*\}\)/);
   });
@@ -333,7 +333,7 @@ describe("allowlist coverage drift guard", () => {
     expect(REASON_ALLOWLIST).not.toContain("JEB_NLQ_TOKEN");
     const out = reasonChildEnv({ ...fullEnv, JEB_NLQ_TOKEN: "nlq-shared-secret" });
     expect(out.JEB_NLQ_TOKEN).toBeUndefined();
-    const main = readFileSync(new URL("./main.ts", import.meta.url), "utf8");
+    const main = readFileSync(new URL("./jeb-main.ts", import.meta.url), "utf8");
     expect(main).toMatch(/if \(role === "nlq"\)/);
     expect(main).not.toMatch(/spawnRole\("nlq"/);
   });
