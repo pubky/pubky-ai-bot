@@ -72,7 +72,8 @@ function violatesPackageBoundary(file: string, spec: string): boolean {
   if (!ownSource) return true;
   const target = resolve(dirname(file), spec);
   const realTarget = sourceTarget(target) ?? target;
-  return !target.startsWith(ownSource + sep) || !realTarget.startsWith(ownSource + sep);
+  const withinSource = (path: string) => path === ownSource || path.startsWith(ownSource + sep);
+  return !withinSource(target) || !withinSource(realTarget);
 }
 
 describe("package import boundaries", () => {
@@ -100,6 +101,17 @@ describe("package import boundaries", () => {
     expect(violatesPackageBoundary(nested, "@pubky/jeb")).toBe(true);
     expect(violatesPackageBoundary(nested, "jeb")).toBe(true);
     expect(violatesPackageBoundary(nested, rootPackage)).toBe(true);
+  });
+
+  it("allows the local source root but rejects escape paths and absolute imports", () => {
+    const kitEntry = join(kitSource, "index.ts");
+    expect(violatesPackageBoundary(kitEntry, ".")).toBe(false);
+    expect(violatesPackageBoundary(join(kitSource, "brain", "index.ts"), "..")).toBe(false);
+    for (const file of [kitEntry, schemasEntry, join(pubchiSource, "process.ts"), join(rootSource, "main.ts")]) {
+      for (const spec of ["../../../scripts/post.ts", "/tmp/loader.js", "file:///tmp/loader.js"]) {
+        expect(violatesPackageBoundary(file, spec), spec).toBe(true);
+      }
+    }
   });
 
   it("limits application dispatch to explicit public exports from the root CLI", () => {
@@ -205,6 +217,7 @@ function resolveImport(spec: string, fromFile: string): string | null {
   const kitEntry = kitEntries.get(spec);
   if (kitEntry) return realpathSync(kitEntry);
   if (spec.startsWith("@pubky/")) throw new Error(`Unknown workspace import ${spec} from ${fromFile}`);
+  if (spec.startsWith("file:") || isAbsolute(spec)) throw new Error(`Cannot resolve ${spec} from ${fromFile}`);
   if (!spec.startsWith(".")) return null;
   const target = sourceTarget(resolve(dirname(fromFile), spec));
   if (!target) throw new Error(`Cannot resolve ${spec} from ${fromFile}`);
@@ -261,13 +274,39 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
     expect(() => importSpecs("worker.ts", "require(name)")).toThrow("Cannot follow computed import");
   });
 
+  it("follows aliases, chained require factories and import.meta.resolve", () => {
+    const source = `
+      import { createRequire as makeLoader } from "node:module";
+      const load = require;
+      const loadLocal = module.createRequire(import.meta.url);
+      load("a");
+      loadLocal.resolve("b");
+      createRequire(import.meta.url)("c");
+      module.createRequire(import.meta.url).resolve("d");
+      makeLoader(import.meta.url)("e");
+      import.meta.resolve("f");
+      path.resolve("ignored");
+    `;
+    expect(importSpecs("worker.ts", source)).toEqual(["node:module", "a", "b", "c", "d", "e", "f"]);
+    expect(() => importSpecs("worker.ts", "import.meta.resolve(name)")).toThrow("Cannot follow computed import");
+    expect(() => importSpecs("worker.ts", "const load = require; load(name)")).toThrow("Cannot follow computed import");
+  });
+
   it("fails closed on syntax errors and computed imports", () => {
     expect(() => importSpecs("broken.ts", "import {")).toThrow("Cannot parse broken.ts");
     expect(() => importSpecs("computed.ts", "import(name)")).toThrow("Cannot follow computed import in computed.ts");
   });
 
-  it("fails if a relative import in the schema workspace cannot be followed", () => {
-    expect(() => resolveImport("./missing-schema.js", schemasEntry)).toThrow("Cannot resolve ./missing-schema.js");
+  it("fails closed on unresolved, absolute and file URL imports", () => {
+    for (const spec of [
+      "./missing-schema.js",
+      "./request.js?query",
+      "./request.js#hash",
+      "/tmp/x.js",
+      "file:///tmp/x.js",
+    ]) {
+      expect(() => resolveImport(spec, schemasEntry)).toThrow(`Cannot resolve ${spec}`);
+    }
   });
 
   it("follows the public Bot Kit entries and fails on unknown exports", () => {
