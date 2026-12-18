@@ -11,7 +11,7 @@
     "packages/pubchi-schemas"
   ],
   "engines": {
-    "node": "^26.15.0"
+    "node": "^26.15.1"
   },
   "scripts": {
     "build": "tsc -b tsconfig.build.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist",
