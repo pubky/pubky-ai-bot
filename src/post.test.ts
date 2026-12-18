@@ -19,17 +19,14 @@ import {
   parseKind,
   resolvePostPublishSwitches,
 } from "./post.js";
-import { postIdFromUnixMs, PUBKY_POST_ID_MIN_MS } from "./bot-kit/crockford.js";
+import { postIdFromUnixMs, PUBKY_POST_ID_MIN_MS } from "@pubky/bot-kit/crockford";
 import { planFileUpload } from "./upload.js";
 
 const execFileAsync = promisify(execFile);
 const repoRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BOT = "b".repeat(52);
 
-async function runPostScript(
-  args: string[],
-  extraEnv: NodeJS.ProcessEnv,
-): Promise<{ stdout: string; stderr: string }> {
+async function runPostScript(args: string[], extraEnv: NodeJS.ProcessEnv): Promise<{ stdout: string; stderr: string }> {
   const env = { ...process.env, ...extraEnv };
   delete env.PUBKY_BOT_SECRET_KEY_HEX;
   delete env.PUBKY_BOT_SECRET_KEY_FILE;
@@ -72,22 +69,25 @@ describe("standalone post builder", () => {
   it("rejects publish under contract mode or the replies/global/proactive switches", () => {
     expect(() => assertPostPublishAllowed({ contractMode: true, repliesSwitchOn: false })).toThrow(/JEB_CONTRACT_MODE/);
     expect(() => assertPostPublishAllowed({ contractMode: false, repliesSwitchOn: true })).toThrow(/switch/);
-    expect(() => assertPostPublishAllowed({ contractMode: false, repliesSwitchOn: false, proactiveSwitchOn: true })).toThrow(
-      /proactive/,
-    );
+    expect(() =>
+      assertPostPublishAllowed({ contractMode: false, repliesSwitchOn: false, proactiveSwitchOn: true }),
+    ).toThrow(/proactive/);
     expect(() => assertPostPublishAllowed({ contractMode: false, repliesSwitchOn: false })).not.toThrow();
   });
 
   it("resolvePostPublishSwitches combines env and store bits like the post script", () => {
-    expect(
-      resolvePostPublishSwitches({ envRepliesOn: false, envGlobalOn: false, envProactiveOn: false }),
-    ).toEqual({ repliesOn: false, proactiveOn: false });
-    expect(
-      resolvePostPublishSwitches({ envRepliesOn: true, envGlobalOn: false, envProactiveOn: false }),
-    ).toEqual({ repliesOn: true, proactiveOn: false });
-    expect(
-      resolvePostPublishSwitches({ envRepliesOn: false, envGlobalOn: true, envProactiveOn: false }),
-    ).toEqual({ repliesOn: true, proactiveOn: false });
+    expect(resolvePostPublishSwitches({ envRepliesOn: false, envGlobalOn: false, envProactiveOn: false })).toEqual({
+      repliesOn: false,
+      proactiveOn: false,
+    });
+    expect(resolvePostPublishSwitches({ envRepliesOn: true, envGlobalOn: false, envProactiveOn: false })).toEqual({
+      repliesOn: true,
+      proactiveOn: false,
+    });
+    expect(resolvePostPublishSwitches({ envRepliesOn: false, envGlobalOn: true, envProactiveOn: false })).toEqual({
+      repliesOn: true,
+      proactiveOn: false,
+    });
     expect(
       resolvePostPublishSwitches({
         envRepliesOn: false,
@@ -131,7 +131,10 @@ describe("standalone post builder", () => {
   });
 
   it("rejects more than 10 attachments", () => {
-    const uris = Array.from({ length: MAX_POST_ATTACHMENTS + 1 }, (_, i) => `pubky://${BOT}/pub/pubky.app/files/${String(i).padStart(13, "A")}`);
+    const uris = Array.from(
+      { length: MAX_POST_ATTACHMENTS + 1 },
+      (_, i) => `pubky://${BOT}/pub/pubky.app/files/${String(i).padStart(13, "A")}`,
+    );
     expect(() => buildStandalonePost(BOT, "too many files", "short", uris)).toThrow(/at most 10/);
   });
 });
@@ -186,16 +189,16 @@ describe("post script --dry-run", () => {
     await writeFile(file, "ok", "utf8");
     await expect(
       runPostScript(["--dry-run", "--file", file], { JEB_CONTRACT_MODE: "1", JEB_BOT_PK: BOT }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/JEB_CONTRACT_MODE/);
   });
 
   it("refuses publish when JEB_SWITCH_PROACTIVE=1", { timeout: 60_000 }, async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "jeb-post-"));
     const file = path.join(dir, "short.txt");
     await writeFile(file, "ok", "utf8");
-    await expect(
-      runPostScript(["--file", file], { JEB_SWITCH_PROACTIVE: "1", JEB_BOT_PK: BOT }),
-    ).rejects.toThrow(/proactive/);
+    await expect(runPostScript(["--file", file], { JEB_SWITCH_PROACTIVE: "1", JEB_BOT_PK: BOT })).rejects.toThrow(
+      /proactive/,
+    );
   });
 
   it("refuses --delete when replies switch is on", { timeout: 60_000 }, async () => {
@@ -234,8 +237,12 @@ describe("edit in place", () => {
     expect(() => parseStandalonePostId(postIdFromUnixMs(PUBKY_POST_ID_MIN_MS))).toThrow(/timestamp-based/);
     expect(() => parseStandalonePostId(postIdFromUnixMs(PUBKY_POST_ID_MIN_MS + 1))).not.toThrow();
     expect(() => parseKeptAttachment(`pubky://${BOT}/pub/pubky.app/files/0035N8Q4NFST0`, BOT)).not.toThrow();
-    expect(() => parseKeptAttachment("pubky://" + "a".repeat(52) + "/pub/pubky.app/files/0035N8Q4NFST0", BOT)).toThrow(/under the bot key/);
-    expect(() => parseKeptAttachment(`pubky://${BOT}/pub/pubky.app/posts/0035N8Q4NFST0`, BOT)).toThrow();
+    expect(() => parseKeptAttachment("pubky://" + "a".repeat(52) + "/pub/pubky.app/files/0035N8Q4NFST0", BOT)).toThrow(
+      /under the bot key/,
+    );
+    expect(() => parseKeptAttachment(`pubky://${BOT}/pub/pubky.app/posts/0035N8Q4NFST0`, BOT)).toThrow(
+      /under the bot key/,
+    );
   });
 });
 
@@ -243,7 +250,12 @@ describe("collection post builder (pubky-app-specs 0.7.0)", () => {
   const item = "pubky://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/pub/pubky.app/posts/0000000000001";
 
   it("builds a kind=collection envelope that round-trips", () => {
-    const p = buildCollectionPost(BOT, { title: "Homeservers", description: "recurring notes", itemUris: [item], layout: "grid" });
+    const p = buildCollectionPost(BOT, {
+      title: "Homeservers",
+      description: "recurring notes",
+      itemUris: [item],
+      layout: "grid",
+    });
     expect(p.json.kind).toBe("collection");
     expect(p.envelope.name).toBe("Homeservers");
     expect(p.envelope.items).toEqual([item]);

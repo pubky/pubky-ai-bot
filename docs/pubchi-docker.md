@@ -38,7 +38,7 @@ restore procedure.
 
 ## What the images contain
 
-Both builds use the root Node digest, npm lockfile and schema workspace.
+Both builds use the root Node digest, npm lockfile and private workspaces.
 Each TypeScript project starts at one entry point and compiles its imports.
 The final images run as `pubchi` (UID 10001). They include the Pubchi SQL
 files, compiled schemas and pruned dependencies. The runtime checks the SQL
@@ -63,7 +63,7 @@ npm run build:pubchi
 npm run build:pubchi-migrate
 ```
 
-The outputs are `dist-pubchi/` and `dist-pubchi-migrate/` respectively.
+The outputs are `apps/pubchi/dist/` and `apps/pubchi/dist-migrate/` respectively.
 Each Dockerfile copies its own output into `/app/dist/`.
 
 Run `bash tests/docker/pubchi-app-smoke.sh` to inspect both final images,

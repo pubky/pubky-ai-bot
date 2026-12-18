@@ -4,13 +4,25 @@
     "module": "Node16",
     "moduleResolution": "Node16",
     "rootDir": "src",
-    "outDir": "../../dist",
+    "outDir": "dist",
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
     "strict": true,
     "skipLibCheck": true,
-    "declaration": false,
+    "types": [
+      "node"
+    ],
+    "composite": true,
+    "declaration": true,
+    "noEmitOnError": true,
     "esModuleInterop": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "resolveJsonModule": true
   },
-  "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.test.ts"]
+  "include": [
+    "src/**/*.ts",
+    "src/**/schema.golden.json"
+  ],
+  "exclude": [
+    "src/**/*.test.ts"
+  ]
 }

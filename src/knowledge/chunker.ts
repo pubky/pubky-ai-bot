@@ -1,1 +1,1 @@
-export * from "../bot-kit/knowledge/chunker.js";
+export * from "@pubky/bot-kit/knowledge/chunker";

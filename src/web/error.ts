@@ -1,1 +1,1 @@
-export * from "../bot-kit/web/error.js";
+export * from "@pubky/bot-kit/web/error";

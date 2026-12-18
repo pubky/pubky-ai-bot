@@ -1,1 +1,1 @@
-export * from "../bot-kit/knowledge/bounded-body.js";
+export * from "@pubky/bot-kit/knowledge/bounded-body";

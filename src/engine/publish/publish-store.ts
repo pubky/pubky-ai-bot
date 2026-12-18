@@ -1,8 +1,8 @@
 import type { WriteTarget } from "./post-write.js";
 import type { MentionStatus, Queryable } from "../queue/ingest-store.js";
-import type { SwitchName } from "../../bot-kit/policy/switches.js";
-import { postIdentityKey } from "../../bot-kit/types.js";
-import { MAX_OPEN_TAGS } from "../../bot-kit/tags/policy.js";
+import type { SwitchName } from "@pubky/bot-kit/policy/switches";
+import { postIdentityKey } from "@pubky/bot-kit/types";
+import { MAX_OPEN_TAGS } from "@pubky/bot-kit/tags/policy";
 
 export type { Queryable, MentionStatus };
 

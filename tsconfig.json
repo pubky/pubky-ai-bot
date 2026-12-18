@@ -5,11 +5,10 @@
     "moduleResolution": "Node16",
     "outDir": "dist",
     "rootDir": "src",
-    "preserveSymlinks": true,
     "paths": {
-      "@pubky/bot-kit": ["./packages/bot-kit/src/index.ts"],
-      "@pubky/pubchi": ["./packages/pubchi/src/index.ts"],
-      "pubky-bot-contract": ["../jeb-contract/types.d.ts"]
+      "pubky-bot-contract": [
+        "../jeb-contract/types.d.ts"
+      ]
     },
     "strict": true,
     "skipLibCheck": true,
@@ -17,7 +16,18 @@
     "esModuleInterop": true,
     "forceConsistentCasingInFileNames": true
   },
-  "references": [{ "path": "./packages/pubchi-schemas" }],
-  "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.test.ts"]
+  "references": [
+    {
+      "path": "./packages/bot-kit"
+    },
+    {
+      "path": "./packages/pubchi-schemas"
+    }
+  ],
+  "include": [
+    "src/**/*.ts"
+  ],
+  "exclude": [
+    "src/**/*.test.ts"
+  ]
 }

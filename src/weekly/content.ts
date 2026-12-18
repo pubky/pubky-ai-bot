@@ -1,5 +1,5 @@
 import { parsePostUri } from "../types.js";
-import { postTimestampMs } from "../bot-kit/crockford.js";
+import { postTimestampMs } from "@pubky/bot-kit/crockford";
 import { JEB_PUBKY } from "./types.js";
 import type { FeedbackItem } from "./types.js";
 
@@ -29,12 +29,7 @@ export function timestampFromPostUri(uri: string, fallbackMs?: number): number |
   }
 }
 
-export function feedbackItemInWindow(
-  item: FeedbackItem,
-  sinceMs: number,
-  untilMs: number,
-  botPk?: string,
-): boolean {
+export function feedbackItemInWindow(item: FeedbackItem, sinceMs: number, untilMs: number, botPk?: string): boolean {
   if (isJebAuthor(item.author_pk, botPk)) return false;
   if (isUnusableContent(item.quote)) return false;
   const ts = timestampFromPostUri(item.post_uri, item.detected_at.getTime());

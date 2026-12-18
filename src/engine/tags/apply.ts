@@ -10,9 +10,9 @@ import {
   TagsBlockedError,
   type PublishGateConfig,
 } from "../publish/publisher.js";
-import { StoppingError } from "../../bot-kit/shutdown.js";
-import { parsePostUri, postIdentityKey } from "../../bot-kit/types.js";
-import { filterOpenTags, isValidOpenTagLabel, rejectOpenTagReason } from "../../bot-kit/tags/policy.js";
+import { StoppingError } from "@pubky/bot-kit/shutdown";
+import { parsePostUri, postIdentityKey } from "@pubky/bot-kit/types";
+import { filterOpenTags, isValidOpenTagLabel, rejectOpenTagReason } from "@pubky/bot-kit/tags/policy";
 import { AUTO_ARTIFACT_APPROVER } from "./approval.js";
 import type { TagStore } from "./tag-store.js";
 

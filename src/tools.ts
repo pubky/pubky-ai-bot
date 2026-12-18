@@ -9,7 +9,7 @@ export {
   type WebEvidenceRecord,
 } from "./web/tools.js";
 
-export { assertNexusUrl, parseUserPk, clampLimit, nexusTools } from "./bot-kit/nexus/tools.js";
+export { assertNexusUrl, parseUserPk, clampLimit, nexusTools } from "@pubky/bot-kit/nexus/tools";
 
 export const searchKnowledgeParameters = z.object({
   query: z.string().min(1),

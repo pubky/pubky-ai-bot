@@ -76,7 +76,7 @@ When deploying both services, use separate databases on the same PostgreSQL
 | Database | Extensions required | Schema ledger | Roles | Bootstrap SQL |
 |---|---|---|---|---|
 | Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (44 files in `src/infrastructure/database/migrations/`, head `124_published_request_id.sql`) | `jeb_app` (non-superuser owner of `jeb`; optional `JEB_DB_URL_INGEST` / `JEB_DB_URL_REASON` for split read/write roles) | `ops/sql/bootstrap-jeb.sql` |
-| Pubchi (`pubchi`) | none (`plpgsql` only) | `public.pubchi_migrations` (2 files in `src/infrastructure/database/pubchi-migrations/`, head version `2`) | `pubchi_migrator` (non-superuser owner, used only by `--role pubchi-migrate`); `pubchi_runtime` (least-privilege DML only, no DDL, no `CREATE` on `public`) | `ops/sql/bootstrap-pubchi-init.sql`, then `--role pubchi-migrate`, then `ops/sql/bootstrap-pubchi-grants.sql` |
+| Pubchi (`pubchi`) | none (`plpgsql` only) | `public.pubchi_migrations` (2 files in `apps/pubchi/src/infrastructure/database/pubchi-migrations/`, head version `2`) | `pubchi_migrator` (non-superuser owner, used only by `--role pubchi-migrate`); `pubchi_runtime` (least-privilege DML only, no DDL, no `CREATE` on `public`) | `ops/sql/bootstrap-pubchi-init.sql`, then `--role pubchi-migrate`, then `ops/sql/bootstrap-pubchi-grants.sql` |
 
 Jeb uses the `001_jeb_foundation.sql` migration history. Preserve any original
 application database with `001_initial_schema.sql` separately. Jeb checks the
@@ -98,9 +98,9 @@ verifies as `current_user`):
 |---|---|---|
 | Schema `public` | `USAGE` only (`CREATE` revoked from `PUBLIC` and `pubchi_runtime`) | Runtime never executes DDL |
 | `public.pubchi_migrations`, `public.switches`, `public.kill_switch` | `SELECT` | Readiness check and kill-switch enforcement |
-| `public.pubchi_nonces` | `SELECT`, `INSERT`, `DELETE` | Nonce replay check and expiry sweep (`packages/pubchi/src/nonce.ts`) |
-| `public.pubchi_budget_day` | `SELECT`, `INSERT`, `UPDATE` | Atomic reservation, resize, and refund (`packages/pubchi/src/budget.ts`) |
-| `public.token_usage` | `INSERT` only | Runtime only inserts settlement rows (`packages/pubchi/src/budget.ts`) |
+| `public.pubchi_nonces` | `SELECT`, `INSERT`, `DELETE` | Nonce replay check and expiry sweep (`apps/pubchi/src/nonce.ts`) |
+| `public.pubchi_budget_day` | `SELECT`, `INSERT`, `UPDATE` | Atomic reservation, resize, and refund (`apps/pubchi/src/budget.ts`) |
+| `public.token_usage` | `INSERT` only | Runtime only inserts settlement rows (`apps/pubchi/src/budget.ts`) |
 | `public.scout_queries` | `SELECT`, `INSERT`, `DELETE` (never `UPDATE`) | Budget counts, audit inserts, and reservation cleanup (`packages/bot-kit/src/scout/budget.ts`) |
 | `public.scout_queries_id_seq`, `public.token_usage_id_seq` | `USAGE`, `SELECT` | Required for `BIGSERIAL` inserts |
 

@@ -1,1 +1,1 @@
-export * from "../bot-kit/web/brave.js";
+export * from "@pubky/bot-kit/web/brave";

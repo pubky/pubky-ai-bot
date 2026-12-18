@@ -3,7 +3,7 @@
  * (node --import tsx scripts/prove-persisted-post-id.mjs). Does not need vitest or pino.
  */
 import assert from "node:assert/strict";
-import { postIdFromUnixMs, timestampMsFromPostId } from "../packages/bot-kit/src/crockford.ts";
+import { postIdFromUnixMs, timestampMsFromPostId } from "@pubky/bot-kit/crockford";
 import {
   PersistedPostIdError,
   requireValidPersistedPostId,

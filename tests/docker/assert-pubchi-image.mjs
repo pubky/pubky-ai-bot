@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { log } from "@pubky/bot-kit/log";
 import { parsePubchiConfigV1 } from "@pubky/pubchi-schemas";
 
 const [, , role, config, ...migrations] = process.argv;
@@ -9,19 +10,32 @@ assert.ok(role === "pubchi" || role === "pubchi-migrate");
 const runtime = role === "pubchi";
 const entry = runtime ? "dist/pubchi-main.js" : "dist/pubchi-migrate.js";
 const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+assert.equal(pkg.name, "@pubky/pubchi");
+assert.ok(!readdirSync("node_modules/@pubky").includes("pubchi"), "Stale app workspace link");
 assert.equal(pkg.main, entry);
 assert.equal(pkg.scripts.start, "node " + entry);
 assert.ok(existsSync(entry), `Missing ${entry}`);
+const kit = "packages/bot-kit/dist";
+assert.equal(typeof log.info, "function");
 for (const path of [
   "src",
+  "apps",
+  "dist/pubchi",
   "personas",
   "sources.yaml",
   "dist/main.js",
   "dist/jeb-main.js",
   "dist/engine",
-  "dist/bot-kit/security/keys.js",
-  "dist/bot-kit/queue/ingest-store.js",
-  "dist/bot-kit/answer",
+  "dist/bot-kit",
+  "packages/bot-kit/src",
+  `${kit}/security/keys.js`,
+  `${kit}/queue/ingest-store.js`,
+  `${kit}/answer`,
+  `${kit}/publish`,
+  `${kit}/knowledge/embed.js`,
+  `${kit}/knowledge/ingest.js`,
+  `${kit}/knowledge/store.js`,
+  "node_modules/yaml",
   "node_modules/@huggingface/transformers",
   "node_modules/onnxruntime-node",
   "node_modules/sharp",
@@ -29,14 +43,20 @@ for (const path of [
   "dist/db.js",
   "dist/signing-key.js",
   "dist/publish.js",
-  "dist/bot-kit/publish",
   "dist/infrastructure/database/migrations",
   runtime ? "dist/pubchi-migrate.js" : "dist/pubchi-main.js",
 ]) {
   assert.ok(!existsSync(path), `Unexpected ${path} in ${role} image`);
 }
-assert.equal(existsSync("dist/bot-kit/scout/schema.golden.json"), runtime);
-assert.equal(existsSync("dist/pubchi/process.js"), runtime);
+assert.equal(existsSync(`${kit}/scout/schema.golden.json`), runtime);
+if (runtime) {
+  const { loadGoldenScoutGraph } = await import("@pubky/bot-kit/scout/schema-model");
+  assert.ok(loadGoldenScoutGraph().nodes.length > 0);
+  assert.deepEqual(readdirSync(`${kit}/knowledge`).sort(), ["bounded-body.js", "remote-client.js"]);
+} else {
+  assert.deepEqual(readdirSync(kit), ["log.js"]);
+}
+assert.equal(existsSync("dist/process.js"), runtime);
 assert.equal(existsSync("node_modules/ai"), runtime);
 assert.deepEqual(readdirSync("dist/infrastructure/database/pubchi-migrations").sort(), migrations.sort());
 

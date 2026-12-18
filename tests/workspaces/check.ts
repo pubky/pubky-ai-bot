@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
 import { importSpecs } from "../helpers/import-specs.js";
@@ -35,17 +35,32 @@ function checkVersion(name: string, version: string, owner: string): void {
   }
 }
 
-for (const dir of [".", ...root.workspaces]) {
+const directories = [".", ...root.workspaces];
+const sourceRoots = directories.map((dir) => resolve(dir, "src") + sep);
+
+for (const dir of directories) {
   const owner = join(dir, "package.json");
   const manifest: Manifest = dir === "." ? root : JSON.parse(readFileSync(owner, "utf8"));
   checkVersion(manifest.name, manifest.version, owner);
   for (const [name, version] of Object.entries(manifest.dependencies ?? {})) checkVersion(name, version, owner);
 
-  // Use the production project's inputs, including the root's remaining src/ symlinks.
-  const project = dir === "." ? "tsconfig.build.json" : join(dir, "tsconfig.json");
+  // The migration entry isn't reachable from the runtime project. Check both
+  // production input sets, counting shared modules only once.
+  const projects = [dir === "." ? "tsconfig.build.json" : join(dir, "tsconfig.json")];
+  if (manifest.name === "@pubky/pubchi") projects.push(join(dir, "tsconfig.migrate.json"));
   const source = resolve(dir, "src") + sep;
-  const files = projectFiles(project).filter((file) => file.startsWith(source));
-  if (!files.length) throw new Error(`No source files found for ${owner}`);
+  const files = new Set<string>();
+  for (const project of projects) {
+    const inputs = projectFiles(project).map((file) => realpathSync(file));
+    const sources = inputs.filter((file) => file.startsWith(source) && !file.endsWith(".json"));
+    if (!sources.length) throw new Error(`No source files found for ${project}`);
+    for (const file of sources) files.add(file);
+    for (const file of inputs) {
+      if (!file.startsWith(source) && sourceRoots.some((root) => file.startsWith(root))) {
+        problems.add(`${project} includes another workspace's source: ${relative(process.cwd(), file)}`);
+      }
+    }
+  }
   for (const file of files) {
     const path = relative(process.cwd(), file);
     for (const spec of importSpecs(path, readFileSync(file, "utf8"))) {
@@ -56,16 +71,23 @@ for (const dir of [".", ...root.workspaces]) {
       }
     }
   }
-  console.log(`Checked ${files.length} production sources against ${owner}`);
+  console.log(`Checked ${files.size} production sources against ${owner}`);
 }
 
 // TypeScript can also successfully compile a consumer against workspace source.
 // Require the shipped declarations even if the source happens to type-check.
-const consumer = projectFiles("tests/workspaces");
-if (
-  !consumer.includes(resolve("packages/pubchi-schemas/dist/index.d.ts")) ||
-  consumer.some((file) => file.startsWith(resolve("packages/pubchi-schemas/src") + sep))
-) {
-  problems.add("The standalone consumer must resolve @pubky/pubchi-schemas through dist/index.d.ts");
+const consumer = new Set(projectFiles("tests/workspaces").map((file) => realpathSync(file)));
+for (const [pkg, entries] of Object.entries({
+  "pubchi-schemas": ["index"],
+  "bot-kit": ["index", "brain/index", "log", "nlq/index"],
+})) {
+  for (const entry of entries) {
+    const declaration = resolve("packages", pkg, "dist", entry + ".d.ts");
+    if (!consumer.has(declaration)) problems.add(`Standalone consumer did not load ${declaration}`);
+  }
+  const src = resolve("packages", pkg, "src") + sep;
+  for (const file of consumer) {
+    if (file.startsWith(src)) problems.add(`Standalone consumer leaked workspace source ${file}`);
+  }
 }
 if (problems.size) throw new Error([...problems].join("\n"));

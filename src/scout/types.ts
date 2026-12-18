@@ -1,1 +1,1 @@
-export * from "../bot-kit/scout/types.js";
+export * from "@pubky/bot-kit/scout/types";

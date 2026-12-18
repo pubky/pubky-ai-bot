@@ -4,7 +4,7 @@ import {
   refuseContent as kitRefuseContent,
   refusePath as kitRefusePath,
   type GateResult,
-} from "../bot-kit/knowledge/gate.js";
+} from "@pubky/bot-kit/knowledge/gate";
 import { JEB_GATE_RULES, type JebRefusalRule } from "./gate-rules.js";
 
 export { logRefusal, type GateResult };

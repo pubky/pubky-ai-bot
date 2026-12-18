@@ -1,20 +1,24 @@
 # One-shot Pubchi database migration. No HTTP service.
 FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS build
 WORKDIR /app
-COPY package.json package-lock.json tsconfig.json tsconfig.pubchi-migrate.json ./
+COPY package.json package-lock.json ./
+COPY apps/pubchi/package.json ./apps/pubchi/package.json
+COPY packages/bot-kit/package.json ./packages/bot-kit/package.json
 COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
 RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 COPY packages/pubchi-schemas ./packages/pubchi-schemas
-COPY packages/bot-kit/src/log.ts ./src/bot-kit/log.ts
-COPY src/pubchi-migrate.ts src/pubchi-cli.ts src/pubchi-database.ts src/log.ts ./src/
-COPY src/infrastructure/database/pubchi-migrator.ts ./src/infrastructure/database/
-COPY src/infrastructure/database/pubchi-migrations ./src/infrastructure/database/pubchi-migrations
+COPY packages/bot-kit ./packages/bot-kit
+COPY apps/pubchi ./apps/pubchi
 COPY scripts/copy-build-assets.mjs ./scripts/copy-build-assets.mjs
 RUN npm run build:pubchi-migrate \
-  && npm pkg delete scripts devDependencies dependencies.@huggingface/transformers dependencies.sharp dependencies.yaml dependencies.@prometheus-io/client \
+  && npm pkg delete --workspace @pubky/bot-kit --workspace @pubky/pubchi --include-workspace-root \
+       scripts devDependencies \
+       dependencies.@huggingface/transformers dependencies.sharp dependencies.yaml dependencies.@prometheus-io/client \
        dependencies.ai dependencies.@ai-sdk/openai dependencies.pubky-app-specs \
-  && npm pkg set main=dist/pubchi-migrate.js "scripts.start=node dist/pubchi-migrate.js" \
-  && npm prune --omit=dev --offline
+  && npm pkg delete --workspace @pubky/pubchi exports types \
+  && npm pkg set --workspace @pubky/pubchi main=dist/pubchi-migrate.js "scripts.start=node dist/pubchi-migrate.js" \
+  && npm prune --omit=dev --offline \
+  && rm node_modules/@pubky/pubchi
 
 FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e
 WORKDIR /app
@@ -23,9 +27,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
   && useradd --system --uid 10001 --home /app pubchi
 USER pubchi
 COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages/bot-kit/package.json ./packages/bot-kit/package.json
+COPY --from=build /app/packages/bot-kit/dist/log.js ./packages/bot-kit/dist/log.js
 COPY --from=build /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
 COPY --from=build /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
-COPY --from=build /app/dist-pubchi-migrate ./dist
-COPY --from=build /app/package.json ./
+COPY --from=build /app/apps/pubchi/dist-migrate ./dist
+COPY --from=build /app/apps/pubchi/package.json ./
 ENV NODE_ENV=production
 ENTRYPOINT ["node", "dist/pubchi-migrate.js"]

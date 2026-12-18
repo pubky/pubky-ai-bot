@@ -1,5 +1,18 @@
 {
   "extends": "./tsconfig.json",
-  "references": [{ "path": "./packages/pubchi-schemas" }],
-  "exclude": ["src/**/*.test.ts", "src/pubchi/test-helpers.ts", "src/scout/stub.ts", "src/scout/measure.ts", "src/contract-adapter.ts", "src/contract-guard.ts"]
+  "references": [
+    {
+      "path": "./packages/bot-kit"
+    },
+    {
+      "path": "./packages/pubchi-schemas"
+    }
+  ],
+  "exclude": [
+    "src/**/*.test.ts",
+    "src/scout/stub.ts",
+    "src/scout/measure.ts",
+    "src/contract-adapter.ts",
+    "src/contract-guard.ts"
+  ]
 }

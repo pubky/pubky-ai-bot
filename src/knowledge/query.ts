@@ -1,4 +1,4 @@
-import { embeddingQuery as kitEmbeddingQuery, extraTsquery as kitExtraTsquery } from "../bot-kit/knowledge/query.js";
+import { embeddingQuery as kitEmbeddingQuery, extraTsquery as kitExtraTsquery } from "@pubky/bot-kit/knowledge/query";
 import { JEB_QUERY_EXPANSION } from "./retrieval-config.js";
 
 export { JEB_ALIAS_GROUPS, JEB_PRODUCT_CUES, JEB_QUERY_EXPANSION } from "./retrieval-config.js";

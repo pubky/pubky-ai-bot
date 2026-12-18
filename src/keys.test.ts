@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import yaml from "yaml";
-import * as keyPolicy from "./bot-kit/security/keyless.js";
+import * as keyPolicy from "@pubky/bot-kit/security/keyless";
 import * as workerPolicy from "./engine/security/keys.js";
 import {
   assertNoPublisherForbiddenEnv,

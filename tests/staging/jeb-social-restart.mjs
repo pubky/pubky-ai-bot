@@ -99,7 +99,7 @@ async function queuedRequest() {
 }
 
 async function prepare() {
-  const { timestampMsFromPostId } = await import("../../dist/bot-kit/crockford.js");
+  const { timestampMsFromPostId } = await import("@pubky/bot-kit/crockford");
   const created = timestampMsFromPostId(at.id);
   assert.ok(
     created && created <= Date.now() + 30_000 && Date.now() - created < 2 * 3600_000,

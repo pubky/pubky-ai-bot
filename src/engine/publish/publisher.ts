@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import { isValidTagLabel } from "../tags/suggest.js";
-import { parsePostUri, postIdentityKey } from "../../bot-kit/types.js";
+import { parsePostUri, postIdentityKey } from "@pubky/bot-kit/types";
 import {
   assertSigningKeyMatchesBotPk,
   existingReply,
@@ -17,11 +17,11 @@ import {
   type PostWrite,
   type WriteTarget,
 } from "./post-write.js";
-import { log, withMention } from "../../bot-kit/log.js";
+import { log, withMention } from "@pubky/bot-kit/log";
 import { classifyAuthFailure, isAuthError, PublisherAuthError } from "../security/auth-error.js";
 import { assertNoPublisherForbiddenEnv } from "../security/keys.js";
-import { scanForSecrets, SECRET_DECLINE_REPLY } from "../../bot-kit/security/secret-scrub.js";
-import { awaitWithGrace, StoppingError } from "../../bot-kit/shutdown.js";
+import { scanForSecrets, SECRET_DECLINE_REPLY } from "@pubky/bot-kit/security/secret-scrub";
+import { awaitWithGrace, StoppingError } from "@pubky/bot-kit/shutdown";
 import {
   assertAttachmentCount,
   buildQueuedCollection,
@@ -41,7 +41,7 @@ import {
   type Queryable,
 } from "./publish-store.js";
 import { requireValidPersistedPostId, reuseValidPersistedPostId } from "./persisted-post-id.js";
-import { MAX_OPEN_TAGS, recordOpenTagDenial, rejectOpenTagReason } from "../../bot-kit/tags/policy.js";
+import { MAX_OPEN_TAGS, recordOpenTagDenial, rejectOpenTagReason } from "@pubky/bot-kit/tags/policy";
 import { autoArtifactSourceMention, isAutoArtifactApprover } from "../tags/approval.js";
 
 export { ARTIFACT_TAG_UNANSWERED_BACKOFF_MS };

@@ -1,5 +1,5 @@
-import { log } from "../../bot-kit/log.js";
-import { parsePostUri } from "../../bot-kit/types.js";
+import { log } from "@pubky/bot-kit/log";
+import { parsePostUri } from "@pubky/bot-kit/types";
 
 /** Store methods policy fail-closed paths call. Jeb's Store implements these. */
 export interface PolicyStore {

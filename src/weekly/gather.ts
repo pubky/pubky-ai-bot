@@ -1,4 +1,4 @@
-import { postTimestampMs } from "../bot-kit/crockford.js";
+import { postTimestampMs } from "@pubky/bot-kit/crockford";
 import type { Config } from "../config.js";
 import { log } from "../log.js";
 import type { Nexus } from "../nexus.js";
@@ -45,7 +45,7 @@ function escapeRe(s: string): string {
 export function textMentions(hay: string, needle: string): boolean {
   const n = needle.trim();
   if (n.length < 3) return false;
-  const flexible = escapeRe(n).replace(/[ \-]/g, "[\\s-]");
+  const flexible = escapeRe(n).replace(/[ -]/g, "[\\s-]");
   return new RegExp(`(?<![A-Za-z0-9])${flexible}(?![A-Za-z0-9])`, "i").test(hay);
 }
 
@@ -78,11 +78,7 @@ export function viewLabels(view: PostView): string[] {
   return (view.tags ?? []).map((t) => t.label).filter(Boolean);
 }
 
-export async function mentionUrisFromNotifications(
-  nexus: Nexus,
-  pubky: string,
-  sinceMs: number,
-): Promise<string[]> {
+export async function mentionUrisFromNotifications(nexus: Nexus, pubky: string, sinceMs: number): Promise<string[]> {
   const uris = new Map<string, string>();
   let end: number | null = null;
   for (let page = 0; page < 20; page++) {

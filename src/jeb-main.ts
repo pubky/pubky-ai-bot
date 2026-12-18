@@ -180,8 +180,8 @@ if (role === "projects") {
 if (role === "nlq") {
   const { assertNoKeyMaterial } = await import("./keys.js");
   assertNoKeyMaterial();
-  const { runNlqProcess } = await import("./bot-kit/nlq/process.js");
-  const { nlqBind: parseNlqBind, parseNlqDailyQueries, parseNlqPort } = await import("./bot-kit/nlq/env.js");
+  const { runNlqProcess } = await import("@pubky/bot-kit/nlq/process");
+  const { nlqBind: parseNlqBind, parseNlqDailyQueries, parseNlqPort } = await import("@pubky/bot-kit/nlq/env");
   const { INTENT_REGEX_TABLES } = await import("./intent.js");
   const { DatabaseMigrator } = await import("./infrastructure/database/migrator.js");
   const { switchOnSql } = await import("./db.js");

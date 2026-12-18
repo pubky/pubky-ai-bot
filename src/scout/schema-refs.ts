@@ -1,1 +1,1 @@
-export * from "../bot-kit/scout/schema-refs.js";
+export * from "@pubky/bot-kit/scout/schema-refs";

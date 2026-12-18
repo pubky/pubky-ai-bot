@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { createPublicHomeserverReader } from "./dist/pubchi/homeserver-read.js";
+import { createPublicHomeserverReader } from "./dist/homeserver-read.js";
 
 const botPk = process.argv[2];
 assert.ok(/^[a-z0-9]{52}$/.test(botPk), "Expected the public identifier of the SDK test account");

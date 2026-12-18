@@ -13,8 +13,8 @@ import {
   planPublish,
   type Post,
 } from "pubky-social-specs";
-import { allocateUniquePostId, PUBKY_POST_ID_RE } from "../../bot-kit/crockford.js";
-import { parsePostUri, samePost } from "../../bot-kit/types.js";
+import { allocateUniquePostId, PUBKY_POST_ID_RE } from "@pubky/bot-kit/crockford";
+import { parsePostUri, samePost } from "@pubky/bot-kit/types";
 import {
   buildCollectionPost,
   buildReplyPost,

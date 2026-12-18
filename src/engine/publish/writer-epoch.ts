@@ -1,7 +1,7 @@
 import { buildUri, decodeObject } from "pubky-social-specs";
-import { storageHttpStatus } from "../../bot-kit/storage-error.js";
+import { storageHttpStatus } from "@pubky/bot-kit/storage-error";
 import { isAuthError } from "../security/auth-error.js";
-import { fetchJson } from "../../bot-kit/http.js";
+import { fetchJson } from "@pubky/bot-kit/http";
 import type { Transport } from "./homeserver.js";
 
 export type WriterEpoch = "v0" | "v1";

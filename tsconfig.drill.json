@@ -1,12 +1,22 @@
 {
   "extends": "./tsconfig.json",
-  "references": [{ "path": "./packages/pubchi-schemas" }],
+  "references": [
+    {
+      "path": "./packages/bot-kit"
+    },
+    {
+      "path": "./packages/pubchi-schemas"
+    }
+  ],
   "compilerOptions": {
     "tsBuildInfoFile": "./tsconfig.drill.tsbuildinfo",
     "rootDir": ".",
     "outDir": "dist"
   },
-  "include": ["src/**/*.ts", "scripts/killswitch-drill.ts"],
+  "include": [
+    "src/**/*.ts",
+    "scripts/killswitch-drill.ts"
+  ],
   "exclude": [
     "src/**/*.test.ts",
     "src/scout/stub.ts",

@@ -13,13 +13,12 @@ node_modules
 jspm_packages/
 dist
 dist-contract/
-dist-pubchi/
-dist-pubchi-migrate/
+dist-migrate/
 .prove-emit/
 *.tsbuildinfo
 *.tgz
 packages/pubchi-schemas/src/*.js
-packages/pubchi/src/*.js
+apps/pubchi/src/*.js
 
 # Runtime and test output
 pids
@@ -54,3 +53,5 @@ lerna-debug.log*
 public
 .out
 .storybook-out
+dist-pubchi/
+dist-pubchi-migrate/

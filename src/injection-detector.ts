@@ -1,1 +1,1 @@
-export * from "./bot-kit/security/injection-detector.js";
+export * from "@pubky/bot-kit/security/injection-detector";

@@ -10,7 +10,7 @@ import { extraTsquery } from "../../src/knowledge/query.js";
 import { retrieveKnowledge } from "../../src/knowledge/retrieve.js";
 import { KnowledgeStore } from "../../src/knowledge/store.js";
 import { JEB_RETRIEVAL_CONFIG } from "../../src/knowledge/retrieval-config.js";
-import { KnowledgeStore as KitKnowledgeStore } from "../../packages/bot-kit/src/knowledge/store.js";
+import { KnowledgeStore as KitKnowledgeStore } from "@pubky/bot-kit/knowledge/store";
 import { extraTsquery as preMoveExtraTsquery } from "./pre-move/query.js";
 import type { SourceEntry } from "../../src/knowledge/types.js";
 import { retrieveKnowledge as preMoveRetrieve } from "./pre-move/retrieve.js";
@@ -155,7 +155,11 @@ describe("knowledge retriever byte-identity vs pre-move", () => {
     );
     await ingestSource(
       kitStore,
-      { ...source("kit11-hist", "historical", hist), product: "slashtags", cite_base: "https://example.test/slashtags" },
+      {
+        ...source("kit11-hist", "historical", hist),
+        product: "slashtags",
+        cite_base: "https://example.test/slashtags",
+      },
       embedder,
       { full: true, metrics: emptyMetrics() },
     );
@@ -205,7 +209,10 @@ describe("knowledge retriever byte-identity vs pre-move", () => {
     for (const q of QUERIES) {
       const kit = await retrieveKnowledge(kitStore, embedder, q, { k: 8 });
       const pre = await preMoveRetrieve(preStore, embedder, q, { k: 8 });
-      expect(kit.chunks.map((c) => c.id), q).toEqual(pre.chunks.map((c) => c.id));
+      expect(
+        kit.chunks.map((c) => c.id),
+        q,
+      ).toEqual(pre.chunks.map((c) => c.id));
       expect(kit.truncated, q).toBe(pre.truncated);
     }
   }, 180_000);

@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "../db.js";
-import type { PersonaLedgerIdentity } from "../bot-kit/policy/persona-ledger.js";
-import { reserveWebCall, finalizeWebCall } from "../bot-kit/web/budget.js";
-import { releaseScoutCall, reserveScoutCall } from "../bot-kit/scout/budget.js";
+import type { PersonaLedgerIdentity } from "@pubky/bot-kit/policy/persona-ledger";
+import { reserveWebCall, finalizeWebCall } from "@pubky/bot-kit/web/budget";
+import { releaseScoutCall, reserveScoutCall } from "@pubky/bot-kit/scout/budget";
 import {
   cleanStaleVisualReservations,
   releaseTextTokens,
@@ -52,7 +52,10 @@ async function scoutBaseline(): Promise<number> {
   return Number(result.rows[0]!.n);
 }
 
-function tokenPersona(identity: PersonaLedgerIdentity, overrides: Partial<Omit<TokenLedgerPersona, "identity">> = {}): TokenLedgerPersona {
+function tokenPersona(
+  identity: PersonaLedgerIdentity,
+  overrides: Partial<Omit<TokenLedgerPersona, "identity">> = {},
+): TokenLedgerPersona {
   return {
     identity,
     dailyTokens: LARGE,
@@ -71,21 +74,23 @@ type TokenAttempt = {
 };
 
 async function raceTokens(attempts: TokenAttempt[], globalCeiling: number, userCeiling: number) {
-  return Promise.all(attempts.map(async (attempt) => {
-    const args = {
-      mentionKey: attempt.mentionKey,
-      publicKey: attempt.publicKey,
-      targetTokens: attempt.tokens,
-      globalCeiling,
-      userCeiling,
-      staleAfterMs: 300_000,
-      persona: attempt.persona,
-    };
-    const reservation = attempt.image
-      ? await reserveVisualTokens(store.pool, args)
-      : await reserveTextTokens(store.pool, args);
-    return { attempt, reservation };
-  }));
+  return Promise.all(
+    attempts.map(async (attempt) => {
+      const args = {
+        mentionKey: attempt.mentionKey,
+        publicKey: attempt.publicKey,
+        targetTokens: attempt.tokens,
+        globalCeiling,
+        userCeiling,
+        staleAfterMs: 300_000,
+        persona: attempt.persona,
+      };
+      const reservation = attempt.image
+        ? await reserveVisualTokens(store.pool, args)
+        : await reserveTextTokens(store.pool, args);
+      return { attempt, reservation };
+    }),
+  );
 }
 
 type LedgerRow = { mention_key: string; public_key: string; persona_id: string; total_tokens: number; phase: string };
@@ -236,12 +241,14 @@ describe("atomic token admission across fleet and persona layers", () => {
     expect(sum(rows)).toBeLessThanOrEqual(fleetCeiling);
     for (const user of ["all-layers-user-0", "all-layers-user-1", "all-layers-user-2"]) {
       expect(sum(rows, (row) => row.public_key === user)).toBeLessThanOrEqual(fleetUserCeiling);
-      expect(sum(rows, (row) => row.public_key === user && row.persona_id === PROBE_ID))
-        .toBeLessThanOrEqual(probeLimits.userDailyTokens);
+      expect(sum(rows, (row) => row.public_key === user && row.persona_id === PROBE_ID)).toBeLessThanOrEqual(
+        probeLimits.userDailyTokens,
+      );
     }
     expect(sum(rows, (row) => row.persona_id === PROBE_ID)).toBeLessThanOrEqual(probeLimits.dailyTokens);
-    expect(sum(rows, (row) => row.persona_id === PROBE_ID && row.phase === "image_reserve"))
-      .toBeLessThanOrEqual(probeLimits.imageDailyTokens);
+    expect(sum(rows, (row) => row.persona_id === PROBE_ID && row.phase === "image_reserve")).toBeLessThanOrEqual(
+      probeLimits.imageDailyTokens,
+    );
   });
 
   it("counts image calls against the persona image ceiling and text calls only against tokens", async () => {
@@ -288,12 +295,14 @@ describe("atomic token admission across fleet and persona layers", () => {
     const grown = await reserveTextTokens(store.pool, { ...args, targetTokens: 90, reservation: first! });
     expect(grown?.estimatedTokens).toBe(90);
     expect(await reserveTextTokens(store.pool, { ...args, targetTokens: 101, reservation: grown! })).toBeNull();
-    expect(await reserveTextTokens(store.pool, {
-      ...args,
-      targetTokens: 95,
-      reservation: grown!,
-      persona: tokenPersona(jeb),
-    })).toBeNull();
+    expect(
+      await reserveTextTokens(store.pool, {
+        ...args,
+        targetTokens: 95,
+        reservation: grown!,
+        persona: tokenPersona(jeb),
+      }),
+    ).toBeNull();
     const rows = await testTokenRows();
     expect(rows).toEqual([expect.objectContaining({ total_tokens: 90, persona_id: PROBE_ID, phase: "token_reserve" })]);
   });
@@ -309,10 +318,9 @@ describe("atomic token admission across fleet and persona layers", () => {
       persona,
     };
     const reservation = await reserveTextTokens(store.pool, { ...args, targetTokens: 50 });
-    await store.pool.query(
-      "UPDATE token_usage SET created_at = now() - interval '1 day' WHERE id = $1",
-      [reservation!.id],
-    );
+    await store.pool.query("UPDATE token_usage SET created_at = now() - interval '1 day' WHERE id = $1", [
+      reservation!.id,
+    ]);
     await store.pool.query(
       `INSERT INTO token_usage (
          mention_key, public_key, phase, total_tokens,
@@ -320,13 +328,13 @@ describe("atomic token admission across fleet and persona layers", () => {
        ) VALUES ($1, 'utc-day-other', 'answer', 45, $2, $3, $4, $5)`,
       [`${PREFIX}utc-day-yesterday`, probe.id, probe.version, probe.manifestHash, probe.botPk],
     );
-    await store.pool.query(
-      "UPDATE token_usage SET created_at = now() - interval '1 day' WHERE mention_key = $1",
-      [`${PREFIX}utc-day-yesterday`],
-    );
+    await store.pool.query("UPDATE token_usage SET created_at = now() - interval '1 day' WHERE mention_key = $1", [
+      `${PREFIX}utc-day-yesterday`,
+    ]);
     expect(await reserveTextTokens(store.pool, { ...args, targetTokens: 60, reservation: reservation! })).toBeNull();
-    expect(await reserveTextTokens(store.pool, { ...args, mentionKey: `${PREFIX}utc-day-today`, targetTokens: 100 }))
-      .not.toBeNull();
+    expect(
+      await reserveTextTokens(store.pool, { ...args, mentionKey: `${PREFIX}utc-day-today`, targetTokens: 100 }),
+    ).not.toBeNull();
     const settled = await settleTextTokens(store.pool, reservation!, { phase: "intent", totalTokens: 30 });
     expect(settled).toBe(30);
     const row = await store.pool.query<{ phase: string; day_offset: number }>(
@@ -360,8 +368,9 @@ describe("atomic token admission across fleet and persona layers", () => {
     expect(await settleTextTokens(store.pool, unknown!, { phase: "intent", totalTokens: null })).toBe(70);
     expect(await releaseTextTokens(store.pool, released!)).toBe(true);
     expect(await releaseTextTokens(store.pool, released!)).toBe(false);
-    await expect(settleTextTokens(store.pool, over!, { phase: "intent", totalTokens: 71 }))
-      .rejects.toThrow("provider usage exceeded reserved hard upper bound");
+    await expect(settleTextTokens(store.pool, over!, { phase: "intent", totalTokens: 71 })).rejects.toThrow(
+      "provider usage exceeded reserved hard upper bound",
+    );
 
     const rows = await testTokenRows();
     expect(rows.map((row) => [row.mention_key.slice(PREFIX.length), row.phase, row.total_tokens])).toEqual([
@@ -390,10 +399,16 @@ describe("atomic token admission across fleet and persona layers", () => {
     );
     expect(await cleanStaleVisualReservations(store.pool, 300_000)).toBeGreaterThanOrEqual(2);
     const rows = await testTokenRows();
-    expect(rows).toEqual([expect.objectContaining({ mention_key: `${PREFIX}stale-text`, phase: "token_reserve_expired" })]);
+    expect(rows).toEqual([
+      expect.objectContaining({ mention_key: `${PREFIX}stale-text`, phase: "token_reserve_expired" }),
+    ]);
     expect(await settleTextTokens(store.pool, text!, { phase: "intent", totalTokens: 1 })).toBeNull();
-    expect(await reserveTextTokens(store.pool, { ...base, mentionKey: `${PREFIX}stale-next`, targetTokens: 61 })).toBeNull();
-    expect(await reserveTextTokens(store.pool, { ...base, mentionKey: `${PREFIX}stale-next`, targetTokens: 60 })).not.toBeNull();
+    expect(
+      await reserveTextTokens(store.pool, { ...base, mentionKey: `${PREFIX}stale-next`, targetTokens: 61 }),
+    ).toBeNull();
+    expect(
+      await reserveTextTokens(store.pool, { ...base, mentionKey: `${PREFIX}stale-next`, targetTokens: 60 }),
+    ).not.toBeNull();
   });
 
   it("settles image calls conservatively on the same row for every layer", async () => {
@@ -413,15 +428,17 @@ describe("atomic token admission across fleet and persona layers", () => {
       [reservation!.id],
     );
     expect(rows.rows[0]).toEqual({ persona_id: PROBE_ID, kind: "prospective_visual_tokens", total_tokens: 80 });
-    expect(await reserveVisualTokens(store.pool, {
-      mentionKey: `${PREFIX}image-settle-next`,
-      publicKey: "image-settle-user",
-      targetTokens: 21,
-      globalCeiling: baseline + LARGE,
-      userCeiling: LARGE,
-      staleAfterMs: 300_000,
-      persona: tokenPersona(probe, { imageDailyTokens: 100 }),
-    })).toBeNull();
+    expect(
+      await reserveVisualTokens(store.pool, {
+        mentionKey: `${PREFIX}image-settle-next`,
+        publicKey: "image-settle-user",
+        targetTokens: 21,
+        globalCeiling: baseline + LARGE,
+        userCeiling: LARGE,
+        staleAfterMs: 300_000,
+        persona: tokenPersona(probe, { imageDailyTokens: 100 }),
+      }),
+    ).toBeNull();
   });
 });
 
@@ -430,26 +447,30 @@ describe("atomic web admission across fleet and persona layers", () => {
 
   it("races persona and fleet web ceilings independently", async () => {
     const baseline = await webBaseline();
-    const personaRace = await Promise.all(Array.from({ length: 8 }, (_, i) =>
-      reserveWebCall(store.pool, cfg(baseline + LARGE), {
-        mentionKey: `${PREFIX}web-persona-${i}`,
-        provider: "test",
-        queryHash: `q${i}`,
-        persona: { identity: probe, dailyCeiling: 2 },
-      }),
-    ));
+    const personaRace = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        reserveWebCall(store.pool, cfg(baseline + LARGE), {
+          mentionKey: `${PREFIX}web-persona-${i}`,
+          provider: "test",
+          queryHash: `q${i}`,
+          persona: { identity: probe, dailyCeiling: 2 },
+        }),
+      ),
+    );
     expect(personaRace.filter((gate) => !gate.blocked)).toHaveLength(2);
     expect(personaRace.filter((gate) => gate.reason === "persona_daily_web_ceiling")).toHaveLength(6);
 
     const midBaseline = await webBaseline();
-    const fleetRace = await Promise.all(Array.from({ length: 8 }, (_, i) =>
-      reserveWebCall(store.pool, cfg(midBaseline + 3), {
-        mentionKey: `${PREFIX}web-fleet-${i}`,
-        provider: "test",
-        queryHash: `f${i}`,
-        persona: { identity: i % 2 === 0 ? jeb : probe, dailyCeiling: LARGE },
-      }),
-    ));
+    const fleetRace = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        reserveWebCall(store.pool, cfg(midBaseline + 3), {
+          mentionKey: `${PREFIX}web-fleet-${i}`,
+          provider: "test",
+          queryHash: `f${i}`,
+          persona: { identity: i % 2 === 0 ? jeb : probe, dailyCeiling: LARGE },
+        }),
+      ),
+    );
     expect(fleetRace.filter((gate) => !gate.blocked)).toHaveLength(3);
     expect(fleetRace.filter((gate) => gate.reason === "daily_web_ceiling")).toHaveLength(5);
 
@@ -468,7 +489,12 @@ describe("atomic web admission across fleet and persona layers", () => {
       queryHash: "final",
       persona: { identity: probe, dailyCeiling: 1 },
     });
-    await finalizeWebCall(store.pool, gate.reservationId!, { provider: "test", ok: true, sourcesCount: 1, durationMs: 1 });
+    await finalizeWebCall(store.pool, gate.reservationId!, {
+      provider: "test",
+      ok: true,
+      sourcesCount: 1,
+      durationMs: 1,
+    });
     const next = await reserveWebCall(store.pool, cfg(baseline + LARGE), {
       mentionKey: `${PREFIX}web-final-next`,
       provider: "test",
@@ -485,12 +511,14 @@ describe("atomic web admission across fleet and persona layers", () => {
 
   it("fails closed when a persona layer cannot be admitted transactionally", async () => {
     const queryOnly = { query: store.pool.query.bind(store.pool) } as unknown as typeof store.pool;
-    expect(await reserveWebCall(queryOnly, cfg(LARGE), {
-      mentionKey: `${PREFIX}web-no-tx`,
-      provider: "test",
-      queryHash: "no-tx",
-      persona: { identity: probe, dailyCeiling: LARGE },
-    })).toEqual({ blocked: true, reason: "budgets_unavailable" });
+    expect(
+      await reserveWebCall(queryOnly, cfg(LARGE), {
+        mentionKey: `${PREFIX}web-no-tx`,
+        provider: "test",
+        queryHash: "no-tx",
+        persona: { identity: probe, dailyCeiling: LARGE },
+      }),
+    ).toEqual({ blocked: true, reason: "budgets_unavailable" });
   });
 });
 
@@ -504,26 +532,30 @@ describe("atomic Scout admission across fleet and persona layers", () => {
 
   it("races persona and fleet Scout ceilings independently and releases exact rows", async () => {
     const baseline = await scoutBaseline();
-    const personaRace = await Promise.all(Array.from({ length: 8 }, (_, i) =>
-      reserveScoutCall(store.pool, cfg(baseline + LARGE), {
-        tool: "search_posts",
-        mentionKey: `${PREFIX}scout-persona-${i}`,
-        raw: false,
-        persona: { identity: probe, dailyCeiling: 3, perMentionCeiling: 10 },
-      }),
-    ));
+    const personaRace = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        reserveScoutCall(store.pool, cfg(baseline + LARGE), {
+          tool: "search_posts",
+          mentionKey: `${PREFIX}scout-persona-${i}`,
+          raw: false,
+          persona: { identity: probe, dailyCeiling: 3, perMentionCeiling: 10 },
+        }),
+      ),
+    );
     expect(personaRace.filter((gate) => !gate.blocked)).toHaveLength(3);
     expect(personaRace.filter((gate) => gate.reason === "persona_daily_scout_ceiling")).toHaveLength(5);
 
     const midBaseline = await scoutBaseline();
-    const fleetRace = await Promise.all(Array.from({ length: 8 }, (_, i) =>
-      reserveScoutCall(store.pool, cfg(midBaseline + 2), {
-        tool: "search_posts",
-        mentionKey: `${PREFIX}scout-fleet-${i}`,
-        raw: false,
-        persona: { identity: i % 2 === 0 ? jeb : probe, dailyCeiling: LARGE, perMentionCeiling: 10 },
-      }),
-    ));
+    const fleetRace = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        reserveScoutCall(store.pool, cfg(midBaseline + 2), {
+          tool: "search_posts",
+          mentionKey: `${PREFIX}scout-fleet-${i}`,
+          raw: false,
+          persona: { identity: i % 2 === 0 ? jeb : probe, dailyCeiling: LARGE, perMentionCeiling: 10 },
+        }),
+      ),
+    );
     expect(fleetRace.filter((gate) => !gate.blocked)).toHaveLength(2);
     expect(fleetRace.filter((gate) => gate.reason === "daily_scout_ceiling")).toHaveLength(6);
 
@@ -545,25 +577,29 @@ describe("atomic Scout admission across fleet and persona layers", () => {
   it("applies the lower of the persona and fleet per-mention ceilings", async () => {
     const baseline = await scoutBaseline();
     const key = `${PREFIX}scout-mention`;
-    const race = await Promise.all(Array.from({ length: 6 }, () =>
-      reserveScoutCall(store.pool, cfg(baseline + LARGE, 10), {
-        tool: "search_posts",
-        mentionKey: key,
-        raw: false,
-        persona: { identity: probe, dailyCeiling: LARGE, perMentionCeiling: 2 },
-      }),
-    ));
+    const race = await Promise.all(
+      Array.from({ length: 6 }, () =>
+        reserveScoutCall(store.pool, cfg(baseline + LARGE, 10), {
+          tool: "search_posts",
+          mentionKey: key,
+          raw: false,
+          persona: { identity: probe, dailyCeiling: LARGE, perMentionCeiling: 2 },
+        }),
+      ),
+    );
     expect(race.filter((gate) => !gate.blocked)).toHaveLength(2);
     expect(race.filter((gate) => gate.reason === "per_mention_scout_cap")).toHaveLength(4);
   });
 
   it("fails closed when a persona layer cannot be admitted transactionally", async () => {
     const queryOnly = { query: store.pool.query.bind(store.pool) } as unknown as typeof store.pool;
-    expect(await reserveScoutCall(queryOnly, cfg(LARGE), {
-      tool: "search_posts",
-      mentionKey: `${PREFIX}scout-no-tx`,
-      raw: false,
-      persona: { identity: probe, dailyCeiling: LARGE, perMentionCeiling: 10 },
-    })).toEqual({ blocked: true, reason: "budgets_unavailable" });
+    expect(
+      await reserveScoutCall(queryOnly, cfg(LARGE), {
+        tool: "search_posts",
+        mentionKey: `${PREFIX}scout-no-tx`,
+        raw: false,
+        persona: { identity: probe, dailyCeiling: LARGE, perMentionCeiling: 10 },
+      }),
+    ).toEqual({ blocked: true, reason: "budgets_unavailable" });
   });
 });

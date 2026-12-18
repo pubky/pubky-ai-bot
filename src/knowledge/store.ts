@@ -4,7 +4,7 @@ import {
   isHistoricalQuery as kitIsHistoricalQuery,
   SUSPECT_SCORE_FACTOR,
   type ExplainHit,
-} from "../bot-kit/knowledge/store.js";
+} from "@pubky/bot-kit/knowledge/store";
 import { HISTORICAL_CUES, JEB_RETRIEVAL_CONFIG } from "./retrieval-config.js";
 
 export { SUSPECT_SCORE_FACTOR, type ExplainHit };

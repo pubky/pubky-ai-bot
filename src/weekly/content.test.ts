@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { postIdFromUnixMs } from "../bot-kit/crockford.js";
+import { postIdFromUnixMs } from "@pubky/bot-kit/crockford";
 import { feedbackItemInWindow, isUnusableContent } from "./content.js";
 import { JEB_PUBKY, type FeedbackItem } from "./types.js";
 import { feedbackWindow } from "./week-key.js";
@@ -29,21 +29,30 @@ describe("feedback window filter", () => {
     const outId = postIdFromUnixMs(Date.parse("2026-08-20T12:00:00Z"));
     expect(
       feedbackItemInWindow(
-        item({ post_uri: `pubky://${AUTHOR}/pub/pubky.app/posts/${inId}`, detected_at: new Date("2026-09-02T12:05:00Z") }),
+        item({
+          post_uri: `pubky://${AUTHOR}/pub/pubky.app/posts/${inId}`,
+          detected_at: new Date("2026-09-02T12:05:00Z"),
+        }),
         win.sinceMs,
         win.untilMs,
       ),
     ).toBe(true);
     expect(
       feedbackItemInWindow(
-        item({ post_uri: `pubky://${AUTHOR}/pub/pubky.app/posts/${outId}`, detected_at: new Date("2026-09-04T12:00:00Z") }),
+        item({
+          post_uri: `pubky://${AUTHOR}/pub/pubky.app/posts/${outId}`,
+          detected_at: new Date("2026-09-04T12:00:00Z"),
+        }),
         win.sinceMs,
         win.untilMs,
       ),
     ).toBe(false);
     expect(
       feedbackItemInWindow(
-        item({ post_uri: `pubky://${AUTHOR}/pub/pubky.app/posts/${inId}`, detected_at: new Date("2026-08-01T00:00:00Z") }),
+        item({
+          post_uri: `pubky://${AUTHOR}/pub/pubky.app/posts/${inId}`,
+          detected_at: new Date("2026-08-01T00:00:00Z"),
+        }),
         win.sinceMs,
         win.untilMs,
       ),

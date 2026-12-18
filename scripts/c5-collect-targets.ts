@@ -1,7 +1,7 @@
-// From the repository root, run npm run build:schemas before this standalone script.
+// From the repository root, run npm run build:workspaces before this standalone script.
 import { buildUri } from "pubky-social-specs";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { Nexus } from "../packages/bot-kit/src/nexus/nexus.js";
+import { Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { snapshotProjection, snapshotSha256 } from "@pubky/pubchi-schemas";
 
 const productionHost = process.env.C5_NEXUS_URL ?? "https://nexus.pubky.app";
@@ -151,9 +151,9 @@ if (posts.length < 1_000 && manifest.length !== 50)
   throw new Error(`expected 50 public targets; sampled ${posts.length} posts and collected ${manifest.length}`);
 if (manifest.length !== 50)
   throw new Error(`sampled ${posts.length} posts but collected only ${manifest.length} targets`);
-mkdirSync("packages/pubchi/fixtures", { recursive: true });
+mkdirSync("apps/pubchi/fixtures", { recursive: true });
 writeFileSync(
-  "packages/pubchi/fixtures/c5-golden-manifest.json",
+  "apps/pubchi/fixtures/c5-golden-manifest.json",
   `${JSON.stringify({ nexus_host: host, targets: manifest }, null, 2)}\n`,
 );
 const postTagCount = (predicate: (post: (typeof selectedPosts)[number]) => boolean) =>

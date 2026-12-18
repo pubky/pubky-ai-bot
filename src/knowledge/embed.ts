@@ -16,7 +16,7 @@ import {
   type EmbedDtype,
   type EmbedRuntime,
   type KnowledgeUnavailablePayload,
-} from "../bot-kit/knowledge/embed.js";
+} from "@pubky/bot-kit/knowledge/embed";
 
 export {
   assertDimension,
@@ -34,7 +34,9 @@ export {
 
 /** Default cache stays at the Jeb repo root, not packages/bot-kit. */
 export function modelCacheDir(): string {
-  return process.env.JEB_MODEL_CACHE ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "../../.cache/jeb-models");
+  return (
+    process.env.JEB_MODEL_CACHE ?? path.join(path.dirname(fileURLToPath(import.meta.url)), "../../.cache/jeb-models")
+  );
 }
 
 function runtime(): EmbedRuntime {

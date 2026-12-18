@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { completionJson, startFakeOpenAI } from "../tests/fake-openai.js";
 import { configFromProcessEnv, type Config } from "./config.js";
-import { modelRouteStats, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "./bot-kit/brain/index.js";
+import { modelRouteStats, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "@pubky/bot-kit/brain";
 import { completeDraft } from "./drafts/compose.js";
 import { classifyFeedbackPost } from "./weekly/classify.js";
 import {

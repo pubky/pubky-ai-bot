@@ -1,1 +1,1 @@
-export * from "./bot-kit/shutdown.js";
+export * from "@pubky/bot-kit/shutdown";

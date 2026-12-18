@@ -1,1 +1,1 @@
-export * from "./bot-kit/policy/switches.js";
+export * from "@pubky/bot-kit/policy/switches";

@@ -44,7 +44,7 @@ import {
 import type { RuntimePersona } from "./personas/runtime.js";
 import { assertPersonaToolExecution, selectPersonaToolNames } from "./personas/capabilities.js";
 import type { PersonaStageSwitch } from "./personas/switches.js";
-import type { PersonaLedgerIdentity } from "./bot-kit/policy/persona-ledger.js";
+import type { PersonaLedgerIdentity } from "@pubky/bot-kit/policy/persona-ledger";
 
 export const EVIDENCE_LABEL_EVERYONE = "everyone:";
 export const EVIDENCE_LABEL_WITHIN_TWO = "within 2 follows of you:";

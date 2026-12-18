@@ -3,7 +3,7 @@ import type { Store } from "../db.js";
 import { log } from "../log.js";
 import type { Nexus } from "../nexus.js";
 import { parsePostUri, postIdentityKey } from "../types.js";
-import { postTimestampMs } from "../bot-kit/crockford.js";
+import { postTimestampMs } from "@pubky/bot-kit/crockford";
 import { classifyFeedbackPost } from "./classify.js";
 import { isJebAuthor, isUnusableContent } from "./content.js";
 import { mentionUrisFromNotifications } from "./gather.js";
@@ -62,8 +62,9 @@ export async function classifyJebMentions(opts: {
   const already = pool ? await existingFeedbackUris(pool, [...uris]).catch(() => new Set<string>()) : new Set<string>();
   const dailyBudget = opts.cfg.dailyTokenBudget ?? Number.MAX_SAFE_INTEGER;
   const weeklyCap = opts.cfg.weeklyTokenCap ?? Number.MAX_SAFE_INTEGER;
-  const dailyTokens = async () => (typeof opts.store.globalDailyTokens === "function" ? opts.store.globalDailyTokens() : 0);
-  const weeklyUsedTokens = () => pool ? feedbackTokensUsed(pool, opts.now ?? new Date(), opts.cfg.weeklyTz) : 0;
+  const dailyTokens = async () =>
+    typeof opts.store.globalDailyTokens === "function" ? opts.store.globalDailyTokens() : 0;
+  const weeklyUsedTokens = () => (pool ? feedbackTokensUsed(pool, opts.now ?? new Date(), opts.cfg.weeklyTz) : 0);
   const daily = await dailyTokens();
   if (daily + CLASSIFY_TOKEN_HEADROOM > dailyBudget) {
     log.info({ daily, budget: dailyBudget }, "weekly classify mentions: daily token budget exhausted");

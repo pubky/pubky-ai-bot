@@ -1,9 +1,9 @@
 import { startFakeOpenAI } from "../../../tests/fake-openai.js";
-import { createOpenAICompatibleBrain } from "../../bot-kit/brain/openai-compatible.js";
+import { createOpenAICompatibleBrain } from "@pubky/bot-kit/brain/openai-compatible";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ModelMessage } from "ai";
-import type { ScreenFlag } from "../../bot-kit/security/tool-screen.js";
+import type { ScreenFlag } from "@pubky/bot-kit/security/tool-screen";
 import {
   createToolLoop,
   type KnowledgeFirstRoute,

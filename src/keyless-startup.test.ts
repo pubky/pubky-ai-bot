@@ -63,7 +63,7 @@ it.each(["all", "publish", "tags"])("still requires a signing key for %s", async
 });
 
 for (const role of ["pubchi", "pubchi-migrate"]) {
-  const start = () => (role === "pubchi" ? import("./pubchi-main.js") : import("./pubchi-migrate.js"));
+  const start = () => (role === "pubchi" ? import("@pubky/pubchi/runtime") : import("@pubky/pubchi/migrate"));
 
   it(`starts the dedicated ${role} entry without a role flag or Jeb configuration`, async () => {
     setRole(role);

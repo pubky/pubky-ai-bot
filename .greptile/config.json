@@ -22,11 +22,7 @@
         "src/signing-key.ts",
         "src/keys.ts",
         "src/role-supervisor.ts",
-        "src/pubchi-main.ts",
-        "src/pubchi-migrate.ts",
-        "src/pubchi-config.ts",
-        "src/pubchi-production.ts",
-        "packages/pubchi/src/**",
+        "apps/pubchi/src/**",
         "packages/bot-kit/src/**"
       ],
       "severity": "high"
@@ -34,13 +30,13 @@
     {
       "id": "pubchi-signed-requests",
       "rule": "Check request and body verification, tenant and device authorization, and nonce replay protection against packages/pubchi-schemas/README.md. Keep request versions independent of feed proposal versions.",
-      "scope": ["packages/pubchi/src/**", "packages/pubchi-schemas/src/**"],
+      "scope": ["apps/pubchi/src/**", "packages/pubchi-schemas/src/**"],
       "severity": "high"
     },
     {
       "id": "database-isolation",
       "rule": "Check that each service uses its own database, grants and migration history. Flag changes that would make one service depend on the other service's database or invalidate an existing installation.",
-      "scope": ["src/infrastructure/database/**", "src/pubchi-database.ts", "ops/sql/**", "docker-compose.yml"],
+      "scope": ["src/infrastructure/database/**", "apps/pubchi/src/infrastructure/database/**", "apps/pubchi/src/pubchi-database.ts", "ops/sql/**", "docker-compose.yml"],
       "severity": "high"
     }
   ]

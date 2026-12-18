@@ -12,7 +12,7 @@ import {
   ingestSource as kitIngestSource,
   listSourceFiles,
   readSourceFile,
-} from "../bot-kit/knowledge/ingest.js";
+} from "@pubky/bot-kit/knowledge/ingest";
 import type { Embedder } from "./embed.js";
 import { evaluateGate } from "./gate.js";
 import { KnowledgeStore } from "./store.js";

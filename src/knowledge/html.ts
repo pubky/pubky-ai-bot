@@ -1,1 +1,1 @@
-export * from "../bot-kit/knowledge/html.js";
+export * from "@pubky/bot-kit/knowledge/html";

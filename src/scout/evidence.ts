@@ -1,9 +1,11 @@
-import { buildScoutSystemAddendum } from "../bot-kit/scout/addendum.js";
+import { buildScoutSystemAddendum } from "@pubky/bot-kit/scout/addendum";
 
 /** Jeb supplies the interpretation sentence; Kit does not bake a bot name. */
-export const SCOUT_SYSTEM_ADDENDUM = buildScoutSystemAddendum(
-  "Mark interpretations as Jeb's, not the graph's.",
-);
+export const SCOUT_SYSTEM_ADDENDUM = buildScoutSystemAddendum("Mark interpretations as Jeb's, not the graph's.");
+
+function evidenceValue(value: unknown, fallback: string): string {
+  return typeof value === "string" || typeof value === "number" ? String(value) : fallback;
+}
 
 export function formatScoutEvidenceBlock(payloads: unknown[]): string {
   const lines: string[] = [];
@@ -11,15 +13,15 @@ export function formatScoutEvidenceBlock(payloads: unknown[]): string {
     if (!p || typeof p !== "object") continue;
     const o = p as Record<string, unknown>;
     if (o.provenance !== "scout") continue;
-    const tool = String(o.tool ?? "scout");
+    const tool = evidenceValue(o.tool, "scout");
     const truncated = o.truncated === true ? " truncated=true" : "";
     lines.push(`[${tool}${truncated}]`);
     if (Array.isArray(o.posts)) {
       for (const post of o.posts.slice(0, 12)) {
         if (!post || typeof post !== "object") continue;
         const r = post as Record<string, unknown>;
-        const uri = String(r.uri ?? "");
-        const author = String(r.author_id ?? "");
+        const uri = evidenceValue(r.uri, "");
+        const author = evidenceValue(r.author_id, "");
         const claims = formatClaims(r.claims);
         lines.push(`- ${uri} author=${author}${claims}`);
       }
@@ -83,9 +85,9 @@ function formatClaims(raw: unknown, header = false): string {
     const self = r.self_claim === true ? " self_claim" : "";
     const label = String(r.label);
     if (r.global_count !== undefined || r.graph_count !== undefined) {
-      return `'${label}': everyone: ${String(r.global_count ?? 0)} taggers; within 2 follows of you: ${String(r.graph_count ?? 0)}${ids.length ? ` (${ids.join(",")}${ids.length ? "…" : ""})` : ""}`;
+      return `'${label}': everyone: ${evidenceValue(r.global_count, "0")} taggers; within 2 follows of you: ${evidenceValue(r.graph_count, "0")}${ids.length ? ` (${ids.join(",")}${ids.length ? "…" : ""})` : ""}`;
     }
-    return `${String(r.count ?? 0)} claimants tagged '${label}' (${ids.join(",")}${ids.length ? "…" : ""})${self}`;
+    return `${evidenceValue(r.count, "0")} claimants tagged '${label}' (${ids.join(",")}${ids.length ? "…" : ""})${self}`;
   });
   const body = bits.filter(Boolean).join("; ");
   return header ? `- ${body}` : ` claims: ${body}`;

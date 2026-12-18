@@ -1,8 +1,8 @@
-import { PUBKY_POST_ID_FUTURE_SLACK_MS, timestampMsFromPostId } from "../../bot-kit/crockford.js";
-import { tryParsePostUri } from "../../bot-kit/types.js";
+import { PUBKY_POST_ID_FUTURE_SLACK_MS, timestampMsFromPostId } from "@pubky/bot-kit/crockford";
+import { tryParsePostUri } from "@pubky/bot-kit/types";
 
-import type { Queryable } from "../../bot-kit/queue/queryable.js";
-export type { Queryable } from "../../bot-kit/queue/queryable.js";
+import type { Queryable } from "@pubky/bot-kit/queue/queryable";
+export type { Queryable } from "@pubky/bot-kit/queue/queryable";
 
 export type MentionStatus = "processing" | "published" | "failed" | "skipped";
 

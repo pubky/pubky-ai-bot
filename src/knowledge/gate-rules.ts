@@ -1,4 +1,4 @@
-import type { GateRules, RefusalRule } from "../bot-kit/knowledge/gate.js";
+import type { GateRules, RefusalRule } from "@pubky/bot-kit/knowledge/gate";
 
 export type JebRefusalRule =
   | "annual-reports"
@@ -31,7 +31,7 @@ export const JEB_GATE_RULES: GateRules = {
   contentPatterns: [
     { re: /type:\s*["']?internal strategy document["']?/i, rule: "internal-strategy-document" },
     {
-      re: /(?:^|\n)\s*(?:classification|confidentiality|sensitivity)\s*:\s*["']?confidential["']?\b|(?:^|\n)\s*(?:#+\s*)?(?:strictly\s+)?confidential(?:\s*[:\u2014\u2013\-]|\s+(?:notes|document|internal|only|draft|memo|report|do\s+not\s+distribute)\b|\s*(?:\n|$))/i,
+      re: /(?:^|\n)\s*(?:classification|confidentiality|sensitivity)\s*:\s*["']?confidential["']?\b|(?:^|\n)\s*(?:#+\s*)?(?:strictly\s+)?confidential(?:\s*[:\u2014\u2013-]|\s+(?:notes|document|internal|only|draft|memo|report|do\s+not\s+distribute)\b|\s*(?:\n|$))/i,
       rule: "confidential-marker",
     },
     { re: /Synonym 2026 Budget/i, rule: "budget-marker" },

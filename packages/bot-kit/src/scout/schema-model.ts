@@ -1,6 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 
 const propMetaSchema = z
@@ -86,16 +84,5 @@ export function graphIndex(schema: ScoutGraph): {
 }
 
 export function loadGoldenScoutGraph(): ScoutGraph {
-  const here = path.dirname(fileURLToPath(import.meta.url));
-  const candidates = [
-    path.join(here, "schema.golden.json"),
-    path.join(process.cwd(), "src/scout/schema.golden.json"),
-    path.join(process.cwd(), "packages/bot-kit/src/scout/schema.golden.json"),
-    path.join(process.cwd(), "dist/scout/schema.golden.json"),
-    path.join(process.cwd(), "dist/bot-kit/scout/schema.golden.json"),
-  ];
-  for (const p of candidates) {
-    if (existsSync(p)) return parseScoutGraph(JSON.parse(readFileSync(p, "utf8")));
-  }
-  throw new Error("schema.golden.json not found");
+  return parseScoutGraph(JSON.parse(readFileSync(new URL("./schema.golden.json", import.meta.url), "utf8")));
 }

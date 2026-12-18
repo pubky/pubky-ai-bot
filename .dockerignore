@@ -2,9 +2,10 @@
 .git
 **/.idea
 **/dist
-**/dist-pubchi*
+**/dist-migrate
 **/*.tsbuildinfo
 packages/pubchi-schemas/src/*.js
+packages/bot-kit/src/**/*.js
 .env
 .env.*
 !.env.example
@@ -13,3 +14,4 @@ packages/pubchi-schemas/src/*.js
 coverage
 *.md
 tests
+**/dist-pubchi*

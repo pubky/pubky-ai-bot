@@ -9,7 +9,7 @@ the ledger and required tables before listening.
 
 ## Staging vs production
 
-Both commands run [production configuration validation](../src/pubchi-production.ts)
+Both commands run [production configuration validation](../apps/pubchi/src/pubchi-production.ts)
 even on loopback. Set `DATABASE_URL`, `JEB_BRAIN`, `PUBCHI_AUDIENCE_ORIGINS`
 and both HTTPS upstream URLs explicitly. The shared Jeb defaults cannot satisfy
 these checks. Use the [staging](../ops/env/pubchi.staging.env.example) or
@@ -271,7 +271,7 @@ within that key lifetime and are not a substitute for access control.
 
 Query and feed errors contain only `{ "error": "<CODE>" }`. See the
 [schema codes](../packages/pubchi-schemas/src/codes.ts) and
-[HTTP status mapping](../packages/pubchi/src/codes.ts).
+[HTTP status mapping](../apps/pubchi/src/codes.ts).
 
 | Status | Typical codes |
 | --- | --- |
@@ -373,7 +373,7 @@ approval; no served v1 endpoint requires assisted server authority. The
 purpose-to-endpoint and purpose-to-minimum-tier tables are exhaustive schema
 constants, so a new served purpose must declare both.
 
-[Migration 001](../src/infrastructure/database/pubchi-migrations/001_pubchi_foundation.sql)
+[Migration 001](../apps/pubchi/src/infrastructure/database/pubchi-migrations/001_pubchi_foundation.sql)
 creates `pubchi_nonces` and `pubchi_budget_day`. The gateway consumes each
 nonce once per `(bot, asker)` across both versions. A sweeper runs every
 minute and retains rows through the V1 expiry grace period.
@@ -503,7 +503,7 @@ The code default is `200000`.
 
 ```bash
 npm run build
-PUBCHI_AUDIENCE_ORIGINS=https://pubchi.example PUBCHI_V1_SUNSET=2026-10-09T00:00:00Z PUBCHI_DELEGATION_CAP_AT=2026-09-09T18:00:00Z npx vitest run src/pubchi packages/pubchi-schemas/src src/pubchi-query.test.ts src/pubchi-production.test.ts packages/bot-kit/src/nlq
+PUBCHI_AUDIENCE_ORIGINS=https://pubchi.example PUBCHI_V1_SUNSET=2026-10-09T00:00:00Z PUBCHI_DELEGATION_CAP_AT=2026-09-09T18:00:00Z npx vitest run src/pubchi packages/pubchi-schemas/src apps/pubchi/src/pubchi-query.test.ts apps/pubchi/src/pubchi-production.test.ts packages/bot-kit/src/nlq
 ```
 
 Vitest needs a disposable PostgreSQL server with pgvector for the

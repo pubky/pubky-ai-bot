@@ -1,1 +1,1 @@
-export * from "./bot-kit/base32.js";
+export * from "@pubky/bot-kit/base32";

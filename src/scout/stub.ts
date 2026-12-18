@@ -1,12 +1,8 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
+import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
 
-const golden = JSON.parse(
-  readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "schema.golden.json"), "utf8"),
-) as unknown;
+const golden = loadGoldenScoutGraph();
 
 export interface StubRule {
   match?: (cypher: string, params: Record<string, unknown>) => boolean;

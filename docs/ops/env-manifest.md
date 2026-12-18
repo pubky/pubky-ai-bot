@@ -137,8 +137,8 @@ before migrating the empty database. Follow the
 
 ### Boot-forbidden variables on `--role pubchi` (all 14)
 
-`assertPubchiProductionConfig` (`src/pubchi-production.ts`) and
-`assertPubchiRuntimeDatabaseConfig` (`src/pubchi-database.ts`) refuse to start
+`assertPubchiProductionConfig` (`apps/pubchi/src/pubchi-production.ts`) and
+`assertPubchiRuntimeDatabaseConfig` (`apps/pubchi/src/pubchi-database.ts`) refuse to start
 if **any** of these 14 names is present (even empty):
 
 `JEB_SKIP_MIGRATIONS`, `PUBKY_BOT_SECRET_KEY_HEX`, `PUBKY_BOT_SECRET_KEY_FILE`,
@@ -155,7 +155,7 @@ if **any** of these 14 names is present (even empty):
 
 ### Boot-forbidden variables on `--role pubchi-migrate` (all 18)
 
-`assertPubchiMigrationConfig` (`src/pubchi-database.ts`) refuses to start if
+`assertPubchiMigrationConfig` (`apps/pubchi/src/pubchi-database.ts`) refuses to start if
 **any** of these 18 names is present:
 
 `PUBCHI_RUNTIME_DATABASE_URL`, `PUBCHI_MIGRATOR_DATABASE_URL`,

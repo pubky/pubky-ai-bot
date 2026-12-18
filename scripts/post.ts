@@ -24,7 +24,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildUri, decodeObject } from "pubky-social-specs";
-import { allocateUniquePostId } from "../src/bot-kit/crockford.js";
+import { allocateUniquePostId } from "@pubky/bot-kit/crockford";
 import { buildV1NewPost, prepareWrite, writePrepared, type PostWrite } from "../src/engine/publish/post-write.js";
 import { writerConfigFromEnv } from "../src/writer-config.js";
 import { Store } from "../src/db.js";

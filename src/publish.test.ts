@@ -25,7 +25,7 @@ import { collectionItemLimit } from "./post.js";
 import type { Config } from "./config.js";
 import type { Transport } from "./homeserver.js";
 import { log } from "./log.js";
-import { timestampMsFromPostId } from "./bot-kit/crockford.js";
+import { timestampMsFromPostId } from "@pubky/bot-kit/crockford";
 import { interactionArtifactApprover } from "./engine/tags/approval.js";
 import {
   applyArtifactTagOne as engineApplyArtifactTagOne,

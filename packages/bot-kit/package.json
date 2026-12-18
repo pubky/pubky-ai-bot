@@ -4,8 +4,368 @@
   "private": true,
   "type": "module",
   "description": "Shared capabilities for Jeb and Pubchi.",
-  "main": "./src/index.ts",
+  "main": "./dist/index.js",
   "exports": {
-    ".": "./src/index.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./base32": {
+      "types": "./dist/base32.d.ts",
+      "import": "./dist/base32.js"
+    },
+    "./brain/create": {
+      "types": "./dist/brain/create.d.ts",
+      "import": "./dist/brain/create.js"
+    },
+    "./brain/egress": {
+      "types": "./dist/brain/egress.d.ts",
+      "import": "./dist/brain/egress.js"
+    },
+    "./brain/fallback": {
+      "types": "./dist/brain/fallback.d.ts",
+      "import": "./dist/brain/fallback.js"
+    },
+    "./brain": {
+      "types": "./dist/brain/index.d.ts",
+      "import": "./dist/brain/index.js"
+    },
+    "./brain/moonshot": {
+      "types": "./dist/brain/moonshot.d.ts",
+      "import": "./dist/brain/moonshot.js"
+    },
+    "./brain/openai-compatible": {
+      "types": "./dist/brain/openai-compatible.d.ts",
+      "import": "./dist/brain/openai-compatible.js"
+    },
+    "./brain/types": {
+      "types": "./dist/brain/types.d.ts",
+      "import": "./dist/brain/types.js"
+    },
+    "./brain/usage": {
+      "types": "./dist/brain/usage.d.ts",
+      "import": "./dist/brain/usage.js"
+    },
+    "./concurrency": {
+      "types": "./dist/concurrency.d.ts",
+      "import": "./dist/concurrency.js"
+    },
+    "./crockford": {
+      "types": "./dist/crockford.d.ts",
+      "import": "./dist/crockford.js"
+    },
+    "./http": {
+      "types": "./dist/http.d.ts",
+      "import": "./dist/http.js"
+    },
+    "./knowledge/bounded-body": {
+      "types": "./dist/knowledge/bounded-body.d.ts",
+      "import": "./dist/knowledge/bounded-body.js"
+    },
+    "./knowledge/chunker": {
+      "types": "./dist/knowledge/chunker.d.ts",
+      "import": "./dist/knowledge/chunker.js"
+    },
+    "./knowledge/embed": {
+      "types": "./dist/knowledge/embed.d.ts",
+      "import": "./dist/knowledge/embed.js"
+    },
+    "./knowledge/evidence": {
+      "types": "./dist/knowledge/evidence.d.ts",
+      "import": "./dist/knowledge/evidence.js"
+    },
+    "./knowledge/gate": {
+      "types": "./dist/knowledge/gate.d.ts",
+      "import": "./dist/knowledge/gate.js"
+    },
+    "./knowledge/glob": {
+      "types": "./dist/knowledge/glob.d.ts",
+      "import": "./dist/knowledge/glob.js"
+    },
+    "./knowledge/html": {
+      "types": "./dist/knowledge/html.d.ts",
+      "import": "./dist/knowledge/html.js"
+    },
+    "./knowledge/http-site": {
+      "types": "./dist/knowledge/http-site.d.ts",
+      "import": "./dist/knowledge/http-site.js"
+    },
+    "./knowledge/ingest": {
+      "types": "./dist/knowledge/ingest.d.ts",
+      "import": "./dist/knowledge/ingest.js"
+    },
+    "./knowledge/manifest": {
+      "types": "./dist/knowledge/manifest.d.ts",
+      "import": "./dist/knowledge/manifest.js"
+    },
+    "./knowledge/pubky-collection": {
+      "types": "./dist/knowledge/pubky-collection.d.ts",
+      "import": "./dist/knowledge/pubky-collection.js"
+    },
+    "./knowledge/query": {
+      "types": "./dist/knowledge/query.d.ts",
+      "import": "./dist/knowledge/query.js"
+    },
+    "./knowledge/remote-client": {
+      "types": "./dist/knowledge/remote-client.d.ts",
+      "import": "./dist/knowledge/remote-client.js"
+    },
+    "./knowledge/retrieve": {
+      "types": "./dist/knowledge/retrieve.d.ts",
+      "import": "./dist/knowledge/retrieve.js"
+    },
+    "./knowledge/robots": {
+      "types": "./dist/knowledge/robots.d.ts",
+      "import": "./dist/knowledge/robots.js"
+    },
+    "./knowledge/store": {
+      "types": "./dist/knowledge/store.d.ts",
+      "import": "./dist/knowledge/store.js"
+    },
+    "./knowledge/types": {
+      "types": "./dist/knowledge/types.d.ts",
+      "import": "./dist/knowledge/types.js"
+    },
+    "./log": {
+      "types": "./dist/log.d.ts",
+      "import": "./dist/log.js"
+    },
+    "./nexus-schema": {
+      "types": "./dist/nexus-schema.d.ts",
+      "import": "./dist/nexus-schema.js"
+    },
+    "./nexus/nexus": {
+      "types": "./dist/nexus/nexus.d.ts",
+      "import": "./dist/nexus/nexus.js"
+    },
+    "./nexus/tools": {
+      "types": "./dist/nexus/tools.d.ts",
+      "import": "./dist/nexus/tools.js"
+    },
+    "./nlq/claim-patterns": {
+      "types": "./dist/nlq/claim-patterns.d.ts",
+      "import": "./dist/nlq/claim-patterns.js"
+    },
+    "./nlq/conversational-plan": {
+      "types": "./dist/nlq/conversational-plan.d.ts",
+      "import": "./dist/nlq/conversational-plan.js"
+    },
+    "./nlq/conversational-planner": {
+      "types": "./dist/nlq/conversational-planner.d.ts",
+      "import": "./dist/nlq/conversational-planner.js"
+    },
+    "./nlq/env": {
+      "types": "./dist/nlq/env.d.ts",
+      "import": "./dist/nlq/env.js"
+    },
+    "./nlq": {
+      "types": "./dist/nlq/index.d.ts",
+      "import": "./dist/nlq/index.js"
+    },
+    "./nlq/intent": {
+      "types": "./dist/nlq/intent.d.ts",
+      "import": "./dist/nlq/intent.js"
+    },
+    "./nlq/intent-tables": {
+      "types": "./dist/nlq/intent-tables.d.ts",
+      "import": "./dist/nlq/intent-tables.js"
+    },
+    "./nlq/model-planner": {
+      "types": "./dist/nlq/model-planner.d.ts",
+      "import": "./dist/nlq/model-planner.js"
+    },
+    "./nlq/plan-port": {
+      "types": "./dist/nlq/plan-port.d.ts",
+      "import": "./dist/nlq/plan-port.js"
+    },
+    "./nlq/planner": {
+      "types": "./dist/nlq/planner.d.ts",
+      "import": "./dist/nlq/planner.js"
+    },
+    "./nlq/process": {
+      "types": "./dist/nlq/process.d.ts",
+      "import": "./dist/nlq/process.js"
+    },
+    "./nlq/service": {
+      "types": "./dist/nlq/service.d.ts",
+      "import": "./dist/nlq/service.js"
+    },
+    "./nlq/types": {
+      "types": "./dist/nlq/types.d.ts",
+      "import": "./dist/nlq/types.js"
+    },
+    "./nlq/window": {
+      "types": "./dist/nlq/window.d.ts",
+      "import": "./dist/nlq/window.js"
+    },
+    "./policy/persona-ledger": {
+      "types": "./dist/policy/persona-ledger.d.ts",
+      "import": "./dist/policy/persona-ledger.js"
+    },
+    "./policy/switches": {
+      "types": "./dist/policy/switches.d.ts",
+      "import": "./dist/policy/switches.js"
+    },
+    "./queue/queryable": {
+      "types": "./dist/queue/queryable.d.ts",
+      "import": "./dist/queue/queryable.js"
+    },
+    "./queue/switch-store": {
+      "types": "./dist/queue/switch-store.d.ts",
+      "import": "./dist/queue/switch-store.js"
+    },
+    "./scout/addendum": {
+      "types": "./dist/scout/addendum.d.ts",
+      "import": "./dist/scout/addendum.js"
+    },
+    "./scout/budget": {
+      "types": "./dist/scout/budget.d.ts",
+      "import": "./dist/scout/budget.js"
+    },
+    "./scout/canary": {
+      "types": "./dist/scout/canary.d.ts",
+      "import": "./dist/scout/canary.js"
+    },
+    "./scout/circuit": {
+      "types": "./dist/scout/circuit.d.ts",
+      "import": "./dist/scout/circuit.js"
+    },
+    "./scout/client": {
+      "types": "./dist/scout/client.d.ts",
+      "import": "./dist/scout/client.js"
+    },
+    "./scout/composer": {
+      "types": "./dist/scout/composer.d.ts",
+      "import": "./dist/scout/composer.js"
+    },
+    "./scout/guard": {
+      "types": "./dist/scout/guard.d.ts",
+      "import": "./dist/scout/guard.js"
+    },
+    "./scout/limiter": {
+      "types": "./dist/scout/limiter.d.ts",
+      "import": "./dist/scout/limiter.js"
+    },
+    "./scout/schema-cache": {
+      "types": "./dist/scout/schema-cache.d.ts",
+      "import": "./dist/scout/schema-cache.js"
+    },
+    "./scout/schema-deps": {
+      "types": "./dist/scout/schema-deps.d.ts",
+      "import": "./dist/scout/schema-deps.js"
+    },
+    "./scout/schema-model": {
+      "types": "./dist/scout/schema-model.d.ts",
+      "import": "./dist/scout/schema-model.js"
+    },
+    "./scout/schema-refs": {
+      "types": "./dist/scout/schema-refs.d.ts",
+      "import": "./dist/scout/schema-refs.js"
+    },
+    "./scout/schema-summary": {
+      "types": "./dist/scout/schema-summary.d.ts",
+      "import": "./dist/scout/schema-summary.js"
+    },
+    "./scout/templates": {
+      "types": "./dist/scout/templates.d.ts",
+      "import": "./dist/scout/templates.js"
+    },
+    "./scout/tools": {
+      "types": "./dist/scout/tools.d.ts",
+      "import": "./dist/scout/tools.js"
+    },
+    "./scout/types": {
+      "types": "./dist/scout/types.d.ts",
+      "import": "./dist/scout/types.js"
+    },
+    "./security/injection-detector": {
+      "types": "./dist/security/injection-detector.d.ts",
+      "import": "./dist/security/injection-detector.js"
+    },
+    "./security/keyless": {
+      "types": "./dist/security/keyless.d.ts",
+      "import": "./dist/security/keyless.js"
+    },
+    "./security/secret-scrub": {
+      "types": "./dist/security/secret-scrub.d.ts",
+      "import": "./dist/security/secret-scrub.js"
+    },
+    "./security/tool-screen": {
+      "types": "./dist/security/tool-screen.d.ts",
+      "import": "./dist/security/tool-screen.js"
+    },
+    "./shutdown": {
+      "types": "./dist/shutdown.d.ts",
+      "import": "./dist/shutdown.js"
+    },
+    "./storage-error": {
+      "types": "./dist/storage-error.d.ts",
+      "import": "./dist/storage-error.js"
+    },
+    "./tags/denylist": {
+      "types": "./dist/tags/denylist.d.ts",
+      "import": "./dist/tags/denylist.js"
+    },
+    "./tags/policy": {
+      "types": "./dist/tags/policy.d.ts",
+      "import": "./dist/tags/policy.js"
+    },
+    "./text-normalize": {
+      "types": "./dist/text-normalize.d.ts",
+      "import": "./dist/text-normalize.js"
+    },
+    "./types": {
+      "types": "./dist/types.d.ts",
+      "import": "./dist/types.js"
+    },
+    "./web/brave": {
+      "types": "./dist/web/brave.d.ts",
+      "import": "./dist/web/brave.js"
+    },
+    "./web/budget": {
+      "types": "./dist/web/budget.d.ts",
+      "import": "./dist/web/budget.js"
+    },
+    "./web/error": {
+      "types": "./dist/web/error.d.ts",
+      "import": "./dist/web/error.js"
+    },
+    "./web/kimi": {
+      "types": "./dist/web/kimi.d.ts",
+      "import": "./dist/web/kimi.js"
+    },
+    "./web/tools": {
+      "types": "./dist/web/tools.d.ts",
+      "import": "./dist/web/tools.js"
+    },
+    "./web/urls": {
+      "types": "./dist/web/urls.d.ts",
+      "import": "./dist/web/urls.js"
+    },
+    "./web/web-config": {
+      "types": "./dist/web/web-config.d.ts",
+      "import": "./dist/web/web-config.js"
+    },
+    "./web/web-store": {
+      "types": "./dist/web/web-store.d.ts",
+      "import": "./dist/web/web-store.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc -b"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "4.0.136",
+    "@huggingface/transformers": "4.3.2",
+    "@types/json-schema": "7.0.15",
+    "ai": "7.1.7",
+    "bip39": "3.1.2",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "pubky-app-specs": "0.8.1",
+    "pubky-social-specs": "1.0.0",
+    "yaml": "2.9.1",
+    "zod": "4.6.7"
   }
 }

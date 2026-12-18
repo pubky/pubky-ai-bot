@@ -1,1 +1,1 @@
-export * from "../bot-kit/scout/limiter.js";
+export * from "@pubky/bot-kit/scout/limiter";

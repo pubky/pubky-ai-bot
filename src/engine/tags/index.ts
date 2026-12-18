@@ -8,7 +8,7 @@ export {
   recordOpenTagDenial,
   preferExistingTags,
   tagLabelMaxChars,
-} from "../../bot-kit/tags/policy.js";
+} from "@pubky/bot-kit/tags/policy";
 export {
   AUTO_ARTIFACT_APPROVER,
   autoArtifactSourceMention,
@@ -21,7 +21,7 @@ export {
   TAG_PERSON_DENYLIST,
   isDeniedPersonTag,
   isDeniedSlurTag,
-} from "../../bot-kit/tags/denylist.js";
+} from "@pubky/bot-kit/tags/denylist";
 export {
   applyTags,
   putReplyTags,

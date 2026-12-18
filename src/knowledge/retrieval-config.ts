@@ -1,5 +1,5 @@
-import type { AliasGroup, ProductCue, QueryExpansionConfig } from "../bot-kit/knowledge/query.js";
-import type { PathBoostRule, RetrievalConfig } from "../bot-kit/knowledge/store.js";
+import type { AliasGroup, ProductCue, QueryExpansionConfig } from "@pubky/bot-kit/knowledge/query";
+import type { PathBoostRule, RetrievalConfig } from "@pubky/bot-kit/knowledge/store";
 
 /** Pubky corpus aliases used to expand lexical tsquery (OR), not AND. */
 export const JEB_ALIAS_GROUPS: AliasGroup[] = [
@@ -14,7 +14,10 @@ export const JEB_ALIAS_GROUPS: AliasGroup[] = [
   { cue: /\bdatabase backend\b|\bpostgres(?:ql)?\b/i, terms: ["database", "postgresql"] },
   { cue: /\bredundancy\b|\bmirrors?\b/i, terms: ["redundancy", "mirrors", "pkarr"] },
   { cue: /\bsingle primary\b|\bload balancing\b/i, terms: ["primary", "replica", "reads", "writes"] },
-  { cue: /\bcreate(?:s|d)? (?:a )?(?:blocktank )?order\b|\bfunction creates\b/i, terms: ["create_order", "lsp_balance"] },
+  {
+    cue: /\bcreate(?:s|d)? (?:a )?(?:blocktank )?order\b|\bfunction creates\b/i,
+    terms: ["create_order", "lsp_balance"],
+  },
   { cue: /\buniffi\b|\bbindings\b/i, terms: ["python", "swift", "kotlin"] },
   { cue: /\bmarketplace streams?\b|\bfork-only\b/i, terms: ["listings", "drops", "marketplace"] },
 ];
@@ -56,7 +59,11 @@ export const JEB_PATH_BOOSTS: PathBoostRule[] = [
   { url: /pubky-app-specs|\/SPEC\.md/i, queryAll: [/\bprofile\b|\breply\b|\btags?\b|\bspecs?\b/i], factor: 2.2 },
   { url: /pubky\.org\/FAQ\.md/i, queryAll: [/\bslashtags?\b|\bhypercore\b|\bhistorical\b/i], factor: 2.4 },
   { url: /slashtags/i, queryAll: [/\bslashtags?\b/i], factor: 2.4 },
-  { url: /pubky\.org\/GettingStarted\.md/i, queryAll: [/\bhomeserver\b|\bdatabase\b|\bconfig(?:uration)?\b|\bpostgres(?:ql)?\b/i], factor: 2.0 },
+  {
+    url: /pubky\.org\/GettingStarted\.md/i,
+    queryAll: [/\bhomeserver\b|\bdatabase\b|\bconfig(?:uration)?\b|\bpostgres(?:ql)?\b/i],
+    factor: 2.0,
+  },
   { url: /pubky-core.*AUTH\.md|\/AUTH\.md/i, queryAll: [/\bsession\b|\bcookie\b|\byear\b|\bttl\b/i], factor: 2.5 },
   { url: /pubky-nexus.*README|pubky-nexus/i, queryAll: [/\bnexus\b|\bingest\b|\bevent\b|\bsearch\b/i], factor: 2.0 },
   { url: /Notifications\.md/i, queryAll: [/\bnotification\b/i], factor: 2.5 },
