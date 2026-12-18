@@ -6,7 +6,13 @@ import { runIngest } from "./ingest.js";
 import { runPublish } from "./publish.js";
 import { runReason } from "./reason.js";
 import { assertSigningKeyMatchesBotPk } from "./homeserver.js";
-import { assertNoPublisherForbiddenEnv, ingestChildEnv, publishChildEnv, reasonChildEnv } from "./keys.js";
+import {
+  assertNoKeyMaterial,
+  assertNoPublisherForbiddenEnv,
+  ingestChildEnv,
+  publishChildEnv,
+  reasonChildEnv,
+} from "./keys.js";
 import { log } from "./log.js";
 import { runKnowledgeIngest } from "./knowledge/run-ingest.js";
 import { mentionUrisFromArgv, replaceFlagFromArgv, replyUriFromArgv, runRequeue } from "./requeue.js";
@@ -64,6 +70,7 @@ if (role === "publish") {
   assertNoPublisherForbiddenEnv();
 }
 const requireSecret = role === "all" || role === "publish" || role === "tags";
+if (!requireSecret) assertNoKeyMaterial();
 // Importing the shared configuration must never load Jeb's signing-key reader.
 const cfg = requireSecret
   ? configFromProcessEnv({ role, requireSecret, secretKeyHex: (await import("./signing-key.js")).secretFromEnv() })
@@ -178,8 +185,6 @@ if (role === "projects") {
 }
 
 if (role === "nlq") {
-  const { assertNoKeyMaterial } = await import("./keys.js");
-  assertNoKeyMaterial();
   const { runNlqProcess } = await import("@pubky/bot-kit/nlq/process");
   const { nlqBind: parseNlqBind, parseNlqDailyQueries, parseNlqPort } = await import("@pubky/bot-kit/nlq/env");
   const { INTENT_REGEX_TABLES } = await import("./intent.js");

@@ -8,6 +8,25 @@ export function importSpecs(file: string, source: string): string[] {
 
   const specs: string[] = [];
   const loaders = new Set(["require"]);
+  const factories = new Set(["createRequire"]);
+
+  function isLoader(expr: Expression): boolean {
+    if (expr.type === "Identifier") return loaders.has(expr.name);
+    if (expr.type === "CallExpression") {
+      const { callee } = expr;
+      return callee.type === "Identifier"
+        ? factories.has(callee.name)
+        : callee.type === "MemberExpression" && !callee.computed && callee.property.name === "createRequire";
+    }
+    if (expr.type !== "MemberExpression" || expr.computed) return false;
+    const { object, property } = expr;
+    if (property.name === "require") return object.type === "Identifier" && object.name === "module";
+    return (
+      property.name === "resolve" &&
+      ((object.type === "MetaProperty" && object.meta.name === "import") || isLoader(object))
+    );
+  }
+
   function addLiteral(source: Expression | Argument | undefined, start: number) {
     if (source?.type === "Literal" && typeof source.value === "string") {
       specs.push(source.value);
@@ -19,7 +38,15 @@ export function importSpecs(file: string, source: string): string[] {
   }
 
   new Visitor({
-    ImportDeclaration: (node) => specs.push(node.source.value),
+    ImportDeclaration(node) {
+      specs.push(node.source.value);
+      if (node.source.value !== "node:module" && node.source.value !== "module") return;
+      for (const spec of node.specifiers) {
+        if (spec.type !== "ImportSpecifier") continue;
+        const name = spec.imported.type === "Literal" ? spec.imported.value : spec.imported.name;
+        if (name === "createRequire") factories.add(spec.local.name);
+      }
+    },
     ExportAllDeclaration: (node) => specs.push(node.source.value),
     ExportNamedDeclaration(node) {
       if (node.source) specs.push(node.source.value);
@@ -27,23 +54,11 @@ export function importSpecs(file: string, source: string): string[] {
     TSImportType: (node) => specs.push(node.source.value),
     TSExternalModuleReference: (node) => specs.push(node.expression.value),
     ImportExpression: (node) => addLiteral(node.source, node.start),
-    // Jeb resolves sharp for its worker through createRequire(import.meta.url).
     VariableDeclarator({ id, init }) {
-      if (
-        id.type === "Identifier" &&
-        init?.type === "CallExpression" &&
-        init.callee.type === "Identifier" &&
-        init.callee.name === "createRequire"
-      ) {
-        loaders.add(id.name);
-      }
+      if (id.type === "Identifier" && init && isLoader(init)) loaders.add(id.name);
     },
     CallExpression({ callee, arguments: args, start }) {
-      const loader =
-        callee.type === "MemberExpression" && !callee.computed && callee.property.name === "resolve"
-          ? callee.object
-          : callee;
-      if (loader.type === "Identifier" && loaders.has(loader.name)) addLiteral(args[0], start);
+      if (isLoader(callee)) addLiteral(args[0], start);
     },
   }).visit(parsed.program);
   return specs;
