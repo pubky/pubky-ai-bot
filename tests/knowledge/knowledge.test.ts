@@ -13,7 +13,7 @@ import { parseManifest } from "../../src/knowledge/manifest.js";
 import { retrieveKnowledge } from "../../src/knowledge/retrieve.js";
 import { KnowledgeStore } from "../../src/knowledge/store.js";
 import { searchKnowledgeParameters } from "../../src/tools.js";
-import { selectedByGlobs } from "../../packages/bot-kit/src/knowledge/glob.js";
+import { selectedByGlobs } from "@pubky/bot-kit/knowledge/glob";
 import type { SourceEntry } from "../../src/knowledge/types.js";
 import { knowledgeTestDatabaseUrl } from "../helpers/suite-database.js";
 
@@ -425,7 +425,7 @@ describe("http source fetch bounds (F-04 / F-09)", () => {
       res.end();
     });
     try {
-      await expect(readSourceFile(entry(s.url), s.url)).rejects.toThrow();
+      await expect(readSourceFile(entry(s.url), s.url)).rejects.toThrow(Error);
     } finally {
       await s.close();
     }
@@ -460,7 +460,7 @@ describe("http source fetch bounds (F-04 / F-09)", () => {
       /* never respond */
     });
     try {
-      await expect(readSourceFile(entry(s.url), s.url, { timeoutMs: 60 })).rejects.toThrow();
+      await expect(readSourceFile(entry(s.url), s.url, { timeoutMs: 60 })).rejects.toThrow(Error);
     } finally {
       await s.close();
     }

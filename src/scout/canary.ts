@@ -1,1 +1,1 @@
-export * from "../bot-kit/scout/canary.js";
+export * from "@pubky/bot-kit/scout/canary";

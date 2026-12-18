@@ -4,6 +4,7 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json tsconfig.json tsconfig.build.json tsconfig.drill.json ./
+COPY packages/bot-kit/package.json ./packages/bot-kit/package.json
 COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
 RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 COPY packages ./packages
@@ -32,6 +33,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
   && chown -R jeb:jeb /app
 USER jeb
 COPY --from=build --chown=jeb:jeb /app/node_modules ./node_modules
+COPY --from=build --chown=jeb:jeb /app/packages/bot-kit/package.json ./packages/bot-kit/package.json
+COPY --from=build --chown=jeb:jeb /app/packages/bot-kit/dist ./packages/bot-kit/dist
 COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
 COPY --from=build --chown=jeb:jeb /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
 COPY --from=build --chown=jeb:jeb /app/dist ./dist
@@ -48,18 +51,22 @@ ENV JEB_MODEL_LOCAL_ONLY=1
 FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS pubchi-build
 WORKDIR /app
 COPY package.json package-lock.json tsconfig.json tsconfig.pubchi.json ./
+COPY packages/bot-kit/package.json ./packages/bot-kit/package.json
 COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
 RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 COPY packages/pubchi-schemas ./packages/pubchi-schemas
-COPY packages/bot-kit/src ./src/bot-kit
+COPY packages/bot-kit ./packages/bot-kit
 COPY packages/pubchi/src ./src/pubchi
 COPY src/pubchi-config.ts src/pubchi-production.ts ./src/
 COPY src/pubchi-main.ts src/pubchi-cli.ts src/pubchi-database.ts src/log.ts ./src/
 COPY src/infrastructure/database/pubchi-migrator.ts ./src/infrastructure/database/
 COPY src/infrastructure/database/pubchi-migrations ./src/infrastructure/database/pubchi-migrations
 COPY scripts/copy-build-assets.mjs ./scripts/copy-build-assets.mjs
+COPY scripts/copy-pubchi-kit.mjs ./scripts/copy-pubchi-kit.mjs
 RUN npm run build:pubchi \
-  && npm pkg delete scripts devDependencies dependencies.@huggingface/transformers dependencies.sharp dependencies.yaml dependencies.@prometheus-io/client \
+  && node scripts/copy-pubchi-kit.mjs \
+  && npm pkg delete --workspace @pubky/bot-kit --include-workspace-root scripts devDependencies \
+       dependencies.@huggingface/transformers dependencies.sharp dependencies.yaml dependencies.@prometheus-io/client \
   && npm pkg set main=dist/pubchi-main.js "scripts.start=node dist/pubchi-main.js" \
   && npm prune --omit=dev --offline
 
@@ -70,6 +77,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
   && useradd --system --uid 10001 --home /app pubchi
 USER pubchi
 COPY --from=pubchi-build /app/node_modules ./node_modules
+COPY --from=pubchi-build /app/packages/bot-kit/package.json ./packages/bot-kit/package.json
+COPY --from=pubchi-build /app/dist-pubchi-kit ./packages/bot-kit/dist
 COPY --from=pubchi-build /app/packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
 COPY --from=pubchi-build /app/packages/pubchi-schemas/dist ./packages/pubchi-schemas/dist
 COPY --from=pubchi-build /app/dist-pubchi ./dist

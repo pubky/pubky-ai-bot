@@ -11,10 +11,10 @@ import {
   type TenantV1,
   isPubkyId,
 } from "@pubky/pubchi-schemas";
-import type { Brain } from "../bot-kit/brain/types.js";
-import type { NlqRequest, NlqResult } from "../bot-kit/nlq/types.js";
-import type { NlqServiceOptions } from "../bot-kit/nlq/service.js";
-import { canonicalNexusPostUri, type Nexus } from "../bot-kit/nexus/nexus.js";
+import type { Brain } from "@pubky/bot-kit/brain/types";
+import type { NlqRequest, NlqResult } from "@pubky/bot-kit/nlq/types";
+import type { NlqServiceOptions } from "@pubky/bot-kit/nlq/service";
+import { canonicalNexusPostUri, type Nexus } from "@pubky/bot-kit/nexus/nexus";
 import {
   isPubchiOwnerProfileQuestion,
   isPubchiOwnerTagsQuestion,
@@ -23,22 +23,22 @@ import {
   parseRankingWindow,
   parseRankingScope,
   extractPostUri,
-} from "../bot-kit/nlq/planner.js";
+} from "@pubky/bot-kit/nlq/planner";
 import { appCompatibleBasis, pubchiComposedCypherEnabled, scoutMentionKey } from "./env.js";
 import { screenAskUntrusted, screenUntrusted } from "./screen.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";
-import { log } from "../bot-kit/log.js";
+import { log } from "@pubky/bot-kit/log";
 import type { ServiceErrorCode } from "./codes.js";
-import { estimateBrainTokens, reportedUsageTokens } from "../bot-kit/brain/usage.js";
-import { WHAT_DID_I_MISS } from "../bot-kit/nlq/intent.js";
-import { clampSince } from "../bot-kit/nlq/planner.js";
-import { formatDayWindow } from "../bot-kit/nlq/window.js";
+import { estimateBrainTokens, reportedUsageTokens } from "@pubky/bot-kit/brain/usage";
+import { WHAT_DID_I_MISS } from "@pubky/bot-kit/nlq/intent";
+import { clampSince } from "@pubky/bot-kit/nlq/planner";
+import { formatDayWindow } from "@pubky/bot-kit/nlq/window";
 import { executionScope, renderExecutionScope, renderExecutionWindow, scopeForNoLookup } from "./execution-scope.js";
 import { executeConversationalPlan } from "./plan-executor.js";
-import { hasUnsupportedGraphClaim } from "../bot-kit/nlq/claim-patterns.js";
-import { getActiveScoutSchema } from "../bot-kit/scout/schema-cache.js";
-import type { ComposedQueryBudget } from "../bot-kit/scout/budget.js";
-import type { PostView } from "../bot-kit/types.js";
+import { hasUnsupportedGraphClaim } from "@pubky/bot-kit/nlq/claim-patterns";
+import { getActiveScoutSchema } from "@pubky/bot-kit/scout/schema-cache";
+import type { ComposedQueryBudget } from "@pubky/bot-kit/scout/budget";
+import type { PostView } from "@pubky/bot-kit/types";
 import { runFeed, type FeedOk } from "./feed.js";
 import {
   countCitedParticipants,
@@ -57,7 +57,7 @@ import {
   threadPostFromNexus,
   THREAD_NEXUS_FILL_MAX,
   THREAD_NEXUS_FILL_MIN_REMAINING_MS,
-} from "../bot-kit/scout/tools.js";
+} from "@pubky/bot-kit/scout/tools";
 
 export { renderExecutionScope };
 
@@ -1134,7 +1134,7 @@ export async function runAsk(opts: {
   composedQueryBudget?: ComposedQueryBudget;
   plannerCohort?: (owner: string) => boolean;
   composerCohort?: (owner: string) => boolean;
-  knowledge?: import("../bot-kit/knowledge/remote-client.js").RemoteKnowledgeClient;
+  knowledge?: import("@pubky/bot-kit/knowledge/remote-client").RemoteKnowledgeClient;
   knowledgeBudget?: { allow(owner: string): Promise<boolean> };
   webSearch?: { search(query: string, k?: number): Promise<unknown> };
   reader?: import("./homeserver-read.js").PublicHomeserverReader;

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { kimiUrlFetch, kimiWebSearch } from "../bot-kit/web/kimi.js";
-import { allowedFetchUrl, createSearchWebTool } from "../bot-kit/web/tools.js";
-import type { WebToolsConfig } from "../bot-kit/web/web-config.js";
+import { kimiUrlFetch, kimiWebSearch } from "@pubky/bot-kit/web/kimi";
+import { allowedFetchUrl, createSearchWebTool } from "@pubky/bot-kit/web/tools";
+import type { WebToolsConfig } from "@pubky/bot-kit/web/web-config";
 import type pg from "pg";
 
 const cfg: WebToolsConfig = {
@@ -46,7 +46,7 @@ describe("Kimi standalone web tools", () => {
   it("uses Search Pro by default and keeps passages plus authority provenance", async () => {
     const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
     vi.stubGlobal("fetch", vi.fn(async (input: URL | string, init?: RequestInit) => {
-      requests.push({ url: String(input), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+      requests.push({ url: String(input), body: JSON.parse(typeof init?.body === "string" ? init.body : "") as Record<string, unknown> });
       return new Response(JSON.stringify(searchFixture), { status: 200 });
     }));
 

@@ -1,5 +1,5 @@
 import { ownerBudgetKey } from "./env.js";
-import { UTC_DAY_START_SQL } from "../bot-kit/scout/budget.js";
+import { UTC_DAY_START_SQL } from "@pubky/bot-kit/scout/budget";
 
 export type PubchiKnowledgeBudget = {
   allow(owner: string): Promise<boolean>;

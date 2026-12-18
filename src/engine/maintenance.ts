@@ -1,6 +1,6 @@
-import { timestampMsFromPostId } from "../bot-kit/crockford.js";
-import { notificationSchema } from "../bot-kit/nexus-schema.js";
-import { ALL_SWITCHES } from "../bot-kit/policy/switches.js";
+import { timestampMsFromPostId } from "@pubky/bot-kit/crockford";
+import { notificationSchema } from "@pubky/bot-kit/nexus-schema";
+import { ALL_SWITCHES } from "@pubky/bot-kit/policy/switches";
 import {
   getHandledMention,
   insertMaintenanceWindow,
@@ -11,7 +11,7 @@ import {
   type MaintenanceWindow,
   type Queryable,
 } from "./queue/ingest-store.js";
-import { mentionKey, parsePostUri, postIdentityKey, type Notification } from "../bot-kit/types.js";
+import { mentionKey, parsePostUri, postIdentityKey, type Notification } from "@pubky/bot-kit/types";
 
 export type { Queryable };
 

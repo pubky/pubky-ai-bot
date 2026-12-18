@@ -5,6 +5,7 @@ import { runAsk } from "./ask.js";
 import { screenAskUntrusted } from "./screen.js";
 import {
   DISPLAY_NAME_MAX_CODE_POINTS,
+  type NameLookup,
   THREAD_NAME_LOOKUP_CONCURRENCY,
   THREAD_NAME_LOOKUP_MAX,
   countCitedParticipants,
@@ -12,8 +13,8 @@ import {
   sanitizeDisplayName,
   shortKey,
 } from "./thread-names.js";
-import { mapScoutThreadPost } from "../bot-kit/scout/tools.js";
-import { threadDownTemplate, threadUpTemplate } from "../bot-kit/scout/templates.js";
+import { mapScoutThreadPost } from "@pubky/bot-kit/scout/tools";
+import { threadDownTemplate, threadUpTemplate } from "@pubky/bot-kit/scout/templates";
 import { TEST_NOW, TEST_OWNER, countingBrain, testTenant } from "./test-helpers.js";
 
 const OTHER = "n9fzu63meroxfcxccz1budmqbn3e7yj97cy6jjyyoqpamacyod8y";
@@ -112,7 +113,7 @@ describe("name lookup bounds", () => {
   it("caps lookups at the budget and runs at most four at once", async () => {
     let active = 0;
     let peak = 0;
-    const lookup = vi.fn(async (id: string) => {
+    const lookup = vi.fn<NameLookup>(async (id) => {
       active += 1;
       peak = Math.max(peak, active);
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -126,7 +127,7 @@ describe("name lookup bounds", () => {
   });
 
   it("shares one budget across calls", async () => {
-    const lookup = vi.fn(async () => null);
+    const lookup = vi.fn<NameLookup>(async () => null);
     const budget = { remaining: THREAD_NAME_LOOKUP_MAX };
     await resolveThreadNames(posts, lookup, () => 30_000, { budget });
     await resolveThreadNames([{ author_id: key("zz"), taggers: ids.slice(0, 3) }], lookup, () => 30_000, { budget });
@@ -149,7 +150,7 @@ describe("name lookup bounds", () => {
   });
 
   it("does not start lookups when the remaining wall is spent", async () => {
-    const lookup = vi.fn(async () => ({ name: "Late" }));
+    const lookup = vi.fn<NameLookup>(async () => ({ name: "Late" }));
     await resolveThreadNames(posts, lookup, () => 1_500);
     expect(lookup).not.toHaveBeenCalled();
   });
@@ -199,7 +200,7 @@ describe("thread evidence names", () => {
   });
 
   it("looks up names through Nexus when the row has none and falls back to the short key", async () => {
-    const userDetails = vi.fn(async (id: string) => (id === OTHER ? { id, name: "Grace" } : null));
+    const userDetails = vi.fn<NameLookup>(async (id) => (id === OTHER ? { id, name: "Grace" } : null));
     const posts = [
       { author_id: TEST_OWNER, uri: URI, content: "Main claim", taggers: [OTHER, THIRD] },
     ];
@@ -215,7 +216,7 @@ describe("thread evidence names", () => {
   });
 
   it("uses the Nexus name for a nameless author", async () => {
-    const userDetails = vi.fn(async (id: string) => ({ id, name: id === TEST_OWNER ? "Ada" : "Grace" }));
+    const userDetails = vi.fn<NameLookup>(async (id) => ({ id, name: id === TEST_OWNER ? "Ada" : "Grace" }));
     const result = await ask(
       [{ author_id: TEST_OWNER, uri: URI, content: "Main claim", taggers: [OTHER] }],
       "Ada made the claim.",
@@ -249,10 +250,8 @@ describe("thread evidence names", () => {
     expect(prompt).not.toContain("x".repeat(60));
   });
 
-  it("writes before/after fixture output when EVIDENCE_OUT is set", async () => {
-    const out = process.env.EVIDENCE_OUT;
-    if (!out) return;
-    const userDetails = vi.fn(async (id: string) => (id === OTHER ? { id, name: "Grace" } : null));
+  it("renders a mix of named and nameless authors and optionally writes the evidence fixture", async () => {
+    const userDetails = vi.fn<NameLookup>(async (id) => (id === OTHER ? { id, name: "Grace" } : null));
     const result = await ask(
       [
         { author_id: TEST_OWNER, uri: URI, content: "Main claim", taggers: [OTHER, THIRD] },
@@ -261,6 +260,9 @@ describe("thread evidence names", () => {
       "Summary.",
       { userDetails },
     );
+    expect(result.evidence.map((e) => e.label)).toEqual([`${shortKey(TEST_OWNER)} — Main claim`, "Grace — Reply"]);
+    const out = process.env.EVIDENCE_OUT;
+    if (!out) return;
     mkdirSync(out, { recursive: true });
     writeFileSync(`${out}/evidence.json`, JSON.stringify({ keys: { author: TEST_OWNER, grace: OTHER, nameless: THIRD }, evidence: result.evidence }, null, 2));
   });

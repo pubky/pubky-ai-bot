@@ -1,5 +1,5 @@
-import type { AliasGroup, ProductCue, QueryExpansionConfig } from "../bot-kit/knowledge/query.js";
-import type { PathBoostRule, RetrievalConfig } from "../bot-kit/knowledge/store.js";
+import type { AliasGroup, ProductCue, QueryExpansionConfig } from "@pubky/bot-kit/knowledge/query";
+import type { PathBoostRule, RetrievalConfig } from "@pubky/bot-kit/knowledge/store";
 
 /** Pubky corpus aliases used to expand lexical tsquery (OR), not AND. */
 export const JEB_ALIAS_GROUPS: AliasGroup[] = [

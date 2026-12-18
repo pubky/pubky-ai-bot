@@ -8,7 +8,7 @@ import { type Transport } from "./homeserver.js";
 import { collectionItemLimit, collectionMentionKey } from "./post.js";
 import { createRunPublishHooks, enqueueCollectionUpsert, enqueueStandalonePost, publishOne } from "./publish.js";
 import { appendUriToCollection, rebuildCollection, recordPublishedStandalone, retryPendingCollections, seedCollectionRules } from "./collections-maintain.js";
-import { postIdFromUnixMs } from "./bot-kit/crockford.js";
+import { postIdFromUnixMs } from "@pubky/bot-kit/crockford";
 
 const owner = "8kkppkmiubfq4pxn6f73nqrhhhgkb5xyfprntc9si3np9ydbotto";
 

@@ -12,8 +12,8 @@ import {
   signDeviceDelegationV1,
 } from "@pubky/pubchi-schemas";
 import { nlqResult } from "@pubky/bot-kit";
-import { modelPlanPubchi } from "../bot-kit/nlq/model-planner.js";
-import { log } from "../bot-kit/log.js";
+import { modelPlanPubchi } from "@pubky/bot-kit/nlq/model-planner";
+import { log } from "@pubky/bot-kit/log";
 import { handlePubchiRequest, listenPubchi } from "./http.js";
 import { createPubchiBrainServe } from "./brain-serve.js";
 import {
@@ -38,12 +38,13 @@ import { memoryTokenBudget, memoryTokenBucket } from "./budget.js";
 import type { TokenBudget } from "./budget.js";
 import { memoryPreauthLimiter } from "./preauth.js";
 import type { TenantResolver } from "./tenant.js";
-import { memoryComposedQueryBudget, ScoutCallMeter } from "../bot-kit/scout/budget.js";
-import { ScoutClient } from "../bot-kit/scout/client.js";
-import { loadGoldenScoutGraph } from "../bot-kit/scout/schema-model.js";
-import { setActiveScoutSchemaForTests, resetScoutSchemaCacheForTests } from "../bot-kit/scout/schema-cache.js";
-import { createScoutTools } from "../bot-kit/scout/tools.js";
-import type { NlqRequest, NlqServiceOptions } from "../bot-kit/nlq/types.js";
+import type { PublicHomeserverReader } from "./homeserver-read.js";
+import { memoryComposedQueryBudget, ScoutCallMeter, type C5ScoutBudget } from "@pubky/bot-kit/scout/budget";
+import { ScoutClient } from "@pubky/bot-kit/scout/client";
+import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
+import { setActiveScoutSchemaForTests, resetScoutSchemaCacheForTests } from "@pubky/bot-kit/scout/schema-cache";
+import { createScoutTools } from "@pubky/bot-kit/scout/tools";
+import type { NlqRequest, NlqServiceOptions } from "@pubky/bot-kit/nlq";
 
 const savedAudienceOrigins = process.env.PUBCHI_AUDIENCE_ORIGINS;
 beforeAll(() => {
@@ -60,11 +61,12 @@ function payload(request: unknown, body: unknown): string {
 
 function c5ProductionScout(events: string[]) {
   const cfg = dummyNlqOpts().cfg;
-  const pool = { query: vi.fn(async () => ({ rows: [{ n: "0" }] })) };
+  const pool = { query: async () => ({ rows: [{ n: "0" }] }) };
   const client = new ScoutClient(cfg, pool as never);
   vi.spyOn(client, "query").mockImplementation(async () => {
     events.push("scout-query");
     return {
+      cost: { rows: 1, duration_ms: 1, truncated: false, ok: true, error_code: null },
       envelope: {
         results: [{ author_id: TEST_FAKE, post_id: "0035NV17R994G", author_name: "Scout Author", content: "Thread content", taggers: [], labels: ["lightning"] }],
         count: 1,
@@ -79,23 +81,30 @@ function c5ProductionScout(events: string[]) {
 describe("C5 production Scout wiring", () => {
   const target = `pubky://${TEST_OWNER}/pub/social/v1/posts/0035NV17R994G`;
 
+  function c5Reader(): PublicHomeserverReader {
+    return {
+      getJson: vi.fn<PublicHomeserverReader["getJson"]>(),
+      readPublicTargetSnapshot: async () => ({ kind: "post", postKind: "note", content: "Target post" }),
+    };
+  }
+
   function c5Nexus() {
     return {
-      post: vi.fn(async () => ({
+      post: async () => ({
         details: { content: "Target post", id: "0035NV17R994G", indexed_at: TEST_NOW, author: TEST_OWNER, kind: "note", uri: target },
         tags: [{ label: "bitcoin", taggers: [] }],
-      })),
-      userDetails: vi.fn(async () => null),
-      userTags: vi.fn(async () => []),
-      hotTags: vi.fn(async () => []),
-      searchTags: vi.fn(async () => []),
-      influencers: vi.fn(async () => []),
+      }),
+      userDetails: async () => null,
+      userTags: async () => [],
+      hotTags: async () => [],
+      searchTags: async () => [],
+      influencers: async () => [],
     };
   }
 
   it("reserves real Scout queries before consuming its posts envelope", async () => {
     const events: string[] = [];
-    const reserve = vi.fn(async () => {
+    const reserve = vi.fn<C5ScoutBudget["reserve"]>(async () => {
       events.push("reserve");
       return true;
     });
@@ -106,7 +115,7 @@ describe("C5 production Scout wiring", () => {
       payload(signedRequest("ask", body, "c5".repeat(32)), body),
       baseListenOpts({
         nexus: c5Nexus(),
-        reader: { getJson: vi.fn(), readPublicTargetSnapshot: async () => ({ kind: "post", postKind: "note", content: "Target post" }) },
+        reader: c5Reader(),
         scoutForTenant: () => c5ProductionScout(events),
         scoutBudget: { reserve },
       }),
@@ -126,7 +135,7 @@ describe("C5 production Scout wiring", () => {
       payload(signedRequest("ask", body, "c6".repeat(32)), body),
       baseListenOpts({
         nexus: c5Nexus(),
-        reader: { getJson: vi.fn(), readPublicTargetSnapshot: async () => ({ kind: "post", postKind: "note", content: "Target post" }) },
+        reader: c5Reader(),
         scoutForTenant: () => c5ProductionScout(events),
         scoutBudget: { reserve: async () => false },
       }),
@@ -144,7 +153,7 @@ describe("C5 production Scout wiring", () => {
       payload(signedRequest("ask", body, "c7".repeat(32)), body),
       baseListenOpts({
         nexus: c5Nexus(),
-        reader: { getJson: vi.fn(), readPublicTargetSnapshot: async () => ({ kind: "post", postKind: "note", content: "Target post" }) },
+        reader: c5Reader(),
         scoutForTenant: () => ({
           scout_get_thread: {
             execute: async () => ({
@@ -431,8 +440,8 @@ describe("verifier integration through the gateway", () => {
       }),
     );
     expect(out.status).toBe(200);
-    if (expected) expect((out.body as { summary?: string }).summary).toContain(expected);
-    else expect((out.body as { summary?: string }).summary).not.toContain("wasn't used");
+    const summary = (out.body as { summary: string }).summary;
+    expect(summary.includes(expected ?? "wasn't used")).toBe(expected !== null);
   });
 
   it("enforces the delegation cap for v1 and v2 after cutover", async () => {
@@ -667,11 +676,7 @@ describe("/v1/query happy path and asker override", () => {
     );
     expect(out.status).toBe(200);
     const parsed = parseQueryResultV1(out.body);
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) {
-      expect(parsed.value.scope_owner).toBe(TEST_OWNER);
-      expect(parsed.value.owner).toBe(TEST_OWNER);
-    }
+    expect(parsed).toMatchObject({ ok: true, value: { scope_owner: TEST_OWNER, owner: TEST_OWNER } });
     expect(nlq.calls).toHaveLength(0);
   });
 
@@ -702,11 +707,7 @@ describe("/v1/query happy path and asker override", () => {
     );
     expect(out.status).toBe(200);
     const parsed = parseQueryResultV1(out.body);
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) {
-      expect(parsed.value.scope_owner).toBe(TEST_OWNER);
-      expect(parsed.value.owner).toBe(TEST_OWNER);
-    }
+    expect(parsed).toMatchObject({ ok: true, value: { scope_owner: TEST_OWNER, owner: TEST_OWNER } });
     expect(nlq.calls).toHaveLength(0);
   });
 
@@ -758,11 +759,7 @@ describe("/v1/query happy path and asker override", () => {
     );
     expect(out.status).toBe(200);
     const parsed = parseQueryResultV1(out.body);
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) {
-      expect(parsed.value.items).toEqual([]);
-      expect(parsed.value.scope_owner).toBe(TEST_OWNER);
-    }
+    expect(parsed).toMatchObject({ ok: true, value: { items: [], scope_owner: TEST_OWNER } });
   });
 });
 
@@ -891,11 +888,10 @@ describe("/v1/feed", () => {
     );
     expect(out.status).toBe(200);
     const parsed = parseFeedProposalV1(out.body);
-    expect(parsed.ok).toBe(true);
-    if (parsed.ok) {
-      expect(parsed.value.feed.feed.reach).toBe("wot");
-      expect(parsed.value.feed.feed.tags).toContain("bitcoin");
-    }
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: { feed: { feed: { reach: "wot", tags: expect.arrayContaining(["bitcoin"]) } } },
+    });
     expect(brain.calls).toBe(1);
   });
 
@@ -1294,15 +1290,7 @@ describe("budgets", () => {
 
   it("refunds when budget settlement throws without changing a successful response", async () => {
     const { budget, delegate } = observedBudget();
-    const settle = budget.settle;
-    let shouldThrow = true;
-    budget.settle = async (reservation) => {
-      if (shouldThrow) {
-        shouldThrow = false;
-        throw new Error("settle failed");
-      }
-      await settle(reservation);
-    };
+    vi.spyOn(budget, "settle").mockRejectedValueOnce(new Error("settle failed"));
     const body = { question: "make a bitcoin feed" };
     const brain = countingBrain(() => JSON.stringify({
       feed: { tags: ["bitcoin"], domain_tags: [], reach: "following", layout: "columns", sort: "recent", content: "short" },
@@ -1320,15 +1308,7 @@ describe("budgets", () => {
 
   it("refunds only the resized amount when settlement throws", async () => {
     const { budget, delegate } = observedBudget();
-    const settle = budget.settle;
-    let shouldThrow = true;
-    budget.settle = async (reservation) => {
-      if (shouldThrow) {
-        shouldThrow = false;
-        throw new Error("settle failed");
-      }
-      await settle(reservation);
-    };
+    vi.spyOn(budget, "settle").mockRejectedValueOnce(new Error("settle failed"));
     const body = { question: "make a bitcoin feed" };
     const brain = brainWithUsage(JSON.stringify({
       feed: { tags: ["bitcoin"], domain_tags: [], reach: "following", layout: "columns", sort: "recent", content: "short" },
@@ -1532,8 +1512,8 @@ describe("verify-before-tenant and verify errors", () => {
       },
       TEST_FAKE_SEED,
     );
-    const resolve = vi.fn(async () => ({ ok: true, tenant: testTenant() }));
-    const resolveDelegation = vi.fn(async () => ({ ok: true, delegation: {} as never }));
+    const resolve = vi.fn<TenantResolver["resolve"]>();
+    const resolveDelegation = vi.fn<TenantResolver["resolveDelegation"]>();
     const out = await handlePubchiRequest(
       "POST",
       "/v1/query",
@@ -1916,6 +1896,7 @@ describe("preauth rate limit", () => {
     const srv = await listenPubchi(baseListenOpts({ port: 0, bind: "127.0.0.1", preauth }));
     try {
       const statuses: number[] = [];
+      const rateLimited: unknown[] = [];
       for (let i = 0; i < 8; i += 1) {
         const res = await fetch(`${srv.url}/v1/query`, {
           method: "POST",
@@ -1923,9 +1904,10 @@ describe("preauth rate limit", () => {
           body: "{}",
         });
         statuses.push(res.status);
-        if (res.status === 429) expect(await res.json()).toEqual({ error: "RATE_LIMITED" });
+        if (res.status === 429) rateLimited.push(await res.json());
       }
-      expect(statuses.filter((s) => s === 429).length).toBeGreaterThan(0);
+      expect(rateLimited.length).toBeGreaterThan(0);
+      for (const body of rateLimited) expect(body).toEqual({ error: "RATE_LIMITED" });
       expect(statuses.filter((s) => s === 400).length).toBeGreaterThan(0);
     } finally {
       await new Promise<void>((resolve) => srv.server.close(() => resolve()));

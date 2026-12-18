@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { PubchiAnswerV1Schema, snapshotSha256 } from "@pubky/pubchi-schemas";
-import type { Brain } from "../bot-kit/brain/types.js";
+import type { Brain } from "@pubky/bot-kit/brain/types";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
-import { log } from "../bot-kit/log.js";
+import { log } from "@pubky/bot-kit/log";
 import { runAsk, type AskNlqFn, type AskOk, type AskOutcome } from "./ask.js";
 import type { C5Nexus, C5Scout } from "./tags.js";
 import { countingBrain, testTenant, TEST_BOT, TEST_FAKE, TEST_OWNER, TEST_NOW } from "./test-helpers.js";
@@ -136,7 +136,9 @@ describe("C5 tag suggestion route", () => {
         tag_suggestions: expect.arrayContaining([expect.objectContaining({ label: "roadmap" })]),
       },
     });
-    expect(JSON.parse(String(generate.mock.calls[0]?.[0].messages.at(-1)?.content)).target_content).toBe(content);
+    const message = generate.mock.calls[0]?.[0].messages.at(-1)?.content;
+    if (typeof message !== "string") throw new Error("Expected a serialized tag prompt");
+    expect(JSON.parse(message).target_content).toBe(content);
   });
 
   it("uses the stored profile for the snapshot and person-name exclusion", async () => {

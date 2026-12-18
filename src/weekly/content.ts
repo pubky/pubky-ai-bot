@@ -1,5 +1,5 @@
 import { parsePostUri } from "../types.js";
-import { postTimestampMs } from "../bot-kit/crockford.js";
+import { postTimestampMs } from "@pubky/bot-kit/crockford";
 import { JEB_PUBKY } from "./types.js";
 import type { FeedbackItem } from "./types.js";
 

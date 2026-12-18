@@ -1,1 +1,1 @@
-export * from "../bot-kit/scout/schema-cache.js";
+export * from "@pubky/bot-kit/scout/schema-cache";

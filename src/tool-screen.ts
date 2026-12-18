@@ -1,1 +1,1 @@
-export * from "./bot-kit/security/tool-screen.js";
+export * from "@pubky/bot-kit/security/tool-screen";

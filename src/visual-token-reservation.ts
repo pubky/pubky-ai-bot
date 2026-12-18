@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { assertCeiling, type PersonaLedgerIdentity } from "./bot-kit/policy/persona-ledger.js";
+import { assertCeiling, type PersonaLedgerIdentity } from "@pubky/bot-kit/policy/persona-ledger";
 
 /**
  * Fleet token-ledger lock. Every token admission, resize, settlement, refund,

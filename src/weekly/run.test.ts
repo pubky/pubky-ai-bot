@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { postIdFromUnixMs } from "../bot-kit/crockford.js";
+import { postIdFromUnixMs } from "@pubky/bot-kit/crockford";
 import type { Config } from "../config.js";
 import { Store } from "../db.js";
 import type { Nexus } from "../nexus.js";

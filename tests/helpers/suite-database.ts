@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import pg from "pg";
-import { Store } from "../../src/db.js";
 
 /** Database name reserved for `vitest` / `npm test`. Never a live bot. */
 export const SUITE_DATABASE_NAME = "jeb_vitest";
@@ -222,6 +221,7 @@ export async function ensureSuiteDatabase(url: string): Promise<void> {
 }
 
 export async function migrateSuiteDatabase(url: string): Promise<void> {
+  const { Store } = await import("../../src/db.js");
   const store = new Store(url);
   try {
     await store.migrate();

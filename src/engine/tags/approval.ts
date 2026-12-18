@@ -1,4 +1,4 @@
-import { tryParsePostUri } from "../../bot-kit/types.js";
+import { tryParsePostUri } from "@pubky/bot-kit/types";
 
 /** Sentinel `approved_by` for artifact tags on posts Jeb already answered. SQL CHECK still requires nonempty. */
 export const AUTO_ARTIFACT_APPROVER = "jeb-answered";

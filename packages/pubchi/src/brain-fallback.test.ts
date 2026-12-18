@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { completionJson, startFakeOpenAI } from "../../tests/fake-openai.js";
-import { modelRouteSnapshot } from "../bot-kit/brain/fallback.js";
+import { modelRouteSnapshot } from "@pubky/bot-kit/brain/fallback";
 import {
   createPubchiDeploymentBrain,
   DEFAULT_FALLBACK_AFTER_MS,
@@ -79,7 +79,7 @@ describe("Pubchi deployment brain fallback", () => {
     const brain = createPubchiDeploymentBrain({ id: "moonshot", model: PRIMARY, apiKey: "sk-test", baseUrl: fake.url, env: {} });
     await expect(
       brain.generate({ messages: [{ role: "user", content: "hi" }], temperature: 1, abortSignal: new AbortController().signal }),
-    ).rejects.toThrow();
+    ).rejects.toThrow("bad key");
     expect(fake.calls.n).toBe(1);
   });
 });

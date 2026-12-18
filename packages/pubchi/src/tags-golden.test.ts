@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { snapshotProjection, snapshotSha256 } from "@pubky/pubchi-schemas";
 import { createPublicHomeserverReader } from "./homeserver-read.js";
-import { Nexus } from "../bot-kit/nexus/nexus.js";
+import { Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { evaluateC5Candidate, taintField, type C5Candidate } from "./tags-policy.js";
 import { parseTarget, runTagSuggestions } from "./tags.js";
 import { TEST_OWNER, testTenant } from "./test-helpers.js";

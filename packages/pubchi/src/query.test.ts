@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { socialUserTagsSchema } from "../bot-kit/nexus-schema.js";
-import { assembleQueryResult, runQuery } from "./query.js";
+import { socialUserTagsSchema } from "@pubky/bot-kit/nexus-schema";
+import { assembleQueryResult, runQuery, type QueryNexus, type QueryNlqFn } from "./query.js";
 import { TEST_OWNER, TEST_NOW, testTenant, happyNlqResult } from "./test-helpers.js";
 
 const tagger = "93cmekqb6dgpq1up5rkhmcgfacdskxmefn3qxp9fswcwagz3bt1o";
@@ -10,10 +10,10 @@ const fixture = socialUserTagsSchema.parse(JSON.parse(
 ));
 const emptyFixture = JSON.parse(
   readFileSync(new URL("./__fixtures__/nexus-user-tags.empty.json", import.meta.url), "utf8"),
-) as Awaited<ReturnType<NonNullable<Parameters<typeof runQuery>[0]["nexus"]>["userTags"]>>;
+) as Awaited<ReturnType<QueryNexus["userTags"]>>;
 
 function opts(overrides: Partial<Parameters<typeof runQuery>[0]> = {}) {
-  const nlq = vi.fn(async () => {
+  const nlq = vi.fn<QueryNlqFn>(async () => {
     throw new Error("NLQ must not be called");
   });
   const tenant = testTenant({ owner: "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy" });
@@ -110,7 +110,7 @@ describe("who-tagged-me Nexus path", () => {
   });
 
   it("uses the verified tenant owner and ignores body asker", async () => {
-    const userTags = vi.fn(async (owner: string) => {
+    const userTags = vi.fn<QueryNexus["userTags"]>(async (owner) => {
       expect(owner).toBe("fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy");
       return fixture;
     });

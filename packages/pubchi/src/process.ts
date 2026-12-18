@@ -1,19 +1,19 @@
 import type pg from "pg";
 import { PHASE0_BRAIN } from "@pubky/pubchi-schemas";
-import { assertNoKeyMaterial } from "../bot-kit/security/keyless.js";
-import { modelRouteSnapshot } from "../bot-kit/brain/fallback.js";
-import type { Brain, BrainId } from "../bot-kit/brain/types.js";
+import { assertNoKeyMaterial } from "@pubky/bot-kit/security/keyless";
+import { modelRouteSnapshot } from "@pubky/bot-kit/brain/fallback";
+import type { Brain, BrainId } from "@pubky/bot-kit/brain/types";
 import { createPubchiBrainServe } from "./brain-serve.js";
 import { createPubchiDeploymentBrain } from "./brain-fallback.js";
-import { queryNlq, type NlqServiceOptions } from "../bot-kit/nlq/service.js";
-import type { IntentRegexTables } from "../bot-kit/nlq/intent.js";
-import { ScoutClient } from "../bot-kit/scout/client.js";
-import { createScoutTools } from "../bot-kit/scout/tools.js";
-import { Nexus } from "../bot-kit/nexus/nexus.js";
-import { scoutSwitchBlocked } from "../bot-kit/scout/budget.js";
-import { postgresC5ScoutBudget, postgresComposedQueryBudget } from "../bot-kit/scout/budget.js";
-import { log } from "../bot-kit/log.js";
-import { ensureScoutSchemaCache, refreshScoutSchema, stopScoutSchemaCache } from "../bot-kit/scout/schema-cache.js";
+import { queryNlq, type NlqServiceOptions } from "@pubky/bot-kit/nlq/service";
+import type { IntentRegexTables } from "@pubky/bot-kit/nlq/intent";
+import { ScoutClient } from "@pubky/bot-kit/scout/client";
+import { createScoutTools } from "@pubky/bot-kit/scout/tools";
+import { Nexus } from "@pubky/bot-kit/nexus/nexus";
+import { scoutSwitchBlocked } from "@pubky/bot-kit/scout/budget";
+import { postgresC5ScoutBudget, postgresComposedQueryBudget } from "@pubky/bot-kit/scout/budget";
+import { log } from "@pubky/bot-kit/log";
+import { ensureScoutSchemaCache, refreshScoutSchema, stopScoutSchemaCache } from "@pubky/bot-kit/scout/schema-cache";
 import {
   assertPubchiBindAllowed,
   isLoopbackBind,
@@ -39,7 +39,7 @@ import {
   parsePubchiWebPerOwnerDay,
   assertPubchiExternalConfig,
 } from "./env.js";
-import { createRemoteKnowledgeClient } from "../bot-kit/knowledge/remote-client.js";
+import { createRemoteKnowledgeClient } from "@pubky/bot-kit/knowledge/remote-client";
 import { postgresPubchiKnowledgeBudget } from "./knowledge-budget.js";
 import {
   assertWebSearchConfig,
@@ -49,8 +49,8 @@ import {
   type PubchiWebSearchOptions,
   type PubchiWebTelemetry,
 } from "./web-search.js";
-import type { WebToolsConfig } from "../bot-kit/web/web-config.js";
-import { KIMI_SEARCH_HTTP_TIMEOUT_MS } from "../bot-kit/web/kimi.js";
+import type { WebToolsConfig } from "@pubky/bot-kit/web/web-config";
+import { KIMI_SEARCH_HTTP_TIMEOUT_MS } from "@pubky/bot-kit/web/kimi";
 
 export const NONCE_SWEEP_MS = 60_000;
 export const PUBCHI_BRAVE_HTTP_TIMEOUT_MS = 2_500;

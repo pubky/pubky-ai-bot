@@ -10,7 +10,7 @@ import { emitImageEvent } from "./image-observability.js";
 import { answerMention } from "./answer.js";
 import { classifyAnswerFailure, inferFallbackContext, isAbortError, queueFallbackReply } from "./fallback.js";
 import { delay, jebModelRouting } from "./model.js";
-import { isModelFailureSettled } from "./bot-kit/brain/index.js";
+import { isModelFailureSettled } from "@pubky/bot-kit/brain";
 import { Nexus, walkAncestors } from "./nexus.js";
 import { composeReplyTags, enqueueAnsweredArtifactTags, interactionTargetUris } from "./tags-propose.js";
 import {

@@ -1,1 +1,1 @@
-export { retrieveKnowledge, publicRetrievalPayload } from "../bot-kit/knowledge/retrieve.js";
+export { retrieveKnowledge, publicRetrievalPayload } from "@pubky/bot-kit/knowledge/retrieve";

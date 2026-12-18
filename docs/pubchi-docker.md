@@ -38,7 +38,7 @@ restore procedure.
 
 ## What the images contain
 
-Both builds use the root Node digest, npm lockfile and schema workspace.
+Both builds use the root Node digest, npm lockfile and private workspaces.
 Each TypeScript project starts at one entry point and compiles its imports.
 The final images run as `pubchi` (UID 10001). They include the Pubchi SQL
 files, compiled schemas and pruned dependencies. The runtime checks the SQL

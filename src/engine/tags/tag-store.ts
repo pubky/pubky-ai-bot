@@ -1,5 +1,5 @@
 import type { Queryable } from "../queue/ingest-store.js";
-import type { SwitchName } from "../../bot-kit/policy/switches.js";
+import type { SwitchName } from "@pubky/bot-kit/policy/switches";
 import {
   getArtifactTag,
   insertArtifactTag,

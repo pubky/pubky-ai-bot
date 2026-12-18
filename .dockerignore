@@ -5,6 +5,7 @@
 **/dist-pubchi*
 **/*.tsbuildinfo
 packages/pubchi-schemas/src/*.js
+packages/bot-kit/src/**/*.js
 .env
 .env.*
 !.env.example

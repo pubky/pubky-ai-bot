@@ -1,10 +1,10 @@
 import { configFromProcessEnv } from "../src/config.js";
-import { Nexus } from "../packages/bot-kit/src/nexus/nexus.js";
-import { nexusTools } from "../packages/bot-kit/src/nexus/tools.js";
-import { renderPlannerPrompt, SYSTEM_POLICY } from "../packages/bot-kit/src/nlq/conversational-planner.js";
-import { createScoutTools } from "../packages/bot-kit/src/scout/tools.js";
-import { ScoutClient } from "../packages/bot-kit/src/scout/client.js";
-import { refreshScoutSchema, getScoutSchemaSource } from "../packages/bot-kit/src/scout/schema-cache.js";
+import { Nexus } from "@pubky/bot-kit/nexus/nexus";
+import { nexusTools } from "@pubky/bot-kit/nexus/tools";
+import { renderPlannerPrompt, SYSTEM_POLICY } from "@pubky/bot-kit/nlq/conversational-planner";
+import { createScoutTools } from "@pubky/bot-kit/scout/tools";
+import { ScoutClient } from "@pubky/bot-kit/scout/client";
+import { refreshScoutSchema, getScoutSchemaSource } from "@pubky/bot-kit/scout/schema-cache";
 
 const cfg = configFromProcessEnv({ requireSecret: false, role: "pubchi" });
 const scout = new ScoutClient(cfg);

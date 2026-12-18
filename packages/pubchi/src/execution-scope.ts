@@ -1,6 +1,6 @@
-import type { ExecutionScope } from "../bot-kit/nlq/plan-port.js";
-import { formatDayWindow } from "../bot-kit/nlq/window.js";
-import { log } from "../bot-kit/log.js";
+import type { ExecutionScope } from "@pubky/bot-kit/nlq/plan-port";
+import { formatDayWindow } from "@pubky/bot-kit/nlq/window";
+import { log } from "@pubky/bot-kit/log";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MAX_EXECUTED_WINDOW_MS = 365 * DAY_MS;

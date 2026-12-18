@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "../db.js";
 import { configFromProcessEnv, type Config } from "../config.js";
 import { runIngest as engineRunIngest, type IngestConfig, type IngestDeps } from "../engine/ingest.js";
-import type { Notification } from "../bot-kit/types.js";
+import type { Notification } from "@pubky/bot-kit/types";
 import { personaIngestGate } from "../ingest.js";
 import { createScoutTools } from "../scout/tools.js";
 import { createSearchWebTool } from "../web/tools.js";

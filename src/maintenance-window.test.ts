@@ -6,7 +6,7 @@ import { Store } from "./db.js";
 import type { Config } from "./config.js";
 import { listenHealth, closeServer } from "./health.js";
 import { runIngest as engineRunIngest, type IngestConfig, type IngestDeps } from "./engine/ingest.js";
-import { postIdFromUnixMs } from "./bot-kit/crockford.js";
+import { postIdFromUnixMs } from "@pubky/bot-kit/crockford";
 import {
   advanceCursorForMaintenanceWindow,
   isInMaintenanceWindow,
@@ -19,8 +19,8 @@ import {
   type NotificationPageClient,
   type Queryable,
 } from "./engine/maintenance.js";
-import { Nexus } from "./bot-kit/nexus/nexus.js";
-import { postIdentityKey, type Notification } from "./bot-kit/types.js";
+import { Nexus } from "@pubky/bot-kit/nexus/nexus";
+import { postIdentityKey, type Notification } from "@pubky/bot-kit/types";
 import type { Transport } from "./engine/publish/homeserver.js";
 import {
   getCursor as getCursorSql,
@@ -28,7 +28,7 @@ import {
   listMaintenanceWindows as listMaintenanceWindowsSql,
   setCursor as setCursorSql,
 } from "./engine/queue/ingest-store.js";
-import { switchOn as switchOnSql } from "./bot-kit/queue/switch-store.js";
+import { switchOn as switchOnSql } from "@pubky/bot-kit/queue/switch-store";
 import { enqueueStandalonePost, runPublish } from "./publish.js";
 import { classifyMaintenanceCliError } from "../scripts/ops/maintenance-window.js";
 

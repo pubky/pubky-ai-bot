@@ -1,1 +1,1 @@
-export * from "../bot-kit/knowledge/glob.js";
+export * from "@pubky/bot-kit/knowledge/glob";

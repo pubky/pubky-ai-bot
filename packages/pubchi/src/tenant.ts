@@ -16,7 +16,7 @@ import {
   type DeviceDelegationV1,
   type Phase0Purpose,
 } from "@pubky/pubchi-schemas";
-import { log } from "../bot-kit/log.js";
+import { log } from "@pubky/bot-kit/log";
 import { PUBCHI_TENANT_CACHE_MS } from "./env.js";
 import { memoryKeyedLimiter, type KeyedLimiter } from "./preauth.js";
 import { HOMESERVER_READ_MAX_BYTES, type PublicHomeserverReader } from "./homeserver-read.js";

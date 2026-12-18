@@ -10,7 +10,7 @@ import {
   type AllowedTool,
   type Intent,
   type IntentRegexTables,
-} from "./bot-kit/nlq/intent.js";
+} from "@pubky/bot-kit/nlq/intent";
 
 export {
   toolsForIntent,
@@ -25,8 +25,8 @@ export {
   type IntentRegexTables,
 };
 
-import { INTENT_REGEX_TABLES } from "./bot-kit/nlq/intent-tables.js";
-export * from "./bot-kit/nlq/intent-tables.js";
+import { INTENT_REGEX_TABLES } from "@pubky/bot-kit/nlq/intent-tables";
+export * from "@pubky/bot-kit/nlq/intent-tables";
 
 export function classifyIntent(opts: { text: string; authorIsBot: boolean; isSelf: boolean }): Intent {
   return classifyIntentWithTables(opts, INTENT_REGEX_TABLES);

@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { log } from "./bot-kit/log.js";
+import { log } from "@pubky/bot-kit/log";
 import { pubchiConfigFromEnv } from "./pubchi-config.js";
 
 const env = {

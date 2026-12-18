@@ -1,9 +1,9 @@
 import { buildUri } from "pubky-social-specs";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
 import { nlqResult, type Brain } from "@pubky/bot-kit";
-import { Nexus } from "../bot-kit/nexus/nexus.js";
+import { Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { runAsk } from "./ask.js";
 import { countingBrain, TEST_FAKE, TEST_NOW, TEST_OWNER, testTenant } from "./test-helpers.js";
 
@@ -18,7 +18,8 @@ function recordingBrain(reply: (system: string, user: string) => string): { brai
     ...base,
     generate: async (args) => {
       const system = String(args.messages.find((m) => m.role === "system")?.content ?? "");
-      const user = String(args.messages.at(-1)?.content ?? "");
+      const content = args.messages.at(-1)?.content ?? "";
+      const user = typeof content === "string" ? content : JSON.stringify(content);
       systems.push(system);
       return { text: reply(system, user), response: { messages: [] } };
     },
@@ -207,8 +208,8 @@ describe("#55-5: image-only post", () => {
       nlqOpts: {} as never,
       brain: countingBrain(() => JSON.stringify({ summary: "Ada rode to the market." })).brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.summary).not.toContain("No readable text");
+    assert.isTrue(out.ok);
+    expect(out.result.summary).not.toContain("No readable text");
   });
 });
 
@@ -260,8 +261,8 @@ describe("#11-4: rank_users output is labelled and sorted", () => {
       nlqOpts: {} as never,
       brain: countingBrain(() => "").brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.summary).toContain("ranked by followers (highest first), are Ada (9 followers), Bo (2 followers)");
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toContain("ranked by followers (highest first), are Ada (9 followers), Bo (2 followers)");
   });
 });
 
@@ -366,7 +367,7 @@ describe("#11-4: rank order and metric mapping", () => {
     ["tags_received", "tags_received", "tags received", "received 12 tags"],
     ["tags_applied", "tags_applied", "tags applied", "applied 12 tags"],
   ])("maps %s to its own field", async (metric, field, name, rendered) => {
-    const decoy = people(field).map((user) => ({ ...user, followers: 1, posts: 1, tags_received: 1, tags_applied: 1, following: 1, ...{ [field]: user[field] } }));
+    const decoy = people(field).map((user) => ({ ...user, followers: 1, posts: 1, tags_received: 1, tags_applied: 1, following: 1, [field]: user[field] }));
     const result = await rankAnswer(metric, "desc", decoy);
     expect(result.summary).toContain(`ranked by ${name} (highest first), are Ada (${rendered})`);
     expect(result.evidence.map((item) => item.claimant_count)).toEqual([3, 12, 7]);

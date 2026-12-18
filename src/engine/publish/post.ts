@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import { getValidationLimits, PubkyAppPostKind, PubkySpecsBuilder } from "pubky-app-specs";
-import { allocateUniquePostId, PUBKY_POST_ID_RE, timestampMsFromPostId } from "../../bot-kit/crockford.js";
+import { allocateUniquePostId, PUBKY_POST_ID_RE, timestampMsFromPostId } from "@pubky/bot-kit/crockford";
 import type { PubkyAppCollectionContent, PubkyAppCollectionLayout } from "pubky-app-specs";
 import { jsonRecord } from "./upload.js";
-import { postIdentityKey, POSTS_PREFIX } from "../../bot-kit/types.js";
+import { postIdentityKey, POSTS_PREFIX } from "@pubky/bot-kit/types";
 
 export type StandalonePostKind = "short" | "long";
 

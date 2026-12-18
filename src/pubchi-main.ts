@@ -1,8 +1,8 @@
 import pg from "pg";
-import { log } from "./bot-kit/log.js";
-import { INTENT_REGEX_TABLES } from "./bot-kit/nlq/intent-tables.js";
-import { envSwitchOn } from "./bot-kit/policy/switches.js";
-import { switchOn } from "./bot-kit/queue/switch-store.js";
+import { log } from "@pubky/bot-kit/log";
+import { INTENT_REGEX_TABLES } from "@pubky/bot-kit/nlq/intent-tables";
+import { envSwitchOn } from "@pubky/bot-kit/policy/switches";
+import { switchOn } from "@pubky/bot-kit/queue/switch-store";
 import { PubchiMigrator } from "./infrastructure/database/pubchi-migrator.js";
 import { assertPubchiArgs } from "./pubchi-cli.js";
 import { pubchiConfigFromEnv } from "./pubchi-config.js";

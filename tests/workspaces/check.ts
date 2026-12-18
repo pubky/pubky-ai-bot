@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { isBuiltin } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
 import { importSpecs } from "../helpers/import-specs.js";
@@ -44,7 +44,7 @@ for (const dir of [".", ...root.workspaces]) {
   // Use the production project's inputs, including the root's remaining src/ symlinks.
   const project = dir === "." ? "tsconfig.build.json" : join(dir, "tsconfig.json");
   const source = resolve(dir, "src") + sep;
-  const files = projectFiles(project).filter((file) => file.startsWith(source));
+  const files = projectFiles(project).filter((file) => file.startsWith(source) && !file.endsWith(".json"));
   if (!files.length) throw new Error(`No source files found for ${owner}`);
   for (const file of files) {
     const path = relative(process.cwd(), file);
@@ -61,11 +61,18 @@ for (const dir of [".", ...root.workspaces]) {
 
 // TypeScript can also successfully compile a consumer against workspace source.
 // Require the shipped declarations even if the source happens to type-check.
-const consumer = projectFiles("tests/workspaces");
-if (
-  !consumer.includes(resolve("packages/pubchi-schemas/dist/index.d.ts")) ||
-  consumer.some((file) => file.startsWith(resolve("packages/pubchi-schemas/src") + sep))
-) {
-  problems.add("The standalone consumer must resolve @pubky/pubchi-schemas through dist/index.d.ts");
+const consumer = new Set(projectFiles("tests/workspaces").map((file) => realpathSync(file)));
+for (const [pkg, entries] of Object.entries({
+  "pubchi-schemas": ["index"],
+  "bot-kit": ["index", "brain/index", "log", "nlq/index"],
+})) {
+  for (const entry of entries) {
+    const declaration = resolve("packages", pkg, "dist", entry + ".d.ts");
+    if (!consumer.has(declaration)) problems.add(`Standalone consumer did not load ${declaration}`);
+  }
+  const src = resolve("packages", pkg, "src") + sep;
+  for (const file of consumer) {
+    if (file.startsWith(src)) problems.add(`Standalone consumer leaked workspace source ${file}`);
+  }
 }
 if (problems.size) throw new Error([...problems].join("\n"));

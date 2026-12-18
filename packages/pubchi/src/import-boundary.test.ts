@@ -1,6 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { importSpecs } from "../../tests/helpers/import-specs.js";
 
@@ -8,9 +8,21 @@ const packagesRoot = resolve(process.cwd(), "packages");
 const schemasPackage = "@pubky/pubchi-schemas";
 const schemasSource = join(packagesRoot, "pubchi-schemas", "src");
 const schemasEntry = join(schemasSource, "index.ts");
-// Pubchi reaches Bot Kit as `../bot-kit`, which exists only in the `src/` symlink layout. The walk
-// stays on those paths: a real path under `packages/pubchi/src` has no `../bot-kit` beside it.
-const layoutRoot = resolve(process.cwd(), "src", "pubchi");
+const appSource = resolve(process.cwd(), "src");
+const pubchiSource = join(packagesRoot, "pubchi", "src");
+const kitPackage = "@pubky/bot-kit";
+const kitSource = join(packagesRoot, "bot-kit", "src");
+const kitManifest = JSON.parse(readFileSync(join(packagesRoot, "bot-kit", "package.json"), "utf8")) as {
+  exports: Record<string, { import: string; types: string }>;
+};
+
+// Walk the source behind each explicit runtime export, even before a workspace build.
+const kitEntries = new Map<string, string>();
+for (const [key, target] of Object.entries(kitManifest.exports)) {
+  const spec = kitPackage + key.slice(1);
+  const source = target.import.replace(/^\.\/dist\//, "").replace(/\.js$/, ".ts");
+  kitEntries.set(spec, join(kitSource, source));
+}
 
 const generatedDirs = new Set(["node_modules", "dist", "dist-contract", "coverage", ".cache", ".prove-emit"]);
 
@@ -28,32 +40,32 @@ async function sourceFiles(directory: string): Promise<string[]> {
   return files.flat();
 }
 
-const appSource = resolve(process.cwd(), "src");
-const kitSource = join(packagesRoot, "bot-kit", "src") + sep;
+function sourceTarget(base: string): string | undefined {
+  const candidates = [base.replace(/\.js$/, ".ts"), base, `${base}.ts`, join(base, "index.ts")];
+  for (const candidate of candidates) {
+    if (statSync(candidate, { throwIfNoEntry: false })?.isFile()) return realpathSync(candidate);
+  }
+  return undefined;
+}
 
 function violatesPackageBoundary(file: string, spec: string): boolean {
-  if (spec === schemasPackage) return !file.startsWith(join(packagesRoot, "pubchi", "src") + sep);
-  if (spec.startsWith("@pubky/")) return true;
+  const pubchi = file.startsWith(pubchiSource + sep);
+  const app = file.startsWith(appSource + sep);
+  if (spec === schemasPackage) return !pubchi;
+  // The root barrel would pull local knowledge and embedding code into Pubchi.
+  if (kitEntries.has(spec)) return pubchi ? spec === kitPackage : !app;
+  if (spec.startsWith("@pubky/") || spec.startsWith("file:") || isAbsolute(spec)) return true;
   if (!spec.startsWith(".")) return false;
+  if (spec.split(/[/\\]/).some((part) => part === "bot-kit" || part === "pubchi-schemas")) return true;
 
-  // Schemas are self-contained. Consumers must use the public entry in both
-  // the physical packages/ layout and the legacy src/ symlink layout.
-  if (file.startsWith(schemasSource + sep)) return !resolve(dirname(file), spec).startsWith(schemasSource + sep);
-  if (spec.split(/[/\\]/).includes("pubchi-schemas")) return true;
+  // A relative import must stay in its own source tree, including through symlinks.
+  // The app's remaining src/pubchi link is the only permitted crossing.
   const target = resolve(dirname(file), spec);
-  if (target === appSource || target.startsWith(appSource + sep)) return true;
-
-  // Bot Kit cannot reach back into an application through either the physical
-  // packages/ tree or a sibling link under src/.
-  if (file.startsWith(kitSource)) return !target.startsWith(kitSource);
-
-  // Pubchi still imports Bot Kit through the src/<package> symlink layout.
-  const [pkg, folder, ...rest] = relative(packagesRoot, file).split(sep);
-  if (folder !== "src") return false;
-  const logicalFile = join(appSource, pkg, ...rest);
-  const logicalTarget = resolve(dirname(logicalFile), spec);
-  const [first] = relative(appSource, logicalTarget).split(sep);
-  return first !== ".." && first !== pkg && !existsSync(join(packagesRoot, first, "src"));
+  const realTarget = sourceTarget(target) ?? target;
+  if (app && target.startsWith(join(appSource, "pubchi") + sep)) return !realTarget.startsWith(pubchiSource + sep);
+  const [pkg] = relative(packagesRoot, file).split(sep);
+  const ownSource = app ? appSource : join(packagesRoot, pkg, "src");
+  return !target.startsWith(ownSource + sep) || !realTarget.startsWith(ownSource + sep);
 }
 
 describe("package import boundaries", () => {
@@ -74,8 +86,43 @@ describe("package import boundaries", () => {
     expect(violatesPackageBoundary(file, "../../pubchi/src/process.js")).toBe(true);
     expect(violatesPackageBoundary(file, "../../../src/signing-key.js")).toBe(true);
     expect(violatesPackageBoundary(file, "./helpers.js")).toBe(false);
-    expect(violatesPackageBoundary(nested, "../../../../src-other/foo.js")).toBe(false);
-    expect(violatesPackageBoundary(nested, "../../bot-kit/brain/index.js")).toBe(false);
+    expect(violatesPackageBoundary(nested, "../src-other/foo.js")).toBe(false);
+    expect(violatesPackageBoundary(nested, "../../bot-kit/brain/index.js")).toBe(true);
+    expect(violatesPackageBoundary(file, "../../../src/pubchi/process.js")).toBe(true);
+  });
+
+  it("keeps public Bot Kit exports explicit and mapped to matching build outputs", () => {
+    for (const [key, target] of Object.entries(kitManifest.exports)) {
+      expect(key).toMatch(/^\.(?:\/[a-z0-9-]+)*$/);
+      expect(target.import).toMatch(/^\.\/dist(?:\/[a-z0-9-]+)+\.js$/);
+      expect(target.types).toBe(target.import.replace(/\.js$/, ".d.ts"));
+      const source = realpathSync(kitEntries.get(kitPackage + key.slice(1))!);
+      expect(source.startsWith(kitSource + sep), source).toBe(true);
+    }
+  });
+
+  it("allows only public Bot Kit entries from the app and Pubchi", () => {
+    for (const file of [join(appSource, "main.ts"), join(pubchiSource, "process.ts")]) {
+      for (const spec of ["@pubky/bot-kit/brain", "@pubky/bot-kit/log"]) {
+        expect(violatesPackageBoundary(file, spec), spec).toBe(false);
+      }
+      for (const spec of [
+        "@pubky/bot-kit/src/log.js",
+        "@pubky/bot-kit/dist/log.js",
+        "@pubky/bot-kit/nonexistent",
+        "./bot-kit/log.js",
+        "../bot-kit/log.js",
+        "../packages/bot-kit/src/log.js",
+        "../../bot-kit/src/log.js",
+        "../../bot-kit/dist/log.js",
+      ]) {
+        expect(violatesPackageBoundary(file, spec), spec).toBe(true);
+      }
+    }
+    expect(violatesPackageBoundary(join(appSource, "main.ts"), kitPackage)).toBe(false);
+    expect(violatesPackageBoundary(join(pubchiSource, "process.ts"), kitPackage)).toBe(true);
+    expect(violatesPackageBoundary(schemasEntry, kitPackage)).toBe(true);
+    expect(violatesPackageBoundary(schemasEntry, "@pubky/bot-kit/log")).toBe(true);
   });
 
   it("allows only Pubchi to import the exact schema workspace entry", () => {
@@ -84,7 +131,6 @@ describe("package import boundaries", () => {
     for (const spec of [
       "@pubky/pubchi-schemas/request",
       "@pubky/pubchi-schemas-extra",
-      "@pubky/bot-kit",
       "../pubchi-schemas/index.js",
       "../../pubchi-schemas/src/request.js",
       "../../pubchi-schemas/dist/index.js",
@@ -103,10 +149,11 @@ describe("package import boundaries", () => {
 
   it("keeps package source independent from the app root and unapproved package imports", async () => {
     const violations: string[] = [];
-    for (const file of await sourceFiles(packagesRoot)) {
-      const imports = importSpecs(file, await readFile(file, "utf8"));
-      if (imports.some((spec) => violatesPackageBoundary(file, spec))) {
-        violations.push(relative(packagesRoot, file));
+    for (const root of [packagesRoot, appSource]) {
+      for (const file of await sourceFiles(root)) {
+        for (const spec of importSpecs(file, await readFile(file, "utf8"))) {
+          if (violatesPackageBoundary(file, spec)) violations.push(`${relative(process.cwd(), file)} imports ${spec}`);
+        }
       }
     }
 
@@ -120,19 +167,14 @@ const FORBIDDEN_PATH = /\/src\/engine\/|\/bot-kit\/(?:src\/)?publish\/|\/bot-kit
 const ALLOWED_TAG_FILES = /\/bot-kit\/(?:src\/)?tags\/(?:policy|denylist)\.ts$/;
 
 function resolveImport(spec: string, fromFile: string): string | null {
-  // Walk source even when the installed workspace exports compiled JavaScript.
   if (spec === schemasPackage) return schemasEntry;
+  const kitEntry = kitEntries.get(spec);
+  if (kitEntry) return realpathSync(kitEntry);
+  if (spec.startsWith("@pubky/")) throw new Error(`Unknown workspace import ${spec} from ${fromFile}`);
   if (!spec.startsWith(".")) return null;
-  const base = resolve(dirname(fromFile), spec);
-  const candidates = [base.replace(/\.js$/, ".ts"), base, `${base}.ts`, join(base, "index.ts")];
-  for (const candidate of candidates) {
-    try {
-      if (statSync(candidate).isFile()) return candidate;
-    } catch {
-      // try next
-    }
-  }
-  throw new Error(`Cannot resolve ${spec} from ${fromFile}`);
+  const target = sourceTarget(resolve(dirname(fromFile), spec));
+  if (!target) throw new Error(`Cannot resolve ${spec} from ${fromFile}`);
+  return target;
 }
 
 function walk(roots: string[]): Set<string> {
@@ -194,8 +236,16 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
     expect(() => resolveImport("./missing-schema.js", schemasEntry)).toThrow("Cannot resolve ./missing-schema.js");
   });
 
+  it("follows the public Bot Kit entries and fails on unknown exports", () => {
+    const from = join(pubchiSource, "process.ts");
+    expect(resolveImport(kitPackage, from)).toBe(join(kitSource, "index.ts"));
+    expect(resolveImport("@pubky/bot-kit/brain", from)).toBe(join(kitSource, "brain", "index.ts"));
+    expect(resolveImport("@pubky/bot-kit/log", from)).toBe(join(kitSource, "log.ts"));
+    expect(() => resolveImport("@pubky/bot-kit/src/log.js", from)).toThrow("Unknown workspace import");
+  });
+
   it("rejects Jeb engine imports from the Pubchi symlink layout", () => {
-    const from = join(layoutRoot, "process.ts");
+    const from = join(appSource, "pubchi", "process.ts");
     for (const spec of [
       "../engine/publish/publisher.js",
       "../engine/publish/homeserver.js",
@@ -212,10 +262,9 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
   });
 
   it("keeps Jeb’s engine out of the shared Bot Kit entry point", () => {
-    const root = join(appSource, "bot-kit");
-    const graph = walk([join(root, "index.ts")]);
-    expect(graph.has(join(root, "security", "keyless.ts"))).toBe(true);
-    expect([...graph].filter((file) => !file.startsWith(root + sep))).toEqual([]);
+    const graph = walk([join(kitSource, "index.ts")]);
+    expect(graph.has(join(kitSource, "security", "keyless.ts"))).toBe(true);
+    expect([...graph].filter((file) => !file.startsWith(kitSource + sep))).toEqual([]);
   });
 
   it.each(["pubchi-main", "pubchi-migrate"])("keeps the %s entry point independent of Jeb", (entry) => {
@@ -227,7 +276,6 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
       "pubchi-database.ts",
       "infrastructure/database/pubchi-migrator.ts",
       "log.ts",
-      "bot-kit/log.ts",
     ]);
     if (runtime) {
       shared.add("pubchi-config.ts");
@@ -235,27 +283,30 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
     }
     const unexpected = [...graph].filter((file) => {
       const path = relative(appSource, file).split(sep).join("/");
-      if (shared.has(path)) return false;
+      if (shared.has(path) || file === join(kitSource, "log.ts")) return false;
       if (!runtime) return true;
-      if (file.startsWith(schemasSource + sep) || path.startsWith("pubchi/")) return false;
-      if (!path.startsWith("bot-kit/")) return true;
+      if (file.startsWith(schemasSource + sep) || file.startsWith(pubchiSource + sep)) return false;
+      if (!file.startsWith(kitSource + sep)) return true;
+      const kitPath = relative(kitSource, file).split(sep).join("/");
       return (
-        /^(?:bot-kit\/(?:security\/keys\.ts|answer\/|queue\/ingest-store\.ts))/.test(path) ||
-        (FORBIDDEN_PATH.test("/" + path) && !ALLOWED_TAG_FILES.test("/" + path))
+        /^(?:index\.ts|security\/keys\.ts|answer\/|queue\/ingest-store\.ts)/.test(kitPath) ||
+        (FORBIDDEN_PATH.test("/bot-kit/" + kitPath) && !ALLOWED_TAG_FILES.test("/bot-kit/" + kitPath))
       );
     });
     expect(unexpected).toEqual([]);
-    expect(graph.has(join(layoutRoot, "process.ts"))).toBe(runtime);
+    expect(graph.has(join(pubchiSource, "process.ts"))).toBe(runtime);
     expect(graph.has(join(appSource, "infrastructure/database/pubchi-migrator.ts"))).toBe(true);
   });
 
   it("transitive graph from process/http/index reaches no publish, tags, or session homeserver", () => {
     const entries = ["process.ts", "http.ts", "index.ts"].map((name) => {
-      const full = join(layoutRoot, name);
+      const full = join(pubchiSource, name);
       expect(existsSync(full), full).toBe(true);
       return full;
     });
     const graph = walk(entries);
+    expect(graph).not.toContain(join(kitSource, "index.ts"));
+    expect(graph).not.toContain(join(kitSource, "knowledge", "embed.ts"));
     expect(graph).toContain(schemasEntry);
     expect(graph).toContain(join(schemasSource, "request.ts"));
     const reached = [...graph].map((file) => file.replace(/\\/g, "/"));

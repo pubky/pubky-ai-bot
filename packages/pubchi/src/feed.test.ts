@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseFeedProposalV1, PHASE0_BUDGETS } from "@pubky/pubchi-schemas";
-import type { Brain } from "../bot-kit/brain/types.js";
+import type { Brain } from "@pubky/bot-kit/brain/types";
 import { estimateInputTokens, runFeed } from "./feed.js";
 import { countingBrain, TEST_NOW, TWO_HOP_BITCOIN_FEED, testTenant } from "./test-helpers.js";
 
@@ -37,7 +37,7 @@ describe("runFeed", () => {
       brain: brain.brain,
     });
     expect(out.ok).toBe(true);
-    if (!out.ok) throw new Error("expected v2 proposal");
+    if (!out.ok || out.result.version !== 2) throw new Error("expected v2 proposal");
     return out.result;
   }
 
@@ -248,12 +248,13 @@ describe("runFeed", () => {
         name: "v1-prompt",
         providerId: "v1-prompt",
         supportsTools: false,
+        supportsImages: false,
         maxContextTokens: 1024,
         samplingDefaults: { temperature: 0 },
       },
       temperature: 0,
       generate: async (args) => {
-        systemPrompt = String(args.messages.find((message) => message.role === "system")?.content ?? "");
+        systemPrompt = args.messages.find((message) => message.role === "system")?.content ?? "";
         return { text: JSON.stringify(TWO_HOP_BITCOIN_FEED), response: { messages: [] } };
       },
     };
@@ -302,13 +303,15 @@ describe("runFeed", () => {
         name: "mock",
         providerId: "mock",
         supportsTools: false,
+        supportsImages: false,
         maxContextTokens: 1024,
         samplingDefaults: { temperature: 1 },
       },
       temperature: 1,
       generate: async (args) => {
-        systemPrompt = String(args.messages.find((message) => message.role === "system")?.content ?? "");
-        userPrompt = String(args.messages.find((message) => message.role === "user")?.content ?? "");
+        systemPrompt = args.messages.find((message) => message.role === "system")?.content ?? "";
+        const content = args.messages.find((message) => message.role === "user")?.content ?? "";
+        userPrompt = typeof content === "string" ? content : JSON.stringify(content);
         return {
           text: JSON.stringify({
             feed: {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { InjectionDetector } from "../bot-kit/security/injection-detector.js";
-import { TAG_SLUR_DENYLIST } from "../bot-kit/tags/denylist.js";
-import { tagLabelMaxChars } from "../bot-kit/tags/policy.js";
+import { InjectionDetector } from "@pubky/bot-kit/security/injection-detector";
+import { TAG_SLUR_DENYLIST } from "@pubky/bot-kit/tags/denylist";
+import { tagLabelMaxChars } from "@pubky/bot-kit/tags/policy";
 import { evaluateC5Candidate, taintField, type TaintedField } from "./tags-policy.js";
 
 const uri = `pubky://n9fzu63meroxfcxccz1budmqbn3e7yj97cy6jjyyoqpamacyod8y/pub/social/v1/posts/0035NV17R994G`;

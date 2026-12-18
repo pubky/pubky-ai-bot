@@ -1,6 +1,6 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import { generateText } from "ai";
-import type { Brain, BrainId } from "./bot-kit/brain/index.js";
+import type { Brain, BrainId } from "@pubky/bot-kit/brain";
 import {
   createBrain,
   createGuardedBrainFetch,
@@ -10,7 +10,7 @@ import {
   type ModelAttempt,
   type ModelFallbackEvent,
   type ModelRouteSnapshot,
-} from "./bot-kit/brain/index.js";
+} from "@pubky/bot-kit/brain";
 import { resolvedBrainBaseUrl, type Config } from "./config.js";
 import { metrics } from "./metrics.js";
 

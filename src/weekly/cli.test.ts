@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { configFromProcessEnv } from "../config.js";
 import { Store } from "../db.js";
 import { runWeeklyCli } from "./cli.js";
-import { postIdFromUnixMs } from "../bot-kit/crockford.js";
+import { postIdFromUnixMs } from "@pubky/bot-kit/crockford";
 import {
   claimWeeklySlot,
   finishWeeklySlot,

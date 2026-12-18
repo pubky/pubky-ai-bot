@@ -8,7 +8,7 @@ import {
   type BrainRefV1,
 } from "@pubky/pubchi-schemas";
 import { startFakeOpenAI } from "../../tests/fake-openai.js";
-import { createBrain } from "../bot-kit/brain/create.js";
+import { createBrain } from "@pubky/bot-kit/brain/create";
 import { createPubchiBrainServe, providerStateKeysIn } from "./brain-serve.js";
 import { loadFixture, TEST_BOT, TEST_OWNER, TEST_NOW, TWO_HOP_BITCOIN_FEED } from "./test-helpers.js";
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { postIdFromUnixMs } from "../bot-kit/crockford.js";
+import { postIdFromUnixMs } from "@pubky/bot-kit/crockford";
 import type { Config } from "../config.js";
 import type { Store } from "../db.js";
 import type { Nexus } from "../nexus.js";
@@ -111,7 +111,7 @@ describe("classifyJebMentions", () => {
       },
       recordUsage: async () => undefined,
       globalDailyTokens: async () => 0,
-    } as unknown as Store;
+    };
     const cfg = {
       cannedReply: undefined,
       modelApiKey: undefined,
@@ -123,7 +123,7 @@ describe("classifyJebMentions", () => {
     } as Config;
     const skipped = await classifyJebMentions({
       cfg,
-      store,
+      store: store as unknown as Store,
       nexus,
       sinceMs: win.sinceMs,
       untilMs: win.untilMs,

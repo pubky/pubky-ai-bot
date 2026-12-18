@@ -1,1 +1,1 @@
-export * from "./bot-kit/nexus/nexus.js";
+export * from "@pubky/bot-kit/nexus/nexus";

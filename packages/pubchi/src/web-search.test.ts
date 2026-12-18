@@ -15,10 +15,10 @@ import {
   type PubchiWebTelemetry,
 } from "./web-search.js";
 import { ownerBudgetKey } from "./env.js";
-import { UTC_DAY_START_SQL } from "../bot-kit/scout/budget.js";
-import { WebToolError } from "../bot-kit/web/error.js";
-import { KIMI_SEARCH_ORIGIN } from "../bot-kit/web/kimi.js";
-import { hashMentionKeyForLog } from "../bot-kit/scout/tools.js";
+import { UTC_DAY_START_SQL } from "@pubky/bot-kit/scout/budget";
+import { WebToolError } from "@pubky/bot-kit/web/error";
+import { KIMI_SEARCH_ORIGIN } from "@pubky/bot-kit/web/kimi";
+import { hashMentionKeyForLog } from "@pubky/bot-kit/scout/tools";
 
 const cfg = {
   webProvider: "kimi" as const,
@@ -80,10 +80,11 @@ describe("Pubchi web search policy", () => {
     const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: URL | string, init?: RequestInit) => {
+      async (input: URL | string, init?: RequestInit) => {
+        if (typeof init?.body !== "string") throw new Error("Expected JSON request body");
         requests.push({
           url: String(input),
-          body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+          body: JSON.parse(init.body) as Record<string, unknown>,
         });
         return new Response(
           JSON.stringify({
@@ -98,7 +99,7 @@ describe("Pubchi web search policy", () => {
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
-      }),
+      },
     );
     try {
       const search = createPubchiWebSearch({
@@ -217,7 +218,7 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner-secret",
       budget: memoryPubchiWebBudget(),
-      telemetry: (event) => telemetry.push(event),
+      telemetry: (event) => { telemetry.push(event); },
       providers: { kimi: searcher() },
     });
     const result = await search.search("private question", 5);
@@ -240,7 +241,7 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner",
       budget: memoryPubchiWebBudget(),
-      telemetry: (event) => telemetry.push(event),
+      telemetry: (event) => { telemetry.push(event); },
       providers: {
         kimi: async () => ({
           sources: [
@@ -270,7 +271,7 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner",
       budget: memoryPubchiWebBudget(),
-      telemetry: (event) => telemetry.push(event),
+      telemetry: (event) => { telemetry.push(event); },
       providers: {
         kimi: async () => ({
           sources: Array.from({ length: 8 }, (_, index) => ({
@@ -297,7 +298,7 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner-denied",
       budget: { allow: async () => false },
-      telemetry: (event) => telemetry.push(event),
+      telemetry: (event) => { telemetry.push(event); },
     });
     await expect(denied.search("denied")).resolves.toEqual({ error: "WEB_BUDGET" });
 
@@ -305,7 +306,7 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner-auth",
       budget: memoryPubchiWebBudget(),
-      telemetry: (event) => telemetry.push(event),
+      telemetry: (event) => { telemetry.push(event); },
       providers: {
         kimi: async () => {
           throw new WebToolError("AUTH");
@@ -318,7 +319,7 @@ describe("Pubchi web search policy", () => {
       providerConfig: cfg,
       owner: "owner-malformed",
       budget: memoryPubchiWebBudget(),
-      telemetry: (event) => telemetry.push(event),
+      telemetry: (event) => { telemetry.push(event); },
       providers: {
         kimi: async () => {
           throw new WebToolError("PARSE", undefined, 0.002);
@@ -352,6 +353,7 @@ describe("Pubchi web search policy", () => {
 });
 
 describe("postgres Pubchi web budget", () => {
+  type BudgetPool = Parameters<typeof postgresPubchiWebBudget>[0];
   const pgUrl = process.env.DATABASE_URL?.trim();
   if (!pgUrl) throw new Error("DATABASE_URL must be set by the vitest suite harness");
   const pool = new pg.Pool({ connectionString: pgUrl, max: 8 });
@@ -360,52 +362,52 @@ describe("postgres Pubchi web budget", () => {
   });
 
   it("denies when the pool cannot open a transaction", async () => {
-    const query = vi.fn(async () => ({ rows: [{ n: "0" }] }));
+    const query = vi.fn<BudgetPool["query"]>(async () => ({ rows: [{ n: "0" }] }));
     const budget = postgresPubchiWebBudget({ query });
     expect(await budget.allow("owner-unlocked")).toBe(false);
     expect(query).not.toHaveBeenCalled();
   });
 
   it("denies when connect throws", async () => {
-    const connect = vi.fn().mockRejectedValue(new Error("pool exhausted"));
-    const budget = postgresPubchiWebBudget({ query: vi.fn(), connect });
+    const connect = vi.fn<NonNullable<BudgetPool["connect"]>>().mockRejectedValue(new Error("pool exhausted"));
+    const budget = postgresPubchiWebBudget({ query: vi.fn<BudgetPool["query"]>(), connect });
     expect(await budget.allow("owner-connect")).toBe(false);
   });
 
   it("releases the client and denies when the reservation statement fails", async () => {
-    const release = vi.fn();
-    const query = vi.fn()
+    const release = vi.fn<() => void>();
+    const query = vi.fn<BudgetPool["query"]>()
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockRejectedValueOnce(new Error("insert failed"))
       .mockResolvedValueOnce({ rows: [] });
-    const connect = vi.fn().mockResolvedValue({ query, release });
-    const budget = postgresPubchiWebBudget({ query: vi.fn(), connect });
+    const connect = async () => ({ query, release });
+    const budget = postgresPubchiWebBudget({ query: vi.fn<BudgetPool["query"]>(), connect });
     expect(await budget.allow("owner-rollback")).toBe(false);
     expect(query.mock.calls[0]?.[0]).toBe("BEGIN");
-    expect(String(query.mock.calls[1]?.[0])).toContain(`lock_timeout = '${PUBCHI_WEB_LOCK_TIMEOUT}'`);
-    const lockCall = query.mock.calls.find((call) => String(call[0]).includes("pg_advisory_xact_lock"));
+    expect(query.mock.calls[1]?.[0]).toContain(`lock_timeout = '${PUBCHI_WEB_LOCK_TIMEOUT}'`);
+    const lockCall = query.mock.calls.find((call) => call[0].includes("pg_advisory_xact_lock"));
     expect(lockCall?.[1]).toEqual([PUBCHI_WEB_BUDGET_TOOL, PUBCHI_WEB_GLOBAL_LOCK_KEY]);
     expect(query.mock.calls.at(-1)?.[0]).toBe("ROLLBACK");
     expect(release).toHaveBeenCalledTimes(1);
   });
 
   it("locks the global web ceiling, not the owner key", async () => {
-    const release = vi.fn();
-    const query = vi.fn()
+    const release = vi.fn<() => void>();
+    const query = vi.fn<BudgetPool["query"]>()
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [{ id: "1" }] })
       .mockResolvedValueOnce({ rows: [] });
-    const connect = vi.fn().mockResolvedValue({ query, release });
-    const budget = postgresPubchiWebBudget({ query: vi.fn(), connect });
+    const connect = async () => ({ query, release });
+    const budget = postgresPubchiWebBudget({ query: vi.fn<BudgetPool["query"]>(), connect });
     expect(await budget.allow("distinct-owner")).toBe(true);
-    const lockCall = query.mock.calls.find((call) => String(call[0]).includes("pg_advisory_xact_lock"));
+    const lockCall = query.mock.calls.find((call) => call[0].includes("pg_advisory_xact_lock"));
     expect(lockCall?.[1]).toEqual([PUBCHI_WEB_BUDGET_TOOL, PUBCHI_WEB_GLOBAL_LOCK_KEY]);
     expect(lockCall?.[1]).not.toContain(ownerBudgetKey("distinct-owner"));
-    expect(query.mock.calls.some((call) => String(call[0]).includes(`lock_timeout = '${PUBCHI_WEB_LOCK_TIMEOUT}'`))).toBe(
+    expect(query.mock.calls.some((call) => call[0].includes(`lock_timeout = '${PUBCHI_WEB_LOCK_TIMEOUT}'`))).toBe(
       true,
     );
     expect(release).toHaveBeenCalledTimes(1);

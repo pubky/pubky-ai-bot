@@ -16,12 +16,3 @@ for (const directory of pubchi ? ["pubchi-migrations"] : ["migrations", "pubchi-
   mkdirSync(target, { recursive: true });
   for (const file of files) copyFileSync(join(source, file), join(target, file));
 }
-
-// Pubchi reads the Kit schema directly. The combined build also has a legacy Jeb path.
-if (output === "dist" || output === "dist-pubchi") {
-  for (const subdir of output === "dist" ? ["scout", "bot-kit/scout"] : ["bot-kit/scout"]) {
-    const target = join(output, subdir);
-    mkdirSync(target, { recursive: true });
-    copyFileSync("src/bot-kit/scout/schema.golden.json", join(target, "schema.golden.json"));
-  }
-}

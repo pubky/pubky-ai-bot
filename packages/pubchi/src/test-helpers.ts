@@ -12,8 +12,8 @@ import {
   type Phase0Purpose,
   type TenantV1,
 } from "@pubky/pubchi-schemas";
-import type { Brain, NlqRequest, NlqResult, NlqServiceOptions } from "../bot-kit/index.js";
-import { nlqResult } from "../bot-kit/index.js";
+import type { Brain } from "@pubky/bot-kit/brain";
+import { nlqResult, type NlqRequest, type NlqResult, type NlqServiceOptions } from "@pubky/bot-kit/nlq";
 import type { TenantResolver } from "./tenant.js";
 import { memoryTokenBudget, memoryTokenBucket } from "./budget.js";
 import type { PubchiListenOptions } from "./http.js";

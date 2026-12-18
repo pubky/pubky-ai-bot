@@ -1,1 +1,1 @@
-export * from "../bot-kit/knowledge/manifest.js";
+export * from "@pubky/bot-kit/knowledge/manifest";

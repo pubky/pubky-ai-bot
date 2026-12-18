@@ -9,14 +9,14 @@ import {
   type TenantV1,
   canonicalJson,
 } from "@pubky/pubchi-schemas";
-import { normalizeForMatching } from "../bot-kit/security/injection-detector.js";
-import { MAX_OPEN_TAGS, preferExistingTags } from "../bot-kit/tags/policy.js";
-import { type PostView, type UserDetails } from "../bot-kit/types.js";
-import type { Brain } from "../bot-kit/brain/types.js";
-import { generationTokens } from "../bot-kit/brain/usage.js";
-import { canonicalNexusPostUri, type Nexus } from "../bot-kit/nexus/nexus.js";
+import { normalizeForMatching } from "@pubky/bot-kit/security/injection-detector";
+import { MAX_OPEN_TAGS, preferExistingTags } from "@pubky/bot-kit/tags/policy";
+import { type PostView, type UserDetails } from "@pubky/bot-kit/types";
+import type { Brain } from "@pubky/bot-kit/brain/types";
+import { generationTokens } from "@pubky/bot-kit/brain/usage";
+import { canonicalNexusPostUri, type Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { evaluateC5Candidate, taintField, type TaintedField } from "./tags-policy.js";
-import { log } from "../bot-kit/log.js";
+import { log } from "@pubky/bot-kit/log";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
 
 const C5_PHRASE = /^(?:suggest|recommend)(?: up to \d+)? tags? for this (post|user)[?!.]*$/i;

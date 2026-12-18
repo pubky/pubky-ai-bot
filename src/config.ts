@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { assertBrainEgressAllowed, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "./bot-kit/brain/index.js";
+import { assertBrainEgressAllowed, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "@pubky/bot-kit/brain";
 import { writerConfigFromEnv } from "./writer-config.js";
 import { assertSigningKeyMatchesBotPk } from "./homeserver.js";
 import { log } from "./log.js";

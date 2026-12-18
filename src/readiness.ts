@@ -1,6 +1,6 @@
 import type { AddressInfo } from "node:net";
 import { z } from "zod";
-import { fetchJson } from "./bot-kit/http.js";
+import { fetchJson } from "@pubky/bot-kit/http";
 
 type Details = Record<string, unknown>;
 export type HealthDetails = (readiness?: boolean) => Details | Promise<Details>;

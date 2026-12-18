@@ -1,1 +1,1 @@
-export * from "./bot-kit/concurrency.js";
+export * from "@pubky/bot-kit/concurrency";

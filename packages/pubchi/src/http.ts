@@ -13,7 +13,7 @@ import {
   type NonceStore,
   type TenantV1,
 } from "@pubky/pubchi-schemas";
-import { log } from "../bot-kit/log.js";
+import { log } from "@pubky/bot-kit/log";
 import {
   assertPubchiBindAllowed,
   clientAddress,
@@ -50,12 +50,12 @@ import type { FeedOutcome } from "./feed.js";
 import { runFeed } from "./feed.js";
 import type { AskOutcome } from "./ask.js";
 import { runAsk } from "./ask.js";
-import { hashMentionKeyForLog } from "../bot-kit/scout/tools.js";
-import type { Brain } from "../bot-kit/brain/types.js";
-import type { NlqServiceOptions } from "../bot-kit/nlq/service.js";
+import { hashMentionKeyForLog } from "@pubky/bot-kit/scout/tools";
+import type { Brain } from "@pubky/bot-kit/brain/types";
+import type { NlqServiceOptions } from "@pubky/bot-kit/nlq/service";
 import { defaultPubchiBrainResolver, type BrainResolver } from "./brain-serve.js";
-import type { C5ScoutBudget, ComposedQueryBudget } from "../bot-kit/scout/budget.js";
-import type { RemoteKnowledgeClient } from "../bot-kit/knowledge/remote-client.js";
+import type { C5ScoutBudget, ComposedQueryBudget } from "@pubky/bot-kit/scout/budget";
+import type { RemoteKnowledgeClient } from "@pubky/bot-kit/knowledge/remote-client";
 import type { C5Scout } from "./tags.js";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
 

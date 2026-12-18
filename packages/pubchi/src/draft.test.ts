@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { completionJson, startFakeOpenAI, type FakeOpenAIHandler } from "../../tests/fake-openai.js";
 import { C6_LONG_CONTENT_MAX, PHASE0_BRAIN, PHASE0_BUDGETS, PubchiAnswerV1Schema } from "@pubky/pubchi-schemas";
-import { log } from "../bot-kit/log.js";
+import { log } from "@pubky/bot-kit/log";
 import { runAsk } from "./ask.js";
 import { createPubchiDeploymentBrain } from "./brain-fallback.js";
 import { createPubchiBrainServe } from "./brain-serve.js";

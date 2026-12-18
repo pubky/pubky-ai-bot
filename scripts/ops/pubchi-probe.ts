@@ -2,7 +2,7 @@
  * Signed acceptance asks against a Pubchi origin (staging or production).
  *
  * Usage:
- *   npm run build:schemas
+ *   npm run build:workspaces
  *   PROBE_API=https://pubchi.example \
  *   PROBE_IDENTITY_FILE=/path/to/identity.txt \
  *   PROBE_C5_URI=pubky://<pk>/pub/social/v1/posts/<id> \

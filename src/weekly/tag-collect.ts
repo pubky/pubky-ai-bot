@@ -1,4 +1,4 @@
-import { postTimestampMs } from "../bot-kit/crockford.js";
+import { postTimestampMs } from "@pubky/bot-kit/crockford";
 import type { Config } from "../config.js";
 import type { Store } from "../db.js";
 import { log } from "../log.js";

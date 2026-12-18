@@ -1,12 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { generateMnemonic } from "bip39";
-import { clearSwitchCache, setSwitch, switchOn } from "../packages/bot-kit/src/queue/switch-store.js";
+import { clearSwitchCache, setSwitch, switchOn } from "@pubky/bot-kit/queue/switch-store";
 import { declaredAutomation } from "../src/engine/policy/policy.js";
-import { embedDevice, embedThreads } from "../packages/bot-kit/src/knowledge/embed.js";
-import { modelPlanPubchi } from "../packages/bot-kit/src/nlq/model-planner.js";
-import { InjectionDetector } from "../packages/bot-kit/src/security/injection-detector.js";
-import { screenToolResult } from "../packages/bot-kit/src/security/tool-screen.js";
+import { embedDevice, embedThreads } from "@pubky/bot-kit/knowledge/embed";
+import { modelPlanPubchi } from "@pubky/bot-kit/nlq/model-planner";
+import { InjectionDetector } from "@pubky/bot-kit/security/injection-detector";
+import { screenToolResult } from "@pubky/bot-kit/security/tool-screen";
 import { createPubchiBrainServe, PROVIDER_STATE_KEYS } from "../src/pubchi/brain-serve.js";
 import { memoryTokenBudget } from "../src/pubchi/budget.js";
 import { scanForbiddenPublicState } from "@pubky/pubchi-schemas";
@@ -15,8 +15,8 @@ import { dummyNlqOpts, TEST_NOW, TEST_OWNER, testTenant } from "../src/pubchi/te
 import { extractionGuard } from "../src/extraction-guard.js";
 import { classifyIntent } from "../src/intent.js";
 import { evaluateGate } from "../src/knowledge/gate.js";
-import type { Brain } from "../packages/bot-kit/src/brain/types.js";
-import { nlqResult } from "../packages/bot-kit/src/nlq/types.js";
+import type { Brain } from "@pubky/bot-kit/brain/types";
+import { nlqResult } from "@pubky/bot-kit/nlq/types";
 
 describe("Wave R2 regressions", () => {
   it("switch-store coalesces switchOn, reconciles pre-upgrade latches on resume, and rejects stale epoch writes", async () => {

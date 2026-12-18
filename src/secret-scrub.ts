@@ -1,1 +1,1 @@
-export * from "./bot-kit/security/secret-scrub.js";
+export * from "@pubky/bot-kit/security/secret-scrub";

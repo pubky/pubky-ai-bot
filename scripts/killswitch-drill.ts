@@ -35,7 +35,7 @@
  */
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
-import { allocateUniquePostId, postIdFromUnixUs, PUBKY_POST_ID_MIN_MS } from "../src/bot-kit/crockford.js";
+import { allocateUniquePostId, postIdFromUnixUs, PUBKY_POST_ID_MIN_MS } from "@pubky/bot-kit/crockford";
 import { standaloneMentionKey } from "../src/engine/publish/publisher.js";
 import { WEEKLY_APPROVED_BY } from "../src/weekly/types.js";
 import { Store } from "../src/db.js";

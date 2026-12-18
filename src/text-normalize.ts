@@ -1,1 +1,1 @@
-export * from "./bot-kit/text-normalize.js";
+export * from "@pubky/bot-kit/text-normalize";

@@ -19,7 +19,7 @@ import {
   parseKind,
   resolvePostPublishSwitches,
 } from "./post.js";
-import { postIdFromUnixMs, PUBKY_POST_ID_MIN_MS } from "./bot-kit/crockford.js";
+import { postIdFromUnixMs, PUBKY_POST_ID_MIN_MS } from "@pubky/bot-kit/crockford";
 import { planFileUpload } from "./upload.js";
 
 const execFileAsync = promisify(execFile);
@@ -186,7 +186,7 @@ describe("post script --dry-run", () => {
     await writeFile(file, "ok", "utf8");
     await expect(
       runPostScript(["--dry-run", "--file", file], { JEB_CONTRACT_MODE: "1", JEB_BOT_PK: BOT }),
-    ).rejects.toThrow();
+    ).rejects.toThrow(/JEB_CONTRACT_MODE/);
   });
 
   it("refuses publish when JEB_SWITCH_PROACTIVE=1", { timeout: 60_000 }, async () => {
@@ -235,7 +235,7 @@ describe("edit in place", () => {
     expect(() => parseStandalonePostId(postIdFromUnixMs(PUBKY_POST_ID_MIN_MS + 1))).not.toThrow();
     expect(() => parseKeptAttachment(`pubky://${BOT}/pub/pubky.app/files/0035N8Q4NFST0`, BOT)).not.toThrow();
     expect(() => parseKeptAttachment("pubky://" + "a".repeat(52) + "/pub/pubky.app/files/0035N8Q4NFST0", BOT)).toThrow(/under the bot key/);
-    expect(() => parseKeptAttachment(`pubky://${BOT}/pub/pubky.app/posts/0035N8Q4NFST0`, BOT)).toThrow();
+    expect(() => parseKeptAttachment(`pubky://${BOT}/pub/pubky.app/posts/0035N8Q4NFST0`, BOT)).toThrow(/under the bot key/);
   });
 });
 

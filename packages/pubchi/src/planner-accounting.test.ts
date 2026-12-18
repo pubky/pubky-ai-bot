@@ -1,8 +1,8 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { INTENT_REGEX_TABLES } from "../../src/intent.js";
-import { queryNlq } from "../bot-kit/nlq/service.js";
-import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "../bot-kit/scout/schema-cache.js";
-import { loadGoldenScoutGraph } from "../bot-kit/scout/schema-model.js";
+import { queryNlq } from "@pubky/bot-kit/nlq/service";
+import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "@pubky/bot-kit/scout/schema-cache";
+import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
 import { memoryTokenBudget } from "./budget.js";
 import { handlePubchiRequest } from "./http.js";
 import { baseListenOpts, dummyNlqOpts, signedRequest, TEST_NOW, TEST_OWNER } from "./test-helpers.js";

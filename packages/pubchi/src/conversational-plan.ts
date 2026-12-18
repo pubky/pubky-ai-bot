@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   ConversationalPlan,
   type ConversationalPlan as ConversationalPlanValue,
-} from "../bot-kit/nlq/conversational-plan.js";
+} from "@pubky/bot-kit/nlq/conversational-plan";
 import { FeedDraftV2Schema } from "@pubky/pubchi-schemas";
 
 export type PubchiPlanParseResult =

@@ -1,5 +1,5 @@
-import { InjectionDetector } from "../bot-kit/security/injection-detector.js";
-import { screenToolResult } from "../bot-kit/security/tool-screen.js";
+import { InjectionDetector } from "@pubky/bot-kit/security/injection-detector";
+import { screenToolResult } from "@pubky/bot-kit/security/tool-screen";
 
 const detector = new InjectionDetector();
 

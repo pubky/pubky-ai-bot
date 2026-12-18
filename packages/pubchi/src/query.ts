@@ -6,13 +6,13 @@ import {
   type QueryResultV1,
   type TenantV1,
 } from "@pubky/pubchi-schemas";
-import { queryNlq, type NlqServiceOptions } from "../bot-kit/nlq/service.js";
-import type { NlqRequest, NlqResult } from "../bot-kit/nlq/types.js";
-import type { Nexus } from "../bot-kit/nexus/nexus.js";
+import { queryNlq, type NlqServiceOptions } from "@pubky/bot-kit/nlq/service";
+import type { NlqRequest, NlqResult } from "@pubky/bot-kit/nlq/types";
+import type { Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { scoutMentionKey } from "./env.js";
 import type { ServiceErrorCode } from "./codes.js";
 import { screenUntrusted } from "./screen.js";
-import { log } from "../bot-kit/log.js";
+import { log } from "@pubky/bot-kit/log";
 
 export type QueryStage = "query" | "upstream";
 export type QueryTiming = { nexus_ms?: number; nlq_ms?: number; brain_ms?: number };

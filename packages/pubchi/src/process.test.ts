@@ -8,17 +8,17 @@ import {
 import { memoryPubchiWebBudget } from "./web-search.js";
 import { dummyNlqOpts } from "./test-helpers.js";
 import { countingBrain } from "./test-helpers.js";
-import { WebToolError } from "../bot-kit/web/error.js";
-import { log } from "../bot-kit/log.js";
+import { WebToolError } from "@pubky/bot-kit/web/error";
+import { log } from "@pubky/bot-kit/log";
 
 vi.mock("./http.js", () => ({
-  listenPubchi: vi.fn(async () => ({
+  listenPubchi: async () => ({
     server: {
       close(callback: () => void) {
         callback();
       },
     },
-  })),
+  }),
 }));
 
 afterEach(() => {
@@ -206,7 +206,7 @@ describe("pubchi process posture", () => {
     let request: { url: string; init?: RequestInit } | undefined;
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (input: URL | string, init?: RequestInit) => {
+      async (input: URL | string, init?: RequestInit) => {
         request = { url: String(input), init };
         return new Response(
           JSON.stringify({
@@ -221,7 +221,7 @@ describe("pubchi process posture", () => {
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
-      }),
+      },
     );
     const brain = countingBrain(() => "");
     const { pool, tables } = dummyNlqOpts();
@@ -262,7 +262,9 @@ describe("pubchi process posture", () => {
     await stop();
     expect(request?.url).toBe("https://api.moonshot.ai/v1/tools/search");
     expect(request?.init?.method).toBe("POST");
-    expect(JSON.parse(String(request?.init?.body))).toEqual(
+    const body = request?.init?.body;
+    if (typeof body !== "string") throw new Error("Expected JSON request body");
+    expect(JSON.parse(body)).toEqual(
       expect.objectContaining({ include_content: false }),
     );
     expect(String(request?.url)).not.toContain("brave");

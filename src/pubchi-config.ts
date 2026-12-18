@@ -1,6 +1,6 @@
-import { assertBrainEgressAllowed, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "./bot-kit/brain/egress.js";
-import { log } from "./bot-kit/log.js";
-import { SECRET_SCRUB_RULES } from "./bot-kit/security/secret-scrub.js";
+import { assertBrainEgressAllowed, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "@pubky/bot-kit/brain/egress";
+import { log } from "@pubky/bot-kit/log";
+import { SECRET_SCRUB_RULES } from "@pubky/bot-kit/security/secret-scrub";
 import { PUBCHI_DEFAULT_PORT, parsePubchiPort, pubchiBind } from "./pubchi/env.js";
 import type { PubchiProcessConfig } from "./pubchi/process.js";
 import { PUBCHI_RUNTIME_ROLE } from "./pubchi-database.js";

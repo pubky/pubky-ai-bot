@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { postIdFromUnixMs } from "../bot-kit/crockford.js";
+import { postIdFromUnixMs } from "@pubky/bot-kit/crockford";
 import type { Config } from "../config.js";
 import type { Nexus } from "../nexus.js";
 import type { PostView } from "../types.js";
@@ -8,7 +8,7 @@ import {
   projectsNamedByPost,
   textMentions,
 } from "./gather.js";
-import { JEB_PUBKY, SEEDED_TRACKED_PROJECTS, type TrackedProject } from "./types.js";
+import { JEB_PUBKY, SEEDED_TRACKED_PROJECTS } from "./types.js";
 import { updatesWindow } from "./week-key.js";
 
 const AUTHOR = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

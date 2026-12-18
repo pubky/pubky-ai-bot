@@ -1,19 +1,19 @@
 import { createHash } from "node:crypto";
 import { ownerBudgetKey } from "./env.js";
 import { screenAskUntrusted } from "./screen.js";
-import { assertBraveUrl, braveWebSearch } from "../bot-kit/web/brave.js";
-import { BRAVE_HOST } from "../bot-kit/web/brave.js";
-import { WebToolError } from "../bot-kit/web/error.js";
+import { assertBraveUrl, braveWebSearch } from "@pubky/bot-kit/web/brave";
+import { BRAVE_HOST } from "@pubky/bot-kit/web/brave";
+import { WebToolError } from "@pubky/bot-kit/web/error";
 import {
   kimiWebSearch,
   KIMI_SEARCH_API_TIMEOUT_SECONDS,
   KIMI_SEARCH_COST_USD,
-} from "../bot-kit/web/kimi.js";
-import { MOONSHOT_BASE_URL } from "../bot-kit/brain/egress.js";
-import type { WebToolsConfig } from "../bot-kit/web/web-config.js";
-import { UTC_DAY_START_SQL } from "../bot-kit/scout/budget.js";
-import { hashMentionKeyForLog } from "../bot-kit/scout/tools.js";
-import { fetchJson } from "../bot-kit/http.js";
+} from "@pubky/bot-kit/web/kimi";
+import { MOONSHOT_BASE_URL } from "@pubky/bot-kit/brain/egress";
+import type { WebToolsConfig } from "@pubky/bot-kit/web/web-config";
+import { UTC_DAY_START_SQL } from "@pubky/bot-kit/scout/budget";
+import { hashMentionKeyForLog } from "@pubky/bot-kit/scout/tools";
+import { fetchJson } from "@pubky/bot-kit/http";
 
 export const PUBCHI_WEB_TIMEOUT_MS = 8_000;
 export const PUBCHI_WEB_MAX_RESULTS = 5;

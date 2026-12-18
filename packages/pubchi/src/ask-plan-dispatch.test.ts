@@ -1,15 +1,15 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, assert, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { INTENT_REGEX_TABLES } from "../../src/intent.js";
-import { log } from "../bot-kit/log.js";
-import { queryNlq } from "../bot-kit/nlq/service.js";
-import { loadGoldenScoutGraph } from "../bot-kit/scout/schema-model.js";
-import { resetScoutBreakerForTests } from "../bot-kit/scout/circuit.js";
-import { ScoutToolError } from "../bot-kit/scout/client.js";
-import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "../bot-kit/scout/schema-cache.js";
-import type { Brain } from "../bot-kit/brain/types.js";
+import { log } from "@pubky/bot-kit/log";
+import { queryNlq } from "@pubky/bot-kit/nlq/service";
+import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
+import { resetScoutBreakerForTests } from "@pubky/bot-kit/scout/circuit";
+import { ScoutToolError } from "@pubky/bot-kit/scout/client";
+import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "@pubky/bot-kit/scout/schema-cache";
+import type { Brain } from "@pubky/bot-kit/brain/types";
 import { isFeedCatalogQuestion, pubchiAskCostBreakdown, runAsk, screenedConversationWindow } from "./ask.js";
-import { planConversational } from "../bot-kit/nlq/conversational-planner.js";
+import { planConversational } from "@pubky/bot-kit/nlq/conversational-planner";
 import { screenAskUntrusted } from "./screen.js";
 import { TEST_FAKE, TEST_NOW, TEST_OWNER, testTenant } from "./test-helpers.js";
 
@@ -200,7 +200,7 @@ describe("runAsk dispatches every conversational plan kind", () => {
       .filter((value) => value.event === "pubchi_ask")
       .flatMap((value) => value.planner_validation_paths as unknown[]);
     expect(validationPaths).toEqual(["params", null, "params", null]);
-    expect(validationPaths.every((path) => path === null || ["<root>", "plan", "step", "params"].includes(String(path)))).toBe(true);
+    expect(validationPaths.every((path) => path === null || (typeof path === "string" && ["<root>", "plan", "step", "params"].includes(path)))).toBe(true);
   });
 
   beforeEach(() => {
@@ -226,14 +226,12 @@ describe("runAsk dispatches every conversational plan kind", () => {
       SUMMARY,
     ]);
     const out = await ask("zxqv one", brain.brain, scout.client, "kind-template");
-    expect(out.ok).toBe(true);
+    assert.isTrue(out.ok);
     expect(scout.calls).toHaveLength(1);
     expect(scout.calls[0].cypher).toContain("TAGGED");
-    if (out.ok) {
-      expect(out.result.evidence.map((item) => item.label)).toEqual(["Ada"]);
-      // The service pins the tenant scope over the model's requested reach.
-      expect(out.result.scope?.graph).toEqual({ kind: "owner_network" });
-    }
+    expect(out.result.evidence.map((item) => item.label)).toEqual(["Ada"]);
+    // The service pins the tenant scope over the model's requested reach.
+    expect(out.result.scope?.graph).toEqual({ kind: "owner_network" });
     expect(askTelemetry(info)).toMatchObject({ plan_kind: "template", chain_len: 0 });
   });
 
@@ -327,22 +325,20 @@ describe("runAsk dispatches every conversational plan kind", () => {
       SUMMARY,
     ]);
     const out = await ask("zxqv two", brain.brain, scout.client, "kind-cypher");
-    expect(out.ok).toBe(true);
+    assert.isTrue(out.ok);
     expect(scout.calls).toHaveLength(1);
     expect(scout.calls[0].cypher).toBe(
       "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since AND t.indexed_at <= $until RETURN t.label AS label,u.id AS pubky,count(*) AS count ORDER BY count DESC LIMIT 10",
     );
     expect(scout.calls[0].params).toMatchObject({ user: OTHER, since: SINCE, until: TEST_NOW, owner: TEST_OWNER });
-    if (out.ok) {
-      expect(out.result.evidence.map((item) => item.label)).toEqual(["bitcoin"]);
-      // Window comes from the executed parameters, never from the model label.
-      expect(out.result.scope?.time).toMatchObject({
-        since_ms: SINCE * 1000,
-        until_ms: TEST_NOW * 1000,
-        label: expect.stringMatching(/^last 30 days \(.* UTC\)$/),
-        source: "explicit",
-      });
-    }
+    expect(out.result.evidence.map((item) => item.label)).toEqual(["bitcoin"]);
+    // Window comes from the executed parameters, never from the model label.
+    expect(out.result.scope?.time).toMatchObject({
+      since_ms: SINCE * 1000,
+      until_ms: TEST_NOW * 1000,
+      label: expect.stringMatching(/^last 30 days \(.* UTC\)$/),
+      source: "explicit",
+    });
     expect(askTelemetry(info)).toMatchObject({ plan_kind: "cypher" });
   });
 
@@ -382,10 +378,10 @@ describe("runAsk dispatches every conversational plan kind", () => {
       SUMMARY,
     ]);
     const out = await ask("zxqv three", brain.brain, client, "kind-chain");
-    expect(out.ok).toBe(true);
+    assert.isTrue(out.ok);
     expect(calls).toHaveLength(2);
     expect(calls[1].params.user).toBe(OTHER);
-    if (out.ok) expect(out.result.evidence.map((item) => item.label)).toEqual(["Ada", "bitcoin"]);
+    expect(out.result.evidence.map((item) => item.label)).toEqual(["Ada", "bitcoin"]);
     expect(askTelemetry(info)).toMatchObject({ plan_kind: "chain", chain_len: 2 });
   });
 
@@ -420,15 +416,13 @@ describe("runAsk dispatches every conversational plan kind", () => {
       undefined,
       webSearch,
     );
-    expect(out.ok).toBe(true);
+    assert.isTrue(out.ok);
     expect(calls).toBe(1);
     expect(receivedQuery).toBe(question);
     expect(scout.calls).toHaveLength(0);
-    if (out.ok) {
-      expect(out.result.tool_trace_summary).toMatchObject({ tools: ["web"], call_count: 1 });
-      expect(out.result.citations).toEqual([{ kind: "web", title: "Lightning news", url: source }]);
-      expect(out.result.basis).toBe("knowledge");
-    }
+    expect(out.result.tool_trace_summary).toMatchObject({ tools: ["web"], call_count: 1 });
+    expect(out.result.citations).toEqual([{ kind: "web", title: "Lightning news", url: source }]);
+    expect(out.result.basis).toBe("knowledge");
 
     process.env.PUBCHI_BASIS_V2 = "1";
     const v2 = await ask(
@@ -444,11 +438,9 @@ describe("runAsk dispatches every conversational plan kind", () => {
       undefined,
       webSearch,
     );
-    expect(v2.ok).toBe(true);
-    if (v2.ok) {
-      expect(v2.result.citations).toEqual([{ kind: "web", title: "Lightning news", url: source }]);
-      expect(v2.result.basis).toBe("web");
-    }
+    assert.isTrue(v2.ok);
+    expect(v2.result.citations).toEqual([{ kind: "web", title: "Lightning news", url: source }]);
+    expect(v2.result.basis).toBe("web");
     delete process.env.PUBCHI_BASIS_V2;
 
     const unavailable = await ask(
@@ -464,12 +456,10 @@ describe("runAsk dispatches every conversational plan kind", () => {
       undefined,
       { search: async () => ({ error: "WEB_UNAVAILABLE" }) },
     );
-    expect(unavailable.ok).toBe(true);
-    if (unavailable.ok) {
-      expect(unavailable.result.summary).toBe("I couldn't check the live web right now. I can still answer from what I know.");
-      expect(unavailable.result.tool_trace_summary).toMatchObject({ tools: [], call_count: 0 });
-      expect(unavailable.result.citations).toBeUndefined();
-    }
+    assert.isTrue(unavailable.ok);
+    expect(unavailable.result.summary).toBe("I couldn't check the live web right now. I can still answer from what I know.");
+    expect(unavailable.result.tool_trace_summary).toMatchObject({ tools: [], call_count: 0 });
+    expect(unavailable.result.citations).toBeUndefined();
   });
 
   it("answer: returns the planner text with no graph lookup", async () => {
@@ -478,13 +468,11 @@ describe("runAsk dispatches every conversational plan kind", () => {
     const text = "Do you mean people you follow, your 2-hop network, or the whole graph?";
     const brain = scriptedBrain([JSON.stringify({ kind: "answer", text, basis: "model", reason: "clarify" }), SUMMARY]);
     const out = await ask("zxqv four", brain.brain, scout.client, "kind-answer");
-    expect(out.ok).toBe(true);
+    assert.isTrue(out.ok);
     expect(scout.calls).toHaveLength(0);
-    if (out.ok) {
-      expect(out.result.summary).toBe(text);
-      expect(out.result.evidence).toEqual([]);
-      expect(out.result.scope?.graph).toEqual({ kind: "none" });
-    }
+    expect(out.result.summary).toBe(text);
+    expect(out.result.evidence).toEqual([]);
+    expect(out.result.scope?.graph).toEqual({ kind: "none" });
     expect(askTelemetry(info)).toMatchObject({ plan_kind: "answer", scope_kind: "none" });
   });
 
@@ -503,17 +491,15 @@ describe("runAsk dispatches every conversational plan kind", () => {
       SUMMARY,
     ]);
     const out = await ask("zxqv five", brain.brain, scout.client, "kind-feed");
-    expect(out.ok).toBe(true);
+    assert.isTrue(out.ok);
     expect(scout.calls).toHaveLength(0);
-    if (out.ok) {
-      expect(out.result.summary).toBe("I drafted a feed from that request. Open the feed builder to review and save it.");
-      expect(out.feedProposal).toMatchObject({
-        version: 2,
-        mode: "create",
-        feed: { name: "Bitcoin scaling", feed: { tags: ["bitcoin"], reach: "wot", sort: "recent", layout: "wide" } },
-      });
-      expect(out.result.scope?.graph).toEqual({ kind: "none" });
-    }
+    expect(out.result.summary).toBe("I drafted a feed from that request. Open the feed builder to review and save it.");
+    expect(out.feedProposal).toMatchObject({
+      version: 2,
+      mode: "create",
+      feed: { name: "Bitcoin scaling", feed: { tags: ["bitcoin"], reach: "wot", sort: "recent", layout: "wide" } },
+    });
+    expect(out.result.scope?.graph).toEqual({ kind: "none" });
     const telemetry = askTelemetry(info);
     expect(telemetry).toMatchObject({ plan_kind: "feed" });
     const breakdown = telemetry.cost_breakdown as Record<string, number>;
@@ -527,12 +513,10 @@ describe("runAsk dispatches every conversational plan kind", () => {
       SUMMARY,
     ]);
     const out = await ask("zxqv six", brain.brain, scout.client, "kind-feed-invalid");
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.summary).toBe(
-        "I couldn't turn that into a feed this App can author. Try naming tags, reach, sort, and layout.",
-      );
-    }
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toBe(
+      "I couldn't turn that into a feed this App can author. Try naming tags, reach, sort, and layout.",
+    );
   });
 
   it("cypher denied by the canonical guard degrades to the composer copy, not an outage", async () => {
@@ -549,11 +533,9 @@ describe("runAsk dispatches every conversational plan kind", () => {
     ]);
     // The raw-Cypher kill switch is off, so the guard refuses the composed query.
     const out = await ask("zxqv two", brain.brain, scout.client, "guard-off", false);
-    expect(out.ok).toBe(true);
+    assert.isTrue(out.ok);
     expect(scout.calls).toHaveLength(0);
-    if (out.ok) {
-      expect(out.result.summary).toBe("I couldn't make a safe read-only query for that request. I did not run it.");
-    }
+    expect(out.result.summary).toBe("I couldn't make a safe read-only query for that request. I did not run it.");
   });
 
   it("cypher with the composer flag off degrades to the composer copy, not unsupported", async () => {
@@ -570,11 +552,9 @@ describe("runAsk dispatches every conversational plan kind", () => {
       SUMMARY,
     ]);
     const out = await ask("zxqv two", brain.brain, scout.client, "composer-off");
-    expect(out.ok).toBe(true);
+    assert.isTrue(out.ok);
     expect(scout.calls).toHaveLength(0);
-    if (out.ok) {
-      expect(out.result.summary).toBe("I couldn't make a safe read-only query for that request. I did not run it.");
-    }
+    expect(out.result.summary).toBe("I couldn't make a safe read-only query for that request. I did not run it.");
   });
 });
 
@@ -598,13 +578,11 @@ describe("planner failure copies reach the answer", () => {
     const scout = scoutStub();
     const brain = scriptedBrain(["not json", "still not json", SUMMARY]);
     const out = await ask("zxqv seven", brain.brain, scout.client, "copy-invalid");
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.summary).toBe(
-        "I couldn’t turn that into a safe graph query. Try naming a person, tag, time window, or whether you mean your network or the whole graph.",
-      );
-      expect(out.result.scope?.graph).toEqual({ kind: "none" });
-    }
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toBe(
+      "I couldn’t turn that into a safe graph query. Try naming a person, tag, time window, or whether you mean your network or the whole graph.",
+    );
+    expect(out.result.scope?.graph).toEqual({ kind: "none" });
   });
 
   it("planner timeout leaves the quick actions untouched", async () => {
@@ -618,10 +596,8 @@ describe("planner failure copies reach the answer", () => {
       },
     } as unknown as Brain;
     const out = await ask("zxqv eight", brain, scout.client, "copy-timeout");
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.summary).toBe("I can’t interpret a custom question right now. The quick actions still work.");
-    }
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toBe("I can’t interpret a custom question right now. The quick actions still work.");
 
     // The deterministic chip route still answers with the same planner unavailable.
     // Chip routing derives its window from the request clock, so it needs epoch ms.
@@ -634,8 +610,8 @@ describe("planner failure copies reach the answer", () => {
       nlqOpts: nlqOpts(scout.client),
       brain,
     });
-    expect(chip.ok).toBe(true);
-    if (chip.ok) expect(chip.result.evidence.length).toBeGreaterThan(0);
+    assert.isTrue(chip.ok);
+    expect(chip.result.evidence.length).toBeGreaterThan(0);
   });
 
   it("clarification and out-of-scope answers pass through verbatim", async () => {
@@ -646,8 +622,8 @@ describe("planner failure copies reach the answer", () => {
       const scout = scoutStub();
       const brain = scriptedBrain([JSON.stringify({ kind: "answer", text, basis: "model", reason }), SUMMARY]);
       const out = await ask("zxqv nine", brain.brain, scout.client, `copy-${reason}`);
-      expect(out.ok).toBe(true);
-      if (out.ok) expect(out.result.summary).toBe(text);
+      assert.isTrue(out.ok);
+      expect(out.result.summary).toBe(text);
     }
   });
 
@@ -666,10 +642,8 @@ describe("planner failure copies reach the answer", () => {
       SUMMARY,
     ]);
     const out = await ask("zxqv two", brain.brain, client, "copy-scout-timeout");
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.summary).toContain("No answer was inferred");
-    }
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toContain("No answer was inferred");
   });
 
   it("partial chain names the completed and failed steps", async () => {
@@ -702,14 +676,12 @@ describe("planner failure copies reach the answer", () => {
       SUMMARY,
     ]);
     const out = await ask("zxqv three", brain.brain, client, "copy-partial");
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.summary).toBe(
-        "I completed step 1 (ranked taggers) but step 2 (their tags) timed out; I can't answer the second part yet.",
-      );
-      expect(out.result.evidence.map((item) => item.label)).toEqual(["Ada"]);
-      expect(out.result.scope?.complete).toBe(false);
-    }
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toBe(
+      "I completed step 1 (ranked taggers) but step 2 (their tags) timed out; I can't answer the second part yet.",
+    );
+    expect(out.result.evidence.map((item) => item.label)).toEqual(["Ada"]);
+    expect(out.result.scope?.complete).toBe(false);
   });
 
   it("empty valid result states what was searched", async () => {
@@ -719,8 +691,8 @@ describe("planner failure copies reach the answer", () => {
       SUMMARY,
     ]);
     const out = await ask("zxqv one", brain.brain, scout.client, "copy-empty");
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.summary).toContain("I found no evidence for this question");
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toContain("I found no evidence for this question");
   });
 
   it("summary failure keeps deterministic evidence and scope", async () => {
@@ -745,12 +717,10 @@ describe("planner failure copies reach the answer", () => {
       },
     } as unknown as Brain;
     const out = await ask("zxqv one", brain, scout.client, "copy-summary-failure");
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.summary).toContain("Scope:");
-      expect((out.result.summary.match(/Scope:/g) ?? []).length).toBe(1);
-      expect(out.result.evidence.length).toBeGreaterThan(0);
-      expect(out.result.scope?.graph).toEqual({ kind: "whole_graph" });
-    }
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toContain("Scope:");
+    expect((out.result.summary.match(/Scope:/g) ?? []).length).toBe(1);
+    expect(out.result.evidence.length).toBeGreaterThan(0);
+    expect(out.result.scope?.graph).toEqual({ kind: "whole_graph" });
   });
 });

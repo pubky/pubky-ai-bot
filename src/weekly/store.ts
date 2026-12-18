@@ -5,7 +5,7 @@ import { isoWeekKey, updatesWindow } from "./week-key.js";
 import { postIdentityKey } from "../types.js";
 import { buildStandalonePost } from "../engine/publish/post.js";
 import { standaloneMentionKey } from "../engine/publish/publisher.js";
-import { timestampMsFromPostId } from "../bot-kit/crockford.js";
+import { timestampMsFromPostId } from "@pubky/bot-kit/crockford";
 import {
   FEEDBACK_QUOTE_MAX,
   isFeedbackKind,

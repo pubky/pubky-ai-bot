@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type pg from "pg";
-import type { PersonaLedgerIdentity } from "../../src/bot-kit/policy/persona-ledger.js";
+import type { PersonaLedgerIdentity } from "@pubky/bot-kit/policy/persona-ledger";
 
 const Z_BASE32 = "ybndrfg8ejkmcpqxot1uwisza345h769";
 

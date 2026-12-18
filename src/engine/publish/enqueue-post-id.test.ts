@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { PublishStore, PublishRequestInsert } from "./publish-store.js";
 import { enqueueCollectionUpsert, enqueueStandalonePost, PersistedPostIdError } from "./publisher.js";
-import { postIdFromUnixMs, timestampMsFromPostId } from "../../bot-kit/crockford.js";
+import { postIdFromUnixMs, timestampMsFromPostId } from "@pubky/bot-kit/crockford";
 
 /** Captured from the production incident: 13-char SHA-256 hex prefix. */
 const LEGACY_HEX_ID = "528D628C576EC";

@@ -1,8 +1,8 @@
 import { isIP } from "node:net";
 import { createHash } from "node:crypto";
 import { PHASE0_BUDGETS } from "@pubky/pubchi-schemas";
-import { log } from "../bot-kit/log.js";
-import { ownerBudgetKey as scoutOwnerBudgetKey } from "../bot-kit/scout/budget.js";
+import { log } from "@pubky/bot-kit/log";
+import { ownerBudgetKey as scoutOwnerBudgetKey } from "@pubky/bot-kit/scout/budget";
 
 const LOOPBACK_IPS = new Set(["127.0.0.1", "::1"]);
 

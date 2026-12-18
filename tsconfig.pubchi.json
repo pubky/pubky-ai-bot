@@ -1,6 +1,17 @@
 {
   "extends": "./tsconfig.json",
-  "references": [{ "path": "./packages/pubchi-schemas" }],
-  "compilerOptions": { "outDir": "dist-pubchi" },
-  "include": ["src/pubchi-main.ts"]
+  "references": [
+    {
+      "path": "./packages/bot-kit"
+    },
+    {
+      "path": "./packages/pubchi-schemas"
+    }
+  ],
+  "compilerOptions": {
+    "outDir": "dist-pubchi"
+  },
+  "include": [
+    "src/pubchi-main.ts"
+  ]
 }

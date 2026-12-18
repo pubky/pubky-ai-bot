@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "../db.js";
-import type { PersonaLedgerIdentity } from "../bot-kit/policy/persona-ledger.js";
-import { reserveWebCall, finalizeWebCall } from "../bot-kit/web/budget.js";
-import { releaseScoutCall, reserveScoutCall } from "../bot-kit/scout/budget.js";
+import type { PersonaLedgerIdentity } from "@pubky/bot-kit/policy/persona-ledger";
+import { reserveWebCall, finalizeWebCall } from "@pubky/bot-kit/web/budget";
+import { releaseScoutCall, reserveScoutCall } from "@pubky/bot-kit/scout/budget";
 import {
   cleanStaleVisualReservations,
   releaseTextTokens,

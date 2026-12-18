@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { executeConversationalPlan, executeTrendingFallback } from "./plan-executor.js";
-import { ScoutCallBudgetError, ScoutCallMeter } from "../bot-kit/scout/budget.js";
-import { ScoutToolError } from "../bot-kit/scout/client.js";
+import { ScoutCallBudgetError, ScoutCallMeter } from "@pubky/bot-kit/scout/budget";
+import { ScoutToolError } from "@pubky/bot-kit/scout/client";
 import { renderExecutionWindow } from "./execution-scope.js";
 
 const scope = {

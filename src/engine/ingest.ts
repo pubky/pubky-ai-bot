@@ -1,8 +1,8 @@
 import type { Server } from "node:http";
 import { isDeepStrictEqual } from "node:util";
-import { log, withMention } from "../bot-kit/log.js";
-import { mentionKey, postIdentityKey, skipStaleFirstBoot, type Notification } from "../bot-kit/types.js";
-import { awaitWithGrace } from "../bot-kit/shutdown.js";
+import { log, withMention } from "@pubky/bot-kit/log";
+import { mentionKey, postIdentityKey, skipStaleFirstBoot, type Notification } from "@pubky/bot-kit/types";
+import { awaitWithGrace } from "@pubky/bot-kit/shutdown";
 import type { CursorState, IngestStore, MaintenanceWindow } from "./queue/ingest-store.js";
 import { isInMaintenanceWindow, type NotificationPageClient } from "./maintenance.js";
 

@@ -8,10 +8,10 @@ import {
   type parseFeedProposal,
   type TenantV1,
 } from "@pubky/pubchi-schemas";
-import type { Brain } from "../bot-kit/brain/types.js";
+import type { Brain } from "@pubky/bot-kit/brain/types";
 import type { ServiceErrorCode } from "./codes.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";
-import { estimateBrainTokens, reportedUsageTokens } from "../bot-kit/brain/usage.js";
+import { estimateBrainTokens, reportedUsageTokens } from "@pubky/bot-kit/brain/usage";
 import { pubchiFeedProposalV2Enabled } from "./env.js";
 
 type FeedProposal = Extract<ReturnType<typeof parseFeedProposal>, { ok: true }>["value"];

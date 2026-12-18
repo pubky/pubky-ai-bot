@@ -1,1 +1,1 @@
-export * from "../bot-kit/scout/budget.js";
+export * from "@pubky/bot-kit/scout/budget";

@@ -1,13 +1,13 @@
-import { ConversationalPlan, type PlanRef } from "../bot-kit/nlq/conversational-plan.js";
-import { composeCypher, revalidateResolvedParams, type ComposeInput, type ComposeOk } from "../bot-kit/scout/composer.js";
-import { ScoutCallBudgetError, type ComposedQueryBudget, type ScoutCallMeter } from "../bot-kit/scout/budget.js";
-import type { ExecutionScope, PlanExecution, PlanExecutorTool } from "../bot-kit/nlq/plan-port.js";
+import { ConversationalPlan, type PlanRef } from "@pubky/bot-kit/nlq/conversational-plan";
+import { composeCypher, revalidateResolvedParams, type ComposeInput, type ComposeOk } from "@pubky/bot-kit/scout/composer";
+import { ScoutCallBudgetError, type ComposedQueryBudget, type ScoutCallMeter } from "@pubky/bot-kit/scout/budget";
+import type { ExecutionScope, PlanExecution, PlanExecutorTool } from "@pubky/bot-kit/nlq/plan-port";
 import { executionScope, mergeExecutionScopes, scopeForNoLookup } from "./execution-scope.js";
 import { parseConversationalPlanForPubchi } from "./conversational-plan.js";
-import type { RemoteKnowledgeClient } from "../bot-kit/knowledge/remote-client.js";
+import type { RemoteKnowledgeClient } from "@pubky/bot-kit/knowledge/remote-client";
 import { screenAskUntrusted } from "./screen.js";
 import type { PubchiKnowledgeBudget } from "./knowledge-budget.js";
-import { normalizeForMatching } from "../bot-kit/security/injection-detector.js";
+import { normalizeForMatching } from "@pubky/bot-kit/security/injection-detector";
 
 export type { ExecutionScope, PlanExecution, PlanExecutorTool };
 
@@ -253,12 +253,13 @@ async function executeAction(
       scopeKind: action.scope.graph.kind,
     });
     if (!composed.ok) throw new PlanStepError("COMPOSER_DENIED");
-    const execute = opts.tools.query_graph.executeComposed ?? opts.tools.query_graph.execute;
-    const result = await execute({
+    const graph = opts.tools.query_graph;
+    const input = {
       cypher: composed.cypher,
       params: composed.params,
       limit: composed.limit,
-    } as never);
+    } as never;
+    const result = await (graph.executeComposed ? graph.executeComposed(input) : graph.execute(input));
     const composedFailure = publicToolErrorCode(result);
     // The canonical guard is the last word on a composed query: when it refuses
     // one the composer approved, the answer is the denial copy, not an outage.

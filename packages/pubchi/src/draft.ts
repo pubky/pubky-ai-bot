@@ -13,13 +13,13 @@ import {
   type TenantV1,
   canonicalJson,
 } from "@pubky/pubchi-schemas";
-import type { Brain } from "../bot-kit/brain/types.js";
-import type { RemoteKnowledgeClient } from "../bot-kit/knowledge/remote-client.js";
-import { InjectionDetector } from "../bot-kit/security/injection-detector.js";
-import { scanForSecrets } from "../bot-kit/security/secret-scrub.js";
-import { normalizePubchiCourtesyPrefix } from "../bot-kit/nlq/planner.js";
-import { canonicalNexusPostUri } from "../bot-kit/nexus/nexus.js";
-import { log } from "../bot-kit/log.js";
+import type { Brain } from "@pubky/bot-kit/brain/types";
+import type { RemoteKnowledgeClient } from "@pubky/bot-kit/knowledge/remote-client";
+import { InjectionDetector } from "@pubky/bot-kit/security/injection-detector";
+import { scanForSecrets } from "@pubky/bot-kit/security/secret-scrub";
+import { normalizePubchiCourtesyPrefix } from "@pubky/bot-kit/nlq/planner";
+import { canonicalNexusPostUri } from "@pubky/bot-kit/nexus/nexus";
+import { log } from "@pubky/bot-kit/log";
 import type { ServiceErrorCode } from "./codes.js";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
 import { screenAskUntrusted } from "./screen.js";

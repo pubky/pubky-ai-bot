@@ -1,6 +1,6 @@
-import { InjectionDetector, normalizeForMatching } from "../bot-kit/security/injection-detector.js";
-import { isValidTagLabel, rejectOpenTagReason } from "../bot-kit/tags/policy.js";
-import { isDeniedPersonTag, isDeniedSlurTag, isPubkyIdTag } from "../bot-kit/tags/denylist.js";
+import { InjectionDetector, normalizeForMatching } from "@pubky/bot-kit/security/injection-detector";
+import { isValidTagLabel, rejectOpenTagReason } from "@pubky/bot-kit/tags/policy";
+import { isDeniedPersonTag, isDeniedSlurTag, isPubkyIdTag } from "@pubky/bot-kit/tags/denylist";
 import { isCanonicalPublicEvidenceUri } from "@pubky/pubchi-schemas";
 
 export type TaintedField = {

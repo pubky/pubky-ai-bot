@@ -10,7 +10,7 @@ import { extraTsquery } from "../../src/knowledge/query.js";
 import { retrieveKnowledge } from "../../src/knowledge/retrieve.js";
 import { KnowledgeStore } from "../../src/knowledge/store.js";
 import { JEB_RETRIEVAL_CONFIG } from "../../src/knowledge/retrieval-config.js";
-import { KnowledgeStore as KitKnowledgeStore } from "../../packages/bot-kit/src/knowledge/store.js";
+import { KnowledgeStore as KitKnowledgeStore } from "@pubky/bot-kit/knowledge/store";
 import { extraTsquery as preMoveExtraTsquery } from "./pre-move/query.js";
 import type { SourceEntry } from "../../src/knowledge/types.js";
 import { retrieveKnowledge as preMoveRetrieve } from "./pre-move/retrieve.js";

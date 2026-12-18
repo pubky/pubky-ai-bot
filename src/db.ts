@@ -28,7 +28,7 @@ import {
   setSwitch as setSwitchSql,
   switchOn as switchOnSql,
   type SwitchStore,
-} from "./bot-kit/queue/switch-store.js";
+} from "@pubky/bot-kit/queue/switch-store";
 
 export { switchOnSql };
 import {
@@ -92,7 +92,7 @@ import {
   type CollectionQueue,
   type PublishStore,
 } from "./engine/publish/publish-store.js";
-import { insertWebQuery as insertWebQuerySql, type WebQueryInsert, type WebStore } from "./bot-kit/web/web-store.js";
+import { insertWebQuery as insertWebQuerySql, type WebQueryInsert, type WebStore } from "@pubky/bot-kit/web/web-store";
 import {
   listArtifactTags as listArtifactTagsSql,
   markSelfTagsDone as markSelfTagsDoneSql,

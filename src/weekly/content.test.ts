@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { postIdFromUnixMs } from "../bot-kit/crockford.js";
+import { postIdFromUnixMs } from "@pubky/bot-kit/crockford";
 import { feedbackItemInWindow, isUnusableContent } from "./content.js";
 import { JEB_PUBKY, type FeedbackItem } from "./types.js";
 import { feedbackWindow } from "./week-key.js";

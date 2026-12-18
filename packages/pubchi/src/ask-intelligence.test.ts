@@ -1,8 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { assert, describe, expect, it, vi } from "vitest";
 import { renderExecutionScope, runAsk } from "./ask.js";
 import { countingBrain, TEST_NOW, TEST_OWNER, testTenant } from "./test-helpers.js";
-import { nlqResult } from "../bot-kit/nlq/types.js";
-import { log } from "../bot-kit/log.js";
+import { nlqResult } from "@pubky/bot-kit/nlq/types";
+import { log } from "@pubky/bot-kit/log";
 
 const USER = TEST_OWNER;
 
@@ -37,14 +37,12 @@ describe("Pubchi ask intelligence", () => {
       nlqOpts: {} as never,
       brain: countingBrain(() => JSON.stringify({ summary: "Summary." })).brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.evidence.map((item) => item.section)).toEqual([
-        "followed_posts",
-        "replies_to_you",
-        "tags_on_you",
-      ]);
-    }
+    assert.isTrue(out.ok);
+    expect(out.result.evidence.map((item) => item.section)).toEqual([
+      "followed_posts",
+      "replies_to_you",
+      "tags_on_you",
+    ]);
   });
 
   it("omits source sections on non-C3 routes", async () => {
@@ -57,8 +55,8 @@ describe("Pubchi ask intelligence", () => {
       nlqOpts: {} as never,
       brain: countingBrain(() => JSON.stringify({ summary: "Summary." })).brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.evidence.every((item) => item.section === undefined)).toBe(true);
+    assert.isTrue(out.ok);
+    expect(out.result.evidence.every((item) => item.section === undefined)).toBe(true);
   });
 
   it("returns the exact Scout-timeout copy", async () => {
@@ -77,13 +75,11 @@ describe("Pubchi ask intelligence", () => {
       nlqOpts: {} as never,
       brain: countingBrain(() => "unused").brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.summary).toBe(
-        "The graph lookup timed out before I had enough evidence. No answer was inferred. Try a smaller window or scope.",
-      );
-      expect(out.result.scope?.complete).toBe(false);
-    }
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toBe(
+      "The graph lookup timed out before I had enough evidence. No answer was inferred. Try a smaller window or scope.",
+    );
+    expect(out.result.scope?.complete).toBe(false);
   });
 
   it("returns the exact empty-valid-result copy", async () => {
@@ -102,8 +98,8 @@ describe("Pubchi ask intelligence", () => {
       nlqOpts: {} as never,
       brain: countingBrain(() => "unused").brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.summary).toContain("I found no evidence for this question");
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toContain("I found no evidence for this question");
   });
 
   it("keeps deterministic evidence and scope when summary generation fails", async () => {
@@ -117,11 +113,9 @@ describe("Pubchi ask intelligence", () => {
       nlqOpts: {} as never,
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.summary).toContain("The users in this result, ranked by followers (highest first), are Ada (7 followers)");
-      expect(out.result.summary).toContain("last 30 days");
-    }
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toContain("The users in this result, ranked by followers (highest first), are Ada (7 followers)");
+    expect(out.result.summary).toContain("last 30 days");
   });
 
   it("redacts question, context, rationale, and Cypher from pubchi_ask telemetry", async () => {
@@ -186,8 +180,8 @@ describe("Pubchi ask intelligence", () => {
       ownerContext: { instructions: "Use a calm tone." },
       brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.settlementTokens).toBe(18);
+    assert.isTrue(out.ok);
+    expect(out.settlementTokens).toBe(18);
   });
 
   it("runs and accepts the bounded owner-context style pass", async () => {
@@ -202,9 +196,9 @@ describe("Pubchi ask intelligence", () => {
       ownerContext: { instructions: "Use a calm tone." },
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
+    assert.isTrue(out.ok);
     expect(brain.calls).toBe(1);
-    if (out.ok) expect(out.result.summary).toBe("The answer is Ada (7). (in the last 30 days across the whole graph).");
+    expect(out.result.summary).toBe("The answer is Ada (7). (in the last 30 days across the whole graph).");
     expect(brain.lastMaxOutputTokens).toBe(250);
   });
 
@@ -220,8 +214,8 @@ describe("Pubchi ask intelligence", () => {
       ownerContext: { instructions: "Use a calm tone." },
       brain: brain.brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) expect(out.result.summary).toContain("Ada (7 followers)");
+    assert.isTrue(out.ok);
+    expect(out.result.summary).toContain("Ada (7 followers)");
   });
 
   it("renders metadata scopes and ignores model labels", () => {
@@ -258,10 +252,9 @@ describe("Pubchi ask intelligence", () => {
       nlqOpts: {} as never,
       brain: countingBrain(() => "unused").brain,
     });
-    expect(out.ok).toBe(true);
-    if (out.ok) {
-      expect(out.result.scope.graph.kind).toBe("owner_network");
-      expect(out.result.summary).not.toContain("whole graph");
-    }
+    assert.isTrue(out.ok);
+    assert(out.result.scope);
+    expect(out.result.scope.graph.kind).toBe("owner_network");
+    expect(out.result.summary).not.toContain("whole graph");
   });
 });

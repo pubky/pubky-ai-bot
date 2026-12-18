@@ -3,7 +3,7 @@ import type { Store } from "../db.js";
 import { log } from "../log.js";
 import type { Nexus } from "../nexus.js";
 import { parsePostUri, postIdentityKey } from "../types.js";
-import { postTimestampMs } from "../bot-kit/crockford.js";
+import { postTimestampMs } from "@pubky/bot-kit/crockford";
 import { classifyFeedbackPost } from "./classify.js";
 import { isJebAuthor, isUnusableContent } from "./content.js";
 import { mentionUrisFromNotifications } from "./gather.js";

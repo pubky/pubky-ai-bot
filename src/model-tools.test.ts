@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { completionJson, startFakeOpenAI } from "../tests/fake-openai.js";
 import { createToolLoop } from "./engine/answer/tool-loop.js";
-import { createHostedMoonshotBrain } from "./bot-kit/brain/index.js";
+import { createHostedMoonshotBrain } from "@pubky/bot-kit/brain";
 import { estimateModelCallHardUpperBound } from "./model-call-budget.js";
 
 function toolRequest(args: unknown) {

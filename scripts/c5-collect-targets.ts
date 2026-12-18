@@ -1,7 +1,7 @@
-// From the repository root, run npm run build:schemas before this standalone script.
+// From the repository root, run npm run build:workspaces before this standalone script.
 import { buildUri } from "pubky-social-specs";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { Nexus } from "../packages/bot-kit/src/nexus/nexus.js";
+import { Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { snapshotProjection, snapshotSha256 } from "@pubky/pubchi-schemas";
 
 const productionHost = process.env.C5_NEXUS_URL ?? "https://nexus.pubky.app";

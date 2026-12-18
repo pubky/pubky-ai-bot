@@ -16,7 +16,7 @@ import {
   type EmbedDtype,
   type EmbedRuntime,
   type KnowledgeUnavailablePayload,
-} from "../bot-kit/knowledge/embed.js";
+} from "@pubky/bot-kit/knowledge/embed";
 
 export {
   assertDimension,

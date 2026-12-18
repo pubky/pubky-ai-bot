@@ -4,6 +4,18 @@
     "outDir": "dist-contract",
     "rootDir": "src"
   },
-  "include": ["src/contract-adapter.ts"],
-  "exclude": ["src/**/*.test.ts"]
+  "include": [
+    "src/contract-adapter.ts"
+  ],
+  "exclude": [
+    "src/**/*.test.ts"
+  ],
+  "references": [
+    {
+      "path": "./packages/bot-kit"
+    },
+    {
+      "path": "./packages/pubchi-schemas"
+    }
+  ]
 }

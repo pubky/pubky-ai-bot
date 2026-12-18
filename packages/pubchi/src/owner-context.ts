@@ -1,5 +1,5 @@
 import { isPubkyId, scanForbiddenPublicState } from "@pubky/pubchi-schemas";
-import { log } from "../bot-kit/log.js";
+import { log } from "@pubky/bot-kit/log";
 import { screenAskUntrusted } from "./screen.js";
 
 const OWNER_CONTEXT_MAX_CHARS = 2600;
