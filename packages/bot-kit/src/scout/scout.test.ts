@@ -5,7 +5,7 @@ import path from "node:path";
 import { Store } from "../../../../apps/jeb/src/db.js";
 import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
 import { toolsForIntent } from "../../../../apps/jeb/src/intent.js";
-import { ScoutClient, setScoutBackoff, ScoutToolError, sha256 } from "./client.js";
+import { ScoutClient, setScoutBackoff, sha256 } from "./client.js";
 import { createScoutTools } from "./tools.js";
 import {
   allTemplateCyphers,
@@ -1293,13 +1293,15 @@ describe("stage1 scout tools (12f)", () => {
     const { followPathParams, trustViewParams, topPostsParams, mentionsOfParams, profileCardParams } =
       await import("./tools.js");
     expect(followPathParams.parse({ a: USER, b: USERB, max_hops: 3 }).max_hops).toBe(3);
-    expect(() => followPathParams.parse({ a: USER, b: USERB, max_hops: 4 })).toThrow();
+    expect(() => followPathParams.parse({ a: USER, b: USERB, max_hops: 4 })).toThrow("max_hops");
     expect(topPostsParams.parse({ metric: "bookmarks" }).metric).toBe("bookmarks");
-    expect(() => topPostsParams.parse({ metric: "likes" })).toThrow();
+    expect(() => topPostsParams.parse({ metric: "likes" })).toThrow("metric");
     expect(mentionsOfParams.parse({ pubky: USER }).pubky).toBe(USER);
     expect(profileCardParams.parse({ pubky: USER, asker: USERB }).asker).toBe(USERB);
-    expect(() => trustViewParams.parse({ asker: USER })).toThrow();
-    expect(() => trustViewParams.parse({ asker: USER, target: USER, topic: "x" })).toThrow();
+    expect(() => trustViewParams.parse({ asker: USER })).toThrow("provide exactly one of target or topic");
+    expect(() => trustViewParams.parse({ asker: USER, target: USER, topic: "x" })).toThrow(
+      "provide exactly one of target or topic",
+    );
     expect(trustViewParams.parse({ asker: USER, target: USERB }).target).toBe(USERB);
     expect(trustViewParams.parse({ asker: USER, topic: "bitcoin" }).topic).toBe("bitcoin");
   });
@@ -1489,5 +1491,3 @@ describe("stage1 scout tools (12f)", () => {
     await store.close();
   });
 });
-
-void ScoutToolError;

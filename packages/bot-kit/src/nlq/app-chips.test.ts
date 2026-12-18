@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, afterEach } from "vitest";
+import { assert, describe, expect, it, beforeEach, afterEach } from "vitest";
 import { loadGoldenScoutGraph } from "../scout/schema-model.js";
 import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "../scout/schema-cache.js";
 import { classifyIntent, WHAT_DID_I_MISS, type IntentRegexTables } from "./intent.js";
@@ -51,8 +51,8 @@ describe("Pubchi App chip routing", () => {
       { question, asker: OWNER, pubchiMode: true, now_ms: 1_757_500_000_000 },
       { tables: TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
     );
-    expect(result, JSON.stringify(result)).toMatchObject({ ok: true });
-    if (result.ok) expect(result.planned[0]?.tool).toBe(tool);
+    assert.isTrue(result.ok, JSON.stringify(result));
+    expect(result.planned[0]?.tool).toBe(tool);
   });
 
   it("routes the same App permalink to the post namespace of each caller", async () => {
@@ -140,15 +140,15 @@ describe("Pubchi App chip routing", () => {
       { question: "What are people posting about bitcoin?", asker: OWNER, pubchiMode: true, now_ms: 1_757_500_000_000 },
       { tables: TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
     );
-    expect(graph).toMatchObject({ ok: true });
-    if (graph.ok) expect(graph.planned[0]?.tool).toBe("get_topic_brief");
+    assert.isTrue(graph.ok);
+    expect(graph.planned[0]?.tool).toBe("get_topic_brief");
 
     const jeb = await planNlq(
       { question: "explain pubky using nexus scout", now_ms: 1_757_500_000_000 },
       { tables: INTENT_REGEX_TABLES, client: { schema: async () => loadGoldenScoutGraph() }, rawEnabled: false },
     );
-    expect(jeb).toMatchObject({ ok: true });
-    if (jeb.ok) expect(jeb.planned[0]?.tool).toBe("get_emerging_topics");
+    assert.isTrue(jeb.ok);
+    expect(jeb.planned[0]?.tool).toBe("get_emerging_topics");
   });
 
   it.each(["who tagged bitcoin", "please tell me who tagged bitcoin", "what did I miss in the bitcoin price"])(
