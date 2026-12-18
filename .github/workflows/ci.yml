@@ -6,6 +6,8 @@ on:
       - deploy/pubchi-v1
       - main
   pull_request:
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -38,7 +40,7 @@ jobs:
         run: npm run check:workspaces
       - name: Lint and check formatting for changed files
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           FORCED: ${{ github.event.forced }}
         run: |
           # A new or force-pushed deployment branch may have no reachable previous commit.
