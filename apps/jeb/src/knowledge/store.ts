@@ -5,14 +5,14 @@ import {
   SUSPECT_SCORE_FACTOR,
   type ExplainHit,
 } from "@pubky/bot-kit/knowledge/store";
-import { HISTORICAL_CUES, JEB_RETRIEVAL_CONFIG } from "./retrieval-config.js";
+import { HISTORICAL_CUES, PUBKY_RETRIEVAL_CONFIG } from "@pubky/bot-kit/knowledge/pubky-retrieval";
 
 export { SUSPECT_SCORE_FACTOR, type ExplainHit };
 export { HISTORICAL_CUES };
 
 export class KnowledgeStore extends KitKnowledgeStore {
   constructor(pool: pg.Pool) {
-    super(pool, JEB_RETRIEVAL_CONFIG);
+    super(pool, PUBKY_RETRIEVAL_CONFIG);
   }
 }
 

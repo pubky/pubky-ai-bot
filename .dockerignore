@@ -15,3 +15,4 @@ coverage
 *.md
 tests
 **/dist-pubchi*
+**/dist-knowledge-kit

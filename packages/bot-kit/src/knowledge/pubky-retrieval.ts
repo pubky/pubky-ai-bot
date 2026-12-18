@@ -1,8 +1,8 @@
-import type { AliasGroup, ProductCue, QueryExpansionConfig } from "@pubky/bot-kit/knowledge/query";
-import type { PathBoostRule, RetrievalConfig } from "@pubky/bot-kit/knowledge/store";
+import type { AliasGroup, ProductCue, QueryExpansionConfig } from "./query.js";
+import type { PathBoostRule, RetrievalConfig } from "./store.js";
 
 /** Pubky corpus aliases used to expand lexical tsquery (OR), not AND. */
-export const JEB_ALIAS_GROUPS: AliasGroup[] = [
+export const PUBKY_ALIAS_GROUPS: AliasGroup[] = [
   { cue: /\bhome\s*servers?\b/i, terms: ["homeserver", "homeservers"] },
   { cue: /\bpkarr\b/i, terms: ["pkarr"] },
   { cue: /\bpkdns\b/i, terms: ["pkdns", "pkarr"] },
@@ -22,7 +22,7 @@ export const JEB_ALIAS_GROUPS: AliasGroup[] = [
   { cue: /\bmarketplace streams?\b|\bfork-only\b/i, terms: ["listings", "drops", "marketplace"] },
 ];
 
-export const JEB_PRODUCT_CUES: ProductCue[] = [
+export const PUBKY_PRODUCT_CUES: ProductCue[] = [
   { cue: /\bnexus scout\b/i, tokens: ["scout"] },
   { cue: /\bpaykit\b/i, tokens: ["paykit"] },
   { cue: /\bslashtags?\b/i, tokens: ["slashtags"] },
@@ -35,19 +35,19 @@ export const JEB_PRODUCT_CUES: ProductCue[] = [
 ];
 
 /** Matches the pre-move `extraTsquery` historical test (no "used to be"). */
-export const JEB_EXPANSION_HISTORICAL_CUE = /\b(used to|originally|history|historical|deprecated|slashtags)\b/i;
+export const PUBKY_EXPANSION_HISTORICAL_CUE = /\b(used to|originally|history|historical|deprecated|slashtags)\b/i;
 
 /** Matches the pre-move `HISTORICAL_CUES` used by `isHistoricalQuery`. */
 export const HISTORICAL_CUES = /\b(used to|originally|history|historical|deprecated|slashtags|used to be)\b/i;
 
-export const JEB_QUERY_EXPANSION: QueryExpansionConfig = {
-  aliasGroups: JEB_ALIAS_GROUPS,
-  productCues: JEB_PRODUCT_CUES,
-  historicalCue: JEB_EXPANSION_HISTORICAL_CUE,
+export const PUBKY_QUERY_EXPANSION: QueryExpansionConfig = {
+  aliasGroups: PUBKY_ALIAS_GROUPS,
+  productCues: PUBKY_PRODUCT_CUES,
+  historicalCue: PUBKY_EXPANSION_HISTORICAL_CUE,
   omitAliasTermPatternWhenHistorical: /homeserver/,
 };
 
-export const JEB_PATH_BOOSTS: PathBoostRule[] = [
+export const PUBKY_PATH_BOOSTS: PathBoostRule[] = [
   {
     url: /bitkit-core\/blob\/[^/]+\/README\.md$/i,
     queryAll: [/\b(blocktank|gift|uniffi|python|bitkit-core|bindings)\b/i],
@@ -73,8 +73,8 @@ export const JEB_PATH_BOOSTS: PathBoostRule[] = [
   { url: /pubkyring/i, queryAll: [/\bring\b/, /\bkeys?\b/], factor: 1.7 },
 ];
 
-export const JEB_RETRIEVAL_CONFIG: RetrievalConfig = {
-  queryExpansion: JEB_QUERY_EXPANSION,
+export const PUBKY_RETRIEVAL_CONFIG: RetrievalConfig = {
+  queryExpansion: PUBKY_QUERY_EXPANSION,
   historicalCues: HISTORICAL_CUES,
-  pathBoosts: JEB_PATH_BOOSTS,
+  pathBoosts: PUBKY_PATH_BOOSTS,
 };

@@ -8,7 +8,7 @@ it("accepts a Docker-only Node update and rejects partial updates and a new majo
   const cwd = mkdtempSync(join(tmpdir(), "bot-node-"));
   const helper = "scripts/node-version.sh";
   const validator = "tests/docker/assert-pubchi-dockerfiles.mjs";
-  const dockerfiles = ["Dockerfile", "Dockerfile.pubchi", "Dockerfile.pubchi-migrate"];
+  const dockerfiles = ["Dockerfile", "Dockerfile.knowledge", "Dockerfile.pubchi", "Dockerfile.pubchi-migrate"];
   try {
     mkdirSync(join(cwd, "scripts"));
     mkdirSync(join(cwd, "tests/docker"), { recursive: true });
@@ -31,10 +31,13 @@ it("accepts a Docker-only Node update and rejects partial updates and a new majo
       execFileSync(process.execPath, [validator], { cwd });
     }
 
-    copyFileSync("Dockerfile.pubchi-migrate", join(cwd, "Dockerfile.pubchi-migrate"));
-    const mixed = spawnSync(process.execPath, [validator], { cwd, encoding: "utf8" });
-    expect(mixed.status).not.toBe(0);
-    expect(mixed.stderr).toContain("Dockerfile.pubchi-migrate: FROM must match pinned base digest");
+    for (const file of dockerfiles.slice(1)) {
+      update(`${major}.${minor + 1}.0`);
+      copyFileSync(file, join(cwd, file));
+      const mixed = spawnSync(process.execPath, [validator], { cwd, encoding: "utf8" });
+      expect(mixed.status).not.toBe(0);
+      expect(mixed.stderr).toContain(`${file}: FROM must match pinned base digest`);
+    }
 
     update(`${major + 1}.0.0`);
     expect(spawnSync("bash", [helper], { cwd }).status).toBe(1);

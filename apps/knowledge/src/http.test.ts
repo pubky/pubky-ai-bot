@@ -1,5 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { once } from "node:events";
+import { createRemoteKnowledgeClient } from "@pubky/bot-kit/knowledge/remote-client";
+import { KnowledgeStore } from "@pubky/bot-kit/knowledge/store";
+import type { Embedder } from "@pubky/bot-kit/knowledge/embed";
 import { Readable } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
@@ -51,12 +54,14 @@ async function post(url: string, body: unknown, headers: Record<string, string> 
 }
 
 describe("internal knowledge retrieval", () => {
-  it("requires an explicit bare private host only for an enabled endpoint", () => {
-    expect(() => assertKnowledgeEndpointConfig(false, undefined, undefined)).not.toThrow();
-    for (const host of [undefined, "", " ", "https://jeb.internal", "jeb.internal:8091", "jeb.internal/a"]) {
-      expect(() => assertKnowledgeEndpointConfig(true, TOKEN, host)).toThrow(/JEB_KNOWLEDGE_PRIVATE_HOST/);
+  it("requires an explicit bare private host and at least 32 token bytes", () => {
+    for (const token of [undefined, "", "a".repeat(31)]) {
+      expect(() => assertKnowledgeEndpointConfig(token, "knowledge.internal")).toThrow(/PUBCHI_KNOWLEDGE_TOKEN/);
     }
-    expect(() => assertKnowledgeEndpointConfig(true, TOKEN, "jeb.internal")).not.toThrow();
+    for (const host of [undefined, "", " ", "https://jeb.internal", "jeb.internal:8091", "jeb.internal/a"]) {
+      expect(() => assertKnowledgeEndpointConfig(TOKEN, host)).toThrow(/JEB_KNOWLEDGE_PRIVATE_HOST/);
+    }
+    expect(() => assertKnowledgeEndpointConfig(TOKEN, "jeb.internal")).not.toThrow();
   });
 
   it("bounds callers without evicting active limits and releases idle buckets", async () => {
@@ -99,6 +104,57 @@ describe("internal knowledge retrieval", () => {
     expect((await post(url, { query: "pubky" }, { authorization: "Bearer wrong" })).status).toBe(401);
     expect((await post(url, { query: "pubky" })).status).toBe(200);
     await new Promise<void>((resolve) => server.close(() => resolve()));
+  });
+
+  it("serves the existing client with Pubky query expansion and public, released sources only", async () => {
+    const embed = vi.fn<Embedder["embed"]>().mockResolvedValue([[1]]);
+    const search = vi.spyOn(KnowledgeStore.prototype, "hybridSearch").mockResolvedValue({
+      chunks: [
+        chunk({ status: "released" }),
+        chunk({ source_id: "excluded", confidentiality: "excluded", content: "internal" }),
+        chunk({ source_id: "proposal", status: "proposal" }),
+      ],
+      truncated: false,
+    });
+    const server = listenKnowledge({
+      pool: {} as never,
+      token: TOKEN,
+      privateHost: "127.0.0.1",
+      port: 0,
+      embedder: { modelId: "fixture", dim: 1, embed },
+    });
+    try {
+      await once(server, "listening");
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("not listening");
+      const client = createRemoteKnowledgeClient({ baseUrl: "http://127.0.0.1:" + address.port, token: TOKEN });
+      const payload = await client.search("pkdns", 3);
+      expect(embed).toHaveBeenCalledWith(["pkdns pkdns pkarr"]);
+      expect(search).toHaveBeenCalledWith(
+        expect.objectContaining({
+          query: "pkdns",
+          k: 3,
+          statuses: ["canonical", "released"],
+          confidentiality: "public",
+        }),
+      );
+      expect(payload).toEqual({
+        audience: "public",
+        chunks: [
+          {
+            title: "intro",
+            url: "https://pubky.org/docs/intro.md",
+            source_id: "docs-intro",
+            corpus_version: "2026-09",
+            snippet: "Public Pubky documentation.",
+          },
+        ],
+        truncated: true,
+      });
+    } finally {
+      search.mockRestore();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("rate-limits a caller at ten requests per second", async () => {

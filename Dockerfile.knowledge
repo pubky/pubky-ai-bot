@@ -1,0 +1,46 @@
+# Private, read-only knowledge service.
+FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e AS build
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+COPY package.json package-lock.json ./
+COPY apps/jeb/package.json ./apps/jeb/package.json
+COPY apps/knowledge/package.json ./apps/knowledge/package.json
+COPY apps/pubchi/package.json ./apps/pubchi/package.json
+COPY packages/bot-kit/package.json ./packages/bot-kit/package.json
+COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
+RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
+COPY packages/bot-kit ./packages/bot-kit
+COPY apps/knowledge ./apps/knowledge
+COPY scripts/copy-runtime-kit.mjs ./scripts/copy-runtime-kit.mjs
+ENV JEB_MODEL_CACHE=/app/.cache/jeb-models
+ENV JEB_EMBED_DTYPE=q8
+RUN npm run build:knowledge \
+  && node scripts/copy-runtime-kit.mjs knowledge \
+  && node --input-type=module -e 'import { warmLocalEmbeddings } from "@pubky/bot-kit/knowledge/embed"; await warmLocalEmbeddings()' \
+  && npm pkg set --json 'workspaces=["apps/knowledge","packages/bot-kit"]' \
+  && npm pkg delete scripts dependencies devDependencies \
+  && npm pkg delete --workspace @pubky/bot-kit dependencies.ai dependencies.@ai-sdk/openai dependencies.bip39 \
+       dependencies.pubky-app-specs dependencies.pubky-social-specs dependencies.yaml dependencies.@types/json-schema \
+  && npm prune --omit=dev --offline
+
+FROM node:26.15.1-bookworm-slim@sha256:7aca44a7e957ff8170d0ea1fcfdc4c5828cd31927abd829007d4e5b668ad207e
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/* \
+  && useradd --system --uid 10001 --home /app knowledge
+USER knowledge
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/packages/bot-kit/package.json ./packages/bot-kit/package.json
+COPY --from=build /app/dist-knowledge-kit ./packages/bot-kit/dist
+COPY --from=build /app/apps/knowledge/package.json ./apps/knowledge/package.json
+COPY --from=build /app/apps/knowledge/dist ./apps/knowledge/dist
+COPY --from=build /app/.cache/jeb-models /app/.cache/jeb-models
+ENV NODE_ENV=production
+ENV JEB_MODEL_CACHE=/app/.cache/jeb-models
+ENV JEB_EMBED_DTYPE=q8
+ENV JEB_MODEL_LOCAL_ONLY=1
+ENV JEB_KNOWLEDGE_BIND=0.0.0.0
+EXPOSE 8091
+HEALTHCHECK --timeout=5s --start-period=30s CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.JEB_KNOWLEDGE_PORT || 8091) + '/readyz').then(r => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))"]
+ENTRYPOINT ["node", "apps/knowledge/dist/main.js"]

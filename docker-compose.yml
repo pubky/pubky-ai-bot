@@ -163,11 +163,29 @@ services:
       JEB_ADMIN_PORT: ${JEB_ADMIN_PORT:-}
       ADMIN_TOKEN: ${ADMIN_TOKEN:-}
       PUBKY_BOT_SECRET_KEY_HEX: ${PUBKY_BOT_SECRET_KEY_HEX:?set PUBKY_BOT_SECRET_KEY_HEX}
-      JEB_KNOWLEDGE_ENDPOINT_ENABLED: ${JEB_KNOWLEDGE_ENDPOINT_ENABLED:-1}
-      JEB_KNOWLEDGE_BIND: "::"
+
+  # Optional. Provision a reader after Jeb migrations. See docs/ops/knowledge.md.
+  knowledge:
+    profiles: [knowledge]
+    build:
+      context: .
+      dockerfile: Dockerfile.knowledge
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${KNOWLEDGE_DATABASE_URL:-}
+      JEB_KNOWLEDGE_BIND: 0.0.0.0
       JEB_KNOWLEDGE_PORT: "8091"
-      JEB_KNOWLEDGE_PRIVATE_HOST: publish
-      PUBCHI_KNOWLEDGE_TOKEN: ${PUBCHI_KNOWLEDGE_TOKEN:?set PUBCHI_KNOWLEDGE_TOKEN}
+      JEB_KNOWLEDGE_PRIVATE_HOST: knowledge
+      PUBCHI_KNOWLEDGE_TOKEN: ${PUBCHI_KNOWLEDGE_TOKEN:-}
 
   pubchi-migrate:
     build:
@@ -202,8 +220,6 @@ services:
         condition: service_healthy
       pubchi-migrate:
         condition: service_completed_successfully
-      publish:
-        condition: service_started
     ports:
       - "127.0.0.1:3015:3015"
     environment:
@@ -225,9 +241,9 @@ services:
       PUBCHI_ALLOWED_ORIGINS: ${PUBCHI_ALLOWED_ORIGINS:-http://localhost:3001}
       PUBCHI_V1_SUNSET: ${PUBCHI_V1_SUNSET:-2026-10-09T00:00:00Z}
       PUBCHI_DELEGATION_CAP_AT: ${PUBCHI_DELEGATION_CAP_AT:-2026-09-09T18:00:00Z}
-      PUBCHI_KNOWLEDGE_ENABLED: "1"
-      PUBCHI_KNOWLEDGE_URL: "http://publish:8091/internal/knowledge/retrieve"
-      PUBCHI_KNOWLEDGE_TOKEN: ${PUBCHI_KNOWLEDGE_TOKEN:?set PUBCHI_KNOWLEDGE_TOKEN}
+      PUBCHI_KNOWLEDGE_ENABLED: ${PUBCHI_KNOWLEDGE_ENABLED:-0}
+      PUBCHI_KNOWLEDGE_URL: "http://knowledge:8091/internal/knowledge/retrieve"
+      PUBCHI_KNOWLEDGE_TOKEN: ${PUBCHI_KNOWLEDGE_TOKEN:-}
       PUBCHI_BASIS_V2: "1"
       PUBCHI_FEED_PROPOSAL_V2: "1"
       PUBCHI_PLANNER_ENABLED: "1"

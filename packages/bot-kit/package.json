@@ -102,6 +102,10 @@
       "types": "./dist/knowledge/pubky-collection.d.ts",
       "import": "./dist/knowledge/pubky-collection.js"
     },
+    "./knowledge/pubky-retrieval": {
+      "types": "./dist/knowledge/pubky-retrieval.d.ts",
+      "import": "./dist/knowledge/pubky-retrieval.js"
+    },
     "./knowledge/query": {
       "types": "./dist/knowledge/query.d.ts",
       "import": "./dist/knowledge/query.js"

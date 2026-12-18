@@ -1,0 +1,16 @@
+{
+  "name": "@pubky/knowledge",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Private, read-only retrieval over the Pubky corpus.",
+  "scripts": {
+    "build": "tsc -b",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@pubky/bot-kit": "0.0.0",
+    "pg": "8.23.1",
+    "zod": "4.6.7"
+  }
+}

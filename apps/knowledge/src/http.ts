@@ -1,15 +1,15 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { createHash } from "node:crypto";
 import type pg from "pg";
 import { z } from "zod";
-import { InjectionDetector } from "../injection-detector.js";
-import { log } from "../log.js";
-import { embedderFromEnv } from "./embed.js";
-import { retrieveKnowledge } from "./retrieve.js";
-import { KnowledgeStore } from "./store.js";
-import type { Embedder } from "./embed.js";
-import type { RetrievalResult } from "./types.js";
+import { InjectionDetector } from "@pubky/bot-kit/security/injection-detector";
+import { log } from "@pubky/bot-kit/log";
+import { embedderFromEnv, type Embedder } from "@pubky/bot-kit/knowledge/embed";
+import { PUBKY_RETRIEVAL_CONFIG } from "@pubky/bot-kit/knowledge/pubky-retrieval";
+import { retrieveKnowledge } from "@pubky/bot-kit/knowledge/retrieve";
+import { KnowledgeStore } from "@pubky/bot-kit/knowledge/store";
+import type { RetrievalResult } from "@pubky/bot-kit/knowledge/types";
+import { assertReadOnly } from "./read-only.js";
 
 export const KNOWLEDGE_PATH = "/internal/knowledge/retrieve";
 export const KNOWLEDGE_DEADLINE_MS = 2_500;
@@ -94,8 +94,8 @@ function tokenMatches(got: string | undefined, expected: string): boolean {
 }
 
 function privateHostMatches(req: IncomingMessage, expected: string): boolean {
-  const host = (req.headers.host ?? "").split(":")[0].toLowerCase();
-  return host === expected.toLowerCase();
+  const host = /^([^:]+)(?::\d+)?$/.exec(req.headers.host ?? "")?.[1];
+  return host?.toLowerCase() === expected.toLowerCase();
 }
 
 function readBody(req: IncomingMessage, maxBytes = 8_192): Promise<string> {
@@ -178,19 +178,12 @@ export function publicKnowledgePayloadDetails(result: RetrievalResult): {
 export function publicKnowledgePayload(result: RetrievalResult): RemoteKnowledgePayload {
   return publicKnowledgePayloadDetails(result).payload;
 }
-export function assertKnowledgeEndpointConfig(
-  enabled: boolean,
-  token: string | undefined,
-  privateHost: string | undefined,
-): void {
-  if (!enabled) return;
+export function assertKnowledgeEndpointConfig(token: string | undefined, privateHost: string | undefined): void {
   if (!token || Buffer.byteLength(token, "utf8") < 32) {
-    throw new Error("PUBCHI_KNOWLEDGE_TOKEN must be at least 32 bytes when knowledge endpoint is enabled");
+    throw new Error("PUBCHI_KNOWLEDGE_TOKEN must be at least 32 bytes");
   }
   if (!privateHost || !/^[a-z0-9][a-z0-9._-]*$/i.test(privateHost)) {
-    throw new Error(
-      "JEB_KNOWLEDGE_PRIVATE_HOST must be a hostname without scheme, port or path when knowledge is enabled",
-    );
+    throw new Error("JEB_KNOWLEDGE_PRIVATE_HOST must be a hostname without scheme, port or path");
   }
 }
 
@@ -199,17 +192,24 @@ export function createKnowledgeHandler(
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const now = opts.now ?? Date.now;
   const buckets = new Map<string, Bucket>();
+  const store = new KnowledgeStore(opts.pool, PUBKY_RETRIEVAL_CONFIG);
   const retrieve =
     opts.retrieve ??
     (async (query: string, k: number) =>
-      retrieveKnowledge(new KnowledgeStore(opts.pool), opts.embedder ?? embedderFromEnv(), query, {
+      retrieveKnowledge(store, opts.embedder ?? embedderFromEnv(), query, {
         confidentiality: "public",
         statuses: PUBLIC_STATUSES,
         k,
       }));
 
   return async (req, res) => {
-    if (req.method !== "POST" || (req.url ?? "").split("?")[0] !== KNOWLEDGE_PATH) {
+    const path = (req.url ?? "").split("?")[0];
+    if (req.method === "GET" && (path === "/healthz" || path === "/readyz")) {
+      if (path === "/readyz") await assertReadOnly(opts.pool);
+      writeJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method !== "POST" || path !== KNOWLEDGE_PATH) {
       writeJson(res, 404, { error: "UPSTREAM_UNAVAILABLE" });
       return;
     }
@@ -245,10 +245,13 @@ export function createKnowledgeHandler(
       writeJson(res, 400, { error: "SCHEMA_INVALID" });
       return;
     }
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const result = await Promise.race([
         retrieve(query, parsed.data.k ?? 6),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("deadline")), KNOWLEDGE_DEADLINE_MS)),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("deadline")), KNOWLEDGE_DEADLINE_MS);
+        }),
       ]);
       const { payload, droppedByVisibility } = publicKnowledgePayloadDetails(result);
       log.info(
@@ -264,12 +267,14 @@ export function createKnowledgeHandler(
       writeJson(res, 200, payload);
     } catch {
       writeJson(res, 503, { error: "UPSTREAM_UNAVAILABLE" });
+    } finally {
+      clearTimeout(timer);
     }
   };
 }
 
 export function listenKnowledge(opts: KnowledgeRetrievalOptions): Server {
-  assertKnowledgeEndpointConfig(true, opts.token, opts.privateHost);
+  assertKnowledgeEndpointConfig(opts.token, opts.privateHost);
   const handle = createKnowledgeHandler(opts);
   const server = createServer((req, res) => {
     void handle(req, res).catch(() => {
@@ -277,6 +282,9 @@ export function listenKnowledge(opts: KnowledgeRetrievalOptions): Server {
       else writeJson(res, 503, { error: "UPSTREAM_UNAVAILABLE" });
     });
   });
-  server.listen(opts.port, opts.bind ?? "::");
+  server.requestTimeout = 10_000;
+  server.headersTimeout = 5_000;
+  server.maxConnections = 128;
+  server.listen(opts.port ?? 8091, opts.bind ?? "127.0.0.1");
   return server;
 }
