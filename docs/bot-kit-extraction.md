@@ -1,5 +1,7 @@
 # Pubky Bot Kit extraction map (from Jeb)
 
+> Historical extraction map. Jeb now owns its [mention and publishing engine](../src/engine). The [shared Bot Kit](../packages/bot-kit/src) supports both Jeb and Pubchi.
+
 Source tree: `pubky-ai-bot-jeb` branch `stage1/extract`. Sibling contract: `$WORKSPACE/jeb-contract`. Imports taken from `^import ` on production `src/**/*.ts` (excluding `*.test.ts`). Tagky: `ls $WORKSPACE` has no `tagky*` directory.
 
 Rule applied throughout: Kit has no feature Jeb does not use. Jeb is the first consumer (`packages/jeb`).

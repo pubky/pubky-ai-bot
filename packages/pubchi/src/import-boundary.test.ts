@@ -67,6 +67,8 @@ describe("package import boundaries", () => {
     expect(violatesPackageBoundary(nested, "../../../src/db.js")).toBe(true);
     expect(violatesPackageBoundary(file, "../db.js")).toBe(true);
     expect(violatesPackageBoundary(nested, "../../publish.js")).toBe(true);
+    expect(violatesPackageBoundary(nested, "../../engine/ingest.js")).toBe(true);
+    expect(violatesPackageBoundary(file, "../engine/publish/publisher.js")).toBe(true);
     expect(violatesPackageBoundary(file, "@pubky/pubchi")).toBe(true);
     expect(violatesPackageBoundary(file, "../pubchi/process.js")).toBe(true);
     expect(violatesPackageBoundary(file, "../../pubchi/src/process.js")).toBe(true);
@@ -112,7 +114,7 @@ describe("package import boundaries", () => {
   });
 });
 
-const FORBIDDEN_PATH = /\/bot-kit\/(?:src\/)?publish\/|\/bot-kit\/(?:src\/)?tags\/|homeserver(?!-read)/;
+const FORBIDDEN_PATH = /\/src\/engine\/|\/bot-kit\/(?:src\/)?publish\/|\/bot-kit\/(?:src\/)?tags\/|homeserver(?!-read)/;
 
 // Label validation only. Neither file takes a transport or writes a tag.
 const ALLOWED_TAG_FILES = /\/bot-kit\/(?:src\/)?tags\/(?:policy|denylist)\.ts$/;
@@ -192,12 +194,14 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
     expect(() => resolveImport("./missing-schema.js", schemasEntry)).toThrow("Cannot resolve ./missing-schema.js");
   });
 
-  it("resolves a Bot Kit import from a Pubchi file to a path the forbidden pattern matches", () => {
+  it("rejects Jeb engine imports from the Pubchi symlink layout", () => {
     const from = join(layoutRoot, "process.ts");
     for (const spec of [
-      "../bot-kit/publish/publisher.js",
-      "../bot-kit/publish/homeserver.js",
-      "../bot-kit/tags/apply.js",
+      "../engine/publish/publisher.js",
+      "../engine/publish/homeserver.js",
+      "../engine/tags/apply.js",
+      "../engine/queue/reason-loop.js",
+      "../engine/security/keys.js",
     ]) {
       const resolved = resolveImport(spec, from);
       expect(resolved, spec).not.toBeNull();
@@ -205,6 +209,13 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
       expect(FORBIDDEN_PATH.test(file), file).toBe(true);
       expect(ALLOWED_TAG_FILES.test(file), file).toBe(false);
     }
+  });
+
+  it("keeps Jeb’s engine out of the shared Bot Kit entry point", () => {
+    const root = join(appSource, "bot-kit");
+    const graph = walk([join(root, "index.ts")]);
+    expect(graph.has(join(root, "security", "keyless.ts"))).toBe(true);
+    expect([...graph].filter((file) => !file.startsWith(root + sep))).toEqual([]);
   });
 
   it.each(["pubchi-main", "pubchi-migrate"])("keeps the %s entry point independent of Jeb", (entry) => {

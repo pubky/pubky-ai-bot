@@ -4,37 +4,26 @@ import { closeServer, listenAdmin, listenHealth } from "./health.js";
 import { metrics } from "./metrics.js";
 import { log } from "./log.js";
 import { envSwitchOn } from "./switches.js";
-import {
-  deleteArtifactTag,
-  isArtifactTagLabel,
-  putArtifactTag,
-  putReplyTags,
-  TAG_MAX_ATTEMPTS,
-} from "./reply-tags.js";
+import { deleteArtifactTag, isArtifactTagLabel, putArtifactTag, putReplyTags, TAG_MAX_ATTEMPTS } from "./reply-tags.js";
 import { scanOutboundText } from "./outbound-gate.js";
 import { SECRET_DECLINE_REPLY } from "./secret-scrub.js";
 import type { Transport } from "./homeserver.js";
 import {
-  applyArtifactTagOne as kitApplyArtifactTagOne,
-  enqueueCollectionUpsert as kitEnqueueCollectionUpsert,
-  enqueuePostTag as kitEnqueuePostTag,
-  enqueueStandalonePost as kitEnqueueStandalonePost,
-  publishOne as kitPublishOne,
-  revokePostTag as kitRevokePostTag,
-  runPublish as kitRunPublish,
-  tagOne as kitTagOne,
+  applyArtifactTagOne as engineApplyArtifactTagOne,
+  enqueueCollectionUpsert as engineEnqueueCollectionUpsert,
+  enqueuePostTag as engineEnqueuePostTag,
+  enqueueStandalonePost as engineEnqueueStandalonePost,
+  publishOne as enginePublishOne,
+  revokePostTag as engineRevokePostTag,
+  runPublish as engineRunPublish,
+  tagOne as engineTagOne,
   type PublishHooks,
-  type PublishStore,
-} from "./bot-kit/publish/publisher.js";
+} from "./engine/publish/publisher.js";
 import { appendPublishedToCollections, reconcileCollections, retryPendingCollections } from "./collections-maintain.js";
 import { JEB_PUBKY } from "./weekly/types.js";
 import { listTrackedProjectsSafe } from "./weekly/store.js";
 import { assertKnowledgeEndpointConfig, listenKnowledge } from "./knowledge/http.js";
-import {
-  loadRuntimePersona,
-  matchesPersonaSnapshot,
-  type RuntimePersona,
-} from "./personas/runtime.js";
+import { loadRuntimePersona, matchesPersonaSnapshot, type RuntimePersona } from "./personas/runtime.js";
 
 export {
   validatePublishShape,
@@ -46,7 +35,7 @@ export {
   type PublishStore,
   type PublishHooks,
   type TagOneOptions,
-} from "./bot-kit/publish/publisher.js";
+} from "./engine/publish/publisher.js";
 
 function publishHooks(): PublishHooks {
   return {
@@ -107,7 +96,7 @@ export async function enqueueStandalonePost(
     client?: { query: import("pg").Pool["query"] };
   },
 ): Promise<{ mentionKey: string; postId: string; inserted: boolean }> {
-  return kitEnqueueStandalonePost(store, { ...opts, botPk: opts.botPk ?? JEB_PUBKY });
+  return engineEnqueueStandalonePost(store, { ...opts, botPk: opts.botPk ?? JEB_PUBKY });
 }
 
 export async function enqueueCollectionUpsert(
@@ -121,14 +110,14 @@ export async function enqueueCollectionUpsert(
     approvedBy: string;
   },
 ): Promise<{ mentionKey: string; postId: string; inserted: boolean; content: string }> {
-  return kitEnqueueCollectionUpsert(store, { ...opts, botPk: opts.botPk ?? JEB_PUBKY });
+  return engineEnqueueCollectionUpsert(store, { ...opts, botPk: opts.botPk ?? JEB_PUBKY });
 }
 
 export async function enqueuePostTag(
   store: Store,
   opts: { postUri: string; label: string; approvedBy: string },
 ): Promise<{ inserted: boolean }> {
-  return kitEnqueuePostTag(store, opts, isArtifactTagLabel);
+  return engineEnqueuePostTag(store, opts, isArtifactTagLabel);
 }
 
 export async function revokePostTag(
@@ -136,7 +125,7 @@ export async function revokePostTag(
   transport: Transport,
   opts: { postUri: string; label: string; approvedBy: string },
 ): Promise<void> {
-  return kitRevokePostTag(store, transport, opts, publishHooks());
+  return engineRevokePostTag(store, transport, opts, publishHooks());
 }
 
 export async function tagOne(
@@ -146,7 +135,7 @@ export async function tagOne(
   row: { id: number; mention_key: string; reply_uri: string; categories: string[] },
   opts?: { stopping?: () => boolean },
 ): Promise<void> {
-  return kitTagOne(store, transport, cfg, row, { ...opts, tagVocabulary: [] }, storePublishHooks(store));
+  return engineTagOne(store, transport, cfg, row, { ...opts, tagVocabulary: [] }, storePublishHooks(store));
 }
 
 export async function applyArtifactTagOne(
@@ -162,7 +151,7 @@ export async function applyArtifactTagOne(
     created_at?: Date;
   },
 ): Promise<void> {
-  return kitApplyArtifactTagOne(store, transport, cfg, row, storePublishHooks(store));
+  return engineApplyArtifactTagOne(store, transport, cfg, row, storePublishHooks(store));
 }
 
 export async function publishOne(
@@ -185,17 +174,14 @@ export async function publishOne(
     collection_id?: string | null;
     approved_by?: string | null;
     categories?: string[];
-    persona_snapshot?: unknown | null;
+    persona_snapshot?: unknown;
   },
   hooks?: PublishHooks,
 ): Promise<void> {
-  return kitPublishOne(store, transport, cfg, row, hooks ?? storePublishHooks(store));
+  return enginePublishOne(store, transport, cfg, row, hooks ?? storePublishHooks(store));
 }
 
-export function createRunPublishHooks(
-  getStore: () => Store | null,
-  persona?: RuntimePersona,
-): PublishHooks {
+export function createRunPublishHooks(getStore: () => Store | null, persona?: RuntimePersona): PublishHooks {
   return {
     ...publishHooks(),
     ...(persona
@@ -257,7 +243,7 @@ export async function runPublish(cfg: Config, opts?: { transport?: Transport }):
   let knowledgeServer: import("node:http").Server | null = null;
   const persona = loadRuntimePersona(cfg);
   const hooks = createRunPublishHooks(() => loopStore, persona);
-  const stop = await kitRunPublish(cfg, {
+  const stop = await engineRunPublish(cfg, {
     createStore: (url) => new Store(url),
     listenHealth,
     listenAdmin: (port, token, store, host) => listenAdmin(port, token, store as Store, host, cfg),
@@ -285,8 +271,12 @@ export async function runPublish(cfg: Config, opts?: { transport?: Transport }):
   const retryTimer = setInterval(() => {
     if (!loopStore || retrying) return;
     retrying = retryPendingCollections(loopStore)
-      .catch((error) => { log.warn({ err: String(error) }, "collection retry failed"); })
-      .finally(() => { retrying = undefined; });
+      .catch((error) => {
+        log.warn({ err: String(error) }, "collection retry failed");
+      })
+      .finally(() => {
+        retrying = undefined;
+      });
   }, 60_000);
   retryTimer.unref();
   return async () => {

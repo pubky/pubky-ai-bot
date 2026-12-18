@@ -39,7 +39,7 @@ import { decideQuotaNotice, quotaNoticeSentence } from "./quota-notice.js";
 import { parsePostUri, postIdentityKey, samePost } from "./types.js";
 import { cleanStaleVisualReservations, settleTextTokens, settleVisualTokens } from "./visual-token-reservation.js";
 import { ScoutWriteCanary } from "./scout/canary.js";
-import { runReasonLoop, type WorkItem, type WorkOutcome, type WorkStore } from "./bot-kit/queue/reason-loop.js";
+import { runReasonLoop, type WorkItem, type WorkOutcome, type WorkStore } from "./engine/queue/reason-loop.js";
 import { persistFeedbackFromMention, startWeeklyLoop } from "./weekly/index.js";
 import { countStaleWeeklyQueued, lastSkippedWeeklyBySeries, listTrackedProjectsSafe } from "./weekly/store.js";
 import { JEB_PUBKY } from "./weekly/types.js";

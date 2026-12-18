@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { prepareWrite, writePrepared, type PostWrite } from "./bot-kit/publish/post-write.js";
+import { prepareWrite, writePrepared, type PostWrite } from "./engine/publish/post-write.js";
 import type { Transport } from "./homeserver.js";
 
 const owner = "8kkppkmiubfq4pxn6f73nqrhhhgkb5xyfprntc9si3np9ydbotto";
@@ -12,34 +12,64 @@ const imageBytes = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10, 0);
 const file = "/pub/pubky.app/files/00364CFS0WRF1";
 const blob = "/pub/pubky.app/blobs/NWKHMQ9W8BP4027GEHVZ23GD90";
 const image = origin + "/pub/social/v1/files/NWKHMQ9W8BP4027GEHVZ23GD90.png";
-const metadata = { name: "p.png", created_at: 1796810000000000, src: origin + blob, content_type: "image/png", size: 9 };
-const note = { kind: "note", content: "hello", parent: null, embed: null, attachments: [{ uri: image, name: "p.png" }] };
+const metadata = {
+  name: "p.png",
+  created_at: 1796810000000000,
+  src: origin + blob,
+  content_type: "image/png",
+  size: 9,
+};
+const note = {
+  kind: "note",
+  content: "hello",
+  parent: null,
+  embed: null,
+  attachments: [{ uri: image, name: "p.png" }],
+};
 const articleBody = { title: "Bull Market Weekly", body: "new" };
-const article = { kind: "article", content: JSON.stringify({ ...articleBody, cover_image: image }), parent: null, embed: null, attachments: [] };
+const article = {
+  kind: "article",
+  content: JSON.stringify({ ...articleBody, cover_image: image }),
+  parent: null,
+  embed: null,
+  attachments: [],
+};
 const encoder = new TextEncoder();
 const bytes = (value: unknown) => encoder.encode(JSON.stringify(value));
 
 function fixture() {
-  const objects = new Map<string, Uint8Array>([[file, bytes(metadata)], [blob, imageBytes]]);
+  const objects = new Map<string, Uint8Array>([
+    [file, bytes(metadata)],
+    [blob, imageBytes],
+  ]);
   let migrated = false;
   const writes: string[] = [];
   const home: Transport = {
     botPk: owner,
-    writerEpoch: async () => migrated ? "v1" : "v0",
-    getJson: async (path) => objects.has(path) ? JSON.parse(new TextDecoder().decode(objects.get(path))) : null,
+    writerEpoch: async () => (migrated ? "v1" : "v0"),
+    getJson: async (path) => (objects.has(path) ? JSON.parse(new TextDecoder().decode(objects.get(path))) : null),
     getBytes: async (path) => {
       const content = objects.get(path);
       if (!content) throw Object.assign(new Error("missing"), { status: 404 });
       return content;
     },
-    putJson: async (path, value) => { objects.set(path, bytes(value)); writes.push(path); },
-    putBytes: async () => { throw new Error("unexpected PUT"); },
-    deleteJson: async () => { throw new Error("unexpected DELETE"); },
+    putJson: async (path, value) => {
+      objects.set(path, bytes(value));
+      writes.push(path);
+    },
+    putBytes: async () => {
+      throw new Error("unexpected PUT");
+    },
+    deleteJson: async () => {
+      throw new Error("unexpected DELETE");
+    },
     listPosts: async () => [],
     reauth: async () => {},
   };
   return {
-    home, objects, writes,
+    home,
+    objects,
+    writes,
     migrate: async (op: PostWrite, migratedPost: unknown) => {
       const target = await prepareWrite(home, op, "v0");
       await writePrepared(home, op, target);
@@ -78,16 +108,19 @@ describe("reconciliation of a v0 write after the account migrates", () => {
   });
 
   it.each(["different content", "different attachment", "changed bytes", "missing descriptor", "foreign blob"])(
-    "leaves the write unresolved for %s, even if a subsequent revision matches", async (mismatch) => {
+    "leaves the write unresolved for %s, even if a subsequent revision matches",
+    async (mismatch) => {
       const { home, objects, migrate, writes } = fixture();
       const target = await migrate(noteWrite, note);
       if (mismatch === "different content") objects.set(initial, bytes({ ...note, content: "other" }));
-      if (mismatch === "different attachment") objects.set(initial, bytes({ ...note, attachments: [{ uri: image, name: "other.png" }] }));
+      if (mismatch === "different attachment")
+        objects.set(initial, bytes({ ...note, attachments: [{ uri: image, name: "other.png" }] }));
       if (mismatch === "changed bytes") objects.set(blob, Uint8Array.from([...imageBytes.slice(0, -1), 1]));
       if (mismatch === "missing descriptor") objects.delete(file);
       if (mismatch === "foreign blob") objects.set(file, bytes({ ...metadata, src: "https://example.com/" + blob }));
       objects.set(subsequent, bytes(note));
       await expect(writePrepared(home, noteWrite, target, true)).rejects.toThrow("epoch changed");
       expect(writes).toHaveLength(1);
-    });
+    },
+  );
 });

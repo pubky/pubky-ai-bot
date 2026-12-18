@@ -7,7 +7,7 @@ export {
   ancestorsNewestFirst,
   clipContent,
   asChainPost,
-} from "./bot-kit/context/context.js";
+} from "./engine/context/context.js";
 
 import { InjectionDetector } from "./injection-detector.js";
 import { redactSecrets } from "./secret-scrub.js";
@@ -17,7 +17,7 @@ import {
   screenChainContent as screenChainContentWithRedact,
   type ChainPost,
   type ThreadPromptIdentity,
-} from "./bot-kit/context/context.js";
+} from "./engine/context/context.js";
 
 export const JEB_THREAD_IDENTITY: ThreadPromptIdentity = {
   assistantRoleLabel: "assistant Jeb",

@@ -1,1 +1,1 @@
-export * from "./bot-kit/security/auth-error.js";
+export * from "./engine/security/auth-error.js";

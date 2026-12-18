@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "./db.js";
 import type { Config } from "./config.js";
 import { listenHealth, closeServer } from "./health.js";
-import { runIngest as kitRunIngest, type IngestConfig, type IngestDeps } from "./bot-kit/ingest.js";
+import { runIngest as engineRunIngest, type IngestConfig, type IngestDeps } from "./engine/ingest.js";
 import { postIdFromUnixMs } from "./bot-kit/crockford.js";
 import {
   advanceCursorForMaintenanceWindow,
@@ -18,16 +18,16 @@ import {
   verifyPreMaintenanceAccounted,
   type NotificationPageClient,
   type Queryable,
-} from "./bot-kit/maintenance.js";
+} from "./engine/maintenance.js";
 import { Nexus } from "./bot-kit/nexus/nexus.js";
 import { postIdentityKey, type Notification } from "./bot-kit/types.js";
-import type { Transport } from "./bot-kit/publish/homeserver.js";
+import type { Transport } from "./engine/publish/homeserver.js";
 import {
   getCursor as getCursorSql,
   insertMaintenanceWindow,
   listMaintenanceWindows as listMaintenanceWindowsSql,
   setCursor as setCursorSql,
-} from "./bot-kit/queue/ingest-store.js";
+} from "./engine/queue/ingest-store.js";
 import { switchOn as switchOnSql } from "./bot-kit/queue/switch-store.js";
 import { enqueueStandalonePost, runPublish } from "./publish.js";
 import { classifyMaintenanceCliError } from "../scripts/ops/maintenance-window.js";
@@ -112,7 +112,10 @@ describe("Stage C1/C4 SQL switch preservation and queue-drain guards", () => {
   let store: Store;
 
   const resetSwitchTables = async () => {
-    await store.pool.query("DELETE FROM public.cursor_state WHERE bot_id = $1 AND nexus_url = $2", [TEST_BOT, NEXUS_URL]);
+    await store.pool.query("DELETE FROM public.cursor_state WHERE bot_id = $1 AND nexus_url = $2", [
+      TEST_BOT,
+      NEXUS_URL,
+    ]);
     await store.pool.query("DELETE FROM public.maintenance_switch_snapshot");
     await store.pool.query("DELETE FROM public.switches");
     await store.pool.query("UPDATE public.kill_switch SET disabled = FALSE WHERE id = 1");
@@ -491,15 +494,18 @@ describe("maintenance window mention skipping: before, during, after, and delaye
       windowEndMs: W_END,
       nowMs: W_END + 1_000,
     };
-    for (const pair of [{ botPk: TEST_BOT, nexusUrl: otherUrl }, { botPk: AUTHOR, nexusUrl: NEXUS_URL }]) {
+    for (const pair of [
+      { botPk: TEST_BOT, nexusUrl: otherUrl },
+      { botPk: AUTHOR, nexusUrl: NEXUS_URL },
+    ]) {
       const result = await advanceCursorForMaintenanceWindow({ ...opts, ...pair });
       expect(result.advanced).toBe(false);
       expect(result.verification.reason).toContain("no initialized cursor");
       expect(await store.listMaintenanceWindows(pair.botPk, pair.nexusUrl)).toEqual([]);
-      const rows = await store.pool.query(
-        "SELECT 1 FROM public.cursor_state WHERE bot_id = $1 AND nexus_url = $2",
-        [pair.botPk, pair.nexusUrl],
-      );
+      const rows = await store.pool.query("SELECT 1 FROM public.cursor_state WHERE bot_id = $1 AND nexus_url = $2", [
+        pair.botPk,
+        pair.nexusUrl,
+      ]);
       expect(rows.rowCount).toBe(0);
     }
     await store.setCursor(TEST_BOT, otherUrl, 0, false);
@@ -706,9 +712,26 @@ describe("maintenance window mention skipping: before, during, after, and delaye
 
     // Malformed mention (missing mentioned_by), malformed reply (invalid parent), and missing body.type must block.
     const malformedFeed: Notification[] = [
-      { timestamp: W_START - 5_000, body: { type: "mention", post_uri: `pubky://${AUTHOR}/pub/social/v1/posts/${postIdFromUnixMs(W_START - 5_000)}` } },
-      { timestamp: W_START - 4_000, body: { type: "reply", reply_uri: `pubky://${AUTHOR}/pub/social/v1/posts/${postIdFromUnixMs(W_START - 4_000)}`, replied_by: AUTHOR, parent_post_uri: "not-a-uri" } },
-      { timestamp: W_START - 3_000, body: { post_uri: `pubky://${AUTHOR}/pub/social/v1/posts/${postIdFromUnixMs(W_START - 3_000)}` } },
+      {
+        timestamp: W_START - 5_000,
+        body: {
+          type: "mention",
+          post_uri: `pubky://${AUTHOR}/pub/social/v1/posts/${postIdFromUnixMs(W_START - 5_000)}`,
+        },
+      },
+      {
+        timestamp: W_START - 4_000,
+        body: {
+          type: "reply",
+          reply_uri: `pubky://${AUTHOR}/pub/social/v1/posts/${postIdFromUnixMs(W_START - 4_000)}`,
+          replied_by: AUTHOR,
+          parent_post_uri: "not-a-uri",
+        },
+      },
+      {
+        timestamp: W_START - 3_000,
+        body: { post_uri: `pubky://${AUTHOR}/pub/social/v1/posts/${postIdFromUnixMs(W_START - 3_000)}` },
+      },
     ];
     const blockedMalformed = await advanceCursorForMaintenanceWindow({
       db: store.pool as unknown as Queryable,
@@ -847,7 +870,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     await store.pool.query("UPDATE public.kill_switch SET disabled = FALSE WHERE id = 1");
     let polls = 0;
     const loopStore = new Store(DB);
-    const stop = await kitRunIngest(
+    const stop = await engineRunIngest(
       {
         botPk: TEST_BOT,
         databaseUrl: DB,
@@ -863,9 +886,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
         createNexus: () => ({
           notificationsStrict: async (_botPk, end, limit = 20, { start = Infinity, skip = 0 } = {}) => {
             polls += 1;
-            return feed
-              .filter((n) => n.timestamp >= (end ?? 0) && n.timestamp <= start)
-              .slice(skip, skip + limit);
+            return feed.filter((n) => n.timestamp >= (end ?? 0) && n.timestamp <= start).slice(skip, skip + limit);
           },
         }),
         listenHealth: () => {
@@ -889,7 +910,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
 
     expect(polls).toBeGreaterThan(1);
     expect((await store.getCursor(TEST_BOT, NEXUS_URL)).lastTs).toBe(newest.notification.timestamp);
-    const work = await store.pool.query(
+    const work = await store.pool.query<{ mention_key: string }>(
       "SELECT mention_key FROM public.work_queue WHERE mention_key = ANY($1) AND status = 'queued'",
       [[newest.identityKey, tied.identityKey, postSkewed.identityKey, duringSkewRange.identityKey]],
     );
@@ -972,7 +993,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
         assertNoKeyMaterial: () => undefined,
         incrementMentions: () => undefined,
       };
-      return kitRunIngest(cfg, deps);
+      return engineRunIngest(cfg, deps);
     };
 
     const waitUntil = async (fn: () => Promise<boolean>, label: string) => {
@@ -1160,7 +1181,12 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     }
 
     expect(await store.claim(postIdentityKey(uri), AUTHOR, TEST_BOT, uri)).toBe("claimed");
-    await store.insertPublishRequest({ mentionKey: postIdentityKey(uri), parentUri: uri, content: "held", evidenceId: null });
+    await store.insertPublishRequest({
+      mentionKey: postIdentityKey(uri),
+      parentUri: uri,
+      content: "held",
+      evidenceId: null,
+    });
     await store.pool.query("UPDATE public.publish_requests SET status = 'held' WHERE mention_key = $1", [
       postIdentityKey(uri),
     ]);
@@ -1237,7 +1263,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
         requeueStaleWork: async () => 0,
         hasPublishRequest: async () => false,
       };
-      const stop = await kitRunIngest(
+      const stop = await engineRunIngest(
         {
           botPk: TEST_BOT,
           databaseUrl: DB,
@@ -1281,7 +1307,9 @@ describe("maintenance window mention skipping: before, during, after, and delaye
       await adminClient.query(
         `GRANT SELECT, INSERT, UPDATE ON public.cursor_state, public.handled_mentions, public.work_queue TO ${role}`,
       );
-      await adminClient.query(`GRANT SELECT ON public.switches, public.kill_switch, public.publish_requests TO ${role}`);
+      await adminClient.query(
+        `GRANT SELECT ON public.switches, public.kill_switch, public.publish_requests TO ${role}`,
+      );
       // Intentionally NO explicit GRANT on public.maintenance_windows: must work via migration 123's GRANT SELECT TO PUBLIC.
       const healthy = await runWithRole(true);
       expect(healthy.ok).toBe(true);
@@ -1303,8 +1331,12 @@ describe("maintenance window mention skipping: before, during, after, and delaye
   });
 
   it("classifyMaintenanceCliError maps raw driver errors to safe categories without leaking hosts or roles", () => {
-    const authErr = Object.assign(new Error('password authentication failed for user "secret_role"'), { code: "28P01" });
-    const connErr = Object.assign(new Error("getaddrinfo ENOTFOUND private-db.internal.example"), { code: "ENOTFOUND" });
+    const authErr = Object.assign(new Error('password authentication failed for user "secret_role"'), {
+      code: "28P01",
+    });
+    const connErr = Object.assign(new Error("getaddrinfo ENOTFOUND private-db.internal.example"), {
+      code: "ENOTFOUND",
+    });
     expect(classifyMaintenanceCliError(authErr)).toBe("db_auth_failed");
     expect(classifyMaintenanceCliError(connErr)).toBe("upstream_or_db_connection_failed");
     expect(classifyMaintenanceCliError(authErr)).not.toContain("secret_role");

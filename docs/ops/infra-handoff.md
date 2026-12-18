@@ -213,14 +213,14 @@ Jeb skips mentions authored during maintenance, including those indexed
 after resume. If the post ID has no usable timestamp, Jeb uses the notification
 timestamp.
 
-Verified codebase behaviour (`packages/bot-kit/src/ingest.ts`,
-`packages/bot-kit/src/queue/ingest-store.ts`, and
-`packages/bot-kit/src/maintenance.ts`):
+Verified codebase behaviour (`src/engine/ingest.ts`,
+`src/engine/queue/ingest-store.ts`, and
+`src/engine/maintenance.ts`):
 
 - Ingest persists its notification cursor in `public.cursor_state (bot_id, nexus_url, last_ts, first_boot_done)` where `last_ts` is a `BIGINT` Unix timestamp in **milliseconds**.
 - Use the exact ingest values for `JEB_BOT_PK` and `JEB_NEXUS_URL`, including any trailing slash, on cutover and rollback. `verify-and-advance` exits with code 2 if the matching cursor is missing, has not finished first boot, or changes during verification. Check the restored database and settings before retrying.
 - A poll that starts while ingest is blocked exits before reading notifications or writing the cursor. An in-flight poll can still record progress. Stop the old service before copying the final cursor.
-- Both pre-maintenance accounting and delayed-indexing edge cases are enforced in code (`packages/bot-kit/src/maintenance.ts` and `packages/bot-kit/src/ingest.ts`):
+- Both pre-maintenance accounting and delayed-indexing edge cases are enforced in code (`src/engine/maintenance.ts` and `src/engine/ingest.ts`):
   1. **Saved-pause verification and pre-maintenance accounting (fail-closed):** `scripts/ops/maintenance-window.ts verify-and-advance` derives `window_start_ms` directly from the persisted `maintenance_switch_snapshot.captured_at` (rejecting mismatched, stale, or Unix-seconds starts), strictly paginates Nexus notifications since `cursor_state.last_ts`, verifies zero active `work_queue`/`publish_requests`/`artifact_tags` rows plus zero `held` publishes and zero `pending_items` collection updates, rejects malformed known `mention`/`reply` events while ignoring unrelated types, honors prior recorded `maintenance_windows` for the same `(bot_id, nexus_url)` during rollback (recording intentional skips atomically with `postIdentityKey` and original `source_uri`), clamps `nextCursorTs` if clock skew places a post-maintenance mention behind `window_end_ms`, and rechecks the same snapshot, active global pause, and drained queues under `pg_advisory_xact_lock(2026121001)` inside an active transaction before committing. Any verification violation fails closed with zero database mutations: exit `2` when verification returns `advanced: false` (unaccounted mentions, active queues/holds/pending collections, inactive global pause, malformed actionable notifications, or pagination truncation), and exit `1` on invalid arguments, missing/mismatched preconditions (such as missing snapshot, Unix-seconds timestamp, or non-transactional call), or DB/Nexus transport errors.
   2. **Delayed Nexus indexing guard:** When verification succeeds, `verify-and-advance` atomically inserts `[window_start_ms, window_end_ms]` into `public.maintenance_windows` and advances `public.cursor_state.last_ts`. After resume, the poller loads the latest 100 matching windows before refreshing `lastPollAt`. `ingestOne` checks the decoded Crockford post timestamp against those windows. A new late-indexed mention authored during `[window_start_ms, window_end_ms]` is recorded in `handled_mentions` under `postIdentityKey` (preserving `source_uri`) as `status = 'skipped', skip_reason = 'maintenance_window'` with zero work enqueued, while mentions authored before `window_start_ms` or after `window_end_ms` are processed normally.
 
@@ -336,7 +336,7 @@ calls Jeb directly.
   target secret store (checklist row 9). Where the target platform supports
   workload-only secret access, grant read access exclusively to the Jeb
   workload identity without a platform-operator read path.
-- Process isolation in `packages/bot-kit/src/security/keys.ts` (`ingestChildEnv`, `reasonChildEnv`, `publishChildEnv`) strips key material from the `ingest` and `reason` children (`--role all`), strips `JEB_GITHUB_TOKEN`/`GITHUB_TOKEN`/`GH_TOKEN` from `publish` as well, and `--role pubchi` / `--role pubchi-migrate` refuse to boot if any publisher key variable is present. Never inject `PUBKY_BOT_*` into Pubchi workloads.
+- Process isolation in `src/engine/security/keys.ts` (`ingestChildEnv`, `reasonChildEnv`, `publishChildEnv`) strips key material from the `ingest` and `reason` children (`--role all`), strips `JEB_GITHUB_TOKEN`/`GITHUB_TOKEN`/`GH_TOKEN` from `publish` as well, and `--role pubchi` / `--role pubchi-migrate` refuse to boot if any publisher key variable is present. Never inject `PUBKY_BOT_*` into Pubchi workloads.
 - Publisher boot verifies that the public key derived from `PUBKY_BOT_SECRET_KEY_HEX` matches `JEB_BOT_PK` (`assertSigningKeyMatchesBotPk`) and refuses to start on any mismatch.
 - Exactly one publisher process per identity may run at any time (Step C2
   before Step C4; Rollback step 1).

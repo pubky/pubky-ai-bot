@@ -3,7 +3,7 @@ import type { Config } from "./config.js";
 import { log } from "./log.js";
 import { parseCollectionLayout } from "./post.js";
 import { enqueueCollectionUpsert } from "./publish.js";
-import { JEB_COLLECTION_RULES, ruleByKey } from "./bot-kit/collections/rules.js";
+import { JEB_COLLECTION_RULES, ruleByKey } from "./engine/collections/rules.js";
 import { rebuildCollection, reconcileCollections, seedCollectionRules } from "./collections-maintain.js";
 
 function argValue(flag: string, argv: string[]): string | undefined {
@@ -31,7 +31,9 @@ export async function runCollectionsCli(cfg: Config, argv = process.argv): Promi
         const items = await store.listCollectionItemUris(rule.collection_key);
         const latest = await store.latestCollectionRequest(rule.collection_key);
         const match = [rule.match_series, rule.match_self_tag].filter(Boolean).join(",") || "long";
-        lines.push(`${rule.collection_key}\t${rule.title}\t${match}\titems=${items.length}\t${latest?.status ?? "unseeded"}`);
+        lines.push(
+          `${rule.collection_key}\t${rule.title}\t${match}\titems=${items.length}\t${latest?.status ?? "unseeded"}`,
+        );
         log.info({ uri: rule.collection_key, label: rule.title }, "collection");
       }
       lines.push(`count=${rules.length}`);
@@ -67,9 +69,15 @@ export async function runCollectionsCli(cfg: Config, argv = process.argv): Promi
       const by = argValue("--by", argv);
       const layoutRaw = argValue("--layout", argv);
       if (!title || !itemsRaw || !by) {
-        return { ok: false, lines: ["usage: --role collections upsert --title <t> --description <d> --items <uri,...> --by <handle>"] };
+        return {
+          ok: false,
+          lines: ["usage: --role collections upsert --title <t> --description <d> --items <uri,...> --by <handle>"],
+        };
       }
-      const itemUris = itemsRaw.split(",").map((s) => s.trim()).filter(Boolean);
+      const itemUris = itemsRaw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
       const queued = await enqueueCollectionUpsert(store, {
         title,
         description,

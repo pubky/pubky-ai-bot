@@ -1,11 +1,18 @@
 import type pg from "pg";
-import { assertNoKeyMaterial } from "../security/keys.js";
+import { assertNoKeyMaterial } from "../security/keyless.js";
 import { scoutSwitchBlocked } from "../scout/budget.js";
 import { ScoutClient } from "../scout/client.js";
 import { ensureScoutSchemaCache, refreshScoutSchema, stopScoutSchemaCache } from "../scout/schema-cache.js";
 import type { ScoutToolsConfig } from "../scout/scout-config.js";
 import type { IntentRegexTables } from "./intent.js";
-import { assertNlqBindAllowed, isLoopbackBind, listenNlq, nlqBind, parseNlqDailyQueries, parseNlqPort } from "./http.js";
+import {
+  assertNlqBindAllowed,
+  isLoopbackBind,
+  listenNlq,
+  nlqBind,
+  parseNlqDailyQueries,
+  parseNlqPort,
+} from "./http.js";
 
 export type NlqProcessConfig = ScoutToolsConfig & {
   nexusUrl?: string;

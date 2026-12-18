@@ -3,11 +3,7 @@ import type { Store } from "./db.js";
 import type { Nexus } from "./nexus.js";
 import { parsePostUri, samePost, type PostView } from "./types.js";
 import { completeReply } from "./model.js";
-import {
-  filterOpenTags,
-  interactionArtifactApprover,
-  proposeOpenTags,
-} from "./bot-kit/tags/index.js";
+import { filterOpenTags, interactionArtifactApprover, proposeOpenTags } from "./engine/tags/index.js";
 import { applyTags, deriveCategories } from "./reply-tags.js";
 import { SCOUT_TOOLS } from "./intent.js";
 import { envSwitchOn } from "./switches.js";
@@ -26,18 +22,13 @@ export function explicitInteractionUrisFromAnswer(answerContent: string): string
   for (const [, author, root, postId] of answerContent.matchAll(CITED_POST_URI)) {
     cited.add(`pubky://${author}/pub/${root}/posts/${postId.toUpperCase()}`);
   }
-  for (const match of answerContent.matchAll(
-    /https?:\/\/[^\s)]+\/post\/([a-z0-9]{52})\/([A-Z0-9]{13})/gi,
-  )) {
+  for (const match of answerContent.matchAll(/https?:\/\/[^\s)]+\/post\/([a-z0-9]{52})\/([A-Z0-9]{13})/gi)) {
     cited.add(canonicalPostUri(match[1]!, match[2]!));
   }
   return [...cited];
 }
 
-export function interactionTargetUris(opts: {
-  mention: PostView;
-  explicitAnswerUris?: readonly string[];
-}): string[] {
+export function interactionTargetUris(opts: { mention: PostView; explicitAnswerUris?: readonly string[] }): string[] {
   const out: string[] = [];
   const add = (uri: string | null | undefined) => {
     if (!uri || out.some((other) => samePost(other, uri)) || out.length >= MAX_INTERACTION_TARGETS) return;
@@ -54,8 +45,9 @@ export function interactionTargetUris(opts: {
 
   const parentUri = opts.mention.relationships?.replied;
   const hasOwnAttachments = (opts.mention.details.attachments?.length ?? 0) > 0;
-  const explicitlyNamesParent =
-    /\b(?:parent|original|above)\s+(?:post|reply|photo|image|picture)\b/i.test(opts.mention.details.content);
+  const explicitlyNamesParent = /\b(?:parent|original|above)\s+(?:post|reply|photo|image|picture)\b/i.test(
+    opts.mention.details.content,
+  );
   const refersToParentObject =
     !hasOwnAttachments &&
     (/\b(?:this|that|the)\s+(?:post|reply|quote|photo|image|picture)\b/i.test(opts.mention.details.content) ||
@@ -116,11 +108,7 @@ export async function modelProposeTags(
   }
 }
 
-export function tagProposalPrompt(opts: {
-  intent: string;
-  postContent: string;
-  content: string;
-}): string {
+export function tagProposalPrompt(opts: { intent: string; postContent: string; content: string }): string {
   return [
     "Propose up to 5 search tags for this Pubky reply.",
     "Rules: lowercase, [a-z0-9-], at most 3 hyphenated words, at most 20 characters.",

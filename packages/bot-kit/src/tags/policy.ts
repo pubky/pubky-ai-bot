@@ -1,6 +1,5 @@
 import { getValidationLimits } from "pubky-app-specs";
 import { scanForSecrets } from "../security/secret-scrub.js";
-import { tryParsePostUri } from "../types.js";
 import { isDeniedPersonTag, isDeniedSlurTag, isPubkyIdTag } from "./denylist.js";
 
 /** Operator style cap. Homeserver spec is stricter (`tagLabelMaxLength`, currently 20). */
@@ -8,25 +7,10 @@ export const TAG_STYLE_MAX_CHARS = 32;
 export const TAG_MAX_HYPHEN_WORDS = 3;
 export const MAX_OPEN_TAGS = 5;
 
-/** Sentinel `approved_by` for artifact tags on posts Jeb already answered. SQL CHECK still requires nonempty. */
-export const AUTO_ARTIFACT_APPROVER = "jeb-answered";
-export const AUTO_INTERACTION_APPROVER_PREFIX = "jeb-interaction:";
-
-export function interactionArtifactApprover(mentionUri: string): string {
-  return `${AUTO_INTERACTION_APPROVER_PREFIX}${mentionUri}`;
-}
-
-export function autoArtifactSourceMention(approvedBy: string, targetUri: string): string | null {
-  const value = approvedBy.trim();
-  if (value === AUTO_ARTIFACT_APPROVER) return targetUri;
-  if (!value.startsWith(AUTO_INTERACTION_APPROVER_PREFIX)) return null;
-  const source = value.slice(AUTO_INTERACTION_APPROVER_PREFIX.length);
-  return tryParsePostUri(source) ? source : null;
-}
-
 export function tagLabelMaxChars(): number {
   const limits = getValidationLimits() as { tagLabelMaxLength?: number };
-  const spec = typeof limits.tagLabelMaxLength === "number" && limits.tagLabelMaxLength > 0 ? limits.tagLabelMaxLength : 20;
+  const spec =
+    typeof limits.tagLabelMaxLength === "number" && limits.tagLabelMaxLength > 0 ? limits.tagLabelMaxLength : 20;
   return Math.min(TAG_STYLE_MAX_CHARS, spec);
 }
 
@@ -49,12 +33,7 @@ export function isValidTagLabel(label: string): boolean {
   return isValidOpenTagLabel(label);
 }
 
-export type TagPolicyReject =
-  | "style"
-  | "denylist-slur"
-  | "denylist-person"
-  | "denylist-pubky"
-  | "secret-scrubber";
+export type TagPolicyReject = "style" | "denylist-slur" | "denylist-person" | "denylist-pubky" | "secret-scrubber";
 
 export function rejectOpenTagReason(
   label: string,
@@ -113,9 +92,4 @@ export function preferExistingTags(proposed: readonly string[], existing: readon
     const n = p.trim().toLowerCase();
     return index.get(n) ?? index.get(n.replace(/_/g, "-")) ?? index.get(n.replace(/-/g, "")) ?? n;
   });
-}
-
-export function isAutoArtifactApprover(approvedBy: string): boolean {
-  const value = approvedBy.trim();
-  return value === AUTO_ARTIFACT_APPROVER || value.startsWith(AUTO_INTERACTION_APPROVER_PREFIX);
 }

@@ -1,5 +1,7 @@
 # Pubchi: definitive Stage 4 design
 
+> This document records the original design. The current [Jeb engine](../src/engine) owns publishing. See the [Pubchi deployment guide](pubchi-docker.md) for the keyless runtime and migrator.
+
 **Status:** design for implementation
 **Roadmap position:** Rise of the Robots, Stage 4
 **Date:** 2026-09-05

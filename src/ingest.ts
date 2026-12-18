@@ -6,12 +6,12 @@ import { Nexus } from "./nexus.js";
 import { assertNoKeyMaterial } from "./keys.js";
 import { envSwitchOn } from "./switches.js";
 import {
-  ingestOne as kitIngestOne,
+  ingestOne as engineIngestOne,
   maxProcessedTs,
-  runIngest as kitRunIngest,
+  runIngest as engineRunIngest,
   type IngestStore,
   type MaintenanceWindow,
-} from "./bot-kit/ingest.js";
+} from "./engine/ingest.js";
 import type { Notification } from "./types.js";
 import { loadRuntimePersona, personaWorkSnapshot } from "./personas/runtime.js";
 
@@ -31,7 +31,7 @@ export async function ingestOne(
   maintenanceWindows?: readonly MaintenanceWindow[],
   nowMs?: number,
 ): Promise<boolean> {
-  return kitIngestOne(
+  return engineIngestOne(
     store,
     botPk,
     n,
@@ -50,7 +50,7 @@ export function personaIngestGate(personaId: string): (store: IngestStore) => Pr
 
 export async function runIngest(cfg: Config, aggregateReadiness = false): Promise<() => Promise<void>> {
   const persona = loadRuntimePersona(cfg);
-  return kitRunIngest(
+  return engineRunIngest(
     {
       ...cfg,
       personaSnapshot: personaWorkSnapshot(persona),

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "../db.js";
 import { configFromProcessEnv, type Config } from "../config.js";
-import { runIngest as kitRunIngest, type IngestConfig, type IngestDeps } from "../bot-kit/ingest.js";
+import { runIngest as engineRunIngest, type IngestConfig, type IngestDeps } from "../engine/ingest.js";
 import type { Notification } from "../bot-kit/types.js";
 import { personaIngestGate } from "../ingest.js";
 import { createScoutTools } from "../scout/tools.js";
@@ -93,21 +93,27 @@ describe("persona switch store helpers", () => {
   });
 
   it("rejects unrecognized names, persona ids, states, and actors before SQL", async () => {
-    await expect(setPersonaSwitch(store.pool, PROBE, "consumption" as PersonaSwitchName, true, "t"))
-      .rejects.toThrow("unknown persona switch");
-    await expect(personaSwitchOn(store.pool, PROBE, "global" as PersonaStageSwitch))
-      .rejects.toThrow("unknown persona stage switch");
-    await expect(personaSwitchOn(store.pool, PROBE, "feed" as PersonaStageSwitch))
-      .rejects.toThrow("unknown persona stage switch");
+    await expect(setPersonaSwitch(store.pool, PROBE, "consumption" as PersonaSwitchName, true, "t")).rejects.toThrow(
+      "unknown persona switch",
+    );
+    await expect(personaSwitchOn(store.pool, PROBE, "global" as PersonaStageSwitch)).rejects.toThrow(
+      "unknown persona stage switch",
+    );
+    await expect(personaSwitchOn(store.pool, PROBE, "feed" as PersonaStageSwitch)).rejects.toThrow(
+      "unknown persona stage switch",
+    );
     await expect(personaSwitchOn(store.pool, "Bad_Id", "web")).rejects.toThrow("invalid persona id");
     await expect(setPersonaSwitch(store.pool, "x'; DROP", "web", true, "t")).rejects.toThrow("invalid persona id");
-    await expect(setPersonaSwitch(store.pool, PROBE, "web", "yes" as unknown as boolean, "t"))
-      .rejects.toThrow("must be boolean");
+    await expect(setPersonaSwitch(store.pool, PROBE, "web", "yes" as unknown as boolean, "t")).rejects.toThrow(
+      "must be boolean",
+    );
     await expect(setPersonaSwitch(store.pool, PROBE, "web", true, "   ")).rejects.toThrow("actor is required");
-    await expect(store.pool.query(
-      "INSERT INTO persona_switches (persona_id, name, on_flag, actor) VALUES ($1, 'consumption', TRUE, 't')",
-      [PROBE],
-    )).rejects.toThrow(/check constraint/);
+    await expect(
+      store.pool.query(
+        "INSERT INTO persona_switches (persona_id, name, on_flag, actor) VALUES ($1, 'consumption', TRUE, 't')",
+        [PROBE],
+      ),
+    ).rejects.toThrow(/check constraint/);
     await expect(set("unregistered-persona", "web", true)).rejects.toThrow(/foreign key/);
   });
 });
@@ -155,7 +161,7 @@ describe("ingest stage: persona global OR ingest, with the fleet consumption gat
       assertNoKeyMaterial: () => undefined,
       incrementMentions: () => undefined,
     };
-    const stop = await kitRunIngest(cfg, deps);
+    const stop = await engineRunIngest(cfg, deps);
     return { stop, polls: () => polls, evaluations: () => evaluations, loopStore };
   }
 
@@ -228,7 +234,9 @@ describe("ingest stage: persona global OR ingest, with the fleet consumption gat
     } finally {
       await probe.stop();
     }
-    const handled = await store.pool.query("SELECT 1 FROM handled_mentions WHERE mention_key = ANY($1::text[])", [keys]);
+    const handled = await store.pool.query("SELECT 1 FROM handled_mentions WHERE mention_key = ANY($1::text[])", [
+      keys,
+    ]);
     expect(handled.rowCount).toBe(0);
     const cursor = await store.getCursor(INGEST_BOT, nexusUrl);
     expect(cursor.lastTs).toBe(now - 2);

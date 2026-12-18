@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import yaml from "yaml";
-import * as keyPolicy from "./bot-kit/security/keys.js";
+import * as keyPolicy from "./bot-kit/security/keyless.js";
+import * as workerPolicy from "./engine/security/keys.js";
 import {
   assertNoPublisherForbiddenEnv,
   INGEST_ALLOWLIST,
@@ -15,8 +16,11 @@ import {
 
 it("keeps Jeb signing-key loaders out of the shared process guards", () => {
   expect(keyPolicy.assertNoKeyMaterial).toBeTypeOf("function");
-  expect(keyPolicy).not.toHaveProperty("secretFromEnv");
-  expect(keyPolicy).not.toHaveProperty("secretFromFile");
+  expect(workerPolicy.assertNoKeyMaterial).toBe(keyPolicy.assertNoKeyMaterial);
+  for (const policy of [keyPolicy, workerPolicy]) {
+    expect(policy).not.toHaveProperty("secretFromEnv");
+    expect(policy).not.toHaveProperty("secretFromFile");
+  }
 });
 
 const fullEnv: NodeJS.ProcessEnv = {

@@ -55,7 +55,7 @@ import {
   restoreSwitchesFromSnapshot,
   snapshotSwitchesForMaintenance,
   type Queryable,
-} from "../../packages/bot-kit/src/maintenance.js";
+} from "../../src/engine/maintenance.js";
 import { Nexus } from "../../packages/bot-kit/src/nexus/nexus.js";
 
 class UsageError extends Error {}
@@ -101,13 +101,21 @@ export function classifyMaintenanceCliError(error: unknown): string {
   if (/notifications_http_|notifications_invalid_/i.test(msg)) {
     return "nexus_response_invalid";
   }
-  if (/fetch failed|abort|timeout|ECONN|ENOTFOUND|EAI_AGAIN/i.test(msg) || code === "ECONNREFUSED" || code === "ENOTFOUND") {
+  if (
+    /fetch failed|abort|timeout|ECONN|ENOTFOUND|EAI_AGAIN/i.test(msg) ||
+    code === "ECONNREFUSED" ||
+    code === "ENOTFOUND"
+  ) {
     return "upstream_or_db_connection_failed";
   }
   if (/invalid percent-encoded|invalid uri|invalid url|ERR_INVALID_URL/i.test(msg) || code === "ERR_INVALID_URL") {
     return "invalid_connection_uri";
   }
-  if (code === "28P01" || code === "28000" || /password authentication|authentication failed|no password supplied/i.test(msg)) {
+  if (
+    code === "28P01" ||
+    code === "28000" ||
+    /password authentication|authentication failed|no password supplied/i.test(msg)
+  ) {
     return "db_auth_failed";
   }
   if (code === "42501" || /permission denied|must be owner/i.test(msg)) {
@@ -286,8 +294,7 @@ async function main(): Promise<void> {
   }
 }
 
-const isDirectRun =
-  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isDirectRun = process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 
 if (isDirectRun) {
   main().catch((error: unknown) => {

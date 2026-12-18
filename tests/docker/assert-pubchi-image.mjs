@@ -18,6 +18,7 @@ for (const path of [
   "sources.yaml",
   "dist/main.js",
   "dist/jeb-main.js",
+  "dist/engine",
   "dist/bot-kit/security/keys.js",
   "dist/bot-kit/queue/ingest-store.js",
   "dist/bot-kit/answer",

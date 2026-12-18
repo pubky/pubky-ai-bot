@@ -1,9 +1,9 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Store } from "../db.js";
 import { DEFAULT_POLL_MS } from "../config.js";
-import { runIngest as kitRunIngest } from "../bot-kit/ingest.js";
-import { REASON_IDLE_MAX_MS, REASON_TICK_MS, runReasonLoop } from "../bot-kit/queue/reason-loop.js";
-import { PUBLISH_IDLE_MAX_MS, PUBLISH_TICK_MS, runPublish as kitRunPublish } from "../bot-kit/publish/publisher.js";
+import { runIngest as engineRunIngest } from "../engine/ingest.js";
+import { REASON_IDLE_MAX_MS, REASON_TICK_MS, runReasonLoop } from "../engine/queue/reason-loop.js";
+import { PUBLISH_IDLE_MAX_MS, PUBLISH_TICK_MS, runPublish as engineRunPublish } from "../engine/publish/publisher.js";
 import type { Transport } from "../homeserver.js";
 import { personaIngestGate } from "../ingest.js";
 import { createRunPublishHooks } from "../publish.js";
@@ -155,7 +155,7 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
         label: `ingest/${name}`,
         intervalMs: DEFAULT_POLL_MS,
         start: () =>
-          kitRunIngest(
+          engineRunIngest(
             {
               botPk: DRILL_BOT,
               databaseUrl: process.env.DATABASE_URL!,
@@ -263,7 +263,7 @@ describe("persona switch drill: observed within 60 s at production cadence", () 
         intervalMs: PUBLISH_TICK_MS,
         maxIntervalMs: PUBLISH_IDLE_MAX_MS,
         start: () =>
-          kitRunPublish(
+          engineRunPublish(
             {
               databaseUrl: process.env.DATABASE_URL!,
               nexusUrl: DRILL_NEXUS,

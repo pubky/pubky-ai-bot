@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "./db.js";
-import { JEB_COLLECTION_RULES, matchingCollectionKeys } from "./bot-kit/collections/rules.js";
+import { JEB_COLLECTION_RULES, matchingCollectionKeys } from "./engine/collections/rules.js";
 import { recordPublishedStandalone, seedCollectionRules } from "./collections-maintain.js";
-import { appendItemIdempotent } from "./bot-kit/collections/rules.js";
+import { appendItemIdempotent } from "./engine/collections/rules.js";
 import { collectionMentionKey } from "./post.js";
 
 const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
@@ -22,7 +22,10 @@ describe("jeb collection maintenance", () => {
   afterAll(async () => {
     await store.pool.query("DELETE FROM collection_items WHERE post_uri = $1", [URI]);
     await store.pool.query("DELETE FROM published WHERE uri = $1", [URI]);
-    await store.pool.query("UPDATE collection_rules SET pending_items = array_remove(pending_items, $1) WHERE $1 = ANY(pending_items)", [URI]);
+    await store.pool.query(
+      "UPDATE collection_rules SET pending_items = array_remove(pending_items, $1) WHERE $1 = ANY(pending_items)",
+      [URI],
+    );
     await store.close();
   });
 
@@ -80,7 +83,8 @@ describe("jeb collection maintenance", () => {
     const second = appendItemIdempotent(first.items, URI);
     expect(second.appended).toBe(false);
     await store.withCollectionUpdate(collectionMentionKey("Pubky Weekly"), (_, client) =>
-      store.replaceCollectionItems("pubky-weekly", weekly, client));
+      store.replaceCollectionItems("pubky-weekly", weekly, client),
+    );
     expect(await store.listCollectionItemUris("pubky-weekly")).toContain(URI);
   });
 });

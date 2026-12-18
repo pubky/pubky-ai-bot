@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildReplyPost, buildStandalonePost, parseEditId } from "@pubky/bot-kit";
+import { buildReplyPost, buildStandalonePost, parseEditId } from "./engine/publish/post.js";
 
 /**
  * Recorded from `git show stage1/extract:src/post.ts` + homeserver publishReply
@@ -35,9 +35,16 @@ const REPLY_FIXTURE = {
 describe("publish payload byte-identity vs pre-move fixture", () => {
   it("standalone post JSON matches the captured Step-8 pre-move buildStandalonePost output", () => {
     const built = buildStandalonePost(BOT, "Hello from the kit extraction fixture.", "short", null, EDIT_ID);
-    expect(JSON.stringify({ json: built.json, path: built.path, url: built.url, id: built.id, content: built.content, kind: built.kind })).toBe(
-      JSON.stringify(STANDALONE_FIXTURE),
-    );
+    expect(
+      JSON.stringify({
+        json: built.json,
+        path: built.path,
+        url: built.url,
+        id: built.id,
+        content: built.content,
+        kind: built.kind,
+      }),
+    ).toBe(JSON.stringify(STANDALONE_FIXTURE));
   });
 
   it("reply publish payload JSON matches the captured Step-8 pre-move createPost output", () => {

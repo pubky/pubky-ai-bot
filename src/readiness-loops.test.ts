@@ -1,8 +1,8 @@
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { runIngest, type IngestDeps, type IngestStore } from "./bot-kit/ingest.js";
-import type { Transport } from "./bot-kit/publish/homeserver.js";
-import { runPublish, type PublishHooks, type PublishStore } from "./bot-kit/publish/publisher.js";
+import { runIngest, type IngestDeps, type IngestStore } from "./engine/ingest.js";
+import type { Transport } from "./engine/publish/homeserver.js";
+import { runPublish, type PublishHooks, type PublishStore } from "./engine/publish/publisher.js";
 import { createReadiness } from "./readiness.js";
 
 afterEach(() => {

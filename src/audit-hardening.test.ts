@@ -11,7 +11,7 @@ import { Semaphore } from "./concurrency.js";
 import { assertContractGuard } from "./contract-guard.js";
 import { Store } from "./db.js";
 import { closeServer, listenAdmin, listenHealth } from "./health.js";
-import { runPublish as kitRunPublish } from "./bot-kit/publish/publisher.js";
+import { runPublish as engineRunPublish } from "./engine/publish/publisher.js";
 import { fetchJson } from "./http.js";
 import { InjectionDetector } from "./injection-detector.js";
 import { ingestOne, maxProcessedTs } from "./ingest.js";
@@ -252,8 +252,8 @@ describe("admin / health surface (F2 / F-12)", () => {
       claimArtifactTag: async () => null,
       switchOn: async () => true,
       killSwitchOn: async () => true,
-    } as unknown as Parameters<typeof kitRunPublish>[1]["createStore"] extends (u: string) => infer S ? S : never;
-    const stop = await kitRunPublish(
+    } as unknown as Parameters<typeof engineRunPublish>[1]["createStore"] extends (u: string) => infer S ? S : never;
+    const stop = await engineRunPublish(
       {
         databaseUrl: DB,
         disabledEnv: true,
@@ -284,8 +284,8 @@ describe("admin / health surface (F2 / F-12)", () => {
           incrementMentions: () => undefined,
           incrementSecurityEvent: () => undefined,
           incrementArtifactTag: () => undefined,
-        } as unknown as Parameters<typeof kitRunPublish>[1]["hooks"],
-        transport: { botPk: BOT } as unknown as NonNullable<Parameters<typeof kitRunPublish>[1]["transport"]>,
+        } as unknown as Parameters<typeof engineRunPublish>[1]["hooks"],
+        transport: { botPk: BOT } as unknown as NonNullable<Parameters<typeof engineRunPublish>[1]["transport"]>,
       },
     );
     await stop();
