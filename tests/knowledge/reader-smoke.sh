@@ -14,7 +14,7 @@ cleanup() {
 }
 trap cleanup EXIT
 db=$(docker run -d --network "$network" --network-alias db \
-  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=jeb pgvector/pgvector:pg16)
+  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=jeb pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30)
 sql() {
   docker exec -i "$db" psql -X -v ON_ERROR_STOP=1 -U postgres -d jeb "$@"
 }
@@ -22,6 +22,10 @@ for _ in {1..60}; do
   if docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres -d jeb; then break; fi
   sleep 1
 done
+if ! docker exec "$db" pg_isready -q -h 127.0.0.1 -U postgres -d jeb; then
+  echo "Knowledge test database did not become ready within 60 attempts" >&2
+  exit 1
+fi
 docker run --rm -i --network "$network" --entrypoint node "$jeb" --input-type=module <<'JS'
 import { Store } from "./apps/jeb/dist/db.js";
 const store = new Store("postgres://postgres@db/jeb");

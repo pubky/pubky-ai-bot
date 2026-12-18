@@ -107,6 +107,19 @@ jobs:
       - name: Unit and integration tests
         run: npx vitest run --exclude tests/eval/retrieval-gate.test.ts && npm run test:docker
 
+      - name: Build Jeb and Knowledge images
+        run: |
+          docker build --target jeb -t jeb-check .
+          docker build -f Dockerfile.knowledge -t knowledge-check .
+
+      - name: Verify runtime isolation and offline embeddings
+        run: |
+          docker run --rm -i --network none --entrypoint node jeb-check --input-type=module < tests/docker/assert-jeb-image.mjs
+          docker run --rm -i --network none --entrypoint node knowledge-check --input-type=module < tests/docker/assert-knowledge-image.mjs
+
+      - name: Verify Knowledge grants, public retrieval and readiness
+        run: bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check
+
   pubchi-smoke:
     name: Pubchi migration and App-signed request
     runs-on: ubuntu-latest

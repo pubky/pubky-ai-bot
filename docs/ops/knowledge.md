@@ -90,7 +90,11 @@ The default Compose configuration leaves this integration off.
 
 ## Local verification
 
-The following smoke test creates an isolated Docker network and a disposable
+The required `verify` job builds the Jeb and Knowledge images, checks their
+contents without network access and runs an offline embedding probe.
+Run the same commands locally from the repository root.
+
+The smoke test creates an isolated Docker network and a disposable
 PostgreSQL 16 database. It applies real Jeb migrations, applies grants twice,
 checks unauthenticated and authenticated requests, verifies that private
 results are filtered, and checks readiness before and after changing
@@ -99,5 +103,7 @@ privileges. The test removes its containers and network on exit.
 ```bash
 docker build --target jeb -t jeb-check .
 docker build -f Dockerfile.knowledge -t knowledge-check .
+docker run --rm -i --network none --entrypoint node jeb-check --input-type=module < tests/docker/assert-jeb-image.mjs
+docker run --rm -i --network none --entrypoint node knowledge-check --input-type=module < tests/docker/assert-knowledge-image.mjs
 bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check
 ```
