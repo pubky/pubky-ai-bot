@@ -1,8 +1,8 @@
-export * from "./bot-kit/publish/post.js";
+export * from "./engine/publish/post.js";
 
 import { buildUri, deletionPaths } from "pubky-social-specs";
 import { getWriterEpoch, type Transport } from "./homeserver.js";
-import { isStorageNotFound } from "./bot-kit/publish/writer-epoch.js";
+import { isStorageNotFound } from "./engine/publish/writer-epoch.js";
 
 export async function deleteOwnedPost(transport: Transport, id: string): Promise<string> {
   const legacy = `/pub/pubky.app/posts/${id}`;

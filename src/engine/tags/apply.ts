@@ -4,9 +4,9 @@ import { isStorageNotFound, type WriterEpoch } from "../publish/writer-epoch.js"
 import { PubkySpecsBuilder } from "pubky-app-specs";
 import type { Transport } from "../publish/homeserver.js";
 import { enqueuePostTag, proactiveBlocked, repliesBlocked, TagsBlockedError, type PublishGateConfig } from "../publish/publisher.js";
-import { StoppingError } from "../shutdown.js";
-import { parsePostUri, postIdentityKey } from "../types.js";
-import { AUTO_ARTIFACT_APPROVER, filterOpenTags, isValidOpenTagLabel, rejectOpenTagReason } from "./policy.js";
+import { StoppingError } from "../../bot-kit/shutdown.js";
+import { parsePostUri, postIdentityKey } from "../../bot-kit/types.js";
+import { AUTO_ARTIFACT_APPROVER, filterOpenTags, isValidOpenTagLabel, rejectOpenTagReason } from "../../bot-kit/tags/policy.js";
 import type { TagStore } from "./tag-store.js";
 
 export type ApplyTagsMode = "self" | "artifact";

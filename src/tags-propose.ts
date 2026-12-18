@@ -7,7 +7,7 @@ import {
   filterOpenTags,
   interactionArtifactApprover,
   proposeOpenTags,
-} from "./bot-kit/tags/index.js";
+} from "./engine/tags/index.js";
 import { applyTags, deriveCategories } from "./reply-tags.js";
 import { SCOUT_TOOLS } from "./intent.js";
 import { envSwitchOn } from "./switches.js";

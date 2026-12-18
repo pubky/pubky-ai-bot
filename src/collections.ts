@@ -3,7 +3,7 @@ import type { Config } from "./config.js";
 import { log } from "./log.js";
 import { parseCollectionLayout } from "./post.js";
 import { enqueueCollectionUpsert } from "./publish.js";
-import { JEB_COLLECTION_RULES, ruleByKey } from "./bot-kit/collections/rules.js";
+import { JEB_COLLECTION_RULES, ruleByKey } from "./engine/collections/rules.js";
 import { rebuildCollection, reconcileCollections, seedCollectionRules } from "./collections-maintain.js";
 
 function argValue(flag: string, argv: string[]): string | undefined {

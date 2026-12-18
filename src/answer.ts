@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { createToolLoop, type ToolLoopSpec } from "./bot-kit/answer/tool-loop.js";
+import { createToolLoop, type ToolLoopSpec } from "./engine/answer/tool-loop.js";
 import type { Config } from "./config.js";
 import { composeReply, PUBKY_ONLY_ADDENDUM, systemPrompt } from "./compose.js";
 import type { ChainPost } from "./context.js";

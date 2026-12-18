@@ -7,9 +7,9 @@ import { Worker } from "node:worker_threads";
 import type { ModelMessage } from "ai";
 import { parseUri } from "pubky-social-specs";
 import { tryParsePostUri } from "./types.js";
-import { isImagePart } from "./bot-kit/answer/tool-loop.js";
+import { isImagePart } from "./engine/answer/tool-loop.js";
 import type { Config } from "./config.js";
-import { parseArticleBody, type ChainPost } from "./bot-kit/context/context.js";
+import { parseArticleBody, type ChainPost } from "./engine/context/context.js";
 import { detectImageContentType, type ImageContentType } from "./upload.js";
 import { emitImageEvent } from "./image-observability.js";
 

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { applyTags } from "./reply-tags.js";
 import type { Transport } from "./homeserver.js";
-import type { ArtifactTagListRow, ArtifactTagRow, TagEvent, TagStore } from "./bot-kit/tags/tag-store.js";
-import type { LockedArtifactTag } from "./bot-kit/publish/publish-store.js";
+import type { ArtifactTagListRow, ArtifactTagRow, TagEvent, TagStore } from "./engine/tags/tag-store.js";
+import type { LockedArtifactTag } from "./engine/publish/publish-store.js";
 import type { SwitchName } from "./switches.js";
 
 const BOT_PK = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";

@@ -1,7 +1,7 @@
 import { buildUser, decodeObject, encodeObject, type User } from "pubky-social-specs";
 import type { Transport } from "./homeserver.js";
 import { assertOutboundClean } from "./outbound-gate.js";
-import type { WriterEpoch } from "./bot-kit/publish/writer-epoch.js";
+import type { WriterEpoch } from "./engine/publish/writer-epoch.js";
 import { postAppUrl } from "./links.js";
 import { parsePostUri } from "./bot-kit/types.js";
 import { getValidationLimits, PubkySpecsBuilder } from "pubky-app-specs";

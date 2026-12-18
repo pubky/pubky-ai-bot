@@ -1,4 +1,4 @@
-import { timestampMsFromPostId } from "../crockford.js";
+import { timestampMsFromPostId } from "../../bot-kit/crockford.js";
 
 export class PersistedPostIdError extends Error {
   mentionKey: string;

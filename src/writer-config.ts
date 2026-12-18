@@ -1,4 +1,4 @@
-import type { WriterEpoch } from "./bot-kit/publish/writer-epoch.js";
+import type { WriterEpoch } from "./engine/publish/writer-epoch.js";
 
 export function writerConfigFromEnv(env: NodeJS.ProcessEnv = process.env): { writerEpoch: WriterEpoch; nexusUrl: string } {
   const writerEpoch = env.JEB_WRITER_EPOCH ?? "v0";

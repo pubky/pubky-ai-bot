@@ -1,7 +1,7 @@
 import { buildUri } from "pubky-social-specs";
 import { writerConfigFromEnv } from "../writer-config.js";
 import type { Config } from "../config.js";
-import { JEB_MAINTENANCE_SWITCH_LOCK } from "../bot-kit/maintenance.js";
+import { JEB_MAINTENANCE_SWITCH_LOCK } from "../engine/maintenance.js";
 import { switchOnSql, type Store } from "../db.js";
 import { scanOutboundText } from "../outbound-gate.js";
 import { enqueueStandalonePost, standaloneMentionKey } from "../publish.js";

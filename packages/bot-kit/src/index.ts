@@ -8,69 +8,12 @@ export * from "./text-normalize.js";
 export * from "./nexus-schema.js";
 export * from "./types.js";
 
-// ingest
-export {
-  ingestOne,
-  maxProcessedTs,
-  runIngest,
-  type IngestConfig,
-  type IngestDeps,
-  type IngestStore,
-  type CursorState,
-  type MaintenanceWindow,
-  type MentionStatus,
-  type HandledMentionRow,
-} from "./ingest.js";
-export {
-  getCursor,
-  readCursor,
-  setCursor,
-  listMaintenanceWindows,
-  insertMaintenanceWindow,
-  recordMaintenanceSkip,
-  claim,
-  getHandledMention,
-  hasActiveWork,
-  hasActivePublish,
-  enqueueWork,
-  type Queryable,
-} from "./queue/ingest-store.js";
-export {
-  JEB_MAINTENANCE_SWITCH_LOCK,
-  DEFAULT_MAX_FUTURE_SKEW_MS,
-  databaseNowMs,
-  notificationEffectiveTimestampMs,
-  isInMaintenanceWindow,
-  isPreMaintenanceNotification,
-  activeQueueCounts,
-  queuesDrained,
-  formatQueueCounts,
-  readMaintenanceSwitchSnapshot,
-  isGlobalPauseActive,
-  snapshotSwitchesForMaintenance,
-  pauseIntakeForDrain,
-  assertGlobalPauseWithSnapshot,
-  restoreSwitchesFromSnapshot,
-  verifyPreMaintenanceAccounted,
-  advanceCursorForMaintenanceWindow,
-  type NotificationPageClient,
-  type ActiveQueueCounts,
-  type PriorWindowSkipCandidate,
-  type PreMaintenanceAccountedResult,
-  type AdvanceCursorResult,
-  type SwitchSnapshotRow,
-} from "./maintenance.js";
-// end ingest
-
 // nexus
 export * from "./nexus/nexus.js";
 export * from "./nexus/tools.js";
 
-// context
-export * from "./context/context.js";
-
 // policy
-export * from "./policy/policy.js";
+export type { Queryable } from "./queue/queryable.js";
 export * from "./policy/switches.js";
 export {
   killSwitchOn,
@@ -80,35 +23,11 @@ export {
 } from "./queue/switch-store.js";
 // end policy
 
-// reason loop
-export {
-  applyWorkOutcome,
-  runReasonLoop,
-  REASON_TICK_MS,
-  type ReasonLoopOptions,
-  type WorkOutcome,
-} from "./queue/reason-loop.js";
-export {
-  claimWork,
-  finishWork,
-  heartbeatWork,
-  listStaleProcessingMentions,
-  markMention,
-  reapStaleWork,
-  retryWork,
-  type MarkExtra,
-  type ReapResult,
-  type WorkItem,
-  type WorkStore,
-} from "./queue/work-store.js";
-// end reason loop
-
 // security
 export * from "./security/secret-scrub.js";
 export * from "./security/injection-detector.js";
 export * from "./security/tool-screen.js";
-export * from "./security/keys.js";
-export * from "./security/auth-error.js";
+export * from "./security/keyless.js";
 // end security
 // scout
 export * from "./scout/client.js";
@@ -127,82 +46,6 @@ export * from "./scout/schema-summary.js";
 export * from "./scout/scout-config.js";
 export { buildScoutSystemAddendum } from "./scout/addendum.js";
 // end scout
-
-// publish
-export * from "./publish/post.js";
-export {
-  MAX_ATTACHMENT_BYTES,
-  detectImageContentType,
-  isKnownImageType,
-  assertUploadSize,
-  planFileUpload,
-  jsonRecord,
-  assertUploadBytesClean,
-  type ImageContentType,
-  type FileUploadPlan,
-  type AssertOutboundClean,
-} from "./publish/upload.js";
-export * from "./publish/homeserver.js";
-export {
-  validatePublishShape,
-  standalonePostId,
-  standaloneMentionKey,
-  enqueueStandalonePost,
-  enqueueCollectionUpsert,
-  enqueuePostTag,
-  revokePostTag,
-  tagOne,
-  applyArtifactTagOne,
-  publishOne,
-  runPublish,
-  PublishBlockedError,
-  TagsBlockedError,
-  repliesBlocked,
-  proactiveBlocked,
-  collectionsBlocked,
-  type PublishStore,
-  type PublishHooks,
-  type TagOneOptions,
-  type PublishGateConfig,
-  type PublishLoopConfig,
-  type PublishLoopDeps,
-} from "./publish/publisher.js";
-export {
-  insertPublishRequest,
-  claimPublish,
-  failExhaustedPublishes,
-  failExhaustedArtifactTags,
-  markPublishSendStarted,
-  markArtifactTagSendStarted,
-  reclaimUnstartedStalePublishes,
-  reclaimUnstartedStaleArtifactTags,
-  markPublishDone,
-  markPublishRetry,
-  markPublishDeferred,
-  PUBLISH_PAUSED_BACKOFF_MS,
-  markPublishFailed,
-  markPublishFailedAuth,
-  markPublishScrubbed,
-  setPublishCategories,
-  clearFailFirst,
-  supersedePublishForReplace,
-  claimPendingTags,
-  markTagsDone,
-  markTagRetry,
-  insertArtifactTag,
-  claimPendingArtifactTag,
-  markArtifactTagDone,
-  markArtifactTagRetry,
-  markArtifactTagDeferUnanswered,
-  markArtifactTagFailed,
-  getArtifactTag,
-  markArtifactTagRevoked,
-  markHandledMention,
-  type PublishClaimRow,
-  type PublishPausedScopes,
-  type PublishRequestInsert,
-} from "./publish/publish-store.js";
-// end publish
 
 // web
 export * from "./web/brave.js";
@@ -342,56 +185,11 @@ export {
   type BrainSamplingDefaults,
   type CreateBrainOptions,
 } from "./brain/index.js";
+export type { ToolLoopGenerate, ToolLoopGenerateResult, ToolLoopModel } from "./brain/types.js";
 // end brain
 
-// answer / tool loop
-export {
-  assembleAnswerSystemPrompt,
-  createToolLoop,
-  defaultIsAbortError,
-  type CreateToolLoopOptions,
-  type ToolLoop,
-  type ToolLoopAddenda,
-  type ToolLoopBudgets,
-  type ToolLoopCompose,
-  type ToolLoopGenerate,
-  type ToolLoopGenerateResult,
-  type ToolLoopIdentity,
-  type ToolLoopModel,
-  type ToolLoopOutcome,
-  type ToolLoopResult,
-  type ToolLoopRunInput,
-  type ToolLoopScreen,
-  type ToolLoopSpec,
-  type KnowledgeFirstRoute,
-  type ToolLoopTimeouts,
-} from "./answer/tool-loop.js";
-// end answer / tool loop
-// tags
-export {
-  MAX_REPLY_TAGS,
-  isValidTagLabel,
-  toolsUsedInTrace,
-  suggestTags,
-  applyTags,
-  putReplyTags,
-  putArtifactTag,
-  deleteArtifactTag,
-  artifactTagObject,
-  listArtifactTags,
-  recordTagEvent,
-  markSelfTagsDone,
-  type SuggestTagsInput,
-  type ApplyTagsDeps,
-  type ApplyTagsInput,
-  type ApplyTagsMode,
-  type ApplyTagsResult,
-  type TagStore,
-  type TagEvent,
-  type TagEventKind,
-  type ArtifactTagListRow,
-} from "./tags/index.js";
-// end tags
+export { isValidTagLabel } from "./tags/policy.js";
+
 // nlq
 export * from "./nlq/index.js";
 // end nlq

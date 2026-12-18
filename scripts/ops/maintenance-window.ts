@@ -55,7 +55,7 @@ import {
   restoreSwitchesFromSnapshot,
   snapshotSwitchesForMaintenance,
   type Queryable,
-} from "../../packages/bot-kit/src/maintenance.js";
+} from "../../src/engine/maintenance.js";
 import { Nexus } from "../../packages/bot-kit/src/nexus/nexus.js";
 
 class UsageError extends Error {}

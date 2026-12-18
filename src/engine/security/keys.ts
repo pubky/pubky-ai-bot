@@ -1,4 +1,4 @@
-export { assertNoKeyMaterial } from "./keyless.js";
+export { assertNoKeyMaterial } from "../../bot-kit/security/keyless.js";
 
 /**
  * Legacy denylist env scrubber. All child spawn paths (`--role all` and the

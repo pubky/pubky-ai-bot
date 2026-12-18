@@ -1,4 +1,4 @@
-import type { Queryable } from "../queue/ingest-store.js";
+import type { Queryable } from "../queue/queryable.js";
 
 export type { Queryable };
 

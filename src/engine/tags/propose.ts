@@ -1,4 +1,4 @@
-import { filterOpenTags, preferExistingTags, MAX_OPEN_TAGS } from "./policy.js";
+import { filterOpenTags, preferExistingTags, MAX_OPEN_TAGS } from "../../bot-kit/tags/policy.js";
 import { suggestTags, toolsUsedInTrace } from "./suggest.js";
 
 export type ProposeOpenTagsInput = {

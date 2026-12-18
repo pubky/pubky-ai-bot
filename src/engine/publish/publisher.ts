@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import { isValidTagLabel } from "../tags/suggest.js";
-import { parsePostUri, postIdentityKey } from "../types.js";
+import { parsePostUri, postIdentityKey } from "../../bot-kit/types.js";
 import {
   assertSigningKeyMatchesBotPk,
   existingReply,
@@ -17,11 +17,11 @@ import {
   type PostWrite,
   type WriteTarget,
 } from "./post-write.js";
-import { log, withMention } from "../log.js";
+import { log, withMention } from "../../bot-kit/log.js";
 import { classifyAuthFailure, isAuthError, PublisherAuthError } from "../security/auth-error.js";
 import { assertNoPublisherForbiddenEnv } from "../security/keys.js";
-import { scanForSecrets, SECRET_DECLINE_REPLY } from "../security/secret-scrub.js";
-import { awaitWithGrace, StoppingError } from "../shutdown.js";
+import { scanForSecrets, SECRET_DECLINE_REPLY } from "../../bot-kit/security/secret-scrub.js";
+import { awaitWithGrace, StoppingError } from "../../bot-kit/shutdown.js";
 import {
   assertAttachmentCount,
   buildQueuedCollection,
@@ -47,7 +47,7 @@ import {
   isAutoArtifactApprover,
   recordOpenTagDenial,
   rejectOpenTagReason,
-} from "../tags/policy.js";
+} from "../../bot-kit/tags/policy.js";
 
 export { ARTIFACT_TAG_UNANSWERED_BACKOFF_MS };
 export { PersistedPostIdError } from "./persisted-post-id.js";

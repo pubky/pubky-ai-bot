@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { completionJson, startFakeOpenAI } from "../../../../tests/fake-openai.js";
-import { createToolLoop, type ToolLoopGenerate } from "../answer/tool-loop.js";
 import { createBrain } from "./create.js";
 import { BrainEgressError } from "./egress.js";
 import { createHostedMoonshotBrain } from "./moonshot.js";
@@ -9,9 +8,7 @@ import { createGuardedBrainFetch, createOpenAICompatibleBrain } from "./openai-c
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Brain } from "./types.js";
-
-const passthroughScreen = (value: unknown) => ({ value, flags: [] });
+import type { Brain, ToolLoopGenerate } from "./types.js";
 
 describe("Brain interface", () => {
   it("advertises capabilities and is a ToolLoopModel", () => {
@@ -176,26 +173,6 @@ describe("openai-compatible adapter", () => {
       image_url: { url: expect.stringMatching(/^data:image\/png;base64,/) },
     });
     expect(brain.capabilities.supportsImages).toBe(true);
-  });
-
-  it("feeds the existing tool loop", async () => {
-    const brain = createOpenAICompatibleBrain({
-      model: "gpt-4o-mini",
-      apiKey: "sk-test",
-      baseUrl: fake.url,
-      temperature: 1,
-    });
-    const loop = createToolLoop({
-      model: brain,
-      tools: {},
-      screen: passthroughScreen,
-      compose: { fromEvidencePrompt: "compose", deterministicText: "det" },
-      timeouts: { modelTimeoutMs: 5_000 },
-      budgets: { answerBudgetMs: 10_000, toolMaxSteps: 1 },
-    });
-    const result = await loop.run({ prompt: "hello" });
-    expect(result.text).toBe("fake-answer");
-    expect(result.outcome).toBe("complete");
   });
 
   it("requires base URL and API key", () => {

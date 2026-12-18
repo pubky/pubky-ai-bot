@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { prepareWrite, writePrepared, type PostWrite } from "./bot-kit/publish/post-write.js";
+import { prepareWrite, writePrepared, type PostWrite } from "./engine/publish/post-write.js";
 import type { Transport } from "./homeserver.js";
 
 const owner = "8kkppkmiubfq4pxn6f73nqrhhhgkb5xyfprntc9si3np9ydbotto";

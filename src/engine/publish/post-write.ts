@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { buildFile, buildPost, buildUri, decodeContent, decodeObject, editPost, encodeContent, encodeObject, parseUri, planPublish, type Post } from "pubky-social-specs";
-import { allocateUniquePostId, PUBKY_POST_ID_RE } from "../crockford.js";
-import { parsePostUri, samePost } from "../types.js";
+import { allocateUniquePostId, PUBKY_POST_ID_RE } from "../../bot-kit/crockford.js";
+import { parsePostUri, samePost } from "../../bot-kit/types.js";
 import { buildCollectionPost, buildReplyPost, buildStandalonePost, type CollectionLayout, type StandalonePostKind } from "./post.js";
 import { getWriterEpoch, type Published, type Transport } from "./homeserver.js";
 import { detectImageContentType, MAX_ATTACHMENT_BYTES } from "./upload.js";

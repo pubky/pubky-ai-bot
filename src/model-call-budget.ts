@@ -1,5 +1,5 @@
 import type { ModelMessage } from "ai";
-import { isImagePart } from "./bot-kit/answer/tool-loop.js";
+import { isImagePart } from "./engine/answer/tool-loop.js";
 
 /** Provider/message framing allowance beyond the serialized request fields. */
 export const MODEL_CALL_FIXED_OVERHEAD_TOKENS = 8_192;
@@ -60,7 +60,7 @@ export function estimateModelCallHardUpperBound(args: {
   return bound;
 }
 
-export { messagesContainImages } from "./bot-kit/answer/tool-loop.js";
+export { messagesContainImages } from "./engine/answer/tool-loop.js";
 
 /** Preserve all text/tool context while removing binary image parts. */
 export function withoutImages(messages: ModelMessage[]): ModelMessage[] {

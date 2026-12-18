@@ -5,10 +5,10 @@ import {
   ruleByKey,
   type CollectionRule,
   type PublishedPost,
-} from "./bot-kit/collections/rules.js";
-import { collectionItemLimit, collectionMentionKey, distinctCollectionItems } from "./bot-kit/publish/post.js";
-import { enqueueLockedCollectionUpsert } from "./bot-kit/publish/publisher.js";
-import { hasActivePublish } from "./bot-kit/queue/ingest-store.js";
+} from "./engine/collections/rules.js";
+import { collectionItemLimit, collectionMentionKey, distinctCollectionItems } from "./engine/publish/post.js";
+import { enqueueLockedCollectionUpsert } from "./engine/publish/publisher.js";
+import { hasActivePublish } from "./engine/queue/ingest-store.js";
 import type { Queryable, Store } from "./db.js";
 import { log } from "./log.js";
 import { envSwitchOn } from "./switches.js";

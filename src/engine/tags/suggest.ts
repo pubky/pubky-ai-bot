@@ -1,5 +1,5 @@
-export { MAX_OPEN_TAGS as MAX_REPLY_TAGS, isValidTagLabel } from "./policy.js";
-import { MAX_OPEN_TAGS } from "./policy.js";
+export { MAX_OPEN_TAGS as MAX_REPLY_TAGS, isValidTagLabel } from "../../bot-kit/tags/policy.js";
+import { MAX_OPEN_TAGS } from "../../bot-kit/tags/policy.js";
 
 const BASE_BY_INTENT: Record<string, string> = {
   decline: "declined",

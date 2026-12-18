@@ -1,6 +1,6 @@
-import { Semaphore } from "../concurrency.js";
-import { log } from "../log.js";
-import { awaitWithGrace } from "../shutdown.js";
+import { Semaphore } from "../../bot-kit/concurrency.js";
+import { log } from "../../bot-kit/log.js";
+import { awaitWithGrace } from "../../bot-kit/shutdown.js";
 import type { ReapResult, WorkItem, WorkStore } from "./work-store.js";
 
 export type { ReapResult, WorkItem, WorkStore } from "./work-store.js";

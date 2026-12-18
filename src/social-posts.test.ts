@@ -4,7 +4,7 @@ import { Store } from "./db.js";
 import { ingestOne } from "./ingest.js";
 import { Nexus, walkAncestors } from "./nexus.js";
 import { queueReapedTimeoutFallback, reapDeadlineFallbacks, reasonOne, type WorkItem } from "./reason.js";
-import { applyWorkOutcome } from "./bot-kit/queue/reason-loop.js";
+import { applyWorkOutcome } from "./engine/queue/reason-loop.js";
 import { InjectionDetector } from "./injection-detector.js";
 import { parsePostUri, postIdentityKey, samePost, type PostView } from "./types.js";
 import { gatherProjectCandidates } from "./weekly/gather.js";

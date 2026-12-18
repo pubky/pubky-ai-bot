@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { assertNoKeyMaterial } from "../security/keys.js";
+import { assertNoKeyMaterial } from "../security/keyless.js";
 import { scoutSwitchBlocked } from "../scout/budget.js";
 import { ScoutClient } from "../scout/client.js";
 import { ensureScoutSchemaCache, refreshScoutSchema, stopScoutSchemaCache } from "../scout/schema-cache.js";

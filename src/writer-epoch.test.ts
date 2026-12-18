@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildUri, buildUser } from "pubky-social-specs";
 import { writerConfigFromEnv } from "./writer-config.js";
-import { resolveWriterEpoch, WriterEpochUnavailable } from "./bot-kit/publish/writer-epoch.js";
+import { resolveWriterEpoch, WriterEpochUnavailable } from "./engine/publish/writer-epoch.js";
 
 const botPk = "9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y";
 const profile = buildUser(botPk, { name: "Jeb" }).object;

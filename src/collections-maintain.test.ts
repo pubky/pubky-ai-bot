@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "./db.js";
-import { JEB_COLLECTION_RULES, matchingCollectionKeys } from "./bot-kit/collections/rules.js";
+import { JEB_COLLECTION_RULES, matchingCollectionKeys } from "./engine/collections/rules.js";
 import { recordPublishedStandalone, seedCollectionRules } from "./collections-maintain.js";
-import { appendItemIdempotent } from "./bot-kit/collections/rules.js";
+import { appendItemIdempotent } from "./engine/collections/rules.js";
 import { collectionMentionKey } from "./post.js";
 
 const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";

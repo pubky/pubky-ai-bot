@@ -1,7 +1,9 @@
+import { startFakeOpenAI } from "../../../tests/fake-openai.js";
+import { createOpenAICompatibleBrain } from "../../bot-kit/brain/openai-compatible.js";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import type { ModelMessage } from "ai";
-import type { ScreenFlag } from "../security/tool-screen.js";
+import type { ScreenFlag } from "../../bot-kit/security/tool-screen.js";
 import {
   createToolLoop,
   type KnowledgeFirstRoute,
@@ -863,4 +865,29 @@ describe("evidence composition retry", () => {
     expect(out.tokens).toBe(18);
     expect(out.imageCallTokens).toBe(18);
   });
+});
+
+it("runs the OpenAI-compatible Brain through Jeb’s tool loop", async () => {
+  const fake = await startFakeOpenAI();
+  try {
+    const brain = createOpenAICompatibleBrain({
+      model: "gpt-4o-mini",
+      apiKey: "sk-test",
+      baseUrl: fake.url,
+      temperature: 1,
+    });
+    const loop = createToolLoop({
+      model: brain,
+      tools: {},
+      screen: passthroughScreen,
+      compose: { fromEvidencePrompt: "compose", deterministicText: "det" },
+      timeouts: { modelTimeoutMs: 5_000 },
+      budgets: { answerBudgetMs: 10_000, toolMaxSteps: 1 },
+    });
+    const result = await loop.run({ prompt: "hello" });
+    expect(result.text).toBe("fake-answer");
+    expect(result.outcome).toBe("complete");
+  } finally {
+    await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+  }
 });

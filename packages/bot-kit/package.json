@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Generic Pubky bot runtime (extracted from Jeb). No feature Jeb does not use.",
+  "description": "Shared capabilities for Jeb and Pubchi.",
   "main": "./src/index.ts",
   "exports": {
     ".": "./src/index.ts"

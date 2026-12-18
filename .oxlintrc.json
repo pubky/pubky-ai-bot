@@ -21,8 +21,8 @@
           {
             "patterns": [
               {
-                "group": ["**/bot-kit/publish/**", "**/bot-kit/src/publish/**"],
-                "message": "Pubchi must stay independent of Jeb's publisher."
+                "group": ["**/engine/**", "**/bot-kit/publish/**", "**/bot-kit/src/publish/**"],
+                "message": "Pubchi must stay independent of Jeb's engine."
               }
             ]
           }

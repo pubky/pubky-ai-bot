@@ -2,19 +2,19 @@ import { SCOUT_TOOLS } from "./intent.js";
 import type { Transport } from "./homeserver.js";
 import {
   MAX_REPLY_TAGS,
-  applyTags as kitApplyTags,
-  artifactTagObject as kitArtifactTagObject,
-  deleteArtifactTag as kitDeleteArtifactTag,
+  applyTags as engineApplyTags,
+  artifactTagObject as engineArtifactTagObject,
+  deleteArtifactTag as engineDeleteArtifactTag,
   isValidOpenTagLabel,
   isValidTagLabel,
   proposeOpenTags,
-  putArtifactTag as kitPutArtifactTag,
-  putReplyTags as kitPutReplyTags,
+  putArtifactTag as enginePutArtifactTag,
+  putReplyTags as enginePutReplyTags,
   suggestTags,
   toolsUsedInTrace,
   type ApplyTagsDeps,
   type ApplyTagsResult,
-} from "./bot-kit/tags/index.js";
+} from "./engine/tags/index.js";
 
 /**
  * Ticket 12c (plan §4.4b): category self-tags on Jeb's own replies.
@@ -120,7 +120,7 @@ export async function putReplyTags(
   labels: string[],
   opts?: { stopping?: () => boolean },
 ): Promise<string[]> {
-  return kitPutReplyTags(transport, replyUri, labels, opts);
+  return enginePutReplyTags(transport, replyUri, labels, opts);
 }
 
 export function artifactTagObject(
@@ -128,20 +128,20 @@ export function artifactTagObject(
   postUri: string,
   label: string,
 ): { path: string; url: string; json: unknown } {
-  return kitArtifactTagObject(botPk, postUri, label);
+  return engineArtifactTagObject(botPk, postUri, label);
 }
 
 export async function putArtifactTag(transport: Transport, postUri: string, label: string, beforePut?: () => Promise<void>): Promise<string> {
-  return kitPutArtifactTag(transport, postUri, label, undefined, beforePut);
+  return enginePutArtifactTag(transport, postUri, label, undefined, beforePut);
 }
 
 export async function deleteArtifactTag(transport: Transport, postUri: string, label: string): Promise<string> {
-  return kitDeleteArtifactTag(transport, postUri, label);
+  return engineDeleteArtifactTag(transport, postUri, label);
 }
 
 export async function applyTags(
   input: { targetUri: string; labels: string[]; mode: "self" | "artifact"; approvedBy?: string; personTokens?: string[] },
   deps: Omit<ApplyTagsDeps, "selfVocab" | "artifactVocab">,
 ): Promise<ApplyTagsResult> {
-  return kitApplyTags(input, deps);
+  return engineApplyTags(input, deps);
 }

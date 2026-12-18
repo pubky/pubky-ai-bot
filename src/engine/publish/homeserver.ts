@@ -1,12 +1,12 @@
 import { Keypair, Pubky, PublicKey, type Session } from "@synonymdev/pubky";
 import { isNotRegistered } from "../security/auth-error.js";
-import { registerDispatchedInvitation } from "../security/secret-scrub.js";
-import { log } from "../log.js";
+import { registerDispatchedInvitation } from "../../bot-kit/security/secret-scrub.js";
+import { log } from "../../bot-kit/log.js";
 import { parseUri, buildUri, decodeObject } from "pubky-social-specs";
 import type { CollectionLayout, StandalonePostKind } from "./post.js";
 import { PublishReconciliationRequired, writePost, type PostHead } from "./post-write.js";
 import { isStorageNotFound, resolveWriterEpoch, WriterEpochUnavailable, type WriterEpoch } from "./writer-epoch.js";
-import { POSTS_PREFIX, samePost } from "../types.js";
+import { POSTS_PREFIX, samePost } from "../../bot-kit/types.js";
 
 export interface Published {
   path: string;

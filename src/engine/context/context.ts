@@ -1,4 +1,4 @@
-import type { PostView, UserDetails } from "../types.js";
+import type { PostView, UserDetails } from "../../bot-kit/types.js";
 
 export const PER_POST_CHARS = 600;
 export const TOTAL_CONTEXT_CHARS = 4_000;

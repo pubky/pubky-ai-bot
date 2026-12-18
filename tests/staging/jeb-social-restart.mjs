@@ -114,7 +114,7 @@ async function prepare() {
 }
 
 async function publish() {
-  const { publicBotPk, openTransport } = await import("../../dist/bot-kit/publish/homeserver.js");
+  const { publicBotPk, openTransport } = await import("../../dist/engine/publish/homeserver.js");
   const { publishOne, createRunPublishHooks } = await import("../../dist/publish.js");
   const secret = process.env.PUBKY_BOT_SECRET_KEY_HEX;
   assert.equal(publicBotPk(secret), botPk, "Staging secret must match JEB_BOT_PK");

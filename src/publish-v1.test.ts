@@ -2,11 +2,11 @@ import { JEB_PUBKY } from "./weekly/types.js";
 import { describe, expect, it, vi } from "vitest";
 import { buildPost, buildUri, decodeContent, decodeObject, editPost, parseUri, planPublish } from "pubky-social-specs";
 import { existingReply, publishCollection, publishStandalone, type Transport } from "./homeserver.js";
-import { buildV1NewPost, prepareWrite, writePrepared, type PostWrite } from "./bot-kit/publish/post-write.js";
-import type { WriterEpoch } from "./bot-kit/publish/writer-epoch.js";
+import { buildV1NewPost, prepareWrite, writePrepared, type PostWrite } from "./engine/publish/post-write.js";
+import type { WriterEpoch } from "./engine/publish/writer-epoch.js";
 
 import { Store } from "./db.js";
-import { claim as claimMention } from "./bot-kit/queue/ingest-store.js";
+import { claim as claimMention } from "./engine/queue/ingest-store.js";
 import { enqueueCollectionUpsert, publishOne } from "./publish.js";
 import type { Config } from "./config.js";
 

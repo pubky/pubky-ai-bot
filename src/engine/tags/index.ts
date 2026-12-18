@@ -19,8 +19,8 @@ export {
   preferExistingTags,
   isAutoArtifactApprover,
   tagLabelMaxChars,
-} from "./policy.js";
-export { TAG_SLUR_DENYLIST, TAG_PERSON_DENYLIST, isDeniedPersonTag, isDeniedSlurTag } from "./denylist.js";
+} from "../../bot-kit/tags/policy.js";
+export { TAG_SLUR_DENYLIST, TAG_PERSON_DENYLIST, isDeniedPersonTag, isDeniedSlurTag } from "../../bot-kit/tags/denylist.js";
 export {
   applyTags,
   putReplyTags,

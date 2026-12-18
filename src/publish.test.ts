@@ -17,8 +17,8 @@ import {
   TagsBlockedError,
 } from "./publish.js";
 import { publicBotPk } from "./homeserver.js";
-import * as homeserver from "./bot-kit/publish/homeserver.js";
-import type { WriteTarget } from "./bot-kit/publish/post-write.js";
+import * as homeserver from "./engine/publish/homeserver.js";
+import type { WriteTarget } from "./engine/publish/post-write.js";
 import { personaSnapshotTrace, personaWorkSnapshot } from "./personas/runtime.js";
 import { applyTags, ARTIFACT_TAG_VOCAB, TAG_MAX_ATTEMPTS } from "./reply-tags.js";
 import { collectionItemLimit } from "./post.js";
@@ -28,16 +28,16 @@ import { log } from "./log.js";
 import { timestampMsFromPostId } from "./bot-kit/crockford.js";
 import { interactionArtifactApprover } from "./bot-kit/tags/policy.js";
 import {
-  applyArtifactTagOne as kitApplyArtifactTagOne,
-  publishOne as kitPublishOne,
-  tagOne as kitTagOne,
+  applyArtifactTagOne as engineApplyArtifactTagOne,
+  publishOne as enginePublishOne,
+  tagOne as engineTagOne,
   runPublish as runPublishLoop,
   PUBLISH_IDLE_MAX_MS,
   PUBLISH_REAP_INTERVAL_MS,
   PUBLISH_TICK_MS,
   WRITER_EPOCH_PROBE_MS,
   type PublishStore,
-} from "./bot-kit/publish/publisher.js";
+} from "./engine/publish/publisher.js";
 import { createRunPublishHooks } from "./publish.js";
 import { loadRuntimePersona, type RuntimePersona } from "./personas/runtime.js";
 
@@ -308,7 +308,7 @@ describe("publisher hard pause during authentication", () => {
     });
     const renew = vi.spyOn(home, "reauth").mockImplementation(async () => { paused = true; });
     const parent = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/0000000000002`;
-    await expect(kitPublishOne(store, home, cfg, {
+    await expect(enginePublishOne(store, home, cfg, {
       id: 1, mention_key: parent, parent_uri: parent, content: "hello", attempts: 1, fail_first_attempt: false,
     }, hooks)).rejects.toBeInstanceOf(PublishBlockedError);
     expect(renew).toHaveBeenCalledTimes(mode === "during renewal" ? 1 : 0);
@@ -337,7 +337,7 @@ describe("publisher hard pause during authentication", () => {
       throw { data: { statusCode: 401 } };
     });
     const parent = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/0000000000003`;
-    const attempt = kitPublishOne(store, home, cfg, {
+    const attempt = enginePublishOne(store, home, cfg, {
       id: 1, mention_key: parent, parent_uri: parent, content: "hello", attempts: 1, fail_first_attempt: false,
     }, hooks);
     if (mode === "global") {
@@ -1199,12 +1199,12 @@ describe("rejected tag logging", () => {
       markTagsDone: vi.fn(), markArtifactTagFailed: vi.fn(),
     };
     if (kind === "reply") {
-      await kitTagOne(store as unknown as PublishStore, home, cfg,
+      await engineTagOne(store as unknown as PublishStore, home, cfg,
         { id: 1, mention_key: uri, reply_uri: uri, categories: [label] }, { tagVocabulary: [] }, hooks);
       expect(store.markTagsDone).toHaveBeenCalledWith(1, []);
       expect(warn).toHaveBeenCalledWith(expect.objectContaining({ reason: "secret-scrubber" }), expect.any(String));
     } else {
-      await kitApplyArtifactTagOne(store as unknown as PublishStore, home, cfg,
+      await engineApplyArtifactTagOne(store as unknown as PublishStore, home, cfg,
         { id: 1, post_uri: uri, label, approved_by: "op" }, hooks);
       expect(store.markArtifactTagFailed).toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith(expect.objectContaining({ rules: ["signup_token"] }), expect.any(String));
@@ -1550,7 +1550,7 @@ describe("standalone posts, collections, and artifact tags", () => {
         "SELECT status, replacement_post_uri FROM weekly_legacy_recoveries WHERE replacement_mention_key=$1", [key],
       );
       expect(recovery.rows[0]).toEqual({ status: "published", replacement_post_uri: uri });
-      await kitTagOne(store, t, cfg, pending!, { tagVocabulary: [] }, hooks);
+      await engineTagOne(store, t, cfg, pending!, { tagVocabulary: [] }, hooks);
       expect(hooks.putReplyTags).toHaveBeenCalledWith(t, uri, ["pubky-weekly", "alpha", "beta", "gamma", "delta"], expect.anything());
       expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS)).toBeNull();
       const rule = await store.pool.query("SELECT pending_items FROM collection_rules WHERE collection_key='release-radar'");
@@ -2202,7 +2202,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       const migration = await readFile(new URL("./infrastructure/database/migrations/120_artifact_tag_identity.sql", import.meta.url), "utf8");
       await client.query(migration);
       // The revoke command needs every source spelling after the merge.
-      const { getArtifactTag } = await import("./bot-kit/publish/publish-store.js");
+      const { getArtifactTag } = await import("./engine/publish/publish-store.js");
       const approval = await getArtifactTag(client, v0, "release");
       expect((await getArtifactTag(client, padded, "release"))?.id).toBe(approval?.id);
       expect((await client.query("SELECT approve_artifact_tag($1,'release','op',5) AS inserted", [bom]))
@@ -2450,11 +2450,11 @@ describe("persona replies and tags switches at the publish boundaries", () => {
     const hooks = createRunPublishHooks(() => store, persona);
     const t = new FakeTransport();
     await store.setPersonaSwitch("jeb", "replies", true, "publish-test");
-    await expect(kitPublishOne(store, t, cfg, { ...row!, persona_snapshot: snapshot() }, hooks))
+    await expect(enginePublishOne(store, t, cfg, { ...row!, persona_snapshot: snapshot() }, hooks))
       .rejects.toThrow(/replies switch on/);
     expect(t.puts).toBe(0);
     await store.setPersonaSwitch("jeb", "replies", false, "publish-test");
-    await kitPublishOne(store, t, cfg, { ...row!, persona_snapshot: snapshot() }, hooks);
+    await enginePublishOne(store, t, cfg, { ...row!, persona_snapshot: snapshot() }, hooks);
     expect(t.puts).toBe(1);
     expect((await store.get(key))?.status).toBe("published");
   });
@@ -2472,11 +2472,11 @@ describe("persona replies and tags switches at the publish boundaries", () => {
     const hooks = createRunPublishHooks(() => store, persona);
     const transport = new TagAwareTransport();
     const row = await store.claimPublish(JEB_PUBKY, 5);
-    await kitPublishOne(store, transport, tagCfg, { ...row!, persona_snapshot: snapshot() }, hooks);
+    await enginePublishOne(store, transport, tagCfg, { ...row!, persona_snapshot: snapshot() }, hooks);
     const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
     expect(pending?.mention_key).toBe(key);
     await store.setPersonaSwitch("jeb", "tags", true, "publish-test");
-    await expect(kitTagOne(store, transport, tagCfg, pending!, { tagVocabulary: [] }, hooks))
+    await expect(engineTagOne(store, transport, tagCfg, pending!, { tagVocabulary: [] }, hooks))
       .rejects.toBeInstanceOf(TagsBlockedError);
     expect(transport.tagPuts).toHaveLength(0);
     const blocked = await store.pool.query<{ tag_uris: unknown; tag_attempts: number }>(
@@ -2485,7 +2485,7 @@ describe("persona replies and tags switches at the publish boundaries", () => {
     );
     expect(blocked.rows[0]).toEqual({ tag_uris: null, tag_attempts: 0 });
     await store.setPersonaSwitch("jeb", "tags", false, "publish-test");
-    await kitTagOne(store, transport, tagCfg, pending!, { tagVocabulary: [] }, hooks);
+    await engineTagOne(store, transport, tagCfg, pending!, { tagVocabulary: [] }, hooks);
     expect(transport.tagPuts).toHaveLength(1);
   });
 });
@@ -2776,8 +2776,8 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       await store.pool.query("DELETE FROM publish_requests WHERE mention_key = $1", [k]);
       await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [k]);
     }
-    const { prepareWrite } = await import("./bot-kit/publish/post-write.js");
-    const { buildReplyPost } = await import("./bot-kit/publish/post.js");
+    const { prepareWrite } = await import("./engine/publish/post-write.js");
+    const { buildReplyPost } = await import("./engine/publish/post.js");
 
     expect(await store.claim(confirmedKey, "author", "bot")).toBe("claimed");
     await store.insertPublishRequest({ mentionKey: confirmedKey, parentUri: confirmedKey, content: "already sent", evidenceId: null });
@@ -2852,9 +2852,9 @@ describe("pre-cutover publisher safety: pause deferral, identity check, and secr
       ),
     ).rejects.toThrow(/JEB_BOT_PK/);
 
-    const { runPublish: kitRunPublishDirect } = await import("./bot-kit/publish/publisher.js");
+    const { runPublish: engineRunPublishDirect } = await import("./engine/publish/publisher.js");
     await expect(
-      kitRunPublishDirect(
+      engineRunPublishDirect(
         {
           disabledEnv: false,
           maxPublishAttempts: 5,

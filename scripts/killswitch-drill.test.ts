@@ -6,7 +6,7 @@ import { Store } from "../src/db.js";
 import type { Config } from "../src/config.js";
 import { loadPersonaRegistry } from "../src/personas/registry.js";
 import { createRuntimePersona, personaWorkSnapshot } from "../src/personas/runtime.js";
-import { buildV1NewPost } from "../src/bot-kit/publish/post-write.js";
+import { buildV1NewPost } from "../src/engine/publish/post-write.js";
 import { parseStandalonePostId } from "../src/post.js";
 import { parsePostUri } from "../src/types.js";
 import { createRunPublishHooks, publishOne } from "../src/publish.js";

@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "./db.js";
 import type { Config } from "./config.js";
 import { listenHealth, closeServer } from "./health.js";
-import { runIngest as kitRunIngest, type IngestConfig, type IngestDeps } from "./bot-kit/ingest.js";
+import { runIngest as engineRunIngest, type IngestConfig, type IngestDeps } from "./engine/ingest.js";
 import { postIdFromUnixMs } from "./bot-kit/crockford.js";
 import {
   advanceCursorForMaintenanceWindow,
@@ -18,16 +18,16 @@ import {
   verifyPreMaintenanceAccounted,
   type NotificationPageClient,
   type Queryable,
-} from "./bot-kit/maintenance.js";
+} from "./engine/maintenance.js";
 import { Nexus } from "./bot-kit/nexus/nexus.js";
 import { postIdentityKey, type Notification } from "./bot-kit/types.js";
-import type { Transport } from "./bot-kit/publish/homeserver.js";
+import type { Transport } from "./engine/publish/homeserver.js";
 import {
   getCursor as getCursorSql,
   insertMaintenanceWindow,
   listMaintenanceWindows as listMaintenanceWindowsSql,
   setCursor as setCursorSql,
-} from "./bot-kit/queue/ingest-store.js";
+} from "./engine/queue/ingest-store.js";
 import { switchOn as switchOnSql } from "./bot-kit/queue/switch-store.js";
 import { enqueueStandalonePost, runPublish } from "./publish.js";
 import { classifyMaintenanceCliError } from "../scripts/ops/maintenance-window.js";
@@ -847,7 +847,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     await store.pool.query("UPDATE public.kill_switch SET disabled = FALSE WHERE id = 1");
     let polls = 0;
     const loopStore = new Store(DB);
-    const stop = await kitRunIngest(
+    const stop = await engineRunIngest(
       {
         botPk: TEST_BOT,
         databaseUrl: DB,
@@ -972,7 +972,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
         assertNoKeyMaterial: () => undefined,
         incrementMentions: () => undefined,
       };
-      return kitRunIngest(cfg, deps);
+      return engineRunIngest(cfg, deps);
     };
 
     const waitUntil = async (fn: () => Promise<boolean>, label: string) => {
@@ -1237,7 +1237,7 @@ describe("maintenance window mention skipping: before, during, after, and delaye
         requeueStaleWork: async () => 0,
         hasPublishRequest: async () => false,
       };
-      const stop = await kitRunIngest(
+      const stop = await engineRunIngest(
         {
           botPk: TEST_BOT,
           databaseUrl: DB,

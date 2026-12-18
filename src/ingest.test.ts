@@ -1,9 +1,9 @@
 import { createServer } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { postIdFromUnixMs } from "./bot-kit/crockford.js";
-import { runIngest, type CursorState, type IngestStore } from "./bot-kit/ingest.js";
+import { runIngest, type CursorState, type IngestStore } from "./engine/ingest.js";
 import { log } from "./bot-kit/log.js";
-import type { NotificationPageClient } from "./bot-kit/maintenance.js";
+import type { NotificationPageClient } from "./engine/maintenance.js";
 import type { Notification } from "./bot-kit/types.js";
 
 const author = "a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko";

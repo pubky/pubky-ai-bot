@@ -9,10 +9,10 @@ import assert from "node:assert/strict";
 import pg from "pg";
 import { recoverLegacyWeeklyPost } from "../.prove-emit/weekly/store.js";
 import { JEB_PUBKY } from "../.prove-emit/weekly/types.js";
-import { claimPublish, markPublishDone, markPublishFailed, markPublishFailedAuth, markPublishRetry, reserveWriteTarget } from "../.prove-emit/bot-kit/publish/publish-store.js";
-import { publishOne } from "../.prove-emit/bot-kit/publish/publisher.js";
+import { claimPublish, markPublishDone, markPublishFailed, markPublishFailedAuth, markPublishRetry, reserveWriteTarget } from "../.prove-emit/engine/publish/publish-store.js";
+import { publishOne } from "../.prove-emit/engine/publish/publisher.js";
 import { createRunPublishHooks } from "../.prove-emit/publish.js";
-import { standaloneMentionKey } from "../.prove-emit/bot-kit/publish/publisher.js";
+import { standaloneMentionKey } from "../.prove-emit/engine/publish/publisher.js";
 
 const url = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_stage1_test";
 if (/railway|prod|production/i.test(url)) {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PubkyAppPostKind, PubkySpecsBuilder } from "pubky-app-specs";
-import { allocateUniquePostId, timestampMsFromPostId } from "../crockford.js";
+import { allocateUniquePostId, timestampMsFromPostId } from "../../bot-kit/crockford.js";
 import { buildCollectionPost, buildStandalonePost } from "./post.js";
 import type { PublishStore, PublishRequestInsert } from "./publish-store.js";
 import { enqueueCollectionUpsert, enqueueStandalonePost } from "./publisher.js";

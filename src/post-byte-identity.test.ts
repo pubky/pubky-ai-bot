@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildReplyPost, buildStandalonePost, parseEditId } from "@pubky/bot-kit";
+import { buildReplyPost, buildStandalonePost, parseEditId } from "./engine/publish/post.js";
 
 /**
  * Recorded from `git show stage1/extract:src/post.ts` + homeserver publishReply

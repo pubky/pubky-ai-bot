@@ -1,9 +1,9 @@
 import { tool, zodSchema, type ModelMessage, type FilePart, type ImagePart, type ToolSet } from "ai";
 import { z } from "zod";
-import type { ToolLoopModel } from "../brain/types.js";
-export type { ToolLoopGenerate, ToolLoopGenerateResult, ToolLoopModel } from "../brain/types.js";
-import { isTokenCount } from "../brain/usage.js";
-import type { ScreenFlag } from "../security/tool-screen.js";
+import type { ToolLoopModel } from "../../bot-kit/brain/types.js";
+export type { ToolLoopGenerate, ToolLoopGenerateResult, ToolLoopModel } from "../../bot-kit/brain/types.js";
+import { isTokenCount } from "../../bot-kit/brain/usage.js";
+import type { ScreenFlag } from "../../bot-kit/security/tool-screen.js";
 
 export type ToolLoopIdentity = {
   /** System prompt body. Kit does not bake a bot name. */

@@ -22,7 +22,7 @@ import {
   type MaintenanceWindow,
   type MentionStatus,
   type Queryable as IngestQueryable,
-} from "./bot-kit/queue/ingest-store.js";
+} from "./engine/queue/ingest-store.js";
 import {
   killSwitchOn as killSwitchOnSql,
   setSwitch as setSwitchSql,
@@ -48,9 +48,9 @@ import {
   type MarkExtra,
   type WorkItem,
   type WorkStore,
-} from "./bot-kit/queue/work-store.js";
-import type { PolicyStore } from "./bot-kit/policy/policy.js";
-import { collectionItemLimit, collectionMentionKey } from "./bot-kit/publish/post.js";
+} from "./engine/queue/work-store.js";
+import type { PolicyStore } from "./engine/policy/policy.js";
+import { collectionItemLimit, collectionMentionKey } from "./engine/publish/post.js";
 import {
   claimPendingArtifactTag as claimPendingArtifactTagSql,
   claimPendingTags as claimPendingTagsSql,
@@ -91,7 +91,7 @@ import {
   type PublishPausedScopes,
   type CollectionQueue,
   type PublishStore,
-} from "./bot-kit/publish/publish-store.js";
+} from "./engine/publish/publish-store.js";
 import { insertWebQuery as insertWebQuerySql, type WebQueryInsert, type WebStore } from "./bot-kit/web/web-store.js";
 import {
   listArtifactTags as listArtifactTagsSql,
@@ -99,7 +99,7 @@ import {
   recordTagEvent as recordTagEventSql,
   type TagEvent,
   type TagStore,
-} from "./bot-kit/tags/tag-store.js";
+} from "./engine/tags/tag-store.js";
 
 export type Queryable = { query: pg.Pool["query"] };
 
@@ -1482,7 +1482,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     }));
   }
 
-  async getCollectionRule(key: string): Promise<import("./bot-kit/collections/rules.js").CollectionRule | null> {
+  async getCollectionRule(key: string): Promise<import("./engine/collections/rules.js").CollectionRule | null> {
     const r = await this.pool.query(
       `SELECT collection_key, title, description, match_series, match_self_tag FROM collection_rules WHERE collection_key = $1`,
       [key],

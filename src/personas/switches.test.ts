@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Store } from "../db.js";
 import { configFromProcessEnv, type Config } from "../config.js";
-import { runIngest as kitRunIngest, type IngestConfig, type IngestDeps } from "../bot-kit/ingest.js";
+import { runIngest as engineRunIngest, type IngestConfig, type IngestDeps } from "../engine/ingest.js";
 import type { Notification } from "../bot-kit/types.js";
 import { personaIngestGate } from "../ingest.js";
 import { createScoutTools } from "../scout/tools.js";
@@ -155,7 +155,7 @@ describe("ingest stage: persona global OR ingest, with the fleet consumption gat
       assertNoKeyMaterial: () => undefined,
       incrementMentions: () => undefined,
     };
-    const stop = await kitRunIngest(cfg, deps);
+    const stop = await engineRunIngest(cfg, deps);
     return { stop, polls: () => polls, evaluations: () => evaluations, loopStore };
   }
 

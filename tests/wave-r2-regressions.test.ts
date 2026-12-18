@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { generateMnemonic } from "bip39";
 import { clearSwitchCache, setSwitch, switchOn } from "../packages/bot-kit/src/queue/switch-store.js";
-import { declaredAutomation } from "../packages/bot-kit/src/policy/policy.js";
+import { declaredAutomation } from "../src/engine/policy/policy.js";
 import { embedDevice, embedThreads } from "../packages/bot-kit/src/knowledge/embed.js";
 import { modelPlanPubchi } from "../packages/bot-kit/src/nlq/model-planner.js";
 import { InjectionDetector } from "../packages/bot-kit/src/security/injection-detector.js";
