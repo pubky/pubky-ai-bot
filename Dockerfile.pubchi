@@ -13,6 +13,7 @@ COPY packages/bot-kit ./packages/bot-kit
 COPY apps/pubchi ./apps/pubchi
 COPY scripts/copy-build-assets.mjs ./scripts/copy-build-assets.mjs
 COPY scripts/copy-runtime-kit.mjs ./scripts/copy-runtime-kit.mjs
+COPY scripts/clean-build.mjs ./scripts/clean-build.mjs
 RUN npm run build:pubchi \
   && node scripts/copy-runtime-kit.mjs pubchi \
   && npm pkg set --json 'workspaces=["apps/pubchi","packages/bot-kit","packages/pubchi-schemas"]' \
