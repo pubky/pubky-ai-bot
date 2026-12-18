@@ -37,6 +37,8 @@ function checkVersion(name: string, version: string, owner: string): void {
 
 const directories = [".", ...root.workspaces];
 const sourceRoots = directories.map((dir) => resolve(dir, "src") + sep);
+const scriptProjects = ["tsconfig.ops.json", "tsconfig.drill.json"];
+const jebSource = resolve("apps/jeb/src") + sep;
 
 for (const dir of directories) {
   const owner = join(dir, "package.json");
@@ -44,18 +46,21 @@ for (const dir of directories) {
   checkVersion(manifest.name, manifest.version, owner);
   for (const [name, version] of Object.entries(manifest.dependencies ?? {})) checkVersion(name, version, owner);
 
-  // The migration entry isn't reachable from the runtime project. Check both
-  // production input sets, counting shared modules only once.
+  // Check standalone entry points as well as runtimes, counting shared modules only once.
   const projects = [join(dir, dir === "." || manifest.name === "@pubky/jeb" ? "tsconfig.build.json" : "tsconfig.json")];
+  if (dir === ".") projects.push(...scriptProjects);
   if (manifest.name === "@pubky/pubchi") projects.push(join(dir, "tsconfig.migrate.json"));
-  const source = resolve(dir, "src") + sep;
   const files = new Set<string>();
   for (const project of projects) {
+    const scripts = scriptProjects.includes(project);
+    const source = resolve(dir, scripts ? "scripts" : "src") + sep;
     const inputs = projectFiles(project).map((file) => realpathSync(file));
     const sources = inputs.filter((file) => file.startsWith(source) && !file.endsWith(".json"));
     if (!sources.length) throw new Error(`No source files found for ${project}`);
     for (const file of sources) files.add(file);
     for (const file of inputs) {
+      // Operator scripts use Jeb internals. Check those against Jeb's manifest below.
+      if (scripts && file.startsWith(jebSource)) continue;
       if (!file.startsWith(source) && sourceRoots.some((root) => file.startsWith(root))) {
         problems.add(`${project} includes another workspace's source: ${relative(process.cwd(), file)}`);
       }

@@ -325,6 +325,14 @@ describe("JEB_BOT_PK signing-key verification in configFromProcessEnv", () => {
     expect(cfg.botPk).toBe(derived);
   });
 
+  it("rejects a malformed secret passed directly without including it in the error", () => {
+    withDbEnv({});
+    const secretKeyHex = "malformed-direct-signing-secret";
+    const read = () => configFromProcessEnv({ requireSecret: true, role: "publish", secretKeyHex });
+    expect(read).toThrow(/invalid config: secretKeyHex/);
+    expect(read).not.toThrow(secretKeyHex);
+  });
+
   it("fails fast when JEB_BOT_PK disagrees with derived signing key and never echoes the secret", () => {
     const secretHex = "33".repeat(32);
     const wrongPk = publicBotPk("44".repeat(32));

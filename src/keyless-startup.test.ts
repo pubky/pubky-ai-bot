@@ -43,19 +43,43 @@ it.each(keylessRoles)("starts %s without importing Jeb's signing-key loader", as
 });
 
 for (const role of keylessRoles) {
-  it.each(["PUBKY_BOT_SECRET_KEY_HEX", "PUBKY_BOT_SECRET_KEY_FILE", "PUBKY_BOT_MNEMONIC"])(
-    `${role} rejects %s before opening a database connection`,
-    async (name) => {
-      setRole(role);
-      process.env[name] = "forbidden-test-value";
-      const pool = vi.spyOn(pg, "Pool");
-      await expect(import("./main.js")).rejects.toThrow(
-        role === "nlq" ? /key material must not be present/ : new RegExp(`forbids ${name}`),
-      );
-      expect(pool).not.toHaveBeenCalled();
-    },
-  );
+  const keyNames = ["PUBKY_BOT_SECRET_KEY_HEX", "PUBKY_BOT_SECRET_KEY_FILE", "PUBKY_BOT_MNEMONIC"];
+  it.each(
+    keyNames.flatMap((name) => [
+      { name, value: "forbidden-test-value" },
+      { name, value: "" },
+    ]),
+  )(`${role} rejects $name set to "$value" before opening a database connection`, async ({ name, value }) => {
+    setRole(role);
+    process.env[name] = value;
+    const pool = vi.spyOn(pg, "Pool");
+    await expect(import("./main.js")).rejects.toThrow(
+      role === "nlq" ? /key material must not be present/ : new RegExp(`forbids ${name}`),
+    );
+    expect(pool).not.toHaveBeenCalled();
+  });
 }
+
+it.each([
+  "ingest",
+  "reason",
+  "ingest-knowledge",
+  "requeue",
+  "optouts",
+  "drafts",
+  "collections",
+  "scout-canary",
+  "weekly",
+  "projects",
+  "--recover-legacy-post-ids",
+])("rejects signing variables in %s before configuration or CLI side effects", async (role) => {
+  setRole(role);
+  if (role === "--recover-legacy-post-ids") process.argv.splice(2, 2, role);
+  // Invalid configuration stops the command safely even if the guard is removed.
+  process.env.JEB_WRITER_EPOCH = "invalid";
+  process.env.PUBKY_BOT_SECRET_KEY_HEX = "forbidden-test-value";
+  await expect(import("./main.js")).rejects.toThrow(/key material must not be present/);
+});
 
 it.each(["all", "publish", "tags"])("still requires a signing key for %s", async (role) => {
   setRole(role);
