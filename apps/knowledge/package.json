@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Private, read-only retrieval over the Pubky corpus.",
   "scripts": {
-    "build": "tsc -b",
+    "build": "node ../../scripts/clean-build.mjs knowledge && tsc -b",
     "start": "node dist/main.js"
   },
   "dependencies": {

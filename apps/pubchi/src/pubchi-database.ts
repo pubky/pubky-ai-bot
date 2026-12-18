@@ -91,7 +91,7 @@ export async function requirePubchiMigrationsReady(
   migrator: Pick<PubchiMigrator, "allMigrationsApplied">,
 ): Promise<void> {
   if (!(await pubchiMigrationsReady(migrator))) {
-    throw new Error("Pubchi runtime requires all migrations to be applied by --role pubchi-migrate");
+    throw new Error("Pubchi runtime requires all migrations to be applied by the pubchi-migrate image");
   }
 }
 

@@ -1,5 +1,5 @@
 -- Portable, idempotent PostgreSQL 16+ bootstrap for the Pubchi database
--- (Phase 1: roles and database, run BEFORE --role pubchi-migrate).
+-- (Phase 1: roles and database, run before starting the dedicated Pubchi migrator image).
 --
 -- Run as the PostgreSQL server admin (superuser or managed-DB admin):
 --   psql "$ADMIN_DATABASE_URL" \
