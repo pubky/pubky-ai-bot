@@ -9,16 +9,17 @@
   "main": "dist/main.js",
   "workspaces": [
     "packages/bot-kit",
-    "packages/pubchi-schemas"
+    "packages/pubchi-schemas",
+    "apps/pubchi"
   ],
   "engines": {
     "node": "^26.15.1"
   },
   "scripts": {
-    "build": "tsc -b tsconfig.build.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist",
-    "build:pubchi": "tsc -b tsconfig.pubchi.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist-pubchi",
-    "build:pubchi-migrate": "tsc -b tsconfig.pubchi-migrate.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist-pubchi-migrate",
-    "build:workspaces": "tsc -b packages/bot-kit packages/pubchi-schemas --stopBuildOnErrors",
+    "build": "npm run build:workspaces && tsc -b tsconfig.build.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist",
+    "build:pubchi": "tsc -b apps/pubchi --stopBuildOnErrors && node scripts/copy-build-assets.mjs apps/pubchi/dist",
+    "build:pubchi-migrate": "tsc -b apps/pubchi/tsconfig.migrate.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs apps/pubchi/dist-migrate",
+    "build:workspaces": "tsc -b packages/bot-kit packages/pubchi-schemas apps/pubchi apps/pubchi/tsconfig.migrate.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs apps/pubchi/dist && node scripts/copy-build-assets.mjs apps/pubchi/dist-migrate",
     "build:schemas": "npm run build --workspace @pubky/pubchi-schemas",
     "check:workspaces": "npm run build:workspaces && tsx tests/workspaces/check.ts && tsc -p tests/workspaces && node tests/workspaces/consumer.mts",
     "build:contract": "tsc -b tsconfig.contract.json --stopBuildOnErrors && node scripts/copy-build-assets.mjs dist-contract",
@@ -54,11 +55,11 @@
     "predashboard": "npm run build:workspaces",
     "dashboard": "tsx scripts/dashboard.ts",
     "predrafts": "npm run build:workspaces",
-    "drafts": "node --preserve-symlinks --preserve-symlinks-main --import tsx src/main.ts --role drafts",
+    "drafts": "tsx src/main.ts --role drafts",
     "prepubchi": "npm run build:workspaces",
-    "pubchi": "node --preserve-symlinks --preserve-symlinks-main --import tsx src/pubchi-main.ts",
+    "pubchi": "npm run start --workspace @pubky/pubchi",
     "prepubchi-migrate": "npm run build:workspaces",
-    "pubchi-migrate": "node --preserve-symlinks --preserve-symlinks-main --import tsx src/pubchi-migrate.ts",
+    "pubchi-migrate": "npm run migrate --workspace @pubky/pubchi",
     "cost-bounds": "tsx scripts/cost-bounds.ts --write",
     "announcement": "tsx scripts/announcement.ts --write",
     "content:check": "tsx scripts/announcement.ts --check",
@@ -79,6 +80,7 @@
     "@huggingface/transformers": "4.3.2",
     "@prometheus-io/client": "0.16.1",
     "@pubky/bot-kit": "0.0.0",
+    "@pubky/pubchi": "0.0.0",
     "@pubky/pubchi-schemas": "0.0.0",
     "@synonymdev/pubky": "0.20.0",
     "ai": "7.1.7",

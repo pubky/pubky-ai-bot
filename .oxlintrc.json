@@ -14,7 +14,7 @@
       "rules": { "vitest/no-focused-tests": "error", "vitest/valid-expect": ["error", { "maxArgs": 2 }] }
     },
     {
-      "files": ["packages/pubchi/src/**/*.ts"],
+      "files": ["apps/pubchi/src/**/*.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",

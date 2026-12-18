@@ -70,7 +70,7 @@ cp package-lock.json "$tmp/probe/backend-lock.json"
 
 docker build -q -t "$runtime" -f Dockerfile.pubchi .
 docker build -q -t "$migrate" -f Dockerfile.pubchi-migrate .
-migrations=(src/infrastructure/database/pubchi-migrations/*.sql)
+migrations=(apps/pubchi/src/infrastructure/database/pubchi-migrations/*.sql)
 check_image() {
   docker run --rm -i --network none --entrypoint node "$1" --input-type=module - \
     "$2" "$(cat "$tmp/probe/config.json")" "${migrations[@]##*/}" < tests/docker/assert-pubchi-image.mjs

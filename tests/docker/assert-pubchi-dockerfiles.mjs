@@ -9,6 +9,7 @@ const nodeMajor = readFileSync(join(root, ".nvmrc"), "utf8").trim();
 const nodeRange = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).engines.node;
 
 const PINNED_DIGEST_RE = /@sha256:[0-9a-f]{64}$/;
+const workspaces = ["apps/pubchi", "packages/pubchi-schemas", "packages/bot-kit"];
 
 function parseDockerfile(text) {
   const lines = [];
@@ -209,34 +210,13 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
   );
   assert(!lastOf(finalStage.instructions, "CMD"), `${label}: unexpected CMD overriding the dedicated role`);
 
-  const required = [
-    "package.json",
-    "package-lock.json",
-    "tsconfig.json",
-    `tsconfig.${expectedRole}.json`,
-    "packages/bot-kit",
-    "packages/pubchi-schemas",
-    "src/log.ts",
-    "src/pubchi-cli.ts",
-    "src/pubchi-database.ts",
-    "src/infrastructure/database/pubchi-migrator.ts",
-    "src/infrastructure/database/pubchi-migrations",
-    `src/${entryName}.ts`,
-  ];
-  if (expectedRole === "pubchi") {
-    required.push(
-      "packages/pubchi/src",
-      "src/pubchi-production.ts",
-      "src/pubchi-config.ts",
-      "scripts/copy-pubchi-kit.mjs",
-    );
-  }
+  const required = ["package.json", "package-lock.json", ...workspaces];
+  if (expectedRole === "pubchi") required.push("scripts/copy-pubchi-kit.mjs");
   const sources = build.instructions.filter((i) => i.op === "COPY").flatMap(copySources);
   for (const need of required) assert(sources.includes(need), `${label}: missing COPY ${need}`);
   const allowed = new Set([
     ...required,
-    "packages/bot-kit/package.json",
-    "packages/pubchi-schemas/package.json",
+    ...workspaces.map((dir) => `${dir}/package.json`),
     "scripts/copy-build-assets.mjs",
   ]);
   for (const src of sources) assert(allowed.has(src), `${label}: unexpected build COPY ${src}`);
@@ -253,11 +233,11 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
   const prune = commands.findIndex((command) => /^npm prune --omit=dev(?: --offline)?$/.test(command));
   assert(prune > commands.indexOf(script), `${label}: must prune dev dependencies after ${script}`);
   const trim = commands.findIndex((command) =>
-    command.startsWith("npm pkg delete --workspace @pubky/bot-kit --include-workspace-root "),
+    command.startsWith("npm pkg delete --workspace @pubky/bot-kit --workspace @pubky/pubchi --include-workspace-root "),
   );
   assert(
     trim > commands.indexOf(script) && trim < prune,
-    `${label}: must trim both root and Kit dependencies before prune`,
+    `${label}: must trim root, Kit and Pubchi dependencies before prune`,
   );
   if (expectedRole === "pubchi") {
     const stage = commands.indexOf("node scripts/copy-pubchi-kit.mjs");
@@ -281,14 +261,16 @@ function assertBuildAssets(instructions, label, script = "npm run build") {
   const build = instructions.findIndex((i) => i.op === "RUN" && i.rest.split(/\s*&&\s*/).includes(script));
   assert(build >= 0, `${label}: missing ${script}`);
   assert(copy >= 0 && copy < build, `${label}: must COPY ${helper} before ${script}`);
-  for (const name of ["pubchi-schemas", "bot-kit"]) {
-    const dir = `packages/${name}`;
+  for (const dir of workspaces) {
+    const name = dir.split("/")[1];
     const manifest = `${dir}/package.json`;
     const workspace = instructions.findIndex((i) => i.op === "COPY" && i.rest === `${manifest} ./${manifest}`);
     assert(workspace >= 0 && workspace < ci, `${label}: must COPY ${manifest} before npm ci`);
     assert(!instructions.some((i) => i.rest.includes(`src/${name}`)), `${label}: obsolete src/${name}`);
     const sources = instructions.findIndex(
-      (i) => i.op === "COPY" && (i.rest === "packages ./packages" || i.rest === `${dir} ./${dir}`),
+      (i) =>
+        i.op === "COPY" &&
+        (i.rest === `${dir} ./${dir}` || (dir.startsWith("packages/") && i.rest === "packages ./packages")),
     );
     assert(ci < sources && sources < build, `${label}: must COPY ${name} sources between npm ci and ${script}`);
   }
@@ -307,7 +289,14 @@ function assertRuntimeCopies(stage, label, pubchiRole) {
   } else {
     required.push([pubchiRole ? "dist-pubchi-kit" : "packages/bot-kit/dist", "./packages/bot-kit/dist"]);
   }
-  if (pubchiRole) required.push([`dist-${pubchiRole}`, "./dist"], ["package.json", "./"]);
+  if (pubchiRole) {
+    const output = pubchiRole === "pubchi" ? "dist" : "dist-migrate";
+    required.push([`apps/pubchi/${output}`, "./dist"], ["apps/pubchi/package.json", "./"]);
+  } else {
+    for (const path of ["package.json", "dist", "dist-migrate"]) {
+      required.push([`apps/pubchi/${path}`, `./apps/pubchi/${path}`]);
+    }
+  }
   const copies = stage.instructions.filter((i) => i.op === "COPY");
   for (const [source, destination] of required) {
     const copied = copies.some(
@@ -352,7 +341,8 @@ function negativeDedicatedChecks(validRuntime, validMigrator) {
   check(validRuntime + '\nCMD ["--role", "all"]', /unexpected CMD/);
   check(validRuntime.replace("npm run build:pubchi", "npm run build"), /missing npm run build:pubchi/);
   check(validRuntime.replace("npm prune --omit=dev", "npm prune"), /must prune/);
-  check(validRuntime.replace("--workspace @pubky/bot-kit ", ""), /must trim both/);
+  check(validRuntime.replace("--workspace @pubky/bot-kit ", ""), /must trim root/);
+  check(validRuntime.replace("--workspace @pubky/pubchi ", ""), /must trim root/);
   check(validRuntime.replace("node scripts/copy-pubchi-kit.mjs", "true"), /must stage Pubchi's Kit/);
   check(validRuntime.replace("/app/dist-pubchi-kit", "/app/packages/bot-kit/dist"), /must COPY dist-pubchi-kit/);
   throws(
@@ -368,7 +358,16 @@ function negativeDedicatedChecks(validRuntime, validMigrator) {
     check(validRuntime.replace("WORKDIR /app", `WORKDIR /app\nCOPY ${source} ./`), /unexpected build COPY/);
   }
   check(validRuntime + "\nCOPY src ./src", /unexpected runtime COPY/);
-  check(validRuntime.replace("/app/dist-pubchi ", "/app/dist "), /must COPY dist-pubchi from build/);
+  check(validRuntime.replace("/app/apps/pubchi/dist ", "/app/dist "), /must COPY apps\/pubchi\/dist from build/);
+  throws(
+    () =>
+      assertDedicatedDockerfile(
+        validMigrator.replace("/app/apps/pubchi/dist-migrate ", "/app/apps/pubchi/dist "),
+        "pubchi-migrate",
+        "negative",
+      ),
+    /must COPY apps\/pubchi\/dist-migrate from build/,
+  );
   throws(
     () =>
       assertDedicatedDockerfile(
@@ -394,15 +393,16 @@ function negativeDedicatedChecks(validRuntime, validMigrator) {
   check(validRuntime.replace(copy, "COPY scripts/copy-build-assets.mjs ./wrong.mjs"), assetDiagnostic);
   check(missingHelper.replace("\n\nFROM ", "\n" + copy + "\n\nFROM "), assetDiagnostic);
 
-  for (const name of ["pubchi-schemas", "bot-kit"]) {
-    const dir = `packages/${name}`;
+  for (const dir of workspaces) {
+    const name = dir.split("/")[1];
     const manifest = `COPY ${dir}/package.json ./${dir}/package.json`;
     const lateManifest = validRuntime.replace(manifest, "").replace("npm ci", `npm ci\n${manifest}`);
     check(lateManifest, /package\.json before npm ci/);
     const sources = `COPY ${dir} ./${dir}`;
     check(validRuntime.replace(sources, "").replace(manifest, `${manifest}\n${sources}`), /sources between/);
     check(validRuntime.replace(sources, `${sources}\nRUN cp -a ${dir}/src src/${name}`), /obsolete/);
-    check(validRuntime.replace(`./${dir}/dist`, "./wrong"), /from build/);
+    const destination = dir === "apps/pubchi" ? "./dist" : `./${dir}/dist`;
+    check(validRuntime.replace(destination, "./wrong"), /from build/);
     check(validRuntime.replace(`/app/${dir}/package.json`, "/app/package.json"), /package\.json from build/);
   }
 }

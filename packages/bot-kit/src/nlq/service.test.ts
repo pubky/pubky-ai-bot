@@ -19,13 +19,13 @@ import { queryNlq, nlqPublicReason } from "./service.js";
 import { goldenWithoutRel, identitySummaryRules, startNlqScoutStub } from "./stub.js";
 import type { Config } from "../../../../src/config.js";
 import type { PlanExecutorPort } from "./plan-port.js";
-import { executeConversationalPlan } from "../../../../src/pubchi/plan-executor.js";
+import { executeConversationalPlan } from "../../../../apps/pubchi/src/plan-executor.js";
 import {
   createPubchiWebSearch,
   postgresPubchiWebBudget,
   PUBCHI_WEB_BUDGET_TOOL,
-} from "../../../../src/pubchi/web-search.js";
-import { ownerBudgetKey } from "../../../../src/pubchi/env.js";
+} from "../../../../apps/pubchi/src/web-search.js";
+import { ownerBudgetKey } from "../../../../apps/pubchi/src/env.js";
 import { UTC_DAY_START_SQL } from "../scout/budget.js";
 
 const kimiLiveFixture = JSON.parse(
@@ -105,7 +105,9 @@ describe("nlq schema fail-closed and guards", () => {
   });
 
   it("rejects raw Cypher when the operator switch is off", async () => {
-    const stub = await startNlqScoutStub({ rules: [{ status: 200, body: { results: [], count: 0, truncated: false } }] });
+    const stub = await startNlqScoutStub({
+      rules: [{ status: 200, body: { results: [], count: 0, truncated: false } }],
+    });
     const c = cfg({ scoutUrl: stub.url, scoutRawEnabled: false });
     const client = new ScoutClient(c, store.pool);
     await refreshScoutSchema(client);
@@ -648,12 +650,20 @@ describe("Pubchi deterministic conversational routes", () => {
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
         brain: { generate: async () => ({ text: "unused" }) } as never,
-        webSearch: { search: async () => { webCalls += 1; return {}; } },
+        webSearch: {
+          search: async () => {
+            webCalls += 1;
+            return {};
+          },
+        },
         planExecutor: executor,
       },
     );
     expect(out).toMatchObject({ outcome: "ok" });
-    expect(routed).toMatchObject({ kind: "web", query: "What is the latest news about the Lightning Network this week?" });
+    expect(routed).toMatchObject({
+      kind: "web",
+      query: "What is the latest news about the Lightning Network this week?",
+    });
     expect(forwardedWebSearch).toBeDefined();
     expect(webCalls).toBe(0);
   });
@@ -681,7 +691,11 @@ describe("Pubchi deterministic conversational routes", () => {
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
         knowledge: { search: async () => ({ chunks: [] }) },
-        webSearch: { search: async () => { throw new Error("must not search in the planner"); } },
+        webSearch: {
+          search: async () => {
+            throw new Error("must not search in the planner");
+          },
+        },
         planExecutor: executor,
       },
     );
@@ -712,7 +726,11 @@ describe("Pubchi deterministic conversational routes", () => {
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
         knowledge: { search: async () => ({ chunks: [] }) },
-        webSearch: { search: async () => { throw new Error("must not search"); } },
+        webSearch: {
+          search: async () => {
+            throw new Error("must not search");
+          },
+        },
         planExecutor: executor,
       },
     );
@@ -724,7 +742,11 @@ describe("Pubchi deterministic conversational routes", () => {
     readFileSync(new URL("./fixtures/planner-knowledge-schema-invalid.json", import.meta.url), "utf8"),
   ) as { outputs: Array<{ model: string; question: string; attempt: number; text: string }> };
 
-  it.each(plannerFixtures.outputs.filter((output) => /^in one sentence/i.test(output.question)).map((output, index) => [index, output.model, output.attempt, output.question, output.text] as const))(
+  it.each(
+    plannerFixtures.outputs
+      .filter((output) => /^in one sentence/i.test(output.question))
+      .map((output, index) => [index, output.model, output.attempt, output.question, output.text] as const),
+  )(
     "routes a qualified ecosystem question through the model planner (fixture %i, %s attempt %i)",
     async (_index, _model, _attempt, question, text) => {
       setActiveScoutSchemaForTests(loadGoldenScoutGraph(), "live");
@@ -741,7 +763,12 @@ describe("Pubchi deterministic conversational routes", () => {
             tables: INTENT_REGEX_TABLES,
             client: {} as never,
             knowledge: { search: async () => ({ chunks: [] }) },
-            brain: { generate: async () => { brainCalls += 1; return { text }; } } as never,
+            brain: {
+              generate: async () => {
+                brainCalls += 1;
+                return { text };
+              },
+            } as never,
             planExecutor: async (request) => {
               routed = request.plan;
               return {
@@ -788,8 +815,16 @@ describe("Pubchi deterministic conversational routes", () => {
         pool: store.pool,
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
-        knowledge: { search: async () => { throw new Error("must not search the corpus"); } },
-        webSearch: { search: async () => { throw new Error("must not search the web"); } },
+        knowledge: {
+          search: async () => {
+            throw new Error("must not search the corpus");
+          },
+        },
+        webSearch: {
+          search: async () => {
+            throw new Error("must not search the web");
+          },
+        },
         planExecutor: executor,
       },
     ).catch(() => null);
@@ -802,7 +837,14 @@ describe("Pubchi deterministic conversational routes", () => {
     let routed: unknown;
     const executor: PlanExecutorPort = async (request) => {
       routed = request.plan;
-      return { kind: "answer", results: [{ results: [] }], tools: ["web"], scope: noLookupScope, complete: true, executed: [{ tool: "web", args: { k: 5 } }] };
+      return {
+        kind: "answer",
+        results: [{ results: [] }],
+        tools: ["web"],
+        scope: noLookupScope,
+        complete: true,
+        executed: [{ tool: "web", args: { k: 5 } }],
+      };
     };
     await queryNlq(
       { question: "Quickly, latest news about Pubky", asker: USER, pubchiMode: true },
@@ -812,7 +854,11 @@ describe("Pubchi deterministic conversational routes", () => {
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
         knowledge: { search: async () => ({ chunks: [] }) },
-        webSearch: { search: async () => { throw new Error("must not search in the planner"); } },
+        webSearch: {
+          search: async () => {
+            throw new Error("must not search in the planner");
+          },
+        },
         planExecutor: executor,
       },
     );
@@ -908,8 +954,17 @@ describe("Pubchi deterministic conversational routes", () => {
         pool: store.pool,
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
-        brain: { generate: async () => ({ text: JSON.stringify({ kind: "answer", text: "A history.", basis: "model", reason: "conversational" }) }) } as never,
-        webSearch: { search: async () => { executed = true; return {}; } },
+        brain: {
+          generate: async () => ({
+            text: JSON.stringify({ kind: "answer", text: "A history.", basis: "model", reason: "conversational" }),
+          }),
+        } as never,
+        webSearch: {
+          search: async () => {
+            executed = true;
+            return {};
+          },
+        },
         planExecutor: async () => {
           executed = true;
           return { kind: "answer", results: [], tools: [], scope: noLookupScope, complete: true };
@@ -961,7 +1016,14 @@ describe("Pubchi deterministic conversational routes", () => {
     for (const question of ["how many pubky users are there?", "how are you?"]) {
       await queryNlq(
         { question, asker: USER, pubchiMode: true },
-        { cfg: cfg(), pool: store.pool, tables: INTENT_REGEX_TABLES, client: {} as never, knowledge: { search: async () => ({ chunks: [] }) }, planExecutor: executor },
+        {
+          cfg: cfg(),
+          pool: store.pool,
+          tables: INTENT_REGEX_TABLES,
+          client: {} as never,
+          knowledge: { search: async () => ({ chunks: [] }) },
+          planExecutor: executor,
+        },
       );
     }
     expect(routed).toHaveLength(0);
@@ -1017,9 +1079,7 @@ describe("Pubchi deterministic conversational routes", () => {
       expect(out.results).toEqual([
         expect.objectContaining({
           provider: "kimi",
-          results: expect.arrayContaining([
-            expect.objectContaining({ url: "https://github.com/pubky/pubky-core" }),
-          ]),
+          results: expect.arrayContaining([expect.objectContaining({ url: "https://github.com/pubky/pubky-core" })]),
         }),
       ]);
       const reserved = await store.pool.query<{ n: string }>(

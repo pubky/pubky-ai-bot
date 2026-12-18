@@ -151,9 +151,9 @@ if (posts.length < 1_000 && manifest.length !== 50)
   throw new Error(`expected 50 public targets; sampled ${posts.length} posts and collected ${manifest.length}`);
 if (manifest.length !== 50)
   throw new Error(`sampled ${posts.length} posts but collected only ${manifest.length} targets`);
-mkdirSync("packages/pubchi/fixtures", { recursive: true });
+mkdirSync("apps/pubchi/fixtures", { recursive: true });
 writeFileSync(
-  "packages/pubchi/fixtures/c5-golden-manifest.json",
+  "apps/pubchi/fixtures/c5-golden-manifest.json",
   `${JSON.stringify({ nexus_host: host, targets: manifest }, null, 2)}\n`,
 );
 const postTagCount = (predicate: (post: (typeof selectedPosts)[number]) => boolean) =>

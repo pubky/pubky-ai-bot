@@ -108,7 +108,7 @@ latest_migration_num() {
 }
 
 expected_jeb_head="$(latest_migration_num "$here/src/infrastructure/database/migrations")"
-expected_pubchi_head="$(latest_migration_num "$here/src/infrastructure/database/pubchi-migrations")"
+expected_pubchi_head="$(latest_migration_num "$here/apps/pubchi/src/infrastructure/database/pubchi-migrations")"
 
 if [ -z "$expected_jeb_head" ] || [ -z "$expected_pubchi_head" ]; then
   printf 'could not derive expected migration heads from checkout\n' >&2

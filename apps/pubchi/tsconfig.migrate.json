@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "Node16",
+    "moduleResolution": "Node16",
+    "rootDir": "src",
+    "outDir": "dist-migrate",
+    "strict": true,
+    "skipLibCheck": true,
+    "types": [
+      "node"
+    ],
+    "declaration": true,
+    "noEmitOnError": true,
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "files": [
+    "src/pubchi-migrate.ts"
+  ],
+  "references": [
+    {
+      "path": "../../packages/bot-kit"
+    },
+    {
+      "path": "../../packages/pubchi-schemas"
+    }
+  ]
+}

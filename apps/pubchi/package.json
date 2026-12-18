@@ -1,0 +1,30 @@
+{
+  "name": "@pubky/pubchi",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pubchi signed-request service and database migrator.",
+  "exports": {
+    "./runtime": {
+      "types": "./dist/pubchi-main.d.ts",
+      "import": "./dist/pubchi-main.js"
+    },
+    "./migrate": {
+      "types": "./dist-migrate/pubchi-migrate.d.ts",
+      "import": "./dist-migrate/pubchi-migrate.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -b tsconfig.json tsconfig.migrate.json && node ../../scripts/copy-build-assets.mjs apps/pubchi/dist && node ../../scripts/copy-build-assets.mjs apps/pubchi/dist-migrate",
+    "start": "node dist/pubchi-main.js",
+    "migrate": "node dist-migrate/pubchi-migrate.js"
+  },
+  "dependencies": {
+    "@pubky/bot-kit": "0.0.0",
+    "@pubky/pubchi-schemas": "0.0.0",
+    "@synonymdev/pubky": "0.20.0",
+    "pg": "8.23.1",
+    "pubky-social-specs": "1.0.0",
+    "zod": "4.6.7"
+  }
+}

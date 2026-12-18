@@ -63,7 +63,7 @@ npm run build:pubchi
 npm run build:pubchi-migrate
 ```
 
-The outputs are `dist-pubchi/` and `dist-pubchi-migrate/` respectively.
+The outputs are `apps/pubchi/dist/` and `apps/pubchi/dist-migrate/` respectively.
 Each Dockerfile copies its own output into `/app/dist/`.
 
 Run `bash tests/docker/pubchi-app-smoke.sh` to inspect both final images,
