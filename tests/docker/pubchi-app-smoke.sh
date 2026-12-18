@@ -80,7 +80,7 @@ check_image "$migrate" pubchi-migrate
 # The SDK writer test needs Jeb's compiled transport, which neither Pubchi image ships.
 docker build -q --target compiled -t "$compiled" .
 # Build the actual App signer and parser on Linux using its lockfile and the backend's pinned bundler.
-node_image=$(awk '$1 == "FROM" {print $2; exit}' Dockerfile.pubchi)
+node_image=$(bash scripts/node-version.sh --image)
 docker buildx build --load --progress=plain --build-context "nodebase=docker-image://$node_image" --build-context "probe=$tmp/probe" \
   -t "$client" -f - "$tmp/app" <<'DOCKER'
 FROM nodebase AS build

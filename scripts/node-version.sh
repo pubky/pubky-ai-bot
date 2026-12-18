@@ -3,14 +3,26 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-image=$(awk 'toupper($1) == "FROM" {print $2; exit}' Dockerfile)
-if [[ ! $image =~ ^node:([0-9]+\.[0-9]+\.[0-9]+)-bookworm-slim@sha256:[0-9a-f]{64}$ ]]; then
+image=$(awk 'toupper($1) == "FROM" {
+  i=2
+  while (i<=NF && $i ~ /^--/) i++
+  print $i
+  exit
+}' Dockerfile)
+component='(0|[1-9][0-9]*)'
+pattern="^node:($component\\.$component\\.$component)-bookworm-slim@sha256:[0-9a-f]{64}$"
+if [[ ! $image =~ $pattern ]]; then
   echo "Expected a pinned Node Bookworm slim image in the first FROM of Dockerfile" >&2
   exit 1
 fi
 version=${BASH_REMATCH[1]}
-if [[ ${version%%.*} != "$(<.nvmrc)" ]]; then
+major=$(sed 's/^[[:space:]]*//;s/[[:space:]]*$//' .nvmrc)
+if [[ ${version%%.*} != "$major" ]]; then
   echo "Node $version does not match the major in .nvmrc" >&2
   exit 1
 fi
-printf '%s\n' "$version"
+case ${1:-} in
+  "") printf '%s\n' "$version" ;;
+  --image) printf '%s\n' "$image" ;;
+  *) echo "Usage: scripts/node-version.sh [--image]" >&2; exit 1 ;;
+esac

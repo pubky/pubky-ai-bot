@@ -17,15 +17,28 @@ const manifests = pkg.workspaces.map((dir) => `${dir}/package.json`);
 
 function parseDockerfile(text) {
   const lines = [];
+  const heredocs = [];
   let buf = "";
   for (const raw of text.split(/\r?\n/)) {
+    if (heredocs.length) {
+      const { delimiter, stripTabs } = heredocs[0];
+      if ((stripTabs ? raw.replace(/^\t+/, "") : raw) === delimiter) heredocs.shift();
+      continue;
+    }
     const trimmed = raw.replace(/^\s+/, "");
     if (!trimmed || trimmed.startsWith("#")) continue;
     buf = buf ? `${buf} ${trimmed.replace(/\\$/, "").trim()}` : trimmed.replace(/\\$/, "").trim();
     if (raw.trimEnd().endsWith("\\")) continue;
+    // A Dockerfile instruction inside a BuildKit heredoc is data.
+    if (/^(RUN|COPY|ADD)\s/i.test(buf)) {
+      for (const match of buf.matchAll(/\s<<(-?)(["']?)([\w.-]+)\2(?=\s|$)/g)) {
+        heredocs.push({ delimiter: match[3], stripTabs: match[1] === "-" });
+      }
+    }
     lines.push(buf);
     buf = "";
   }
+  assert(!heredocs.length, "Unterminated Dockerfile heredoc");
   if (buf) lines.push(buf);
 
   const instructions = [];
@@ -81,16 +94,16 @@ function assert(cond, msg) {
 }
 
 // A coordinated change to every FROM must still respect the supported runtime.
-function validateNodeImage(image) {
-  const match = /^node:(\d+)\.(\d+)\.(\d+)-bookworm-slim@sha256:[0-9a-f]{64}$/.exec(image);
+function validateNodeImage(image, range = nodeRange) {
+  const match = /^node:(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)-bookworm-slim@sha256:[0-9a-f]{64}$/.exec(image);
   assert(match, `Expected a pinned Node Bookworm slim image, got ${image}`);
   const [, major, minor, patch] = match;
   assert(major === nodeMajor, `Node major must match .nvmrc (${nodeMajor})`);
-  const minimum = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(nodeRange);
-  assert(minimum && minimum[1] === major, `Node major must match engines.node (${nodeRange})`);
+  const minimum = /^\^(\d+)\.(\d+)\.(\d+)$/.exec(range);
+  assert(minimum && minimum[1] === major, `Node major must match engines.node (${range})`);
   assert(
     Number(minor) > Number(minimum[2]) || (Number(minor) === Number(minimum[2]) && Number(patch) >= Number(minimum[3])),
-    `Node version is below engines.node (${nodeRange})`,
+    `Node version is below engines.node (${range})`,
   );
   return `${major}.${minor}.${patch}`;
 }
@@ -144,7 +157,7 @@ function assertNoCredentialEnv(instructions, label) {
 function isNonRootUser(raw) {
   if (typeof raw !== "string") return false;
   const trimmed = raw.trim();
-  if (!trimmed) return false;
+  if (!trimmed || trimmed.includes("$")) return false;
   const colonIdx = trimmed.indexOf(":");
   const userPart = (colonIdx >= 0 ? trimmed.slice(0, colonIdx) : trimmed).trim();
   if (!userPart) return false;
@@ -227,7 +240,7 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
   deepStrictEqual(entry?.json, ["node", entryName], `${label}: ENTRYPOINT must start ${entryName} directly`);
   assert(!lastOf(finalStage.instructions, "CMD"), `${label}: unexpected CMD overriding the dedicated role`);
 
-  const required = ["package.json", "package-lock.json", ...workspaces];
+  const required = ["package.json", "package-lock.json", "scripts/clean-build.mjs", ...workspaces];
   if (expectedRole !== "pubchi-migrate") required.push("scripts/copy-runtime-kit.mjs");
   const sources = build.instructions.filter((i) => i.op === "COPY").flatMap(copySources);
   for (const need of required) assert(sources.includes(need), `${label}: missing COPY ${need}`);
@@ -291,6 +304,10 @@ function assertBuildAssets(instructions, label, script, workspaces) {
   });
   const build = instructions.findIndex((i) => i.op === "RUN" && i.rest.split(/\s*&&\s*/).includes(script));
   assert(build >= 0, `${label}: missing ${script}`);
+  const clean = instructions.findIndex(
+    (i) => i.op === "COPY" && i.rest === "scripts/clean-build.mjs ./scripts/clean-build.mjs",
+  );
+  assert(clean >= 0 && clean < build, `${label}: must COPY scripts/clean-build.mjs before ${script}`);
   assert(copy >= 0 && copy < build, `${label}: must COPY ${helper} before ${script}`);
   for (const manifest of manifests) {
     const workspace = instructions.findIndex((i) => i.op === "COPY" && i.rest === `${manifest} ./${manifest}`);
@@ -323,12 +340,13 @@ function assertRuntimeCopies(stage, label, role) {
     );
   } else if (role) {
     const output = role === "pubchi" ? "dist" : "dist-migrate";
-    required.push(
-      ["packages/pubchi-schemas/package.json", "./packages/pubchi-schemas/package.json"],
-      ["packages/pubchi-schemas/dist", "./packages/pubchi-schemas/dist"],
-      [`apps/pubchi/${output}`, "./dist"],
-      ["apps/pubchi/package.json", "./"],
-    );
+    if (role === "pubchi") {
+      required.push(
+        ["packages/pubchi-schemas/package.json", "./packages/pubchi-schemas/package.json"],
+        ["packages/pubchi-schemas/dist", "./packages/pubchi-schemas/dist"],
+      );
+    }
+    required.push([`apps/pubchi/${output}`, "./dist"], ["apps/pubchi/package.json", "./"]);
   } else {
     required.push(
       ["apps/jeb/package.json", "./apps/jeb/package.json"],
@@ -511,7 +529,7 @@ function negativeJebBaseParityFails(validJeb) {
   throws(
     () =>
       assertJebDockerfile(
-        validJeb.replace(`FROM ${NODE_IMAGE} AS compiled`, "FROM --platform=linux/amd64 node:latest AS compiled"),
+        validJeb.replace(NODE_IMAGE, "--platform=linux/amd64 node:latest"),
         "negative-jeb-platform-bypass",
       ),
     "negative test: Jeb Dockerfile with --platform flag and unpinned base must be rejected",
@@ -565,7 +583,18 @@ function negativeJebBaseParityFails(validJeb) {
 }
 
 function negativeDedicatedRootUserFails(validRuntime) {
-  for (const rootSpec of ["0:0", "0:1000", "root:root", "root:1000", "0:jeb", "00:1000", ":1000"]) {
+  for (const rootSpec of [
+    "0:0",
+    "0:1000",
+    "root:root",
+    "root:1000",
+    "0:jeb",
+    "00:1000",
+    ":1000",
+    "$USER",
+    "${USER}:1000",
+    "pubchi:$GROUP",
+  ]) {
     throws(
       () =>
         assertDedicatedDockerfile(
@@ -599,7 +628,17 @@ assert(
 throws(() => validateNodeImage(NODE_IMAGE.replace("-bookworm-slim", "-alpine")), /pinned Node/);
 throws(() => validateNodeImage(NODE_IMAGE.replace("node:", "other/node:")), /pinned Node/);
 throws(() => validateNodeImage(NODE_IMAGE.replace(nodeVersion, "99.0.0")), /major must match/);
-throws(() => validateNodeImage(NODE_IMAGE.replace(nodeVersion, `${nodeMajor}.0.0`)), /below engines.node/);
+const baseline = NODE_IMAGE.replace(nodeVersion, `${nodeMajor}.0.0`);
+validateNodeImage(baseline, `^${nodeMajor}.0.0`);
+throws(() => validateNodeImage(baseline, `^${nodeMajor}.0.1`), /below engines.node/);
+throws(() => validateNodeImage(NODE_IMAGE.replace(nodeVersion, `${nodeMajor}.01.0`)), /pinned Node/);
+deepStrictEqual(
+  parseDockerfile("COPY <<'A' <<-B /app/\nFROM bad\nA\nUSER root\n\tB\nRUN <<EOF\nCMD fake\nEOF\nUSER good").map(
+    (i) => i.op,
+  ),
+  ["COPY", "RUN", "USER"],
+);
+throws(() => parseDockerfile("RUN <<EOF\nUSER good"), /Unterminated/);
 negativeDedicatedChecks(runtime, migrator);
 negativeKnowledgeChecks(reader);
 negativeJebBaseParityFails(jeb);
