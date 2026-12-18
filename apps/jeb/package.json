@@ -11,7 +11,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b tsconfig.build.json && node ../../scripts/copy-build-assets.mjs apps/jeb/dist",
+    "build": "node ../../scripts/clean-build.mjs jeb && tsc -b tsconfig.build.json && node ../../scripts/copy-build-assets.mjs apps/jeb/dist",
     "start": "cd ../.. && node apps/jeb/dist/jeb-main.js"
   },
   "dependencies": {

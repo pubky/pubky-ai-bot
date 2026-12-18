@@ -15,7 +15,7 @@
     }
   },
   "scripts": {
-    "build": "tsc -b tsconfig.json tsconfig.migrate.json && node ../../scripts/copy-build-assets.mjs apps/pubchi/dist && node ../../scripts/copy-build-assets.mjs apps/pubchi/dist-migrate",
+    "build": "node ../../scripts/clean-build.mjs pubchi pubchi-migrate && tsc -b tsconfig.json tsconfig.migrate.json && node ../../scripts/copy-build-assets.mjs apps/pubchi/dist && node ../../scripts/copy-build-assets.mjs apps/pubchi/dist-migrate",
     "start": "node dist/pubchi-main.js",
     "migrate": "node dist-migrate/pubchi-migrate.js"
   },

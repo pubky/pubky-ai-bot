@@ -41,8 +41,9 @@ restore procedure.
 Both builds use the root Node digest, npm lockfile and private workspaces.
 Each TypeScript project starts at one entry point and compiles its imports.
 The final images run as `pubchi` (UID 10001). They include the Pubchi SQL
-files, compiled schemas and pruned dependencies. The runtime checks the SQL
-checksums against the ledger. Only the migrator applies them.
+files and pruned dependencies. Only the runtime ships the compiled
+schemas. Both processes verify SQL checksums against the ledger. Only the
+migrator applies migrations.
 
 Neither image includes Jeb's CLI, signing-key loader, publisher, worker loops,
 personas, SQL migrations or local embedding model. The migrator also omits
