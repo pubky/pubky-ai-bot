@@ -86,7 +86,7 @@ describe("Prometheus scrape contract", () => {
   });
 
   it("serves the same Jeb counters, labels and histogram on repeated HTTP scrapes", async () => {
-    const server = listenHealth(0, () => null);
+    const server = listenHealth("ingest", 0, () => null);
     try {
       await once(server, "listening");
       const address = server.address();

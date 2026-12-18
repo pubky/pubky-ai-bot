@@ -184,7 +184,11 @@ class TagFakeTransport implements Transport {
 describe("putReplyTags", () => {
   it("PUTs one tag per label at /pub/pubky.app/tags/ and returns the tag URIs", async () => {
     const t = new TagFakeTransport();
-    const uris = await putReplyTags(t, REPLY_URI, ["answer", "pubky"]);
+    const progress: number[] = [];
+    const uris = await putReplyTags(t, REPLY_URI, ["answer", "pubky"], {
+      onProgress: () => progress.push(t.tagPuts.length),
+    });
+    expect(progress).toEqual([1, 2]);
     expect(t.tagPuts).toHaveLength(2);
     for (const [i, put] of t.tagPuts.entries()) {
       expect(put.path).toMatch(/^\/pub\/pubky\.app\/tags\/.+/);

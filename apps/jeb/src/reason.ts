@@ -224,11 +224,15 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
   const health =
     cfg.port && Number.isFinite(cfg.port)
       ? listenHealth(
+          "reason",
           cfg.port + 1,
           () => (stopping ? null : lastPollAt),
           bind,
           async (readiness) => {
-            if (readiness) return { role: "reason", paused, database: await store.ping() };
+            if (readiness) {
+              const database = await store.ping();
+              return { role: "reason", paused, database };
+            }
             const staleWeeklyQueued = await countStaleWeeklyQueued(
               store.pool,
               startOfZonedDay(new Date(), cfg.weeklyTz),
@@ -319,7 +323,7 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
     },
     shouldClaim: async () => !(await claimBlocked()),
     onTickSuccess: (claimPaused) => {
-      lastPollAt = Date.now();
+      lastPollAt = claimPaused ? null : Date.now();
       paused = claimPaused;
     },
     personaId: persona.snapshot.pack.id,

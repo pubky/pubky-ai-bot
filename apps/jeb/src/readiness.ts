@@ -5,7 +5,7 @@ import { fetchJson } from "@pubky/bot-kit/http";
 type Details = Record<string, unknown>;
 export type HealthDetails = (readiness?: boolean) => Details | Promise<Details>;
 const role = z.enum(["ingest", "reason", "publish"]);
-type Role = z.infer<typeof role>;
+export type Role = z.infer<typeof role>;
 const status = z.enum([
   "ready",
   "starting",
@@ -33,17 +33,19 @@ function evaluate(worker: Role, details: Details, lastPoll: number | null): Stat
   } else if (details.database !== true) return "database";
   if (lastPoll === null) return "starting";
   const age = Date.now() - lastPoll;
-  const limit = worker === "ingest" ? Number(process.env.JEB_MAX_POLL_AGE_MS || 30_000) : 30_000;
-  return Number.isSafeInteger(limit) && limit > 0 && age >= 0 && age <= limit ? "ready" : "stale";
+  const value = worker === "ingest" ? process.env.JEB_MAX_POLL_AGE_MS : undefined;
+  if (value !== undefined && !/^[1-9][0-9]{0,15}$/.test(value)) return "stale";
+  const limit = Number(value ?? 30_000);
+  return Number.isSafeInteger(limit) && age >= 0 && age <= limit ? "ready" : "stale";
 }
 
-async function peer(address: AddressInfo, worker: "reason" | "publish"): Promise<Status> {
+async function peer(address: AddressInfo, worker: "reason" | "publish", signal: AbortSignal): Promise<Status> {
   // Use the actual listener, never the incoming Host header. Wildcards mean loopback.
   const ip = address.address;
   const host = ip === "0.0.0.0" ? "127.0.0.1" : ip === "::" ? "[::1]" : ip.includes(":") ? `[${ip}]` : ip;
   const port = address.port + (worker === "reason" ? 1 : 2);
   try {
-    const response = await fetchJson(new URL(`http://${host}:${port}/readyz`), 1_500);
+    const response = await fetchJson(new URL(`http://${host}:${port}/readyz`), 1_500, undefined, signal);
     const report = workerReport.safeParse(response.body);
     if (!report.success || Object.keys(report.data.roles).length !== 1) return "unavailable";
     const state = report.data.roles[worker];
@@ -54,7 +56,40 @@ async function peer(address: AddressInfo, worker: "reason" | "publish"): Promise
   }
 }
 
-export function createReadiness(lastPoll: () => number | null, extra: HealthDetails, aggregate: boolean) {
+// Each listener has a fixed pair of sibling ports. Share only pending requests,
+// and cancel the outbound fetch when the last interested client disconnects.
+function siblingProbe(worker: "reason" | "publish") {
+  let pending: { controller: AbortController; result: Promise<Status>; callers: number } | undefined;
+  return async (address: AddressInfo, signal?: AbortSignal): Promise<Status> => {
+    if (signal?.aborted) return "unavailable";
+    if (!pending) {
+      const controller = new AbortController();
+      const result = peer(address, worker, controller.signal).finally(() => {
+        if (pending?.controller === controller) pending = undefined;
+      });
+      pending = { controller, result, callers: 0 };
+    }
+    const current = pending;
+    current.callers++;
+    const onAbort = () => {
+      if (--current.callers === 0 && pending === current) {
+        pending = undefined;
+        current.controller.abort();
+      }
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      return await current.result;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+  };
+}
+
+export function createReadiness(lastPoll: () => number | null, extra: HealthDetails, aggregate: boolean, worker: Role) {
+  const checkReason = siblingProbe("reason");
+  const checkPublish = siblingProbe("publish");
+
   // Bound probe latency even when the DB pool is stuck. Keep sharing the timed-out
   // result until the underlying query settles so probes cannot exhaust the pool.
   let pending: Promise<Details | null> | undefined;
@@ -75,21 +110,19 @@ export function createReadiness(lastPoll: () => number | null, extra: HealthDeta
     return pending;
   }
 
-  return async (address: AddressInfo): Promise<Report> => {
+  return async (address: AddressInfo, signal?: AbortSignal): Promise<Report> => {
     if (aggregate) {
       const [details, reason, publish] = await Promise.all([
         local(),
-        peer(address, "reason"),
-        peer(address, "publish"),
+        checkReason(address, signal),
+        checkPublish(address, signal),
       ]);
       const ingest = details?.role === "ingest" ? evaluate("ingest", details, lastPoll()) : "unavailable";
       const roles = { ingest, reason, publish };
       return { ok: Object.values(roles).every((state) => state === "ready"), roles };
     }
     const details = await local();
-    const worker = role.safeParse(details?.role);
-    if (!details || !worker.success) return { ok: false, roles: {} };
-    const state = evaluate(worker.data, details, lastPoll());
-    return { ok: state === "ready", roles: { [worker.data]: state } };
+    const state = details?.role === worker ? evaluate(worker, details, lastPoll()) : "unavailable";
+    return { ok: state === "ready", roles: { [worker]: state } };
   };
 }

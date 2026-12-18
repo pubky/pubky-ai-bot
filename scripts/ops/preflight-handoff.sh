@@ -51,6 +51,13 @@ while [ $# -gt 0 ]; do
   shift
 done
 
+# Match the worker's decimal format and Number.MAX_SAFE_INTEGER.
+poll_limit="${JEB_MAX_POLL_AGE_MS-30000}"
+if [ "$DB_ONLY" -eq 0 ] && { ! [[ "$poll_limit" =~ ^[1-9][0-9]{0,15}$ ]] || [ "$poll_limit" -gt 9007199254740991 ]; }; then
+  printf '%s\n' 'JEB_MAX_POLL_AGE_MS must be a positive decimal safe integer' >&2
+  exit 2
+fi
+
 if [ "$JEB_ONLY" -eq 1 ]; then
   if [ -z "${JEB_DATABASE_URL:-}" ]; then
     printf '%s\n' '--jeb-only requires JEB_DATABASE_URL' >&2
@@ -162,7 +169,7 @@ check_jeb_ingest_health() {
       bad "jeb ingest role (mismatch_or_missing)"
     fi
     age="$(printf '%s' "$HTTP_BODY" | jq -r 'if (.lastPollAgeMs | type) == "number" and (.lastPollAgeMs | floor) == .lastPollAgeMs and .lastPollAgeMs >= 0 then (.lastPollAgeMs | tostring) else empty end' 2>/dev/null || true)"
-    if [ -n "$age" ] && [[ "$age" =~ ^[0-9]+$ ]] && [ "$age" -le "${JEB_MAX_POLL_AGE_MS:-30000}" ]; then
+    if [ -n "$age" ] && [[ "$age" =~ ^[0-9]+$ ]] && [ "$age" -le "$poll_limit" ]; then
       ok "jeb ingest lastPollAgeMs=$age"
     elif [ -n "$age" ] && [[ "$age" =~ ^[0-9]+$ ]]; then
       bad "jeb ingest lastPollAgeMs=$age (poll_age_exceeded)"

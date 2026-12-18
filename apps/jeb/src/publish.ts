@@ -239,7 +239,7 @@ export async function runPublish(cfg: Config, opts?: { transport?: Transport }):
   const hooks = createRunPublishHooks(() => loopStore, persona);
   const stop = await engineRunPublish(cfg, {
     createStore: (url) => new Store(url),
-    listenHealth,
+    listenHealth: listenHealth.bind(null, "publish"),
     listenAdmin: (port, token, store, host) => listenAdmin(port, token, store as Store, host, cfg),
     closeServer,
     hooks,

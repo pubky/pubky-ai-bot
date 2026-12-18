@@ -91,7 +91,7 @@ export type PublishHooks = {
     transport: Transport,
     replyUri: string,
     labels: string[],
-    opts?: { stopping?: () => boolean },
+    opts?: { stopping?: () => boolean; onProgress?: () => void },
   ) => Promise<string[]>;
   putArtifactTag: (
     transport: Transport,
@@ -563,6 +563,7 @@ export async function publishOne(
     persona_snapshot?: unknown;
   },
   hooks: PublishHooks,
+  onProgress?: () => void,
 ): Promise<void> {
   const standalone = row.standalone === true;
   const lg = withMention(row.mention_key);
@@ -722,9 +723,10 @@ export async function publishOne(
     }
   };
   const epoch = await withSession(() => getWriterEpoch(transport));
+  onProgress?.();
   if (!standalone && !replaceId && !row.write_target && row.check_history !== false) {
     await store.markPublishSendStarted?.(row.id, row.attempts, row.claim_token);
-    const found = await withSession(() => existingReply(transport, row.parent_uri, epoch));
+    const found = await withSession(() => existingReply(transport, row.parent_uri, epoch, onProgress));
     if (found) {
       await store.markPublishDone(row.id, { attempt: row.attempts, claimToken: row.claim_token, replyUri: found });
       return;
@@ -821,6 +823,7 @@ export async function publishOne(
   const target = verifyOnly
     ? candidate
     : await store.reserveWriteTarget(row.id, row.attempts, candidate, undefined, row.claim_token);
+  onProgress?.();
   const moveUnusedTarget =
     row.resume_migration && !verifyOnly
       ? (next: WriteTarget) => store.reserveWriteTarget(row.id, row.attempts, next, target, row.claim_token)
@@ -832,7 +835,7 @@ export async function publishOne(
     if (currentPause !== null) {
       // Soft pause (including after a 401 reauth): read-only confirmation ONLY, never PUT.
       try {
-        return await writePrepared(transport, op, target, true);
+        return await writePrepared(transport, op, target, true, undefined, onProgress);
       } catch (confirmErr) {
         if (
           confirmErr instanceof Error &&
@@ -843,7 +846,7 @@ export async function publishOne(
         throw confirmErr;
       }
     }
-    return writePrepared(transport, op, target, Boolean(row.reconcile_only), moveUnusedTarget);
+    return writePrepared(transport, op, target, Boolean(row.reconcile_only), moveUnusedTarget, onProgress);
   });
 
   const publishMs = Date.now() - putStarted;
@@ -911,7 +914,6 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     await store.close();
     throw error;
   }
-  const hooks = deps.hooks;
   let transport = deps.transport;
   let stopped = false;
   let authFailed = false;
@@ -920,6 +922,31 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
   let hardPaused = false;
   let repliesPaused = false;
   let lastTickAt: number | null = null;
+  // Only completed I/O counts. Startup and resume still need one full tick,
+  // and a hung operation must age out even while the tick is in flight.
+  const recordProgress = () => {
+    if (lastTickAt !== null) lastTickAt = Date.now();
+  };
+
+  // Only classify transport errors from the tag hooks. Validation errors and
+  // storage bookkeeping must never trigger a session renewal.
+  async function tagPut<T>(send: () => Promise<T>): Promise<T> {
+    try {
+      return await send();
+    } catch (error) {
+      if (error instanceof WriterEpochUnavailable || !isAuthError(error)) throw error;
+      authFailed = true;
+      deps.hooks.incrementAuthFailed();
+      throw new PublisherAuthError("tag publication not authorized");
+    }
+  }
+  const hooks: PublishHooks = {
+    ...deps.hooks,
+    putReplyTags: (transport, uri, labels, opts) =>
+      tagPut(() => deps.hooks.putReplyTags(transport, uri, labels, { ...opts, onProgress: recordProgress })),
+    putArtifactTag: (...args) => tagPut(() => deps.hooks.putArtifactTag(...args)),
+  };
+
   const refreshHardPause = async (): Promise<boolean> => {
     hardPaused = await hardPauseActive(store, cfg, hooks.envSwitchOn);
     if (hardPaused) {
@@ -971,14 +998,17 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
           cfg.port + 2,
           () => (stopped ? null : lastTickAt),
           cfg.bind,
-          async () => ({
-            role: "publish",
-            paused: hardPaused || repliesPaused,
-            publisher_auth: authFailed ? "failed" : transport ? "ok" : hardPaused ? "paused" : "checking",
-            writer_epoch: hardPaused || epochPaused ? "paused" : nextEpochProbeAt ? "confirmed" : "checking",
+          async () => {
             // Held requests wait for an operator and get no fallback reply. Null means the count failed.
-            held_publishes: await store.countHeldPublishes().catch(() => null),
-          }),
+            const held = await store.countHeldPublishes().catch(() => null);
+            return {
+              role: "publish",
+              paused: hardPaused || repliesPaused,
+              publisher_auth: authFailed ? "failed" : transport ? "ok" : hardPaused ? "paused" : "checking",
+              writer_epoch: hardPaused || epochPaused ? "paused" : nextEpochProbeAt ? "confirmed" : "checking",
+              held_publishes: held,
+            };
+          },
         )
       : null;
   const admin =
@@ -1074,7 +1104,8 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
           if (row) {
             didWork = true;
             try {
-              await publishOne(store, transport, cfg, row, hooks);
+              await publishOne(store, transport, cfg, row, hooks, recordProgress);
+              recordProgress();
             } catch (e) {
               if (e instanceof WriterEpochUnavailable) {
                 await store.deferForWriterEpoch(
@@ -1105,7 +1136,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
             }
           }
 
-          if (stopped) return;
+          if (stopped || authFailed) return;
           if (cfg.selfTags !== false && !replyTagsPaused) {
             try {
               if (stopped) return;
@@ -1121,7 +1152,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
               }
             }
           }
-          if (stopped) return;
+          if (stopped || authFailed) return;
           if (!artifactTagsPaused) {
             try {
               const artifactRow = await store.claimPendingArtifactTag(botPk, hooks.tagMaxAttempts, cfg.publishStaleMs);

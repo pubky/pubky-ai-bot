@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { Store } from "./db.js";
 import type { Config } from "./config.js";
 import { metrics } from "./metrics.js";
-import { createReadiness, type HealthDetails } from "./readiness.js";
+import { createReadiness, type HealthDetails, type Role } from "./readiness.js";
 import type { SwitchName } from "./switches.js";
 import {
   csrfOk,
@@ -18,27 +18,32 @@ import {
 } from "./dashboard-drafts.js";
 
 export function listenHealth(
+  worker: Role,
   port: number,
   lastPoll: () => number | null,
   host = "127.0.0.1",
   extra: HealthDetails = () => ({}),
   aggregateReadiness = false,
 ): Server {
-  const readiness = createReadiness(lastPoll, extra, aggregateReadiness);
+  const readiness = createReadiness(lastPoll, extra, aggregateReadiness, worker);
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     try {
       const url = req.url ?? "/";
       if (req.method === "GET" && url.split("?", 1)[0] === "/readyz") {
         const address = server.address();
-        const report = address && typeof address !== "string" ? await readiness(address) : { ok: false, roles: {} };
+        const report =
+          address && typeof address !== "string"
+            ? await readiness(address, req.signal)
+            : { ok: false, roles: { [worker]: "unavailable" } };
+        if (req.signal.aborted) return;
         res.writeHead(report.ok ? 200 : 503, { "content-type": "application/json", "cache-control": "no-store" });
         res.end(JSON.stringify(report));
         return;
       }
       if (url.startsWith("/healthz")) {
+        const details = await extra();
         const ts = lastPoll();
         const lastPollAgeMs = ts === null ? null : Date.now() - ts;
-        const details = await extra();
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok: true, lastPollAgeMs, ...details }));
         return;
