@@ -162,9 +162,9 @@ resumes). See [Maintenance pause semantics and cursor verification](#maintenance
 | Step | Action | Owner |
 |---|---|---|
 | C1 | **Snapshot switches, stop intake, drain queues, then pause legacy Jeb and close legacy Pubchi intake:** (a) Run `ops/sql/maintenance-pause-drain.sql` (or `npx tsx scripts/ops/maintenance-window.ts snapshot-and-drain`) on the legacy Jeb database to snapshot exact pre-cutover `switches` + `kill_switch` into `public.maintenance_switch_snapshot`, pause only new mention intake and new weekly scheduling (`consumption`, `weekly_schedule`) while keeping `weekly`/`generation`/`replies` running so already-queued weekly posts and replies drain, record `window_start_ms` derived from the snapshot's persisted `captured_at`, and wait until `work_queue`, `publish_requests`, `held_publishes`, `artifact_tags`, and `pending_collection_updates` all reach `0`. If a queue is already blocked by a prior operator pause (for example `proactive`, `weekly`, or `collections` was enabled before cutover), inspect those rows before pausing globally: either lift that specific operator switch briefly to drain them (re-enabling it afterward), or explicitly supersede/cancel them after operator sign-off. (b) Once all active queues, holds, and pending collection updates are `0`, run `ops/sql/maintenance-global-pause.sql` (or `maintenance-window.ts global-pause`) to assert full global pause. (c) **Close legacy Pubchi public intake** (block external ingress / return 503) and wait for all in-flight Pubchi requests to finish so `pubchi_nonces` and `pubchi_budget_day` stop changing and both deployments cannot accept the same signed request against separate nonce stores. | `BitcoinErrorLog` |
-| C2 | Stop legacy Jeb, any corpus import jobs and legacy Pubchi. Prevent automatic restarts. Verify both databases have no active writers before the snapshot. Stop any separate legacy Knowledge service to release reader connections. Confirm all Stage B rehearsal services remain stopped. | `BitcoinErrorLog` |
+| C2 | Stop legacy Jeb, any corpus import jobs and legacy Pubchi. Prevent automatic restarts and [detach signing access](secret-reissue-checklist.md#transfer-publisher-access) from every legacy job. Verify both databases have no active writers before the snapshot. Stop any separate legacy Knowledge service to release reader connections. Confirm all Stage B rehearsal services remain stopped. | `BitcoinErrorLog` |
 | C3 | **Final snapshots, clean restore with `--exit-on-error`, post-restore grants, schema upgrade, and DB preflight:** Export final `pg_dump -Fc` archives of both stopped legacy databases. Confirm target production databases (`jeb`, `pubchi`) are clean/empty (re-bootstrap via `ops/sql/bootstrap-jeb.sql` and `ops/sql/bootstrap-pubchi-init.sql` if needed). Restore Jeb with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=jeb_app` and Pubchi with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=pubchi_migrator`. Compare row counts before migrations and confirm `public.maintenance_switch_snapshot` carried over. Apply the [C3 migration and grant steps](#step-c3-database-migrations-and-grants). Then run `JEB_DATABASE_URL="$TARGET_JEB_DATABASE_URL" PUBCHI_RUNTIME_DATABASE_URL="$TARGET_PUBCHI_RUNTIME_DATABASE_URL" PUBCHI_MIGRATOR_DATABASE_URL="$TARGET_PUBCHI_MIGRATOR_DATABASE_URL" scripts/ops/preflight-handoff.sh --db-only` and verify `migrations` head `124`, `PUBLIC SELECT` grants on `maintenance_windows` and `publisher_history_cutover`, `held_publishes=0`, and `pending_collection_updates=0`. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
-| C4 | Confirm legacy Jeb is stopped. Put the production signing key in the target secret store and remove the rehearsal `JEB_SWITCH_GLOBAL=1` and `JEB_DISABLED=1` overrides. Run the [C4 verification and restore](#step-c4-verify-the-cursor-and-restore-switches). Only after both commands succeed, start one target Jeb and check all three private health endpoints against [§7](#7-acceptance-proofs). | `BitcoinErrorLog` enters the key and `SpontaneousOverthrow` starts Jeb |
+| C4 | Confirm legacy Jeb is stopped and cannot access the signing key. Grant only the target publisher deployment access to the same key and remove the rehearsal `JEB_SWITCH_GLOBAL=1` and `JEB_DISABLED=1` overrides. Run the [C4 verification and restore](#step-c4-verify-the-cursor-and-restore-switches). Only after both commands succeed, start one target Jeb and check all three private health endpoints against [§7](#7-acceptance-proofs). | `BitcoinErrorLog` enters the key and `SpontaneousOverthrow` starts Jeb |
 | C5 | After the [Knowledge checks in C3](#step-c3-database-migrations-and-grants), start target Pubchi with the target private HTTP URL and matching bearer. Run full preflight and the signed probes against the new origin as described in [§7](#7-acceptance-proofs). | `BitcoinErrorLog` |
 | C6 | Switch the App configuration (`PUBKY_RUNTIME_PUBCHI_API_URL` and any frontend deployment env) to the new Pubchi origin and redeploy. | `infin1t3`, `BitcoinErrorLog` |
 | C7 | Keep legacy Jeb, Pubchi and any legacy Knowledge service stopped and available for the seven-day rollback window. | `BitcoinErrorLog` |
@@ -295,7 +295,9 @@ partial table copies.
    target Pubchi intake and drain in-flight requests; stop target Jeb
    (single-publisher invariant) and target Pubchi. Confirm legacy Jeb and
    legacy Pubchi are also stopped (zero active writers anywhere). Stop any
-   Knowledge instances on both hosts before replacing databases.
+   Knowledge instances on both hosts before replacing databases. Disable restarts
+   and [detach signing access](secret-reissue-checklist.md#transfer-publisher-access)
+   from the target deployment before restoring any legacy access.
 2. **Synchronize authoritative database state in full:** Take clean
    `pg_dump -Fc` snapshots of both target production databases (`jeb` and
    `pubchi`) so every created and updated row (`handled_mentions`,
@@ -336,7 +338,9 @@ partial table copies.
    on the legacy database. A failed verification must leave the global pause
    and saved snapshot in place. Continue only after both commands succeed.
 
-4. **Restart legacy services (compatible build) and repoint the App:** Start
+4. **Restart legacy services (compatible build) and repoint the App:** Verify
+   the target still cannot start or sign. Restore access to the original key
+   only for the legacy deployment using the synchronized database. Start
    legacy Jeb (confirm all three `/healthz` roles healthy plus
    `publisher_auth: "ok"`, `writer_epoch: "confirmed"`, `held_publishes: 0`)
    and legacy Pubchi. Verify `/healthz` and a signed ask against the restored
