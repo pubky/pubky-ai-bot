@@ -235,6 +235,14 @@ describe("Social v1 post publishing", () => {
     await expect(writePrepared(home, op, target, false, reserve)).rejects.toThrow("reconcile");
     expect(reserve).not.toHaveBeenCalled();
     home.files.clear();
+    const beforePut = vi.fn<() => Promise<void>>(async () => {
+      throw new Error("paused after moving the target");
+    });
+    await expect(writePrepared(home, op, target, false, reserve, undefined, beforePut)).rejects.toThrow(
+      "paused after moving",
+    );
+    expect(beforePut).toHaveBeenCalledOnce();
+    expect(home.writes).toEqual([]);
     const published = await writePrepared(home, op, target, false, reserve);
     expect(reserve.mock.calls[0]?.[0]).toMatchObject({ epoch: "v1", id: target.id, editId: target.id });
     expect(published.uri).toBe(buildUri(owner, "post", target.id));

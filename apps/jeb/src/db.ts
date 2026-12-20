@@ -1035,11 +1035,12 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     const key = postIdentityKey(postUri);
     const client = await this.pool.connect();
     let unlocked = false;
+    let result: T;
     try {
       await client.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [key]);
       try {
         const row = await getArtifactTagSql(client, postUri, label, this.verifiedPublisherPk ?? this.operatorBotPk);
-        return await run(
+        result = await run(
           row && {
             ...row,
             switchOn: (name) => switchOnSql(client, name, { cacheTtlMs: 0 }),
@@ -1054,9 +1055,17 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
           },
         );
       } finally {
-        await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [key]);
-        unlocked = true;
+        try {
+          await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [key]);
+          unlocked = true;
+        } catch {
+          // A dead connection can fail both the locked pause check and cleanup.
+          // Preserve the original deferral and discard the client in either case.
+          unlocked = false;
+        }
       }
+      if (!unlocked) throw new Error("artifact tag unlock failed");
+      return result;
     } finally {
       client.release(!unlocked);
     }

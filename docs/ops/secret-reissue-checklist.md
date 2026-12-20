@@ -13,8 +13,10 @@ credentials and checks in rows 2, 3, 5 and 12.
 3. Each row is executed by its owner; the verifier confirms by runtime
    behaviour (health check, database probe, or functional smoke), never by
    reading the secret value back.
-4. Revoke old credentials only after the production cutover is accepted and the
-   7-day rollback window has closed.
+4. Keep rollback material in secure custody for seven days. Remove the old
+   deployment's access to the signing key at cutover, before the replacement
+   gets access. Revoke superseded service credentials after acceptance and
+   the rollback window.
 
 ## Staging identity
 
@@ -30,10 +32,32 @@ production.
   supply a single-use `JEB_SIGNUP_TOKEN`. Remove the token from the deployment
   after signup and verify sign-in without it.
 - **Existing account.** Stop the old Jeb instance and any other writers.
-  Disable automatic restarts on the old host. Take the final backup and
+  Disable automatic restarts and [detach signing access](#transfer-publisher-access)
+  on the old host. Take the final backup and
   [restore the matching Jeb database](deployment-topology.md#data-migration-rules)
   before starting the new publisher. Keep the same public key, signing key,
   homeserver, Nexus URL and writer epoch. Omit `JEB_SIGNUP_TOKEN`.
+
+## Transfer publisher access
+
+A queue claim protects one database. After a restore, two databases can each
+claim the same mention. For a handover or rollback, follow this order.
+
+1. Confirm the operator can restore the same key from secure custody. Stop the
+   source publisher and any signing jobs. Disable restarts, scheduled runs and
+   automatic redeploys. Stop already running processes before removing access
+   because they can retain an authenticated session.
+2. Detach all signing inputs from the source, including secret references,
+   environment values, file mounts and mnemonic fallbacks. Check restart
+   policies, previous revisions and operator jobs. Record the stopped
+   deployment ID and access removal without recording secret values.
+3. Keep both publishers stopped during the database transfer. If access
+   removal cannot be verified, halt the handover. Once the matching database
+   is ready, grant only the destination publisher access to the same key.
+   Verify the expected public identity and writer epoch before resuming.
+
+Reverse the source and destination for rollback. Keep the inactive service
+unable to sign throughout the rollback window.
 
 ## Credentials and verification
 
@@ -76,7 +100,7 @@ embedding model used to index the corpus.
 ## After acceptance (order matters)
 
 1. Keep replaced Jeb, Pubchi and Knowledge instances stopped throughout the
-   seven-day rollback window.
+   seven-day rollback window. Keep signing access detached from the old host.
 2. After the window closes, revoke the superseded Moonshot keys, retrieval
    bearer, embedding credentials and obsolete database logins. Check each
    current workload first to avoid revoking an active credential.

@@ -50,12 +50,30 @@ function replyUri(path, epoch) {
 }
 
 async function runWorker(mode, journal, writerEpoch = "v0", port) {
+  // Interrupt the write from another database connection after target reservation.
+  // v0 re-reads the target, v1 lists private revisions immediately before the PUT.
+  let interrupt = mode === "late-pause";
+  const pauseAfterReservation = async () => {
+    if (!interrupt) return;
+    const control = new Store(databaseUrl);
+    try {
+      const { rowCount } = await control.pool.query(
+        "SELECT 1 FROM publish_requests WHERE status = 'publishing' AND write_target IS NOT NULL",
+      );
+      if (!rowCount) return;
+      await control.setSwitch("replies", true);
+      interrupt = false;
+    } finally {
+      await control.close();
+    }
+  };
   const transport = {
     botPk,
     async writerEpoch() {
       return writerEpoch;
     },
     async listPostVersions(id, root = "public") {
+      if (root === "private") await pauseAfterReservation();
       const prefix = root === "public" ? "/pub/" : "/priv/";
       return readPuts(journal)
         .map(({ path }) => path)
@@ -87,6 +105,7 @@ async function runWorker(mode, journal, writerEpoch = "v0", port) {
       if (mode === "crash") process.kill(process.pid, "SIGKILL");
     },
     async getJson(path) {
+      if (writerEpoch === "v0") await pauseAfterReservation();
       return readPuts(journal).find((put) => put.path === path)?.post;
     },
   };
@@ -175,7 +194,8 @@ async function verifyPausedRestart(store, dir, epoch) {
   await once(listener, "listening");
   const { port } = listener.address();
   await new Promise((resolve) => listener.close(resolve));
-  const start = () => spawn(process.execPath, [script, "run", journal, epoch, String(port)], { stdio: "inherit" });
+  const start = (mode = "run") =>
+    spawn(process.execPath, [script, mode, journal, epoch, String(port)], { stdio: "inherit" });
   const queue = async (key) => {
     const result = await store.pool.query(
       "SELECT status, attempts, parent_uri FROM publish_requests WHERE mention_key = $1",
@@ -197,6 +217,27 @@ async function verifyPausedRestart(store, dir, epoch) {
     assert.equal((await store.get(key)).reply_uri, null);
     assert.deepEqual(readPuts(journal), []);
 
+    await stopPublisher(child);
+    await store.setSwitch("replies", false);
+    child = start("late-pause");
+    await waitForReadiness(child, port, "paused");
+    await stopPublisher(child);
+    assert.deepEqual(readPuts(journal), []);
+    const {
+      rows: [deferred],
+    } = await store.pool.query(
+      "SELECT status, attempts, reserving_claims, claim_send_started, write_target FROM publish_requests WHERE mention_key = $1",
+      [key],
+    );
+    assert.equal(deferred.status, "retry");
+    assert.equal(deferred.attempts, 0);
+    assert.equal(deferred.reserving_claims, 0);
+    assert.equal(deferred.claim_send_started, false);
+    assert.equal(deferred.write_target.epoch, epoch);
+    assert.ok(deferred.write_target.id);
+    child = start();
+    await waitForReadiness(child, port, "paused");
+    assert.deepEqual(readPuts(journal), []);
     await store.setSwitch("replies", false);
     const reply = await waitForPublication(store, key, child);
     await waitForReadiness(child, port, "ready");
@@ -207,6 +248,7 @@ async function verifyPausedRestart(store, dir, epoch) {
     assert.equal(post.parent, parent);
     assert.equal(post.content, "Test reply");
     assert.equal(reply, replyUri(path, epoch));
+    assert.equal(path.split("/")[epoch === "v1" ? 5 : 4], deferred.write_target.id);
 
     child = start();
     // A ready poll proves the new worker actually ran its queue before the final assertions.
