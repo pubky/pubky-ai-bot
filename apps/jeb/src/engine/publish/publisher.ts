@@ -1025,15 +1025,21 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     send: (beforePut: () => Promise<void>) => Promise<T>,
   ): Promise<T> {
     const checkGates = async () => {
-      if (
-        stopped ||
-        (await refreshHardPause()) ||
-        (await repliesBlocked(store, cfg, hooks.envSwitchOn)) ||
-        (scope === "artifact" && (await proactiveBlocked(store, cfg, hooks.envSwitchOn))) ||
-        (await personaStageBlocked(hooks, "tags")) ||
-        stopped
-      )
-        throw new TagsBlockedError("tag publication paused");
+      let paused: boolean;
+      try {
+        paused =
+          stopped ||
+          (await refreshHardPause()) ||
+          (await repliesBlocked(store, cfg, hooks.envSwitchOn)) ||
+          (scope === "artifact" && (await proactiveBlocked(store, cfg, hooks.envSwitchOn))) ||
+          (await personaStageBlocked(hooks, "tags")) ||
+          stopped;
+      } catch {
+        // A failed switch read must not consume a tag attempt or expose database errors.
+        log.warn({ scope, attempt }, "deferring tag write after failed pause check");
+        throw new TagsBlockedError("tag pause check failed");
+      }
+      if (paused) throw new TagsBlockedError("tag publication paused");
     };
     const putOnce = async (retry: boolean) => {
       try {
@@ -1174,7 +1180,6 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
               if (stopped) return;
               const tagRow = await store.claimPendingTags(botPk, hooks.tagMaxAttempts);
               if (tagRow && !stopped) {
-                didWork = true;
                 await tagOne(
                   store,
                   transport,
@@ -1183,6 +1188,8 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
                   { stopping, tagVocabulary: hooks.tagVocabulary },
                   tagHooks(tagRow.attempts),
                 );
+                // Keep the idle backoff when a gate defers the same uncharged row.
+                didWork = true;
               }
             } catch (e) {
               if (e instanceof WriterEpochUnavailable) throw e;

@@ -4,6 +4,7 @@ import { runIngest, type IngestDeps, type IngestStore } from "./engine/ingest.js
 import { SessionTransport, type Transport } from "./engine/publish/homeserver.js";
 import {
   runPublish,
+  PUBLISH_TICK_MS,
   type PublishHooks,
   type PublishStore,
   type PublishClaimRow,
@@ -307,6 +308,61 @@ it.each(["failed renewal", "pause during renewal"])("stops the last tag attempt 
     await stop();
   }
 });
+
+it.each([
+  { attempt: 1, afterRenewal: false },
+  { attempt: 3, afterRenewal: false },
+  { attempt: 3, afterRenewal: true },
+])(
+  "defers reply tags when the pause check fails (attempt $attempt, renewed $afterRenewal)",
+  async ({ attempt, afterRenewal }) => {
+    const { store, hooks, transport, reauth, stop, switches } = await startLoop("publish");
+    switches.delete("proactive");
+    const warning = vi.spyOn(log, "warn");
+    const row = { id: 1, mention_key: parent, reply_uri: reply, categories: ["news"], attempts: attempt };
+    const claim = vi.mocked(store.claimPendingTags!).mockClear().mockResolvedValueOnce(row).mockResolvedValueOnce(row);
+    store.markTagsDone = vi.fn<PublishStore["markTagsDone"]>();
+    hooks.putReplyTags = putReplyTags;
+    const put = vi.fn<Transport["putJson"]>().mockResolvedValue(undefined);
+    transport.putJson = put;
+    // Fail only the late gate, after the epoch probe or after a real rejected PUT and renewal.
+    const failNextCheck = () => {
+      store.globalSwitchOn = vi
+        .fn<NonNullable<PublishStore["globalSwitchOn"]>>()
+        .mockRejectedValueOnce(new Error("private switch details"))
+        .mockResolvedValue(false);
+    };
+    if (afterRenewal) {
+      put.mockRejectedValueOnce({ status: 403 });
+      reauth.mockImplementationOnce(async () => failNextCheck());
+    } else {
+      transport.writerEpoch = vi
+        .fn<NonNullable<Transport["writerEpoch"]>>()
+        .mockImplementationOnce(async () => {
+          failNextCheck();
+          return "v0";
+        })
+        .mockResolvedValue("v0");
+    }
+    try {
+      await vi.advanceTimersToNextTimerAsync();
+      expect(put).toHaveBeenCalledTimes(afterRenewal ? 1 : 0);
+      expect(reauth).toHaveBeenCalledTimes(afterRenewal ? 1 : 0);
+      expect(store.markTagRetry).not.toHaveBeenCalled();
+      expect(store.markTagsDone).not.toHaveBeenCalled();
+      expect(store.claimPendingArtifactTag).not.toHaveBeenCalled();
+      expect(warning).toHaveBeenCalledWith({ scope: "reply", attempt }, "deferring tag write after failed pause check");
+      await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS);
+      expect(claim).toHaveBeenCalledOnce();
+      await vi.advanceTimersToNextTimerAsync();
+      expect(put).toHaveBeenCalledTimes(afterRenewal ? 2 : 1);
+      expect(store.markTagsDone).toHaveBeenCalledOnce();
+      expect(store.markTagRetry).not.toHaveBeenCalled();
+    } finally {
+      await stop();
+    }
+  },
+);
 
 it.each(["epoch probe", "first label"])("stops renewed reply tags if a pause arrives during the %s", async (during) => {
   const { store, hooks, transport, reauth, stop, switches } = await startLoop("publish");
