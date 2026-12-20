@@ -3,6 +3,7 @@
 **Jeb** answers public mentions on Pubky.
 **Pubchi** answers signed requests from the App. These apps share
 [Bot Kit](packages/bot-kit/src) and use separate PostgreSQL databases.
+See [runtime and workspace boundaries](docs/architecture.md) for code ownership and CI checks.
 
 | Component | What it does | Where to start |
 | --- | --- | --- |
