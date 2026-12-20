@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseFeedProposalV1, PHASE0_BUDGETS } from "@pubky/pubchi-schemas";
+import { FeedDraftV2Schema, parseFeedProposalV1, PHASE0_BUDGETS } from "@pubky/pubchi-schemas";
+import { ModelRouteStats, withModelFallback } from "@pubky/bot-kit/brain/fallback";
+import { createOpenAICompatibleBrain, type BrainFetch } from "@pubky/bot-kit/brain/openai-compatible";
 import type { Brain } from "@pubky/bot-kit/brain/types";
 import { estimateInputTokens, runFeed } from "./feed.js";
 import { countingBrain, TEST_NOW, TWO_HOP_BITCOIN_FEED, testTenant } from "./test-helpers.js";
@@ -192,12 +194,12 @@ describe("runFeed", () => {
   });
 
   it("uses the internal draft only while the V2 flag is enabled", async () => {
-    const draft = v2({ reach: "following" });
+    const { name, icon, feed } = v2({ reach: "following" });
     const brain = countingBrain(() => JSON.stringify(TWO_HOP_BITCOIN_FEED));
     const out = await runFeed({
       tenant: testTenant(),
       body: { question: "make a bitcoin feed", proposal_version: 2 },
-      internalDraft: draft,
+      internalDraft: FeedDraftV2Schema.parse({ name, icon, feed }),
       now: TEST_NOW,
       brain: brain.brain,
     });
@@ -432,7 +434,8 @@ describe("runFeed", () => {
     });
     const started = performance.now();
     const out = await runFeed({
-      tenant: testTenant({ budgets: { ...testTenant().budgets, per_request_wall_clock_ms: 20 } }),
+      tenant: testTenant(),
+      deadline: started + 20,
       body: { question: "make a bitcoin feed" },
       now: TEST_NOW,
       brain: brain.brain,
@@ -445,6 +448,32 @@ describe("runFeed", () => {
 
 describe("standalone feed deadline", () => {
   afterEach(() => vi.useRealTimers());
+
+  it.each(["primary", "fallback"])("aborts the %s model fetch at the Pubchi deadline", async (attempt) => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn<BrainFetch>((_input, init) => {
+      const signal = init?.signal;
+      if (!signal) throw new Error("Model fetch did not receive a signal");
+      return new Promise<Response>((_resolve, reject) => {
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    });
+    if (attempt === "fallback") fetchImpl.mockResolvedValueOnce(Response.json({ error: "busy" }, { status: 503 }));
+    const model = (name: string) =>
+      createOpenAICompatibleBrain({ model: name, apiKey: "test", baseUrl: "http://127.0.0.1:9/v1", fetchImpl });
+    const brain = withModelFallback(model("first"), model("second"), { stats: new ModelRouteStats() });
+    const response = runFeed({ tenant: testTenant(), body: { question: "bitcoin" }, now: TEST_NOW, brain });
+    await vi.advanceTimersByTimeAsync(PHASE0_BUDGETS.per_request_wall_clock_ms - 1);
+    const attempts = attempt === "fallback" ? 2 : 1;
+    expect(fetchImpl).toHaveBeenCalledTimes(attempts);
+    const signal = fetchImpl.mock.calls[attempts - 1][1]?.signal;
+    expect(signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(signal?.aborted).toBe(true);
+    expect(signal?.reason).toMatchObject({ name: "TimeoutError", message: "Pubchi request deadline exceeded" });
+    expect(await response).toMatchObject({ ok: false, code: "BRAIN_UNAVAILABLE" });
+    expect(fetchImpl).toHaveBeenCalledTimes(attempts);
+  });
 
   it.each(["success", "failure", "timeout"])("clears the deadline timer on %s", async (outcome) => {
     vi.useFakeTimers();

@@ -103,11 +103,11 @@ async function ask(
   });
 }
 
-function askTelemetry(info: ReturnType<typeof vi.spyOn>): Record<string, unknown> {
-  return info.mock.calls.find(([value]) => (value as { event?: string }).event === "pubchi_ask")?.[0] as Record<
-    string,
-    unknown
-  >;
+function askTelemetry(info: { mock: { calls: unknown[][] } }): Record<string, unknown> {
+  for (const [value] of info.mock.calls) {
+    if (value && typeof value === "object" && "event" in value && value.event === "pubchi_ask") return value;
+  }
+  throw new Error("Missing pubchi_ask event");
 }
 
 describe("runAsk dispatches every conversational plan kind", () => {

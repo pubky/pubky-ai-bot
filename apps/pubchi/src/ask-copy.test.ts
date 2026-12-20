@@ -2,7 +2,7 @@ import { buildUri } from "pubky-social-specs";
 import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { assert, describe, expect, it } from "vitest";
-import { nlqResult, type Brain } from "@pubky/bot-kit";
+import { nlqResult, type AllowedTool, type Brain } from "@pubky/bot-kit";
 import { Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { runAsk } from "./ask.js";
 import { countingBrain, TEST_FAKE, TEST_NOW, TEST_OWNER, testTenant } from "./test-helpers.js";
@@ -87,7 +87,8 @@ describe("OP-3: no invented release dates in Pubchi prompts", () => {
           outcome: "ok",
           reason: "ok",
           intent: "research_pubky",
-          planned: [{ tool: "knowledge", args: {} }],
+          // The NLQ service also reports executed Pubchi actions outside the planner's tool catalog.
+          planned: [{ tool: "knowledge" as AllowedTool, args: {} }],
           results: [{ chunks: [{ title: "README", url: "https://github.com/pubky/pubky-app/blob/main/README.md" }] }],
         }),
       nlqOpts: {} as never,

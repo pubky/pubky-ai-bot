@@ -1320,7 +1320,7 @@ describe("budgets", () => {
   });
 
   it("settles reported prompt, completion, and reasoning usage instead of the reservation", async () => {
-    const { budget } = observedBudget();
+    const { budget, delegate } = observedBudget();
     const body = { question: "make a bitcoin feed" };
     const brain = countingBrain(() =>
       JSON.stringify({
@@ -1347,7 +1347,7 @@ describe("budgets", () => {
       baseListenOpts({ budget, brain }),
     );
     expect(out.status).toBe(200);
-    expect(budget.spent.get(`pubchi:${TEST_OWNER}`)).toBe(1_842);
+    expect(delegate.spent.get(`pubchi:${TEST_OWNER}`)).toBe(1_842);
   });
 
   it("estimates full ask prompts when the provider omits usage", async () => {
@@ -1363,7 +1363,6 @@ describe("budgets", () => {
       baseListenOpts({
         budget,
         brain,
-        ownerContext: { about: "owner context ".repeat(100) },
         nlq: async () =>
           nlqResult({
             outcome: "ok",

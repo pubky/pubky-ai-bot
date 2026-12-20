@@ -10,10 +10,63 @@ const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const nodeRange = pkg.engines.node;
 
 const PINNED_DIGEST_RE = /@sha256:[0-9a-f]{64}$/;
-const pubchiWorkspaces = ["apps/pubchi", "packages/pubchi-schemas", "packages/bot-kit"];
+const pubchiWorkspaces = ["apps/pubchi", "packages/bot-kit", "packages/pubchi-schemas"];
 const jebWorkspaces = ["apps/jeb", "packages/bot-kit"];
 const knowledgeWorkspaces = ["apps/knowledge", "packages/bot-kit"];
 const manifests = pkg.workspaces.map((dir) => `${dir}/package.json`);
+const workspacePackages = new Map(
+  pkg.workspaces.map((dir) => [dir, JSON.parse(readFileSync(join(root, dir, "package.json"), "utf8"))]),
+);
+
+// Review new direct dependencies per image. A dependency retained by *any*
+// selected workspace (or the root manifest) survives npm prune.
+const common = ["@pubky/bot-kit", "pg", "pino"];
+const model = ["@ai-sdk/openai", "@types/json-schema", "ai", "pubky-app-specs"];
+const social = ["@synonymdev/pubky", "bip39", "pubky-social-specs"];
+const allowedDependencies = {
+  jeb: [
+    ...common,
+    ...model,
+    ...social,
+    "@pubky/jeb",
+    "@huggingface/transformers",
+    "@prometheus-io/client",
+    "sharp",
+    "yaml",
+    "zod",
+  ],
+  knowledge: [...common, "@huggingface/transformers", "zod"],
+  pubchi: [...common, ...model, ...social, "@pubky/pubchi", "@pubky/pubchi-schemas", "zod"],
+  "pubchi-migrate": [...common, "@pubky/pubchi"],
+};
+
+function assertPrunedDependencies(commands, role, workspaces, label) {
+  const configure = commands.indexOf(`npm pkg set --json 'workspaces=${JSON.stringify(workspaces)}'`);
+  const prune = commands.indexOf("npm prune --omit=dev --offline");
+  assert(configure >= 0 && configure < prune, `${label}: must select only ${workspaces} before offline prune`);
+  const deletions = commands
+    .slice(configure + 1, prune)
+    .filter((command) => command.startsWith("npm pkg delete "))
+    .map((command) => command.split(/\s+/));
+  for (const dir of [".", ...workspaces]) {
+    const manifest = dir === "." ? pkg : workspacePackages.get(dir);
+    const removed = new Set(
+      deletions
+        .filter((args) => {
+          if (dir === ".") return !args.includes("--workspace") || args.includes("--include-workspace-root");
+          return args.some((arg, index) => arg === "--workspace" && args[index + 1] === manifest.name);
+        })
+        .flat(),
+    );
+    for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
+      if (removed.has(field)) continue;
+      for (const name of Object.keys(manifest[field] ?? {})) {
+        if (removed.has(`${field}.${name}`)) continue;
+        assert(allowedDependencies[role].includes(name), `${label}: review or prune ${name} from ${dir}/package.json`);
+      }
+    }
+  }
+}
 
 // Read redirections outside quoted arguments and shell comments. A BuildKit
 // heredoc may also use a quoted or escaped delimiter, or attach to a command.
@@ -241,6 +294,8 @@ function assertJebDockerfile(text, label) {
     build?.instructions.some((i) => i.op === "RUN" && i.rest.includes("npm run build:drill")),
     `${label}: missing Jeb drill`,
   );
+  const commands = build.instructions.filter((i) => i.op === "RUN").flatMap((i) => i.rest.split(/\s*&&\s*/));
+  assertPrunedDependencies(commands, "jeb", jebWorkspaces, label);
   assert(
     !finalStage.instructions.some((i) => i.op === "COPY" || i.op === "ADD"),
     `${label}: unexpected final Jeb files`,
@@ -304,6 +359,7 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
     );
     assert(lastOf(runtime, "EXPOSE")?.rest === "8091", `${label}: expected port 8091`);
     assert(lastOf(runtime, "HEALTHCHECK")?.rest.includes("/readyz"), `${label}: expected /readyz healthcheck`);
+    assertPrunedDependencies(commands, expectedRole, workspaces, label);
     return externalImages;
   }
   const trim = commands.findIndex((command) =>
@@ -320,6 +376,7 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
       `${label}: must stage Pubchi's Kit modules after compilation`,
     );
   }
+  assertPrunedDependencies(commands, expectedRole, workspaces, label);
   return externalImages;
 }
 
@@ -434,6 +491,11 @@ function negativeDedicatedChecks(validRuntime, validMigrator) {
   check(validRuntime.replace("npm prune --omit=dev", "npm prune"), /must prune/);
   check(validRuntime.replace("--workspace @pubky/bot-kit ", ""), /must trim root/);
   check(validRuntime.replace("--workspace @pubky/pubchi ", ""), /must trim root/);
+  check(validRuntime.replace("dependencies.sharp", ""), /review or prune sharp from \.\/package.json/);
+  throws(
+    () => assertDedicatedDockerfile(validMigrator.replace("dependencies.ai ", ""), "pubchi-migrate", "negative"),
+    /review or prune ai/,
+  );
   check(validRuntime.replace("node scripts/copy-runtime-kit.mjs pubchi", "true"), /must stage Pubchi's Kit/);
   check(validRuntime.replace("/app/dist-pubchi-kit", "/app/packages/bot-kit/dist"), /must COPY dist-pubchi-kit/);
   throws(
@@ -513,6 +575,7 @@ function negativeKnowledgeChecks(validReader) {
   check(validReader.replace("await warmLocalEmbeddings()", ""), /prewarm the model/);
   check(validReader.replace("JEB_MODEL_LOCAL_ONLY=1", "JEB_MODEL_LOCAL_ONLY=0"), /require local embeddings/);
   check(validReader.replace("/readyz", "/"), /expected \/readyz/);
+  check(validReader.replace("dependencies.ai ", ""), /review or prune ai from packages\/bot-kit/);
   check(validReader.replace("/app/dist-knowledge-kit", "/app/packages/bot-kit/dist"), /must COPY dist-knowledge-kit/);
   for (const path of ["apps/jeb", "apps/pubchi", "personas", ".env"]) {
     check(validReader.replace("WORKDIR /app", `WORKDIR /app\nCOPY ${path} ./`), /unexpected build COPY/);
@@ -521,6 +584,10 @@ function negativeKnowledgeChecks(validReader) {
 }
 
 function negativeJebBaseParityFails(validJeb) {
+  throws(
+    () => assertJebDockerfile(validJeb.replace("dependencies.@pubky/pubchi ", ""), "negative"),
+    /review or prune @pubky\/pubchi/,
+  );
   throws(
     () => assertJebDockerfile(validJeb.replace("npm run build:jeb", "npm run build"), "negative"),
     /missing npm run build:jeb/,

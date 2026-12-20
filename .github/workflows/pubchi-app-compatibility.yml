@@ -1,0 +1,41 @@
+name: Pubchi App compatibility
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  app-head:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Resolve the App integration branch or the default branch after merge
+        id: app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          revision=$(gh api repos/pubky/pubky-app/pulls/3044 --jq '
+            if .merged then "merged"
+            elif .state == "open" and .head.repo.full_name == "pubky/pubky-app" then .head.sha
+            else "skip" end')
+          if [[ $revision == skip ]]; then
+            echo "No open same-repository Pubchi integration PR or merged integration. Skipping."
+            exit 0
+          fi
+          if [[ $revision == merged ]]; then
+            revision=$(gh api repos/pubky/pubky-app/commits/HEAD --jq .sha)
+          fi
+          [[ $revision =~ ^[0-9a-f]{40}$ ]]
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+      - name: Run the packaged Pubchi smoke test with the current App signer and parser
+        if: steps.app.outputs.revision != ''
+        env:
+          PUBCHI_APP_REV: ${{ steps.app.outputs.revision }}
+        run: bash tests/docker/pubchi-app-smoke.sh
