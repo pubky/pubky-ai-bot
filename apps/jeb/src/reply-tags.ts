@@ -1,4 +1,5 @@
 import { SCOUT_TOOLS } from "./intent.js";
+import type { ReplyTagOptions } from "./engine/publish/publisher.js";
 import type { Transport } from "./homeserver.js";
 import {
   MAX_REPLY_TAGS,
@@ -116,7 +117,7 @@ export async function putReplyTags(
   transport: Transport,
   replyUri: string,
   labels: string[],
-  opts?: { stopping?: () => boolean; onProgress?: () => void },
+  opts?: ReplyTagOptions,
 ): Promise<string[]> {
   return enginePutReplyTags(transport, replyUri, labels, opts);
 }

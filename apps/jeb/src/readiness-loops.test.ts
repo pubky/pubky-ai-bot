@@ -9,6 +9,7 @@ import {
   type PublishClaimRow,
   WRITER_EPOCH_PROBE_MS,
 } from "./engine/publish/publisher.js";
+import { putReplyTags } from "./reply-tags.js";
 import { createReadiness } from "./readiness.js";
 import * as health from "./health.js";
 import * as reasonLoop from "./engine/queue/reason-loop.js";
@@ -283,6 +284,7 @@ it.each(["reply", "artifact"])(
 
 it.each(["failed renewal", "pause during renewal"])("stops the last tag attempt on %s", async (outcome) => {
   const { store, hooks, reauth, stop, switches } = await startLoop("publish");
+  switches.delete("proactive");
   vi.mocked(store.claimPendingTags!).mockResolvedValueOnce({
     id: 1,
     mention_key: parent,
@@ -300,6 +302,41 @@ it.each(["failed renewal", "pause during renewal"])("stops the last tag attempt 
     expect(reauth).toHaveBeenCalledOnce();
     expect(hooks.putReplyTags).toHaveBeenCalledOnce();
     expect(store.markTagRetry).toHaveBeenCalledTimes(outcome === "failed renewal" ? 1 : 0);
+    expect(store.claimPendingArtifactTag).not.toHaveBeenCalled();
+  } finally {
+    await stop();
+  }
+});
+
+it.each(["epoch probe", "first label"])("stops renewed reply tags if a pause arrives during the %s", async (during) => {
+  const { store, hooks, transport, reauth, stop, switches } = await startLoop("publish");
+  switches.delete("proactive");
+  vi.mocked(store.claimPendingTags!).mockResolvedValueOnce({
+    id: 1,
+    mention_key: parent,
+    reply_uri: reply,
+    categories: ["news", "answer"],
+    attempts: hooks.tagMaxAttempts!,
+  });
+  store.markTagsDone = vi.fn<PublishStore["markTagsDone"]>();
+  hooks.putReplyTags = putReplyTags;
+  transport.writerEpoch = async () => {
+    if (reauth.mock.calls.length && during === "epoch probe") switches.add("replies");
+    return "v0";
+  };
+  transport.putJson = vi
+    .fn<Transport["putJson"]>()
+    .mockRejectedValueOnce({ status: 403 })
+    .mockImplementation(async () => {
+      switches.add("replies");
+    });
+  try {
+    await vi.advanceTimersToNextTimerAsync();
+    expect(reauth).toHaveBeenCalledOnce();
+    expect(transport.putJson).toHaveBeenCalledTimes(during === "epoch probe" ? 1 : 2);
+    expect(store.markTagsDone).not.toHaveBeenCalled();
+    expect(store.markTagRetry).not.toHaveBeenCalled();
+    expect(store.claimPendingArtifactTag).not.toHaveBeenCalled();
   } finally {
     await stop();
   }

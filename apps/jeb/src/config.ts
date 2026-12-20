@@ -217,6 +217,7 @@ function parseWeeklyTz(raw: string | undefined): string {
 }
 
 export function parseRole(argv = process.argv): Config["role"] {
+  if (argv.some((arg) => arg.startsWith("--role="))) throw new Error("Use --role followed by a separate value");
   const i = argv.indexOf("--role");
   if (i >= 0 && i !== argv.lastIndexOf("--role")) throw new Error("Repeated --role");
   if (i >= 0 && (!argv[i + 1] || argv[i + 1].startsWith("-"))) throw new Error("Missing --role value");

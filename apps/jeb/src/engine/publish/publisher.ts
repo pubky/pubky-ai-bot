@@ -81,12 +81,7 @@ export type PublishHooks = {
   incrementAuthFailed: () => void;
   scanOutboundText: (text: string) => OutboundScanResult;
   secretDeclineReply?: string;
-  putReplyTags: (
-    transport: Transport,
-    replyUri: string,
-    labels: string[],
-    opts?: { stopping?: () => boolean; onProgress?: () => void },
-  ) => Promise<string[]>;
+  putReplyTags: (transport: Transport, replyUri: string, labels: string[], opts?: ReplyTagOptions) => Promise<string[]>;
   putArtifactTag: (
     transport: Transport,
     postUri: string,
@@ -111,6 +106,12 @@ export type PublishHooks = {
     stage: "replies" | "tags",
     locked?: Pick<LockedArtifactTag, "personaSwitchOn">,
   ) => Promise<boolean>;
+};
+
+export type ReplyTagOptions = {
+  stopping?: () => boolean;
+  onProgress?: () => void;
+  beforePut?: () => Promise<void>;
 };
 
 export type TagOneOptions = {
@@ -1021,7 +1022,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     session: Transport,
     scope: "reply" | "artifact",
     attempt: number,
-    send: () => Promise<T>,
+    send: (beforePut: () => Promise<void>) => Promise<T>,
   ): Promise<T> {
     const checkGates = async () => {
       if (
@@ -1032,11 +1033,11 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
         (await personaStageBlocked(hooks, "tags")) ||
         stopped
       )
-        throw new TagsBlockedError("tag renewal paused");
+        throw new TagsBlockedError("tag publication paused");
     };
     const putOnce = async (retry: boolean) => {
       try {
-        return await send();
+        return await send(checkGates);
       } catch (error) {
         if (error instanceof WriterEpochUnavailable || error instanceof TagsBlockedError || !isAuthError(error))
           throw error;
@@ -1060,8 +1061,8 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
   const tagHooks = (attempt: number): PublishHooks => ({
     ...hooks,
     putReplyTags: (session, uri, labels, opts) =>
-      tagPut(session, "reply", attempt, () =>
-        hooks.putReplyTags(session, uri, labels, { ...opts, onProgress: recordProgress }),
+      tagPut(session, "reply", attempt, (beforePut) =>
+        hooks.putReplyTags(session, uri, labels, { ...opts, onProgress: recordProgress, beforePut }),
       ),
     putArtifactTag: (session, ...args) =>
       tagPut(session, "artifact", attempt, () => hooks.putArtifactTag(session, ...args)),
@@ -1185,9 +1186,9 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
               }
             } catch (e) {
               if (e instanceof WriterEpochUnavailable) throw e;
-              if (!(e instanceof TagsBlockedError) && !(e instanceof StoppingError)) {
-                log.warn({ err: String(e) }, "reply tag pass failed");
-              }
+              // The artifact pause snapshot predates the block observed by this tag pass.
+              if (e instanceof TagsBlockedError || e instanceof StoppingError) return;
+              log.warn({ err: String(e) }, "reply tag pass failed");
             }
           }
           if (stopped || authFailed) return;

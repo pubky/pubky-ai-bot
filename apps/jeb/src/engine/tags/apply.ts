@@ -9,6 +9,7 @@ import {
   repliesBlocked,
   TagsBlockedError,
   type PublishGateConfig,
+  type ReplyTagOptions,
 } from "../publish/publisher.js";
 import { StoppingError } from "@pubky/bot-kit/shutdown";
 import { parsePostUri, postIdentityKey } from "@pubky/bot-kit/types";
@@ -64,7 +65,7 @@ export async function putReplyTags(
   transport: Transport,
   replyUri: string,
   labels: string[],
-  opts?: { stopping?: () => boolean; vocab?: readonly string[]; onProgress?: () => void },
+  opts?: ReplyTagOptions & { vocab?: readonly string[] },
 ): Promise<string[]> {
   const { author } = parsePostUri(replyUri);
   if (author.toLowerCase() !== transport.botPk.toLowerCase()) {
@@ -82,6 +83,8 @@ export async function putReplyTags(
       throw new Error(`tag label not in vocabulary: ${JSON.stringify(label)}`);
     }
     const tag = artifactTagObject(transport.botPk, replyUri, label, opts?.vocab, epoch);
+    // A pause can arrive during the epoch probe or a preceding label's PUT.
+    await opts?.beforePut?.();
     if (opts?.stopping?.()) throw new StoppingError();
     await transport.putJson(tag.path, tag.json);
     opts?.onProgress?.();
