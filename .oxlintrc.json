@@ -14,7 +14,7 @@
       "rules": { "vitest/no-focused-tests": "error", "vitest/valid-expect": ["error", { "maxArgs": 2 }] }
     },
     {
-      "files": ["apps/pubchi/src/**/*.ts"],
+      "files": ["apps/pubchi/src/**/*.ts", "apps/knowledge/src/**/*.ts"],
       "rules": {
         "no-restricted-imports": [
           "error",
@@ -22,7 +22,7 @@
             "patterns": [
               {
                 "group": ["**/engine/**", "**/bot-kit/publish/**", "**/bot-kit/src/publish/**"],
-                "message": "Pubchi must stay independent of Jeb's engine."
+                "message": "Pubchi and Knowledge must stay independent of Jeb's engine."
               }
             ]
           }
