@@ -10,7 +10,7 @@ import {
   type PublishClaimRow,
   WRITER_EPOCH_PROBE_MS,
 } from "./engine/publish/publisher.js";
-import { putReplyTags } from "./reply-tags.js";
+import { putArtifactTag, putReplyTags } from "./reply-tags.js";
 import { createReadiness } from "./readiness.js";
 import * as health from "./health.js";
 import * as reasonLoop from "./engine/queue/reason-loop.js";
@@ -277,6 +277,66 @@ it.each(["reply", "artifact"])(
       await vi.advanceTimersByTimeAsync(1);
       expect(reauth).toHaveBeenCalledOnce();
       expect((await probe(address)).ok).toBe(true);
+    } finally {
+      await stop();
+    }
+  },
+);
+
+it.each([false, true])(
+  "defers a failed locked artifact switch check without spending an attempt (renewed %s)",
+  async (renewed) => {
+    const { store, hooks, transport, reauth, stop, switches } = await startLoop("publish");
+    switches.delete("proactive");
+    const artifact = {
+      id: 2,
+      post_uri: parent,
+      label: "news",
+      approved_by: "operator",
+      attempts: 3,
+      claim_token: 9,
+      created_at: new Date(),
+    };
+    const defer = vi.fn<PublishStore["markArtifactTagDeferUnanswered"]>().mockResolvedValue(1);
+    store.markArtifactTagDeferUnanswered = defer;
+    vi.mocked(store.claimPendingArtifactTag!).mockResolvedValueOnce(artifact);
+    let fail = false;
+    const done = vi.fn<() => Promise<number>>(async () => 1);
+    store.withArtifactTag = async (_uri, _label, fn) =>
+      fn({
+        ...artifact,
+        source_uris: [],
+        tag_uri: null,
+        status: "publishing",
+        switchOn: async () => {
+          if (fail) throw new Error("private switch details");
+          return false;
+        },
+        personaSwitchOn: async () => false,
+        beginRevocation: async () => {},
+        finishRevocation: async () => {},
+        markPublished: done,
+      });
+    hooks.putArtifactTag = putArtifactTag;
+    const put = vi.fn<Transport["putJson"]>().mockResolvedValue(undefined);
+    if (renewed) put.mockRejectedValueOnce({ status: 401 });
+    transport.putJson = put;
+    transport.writerEpoch = async () => {
+      fail = !renewed || reauth.mock.calls.length > 0;
+      return "v0";
+    };
+    try {
+      await vi.advanceTimersToNextTimerAsync();
+      expect(defer).toHaveBeenCalledWith(
+        artifact.id,
+        expect.stringContaining("tag pause check failed"),
+        artifact.attempts,
+        artifact.claim_token,
+      );
+      expect(put).toHaveBeenCalledTimes(renewed ? 1 : 0);
+      expect(reauth).toHaveBeenCalledTimes(renewed ? 1 : 0);
+      expect(store.markArtifactTagRetry).not.toHaveBeenCalled();
+      expect(done).not.toHaveBeenCalled();
     } finally {
       await stop();
     }

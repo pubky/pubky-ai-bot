@@ -502,9 +502,20 @@ export async function applyArtifactTagOne(
     );
     return;
   }
-  if (await repliesBlocked(store, cfg, hooks.envSwitchOn)) throw new TagsBlockedError("replies switch on");
-  if (await proactiveBlocked(store, cfg, hooks.envSwitchOn)) throw new TagsBlockedError("proactive switch on");
-  if (await personaStageBlocked(hooks, "tags")) throw new TagsBlockedError("persona tags switch on");
+  const checkGates = async (locked?: LockedArtifactTag) => {
+    // Reuse the lock holder's connection, including on the final check after reauthentication.
+    const reader = locked ?? store;
+    try {
+      if (await repliesBlocked(reader, cfg, hooks.envSwitchOn)) throw new TagsBlockedError("replies switch on");
+      if (await proactiveBlocked(reader, cfg, hooks.envSwitchOn)) throw new TagsBlockedError("proactive switch on");
+      if (await hooks.personaSwitchOn?.("tags", locked)) throw new TagsBlockedError("persona tags switch on");
+    } catch (error) {
+      if (error instanceof TagsBlockedError) throw error;
+      log.warn({ scope: "artifact", attempt: row.attempts }, "deferring tag write after failed pause check");
+      throw new TagsBlockedError("tag pause check failed");
+    }
+  };
+  await checkGates();
   const scan = scanForSecrets(row.label);
   if (!scan.clean) {
     const rules = scan.hits.map((h) => h.rule);
@@ -515,16 +526,12 @@ export async function applyArtifactTagOne(
   }
   await store.withArtifactTag(row.post_uri, row.label, async (tag) => {
     if (!tag || tag.id !== row.id || tag.status !== "publishing") return;
-    const checkGates = async () => {
-      if (await repliesBlocked(tag, cfg, hooks.envSwitchOn)) throw new TagsBlockedError("replies switch on");
-      if (await proactiveBlocked(tag, cfg, hooks.envSwitchOn)) throw new TagsBlockedError("proactive switch on");
-      if (await hooks.personaSwitchOn?.("tags", tag)) throw new TagsBlockedError("persona tags switch on");
-    };
-    await checkGates();
+    const checkLocked = () => checkGates(tag);
+    await checkLocked();
     if (row.attempts !== undefined) {
       await store.markArtifactTagSendStarted?.(row.id, row.attempts, row.claim_token);
     }
-    const uri = await hooks.putArtifactTag(transport, tag.post_uri, row.label, checkGates);
+    const uri = await hooks.putArtifactTag(transport, tag.post_uri, row.label, checkLocked);
     if (await tag.markPublished(uri, row.claim_token))
       log.info({ uri: tag.post_uri, label: row.label }, "artifact tag published");
   });
@@ -659,18 +666,28 @@ export async function publishOne(
   }
 
   const weeklyRow = standalone && (row.approved_by ?? "").trim() === "weekly";
-  const pausedWriteReason = async (): Promise<string | null> => {
-    if ((await repliesBlocked(store, cfg, hooks.envSwitchOn)) || (await personaStageBlocked(hooks, "replies"))) {
-      return "replies switch on";
+  // Switch read failures are not failed PUTs. Defer through the existing
+  // claim-token fence without persisting a driver error in last_error.
+  const readGate = async <T>(read: () => Promise<T>): Promise<T> => {
+    try {
+      return await read();
+    } catch {
+      throw new PublishBlockedError("publish pause check failed");
     }
-    if (weeklyRow && (await weeklyBlocked(store, cfg, hooks.envSwitchOn))) return "weekly switch on";
-    if (standalone && !weeklyRow && (await proactiveBlocked(store, cfg, hooks.envSwitchOn)))
-      return "proactive switch on";
-    if (standalone && row.post_kind === "collection" && (await collectionsBlocked(store, cfg, hooks.envSwitchOn))) {
-      return "collections switch on";
-    }
-    return null;
   };
+  const pausedWriteReason = () =>
+    readGate(async (): Promise<string | null> => {
+      if ((await repliesBlocked(store, cfg, hooks.envSwitchOn)) || (await personaStageBlocked(hooks, "replies"))) {
+        return "replies switch on";
+      }
+      if (weeklyRow && (await weeklyBlocked(store, cfg, hooks.envSwitchOn))) return "weekly switch on";
+      if (standalone && !weeklyRow && (await proactiveBlocked(store, cfg, hooks.envSwitchOn)))
+        return "proactive switch on";
+      if (standalone && row.post_kind === "collection" && (await collectionsBlocked(store, cfg, hooks.envSwitchOn))) {
+        return "collections switch on";
+      }
+      return null;
+    });
   const checkWriteSwitches = async (): Promise<void> => {
     const reason = await pausedWriteReason();
     if (reason) throw new PublishBlockedError(reason);
@@ -679,7 +696,12 @@ export async function publishOne(
   // Hard pause (`JEB_DISABLED=1`, `global`, `kill_switch`, or persona `global`/`replies`)
   // defers with ZERO network I/O.
   const checkHardPause = async (): Promise<void> => {
-    if ((await hardPauseActive(store, cfg, hooks.envSwitchOn)) || (await personaStageBlocked(hooks, "replies"))) {
+    if (
+      await readGate(
+        async () =>
+          (await hardPauseActive(store, cfg, hooks.envSwitchOn)) || (await personaStageBlocked(hooks, "replies")),
+      )
+    ) {
       throw new PublishBlockedError("replies switch on");
     }
   };
@@ -842,7 +864,10 @@ export async function publishOne(
         throw confirmErr;
       }
     }
-    return writePrepared(transport, op, target, Boolean(row.reconcile_only), moveUnusedTarget, onProgress);
+    return writePrepared(transport, op, target, Boolean(row.reconcile_only), moveUnusedTarget, onProgress, async () => {
+      await checkHardPause();
+      await checkWriteSwitches();
+    });
   });
 
   const publishMs = Date.now() - putStarted;
@@ -1070,8 +1095,9 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
       tagPut(session, "reply", attempt, (beforePut) =>
         hooks.putReplyTags(session, uri, labels, { ...opts, onProgress: recordProgress, beforePut }),
       ),
-    putArtifactTag: (session, ...args) =>
-      tagPut(session, "artifact", attempt, () => hooks.putArtifactTag(session, ...args)),
+    // Artifact writes use their locked connection for the final gate, including retries.
+    putArtifactTag: (session, uri, label, checkLocked) =>
+      tagPut(session, "artifact", attempt, () => hooks.putArtifactTag(session, uri, label, checkLocked)),
   });
 
   const tick = (): void => {

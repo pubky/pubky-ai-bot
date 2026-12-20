@@ -594,6 +594,48 @@ describe("publisher auth re-signin (F3 / F-01)", () => {
     }
   });
 
+  it.each(["pause", "unreadable", "reauth", "replace"])(
+    "defers an unsent reply at the last read: %s",
+    async (scenario) => {
+      const key = parent.slice(0, -3) + "0B8";
+      const t = new FakeTransport();
+      const hooks = createRunPublishHooks(() => store);
+      let blocked = false;
+      let renewed = false;
+      const put = vi.spyOn(t, "putJson");
+      if (scenario === "reauth") put.mockRejectedValueOnce({ status: 401 });
+      t.reauth = async () => {
+        renewed = true;
+      };
+      const get = t.getJson.bind(t);
+      let reads = 0;
+      t.getJson = async (path) => {
+        // v0 first fingerprints the candidate, then reads it again after reservation.
+        if (++reads > 1 && (scenario !== "reauth" || renewed)) blocked = true;
+        return get(path);
+      };
+      hooks.envSwitchOn = (name) => {
+        if (!blocked || name !== "replies") return false;
+        if (scenario === "unreadable") throw new Error("private DB details");
+        return true;
+      };
+      try {
+        await store.claim(key, "author", "bot");
+        await store.insertPublishRequest({ mentionKey: key, parentUri: key, content: "hello", evidenceId: null });
+        const row = (await store.claimPublish(JEB_PUBKY, 5))!;
+        if (scenario === "replace") row.replace_post_id = "00364J7PD0001";
+        const pending = publishOne(store, t, cfg, row, hooks);
+        await expect(pending).rejects.toBeInstanceOf(PublishBlockedError);
+        await expect(pending).rejects.not.toThrow("private DB details");
+        expect(put).toHaveBeenCalledTimes(scenario === "reauth" ? 1 : 0);
+        expect(renewed).toBe(scenario === "reauth");
+      } finally {
+        await store.pool.query("DELETE FROM publish_requests WHERE mention_key = $1", [key]);
+        await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [key]);
+      }
+    },
+  );
+
   it("marks failed_auth and does not re-dequeue after persistent 403 before reservation", async () => {
     const key = "pubky://3333333333333333333333333333333333333333333333333333/pub/pubky.app/posts/0000000000003";
     await store.pool.query("DELETE FROM publish_requests WHERE mention_key = $1", [key]);
@@ -1800,6 +1842,45 @@ describe("standalone posts, collections, and artifact tags", () => {
     await store.close();
   });
 
+  it.each(["proactive", "weekly", "collections"] as const)(
+    "honors a late %s pause before the prepared PUT",
+    async (scope) => {
+      await failQueuedPublish(store);
+      const queued =
+        scope === "collections"
+          ? await enqueueCollectionUpsert(store, {
+              title: "Late collection pause",
+              description: "notes",
+              itemUris: [foreign],
+              layout: "list",
+              approvedBy: "op",
+            })
+          : await enqueueStandalonePost(store, {
+              content: `Last read for ${scope}`,
+              kind: "short",
+              approvedBy: scope === "weekly" ? "weekly" : "op",
+            });
+      const hooks = createRunPublishHooks(() => store);
+      hooks.weeklyOriginExists = async () => true;
+      let paused = false;
+      hooks.envSwitchOn = (name) => name === scope && paused;
+      const t = new FakeTransport();
+      let reads = 0;
+      t.getJson = async () => {
+        paused = ++reads > 1;
+        return null;
+      };
+      try {
+        const row = (await store.claimPublish(JEB_PUBKY, 5))!;
+        expect(row.mention_key).toBe(queued.mentionKey);
+        await expect(publishOne(store, t, cfg, row, hooks)).rejects.toBeInstanceOf(PublishBlockedError);
+        expect(t.puts).toBe(0);
+      } finally {
+        await store.pool.query("DELETE FROM publish_requests WHERE mention_key = $1", [queued.mentionKey]);
+      }
+    },
+  );
+
   it("standalone publish row PUTs a builder-generated Crockford URI accepted by Nexus", async () => {
     await store.pool.query("DELETE FROM publish_requests WHERE mention_key LIKE 'standalone:%'");
     await store.pool.query("DELETE FROM handled_mentions WHERE mention_key LIKE 'standalone:%'");
@@ -2278,6 +2359,27 @@ describe("standalone posts, collections, and artifact tags", () => {
     );
     expect(after.rows[0]?.status).toBe("failed");
     expect(after.rows[0]?.last_error).toContain("mention_key");
+  });
+
+  it("preserves the pause error and discards a client if the artifact unlock also fails", async () => {
+    const client = await store.pool.connect();
+    const pool: { connect(): Promise<typeof client> } = store.pool;
+    const checkout = vi.spyOn(pool, "connect").mockResolvedValueOnce(client);
+    const release = vi.spyOn(client, "release");
+    const blocked = new TagsBlockedError("tag pause check failed");
+    try {
+      await expect(
+        store.withArtifactTag(foreign, "release-notes", async () => {
+          vi.spyOn(client, "query").mockImplementationOnce(() => {
+            throw new Error("private unlock error");
+          });
+          throw blocked;
+        }),
+      ).rejects.toBe(blocked);
+      expect(release).toHaveBeenCalledWith(true);
+    } finally {
+      checkout.mockRestore();
+    }
   });
 
   it("fails an artifact tag row with empty approved_by and never PUTs", async () => {

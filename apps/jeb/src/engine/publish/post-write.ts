@@ -375,6 +375,7 @@ export async function writePrepared(
   verifyOnly = false,
   moveUnusedTarget?: (target: WriteTarget) => Promise<WriteTarget>,
   onProgress?: () => void,
+  beforePut?: () => Promise<void>,
 ): Promise<Published> {
   if (target.owner !== t.botPk || (target.epoch !== "v0" && target.epoch !== "v1"))
     throw new Error("invalid publish identity or epoch");
@@ -428,7 +429,7 @@ export async function writePrepared(
       ) {
         const candidate = await prepareWrite(t, op, epoch, target.id, onProgress);
         if (!candidate.base)
-          return writePrepared(t, op, await moveUnusedTarget(candidate), false, undefined, onProgress);
+          return writePrepared(t, op, await moveUnusedTarget(candidate), false, undefined, onProgress, beforePut);
       }
     }
     throw new PublishReconciliationRequired(
@@ -463,6 +464,9 @@ export async function writePrepared(
   ) {
     throw new Error("legacy post changed before publish");
   }
+  // Epoch and conflict checks can take several network round trips. Authorize only
+  // an actual write, after the last read and on every replay of this target.
+  await beforePut?.();
   if (pub.body && t.getBytes) await t.putBytes(pub.path, pub.body);
   else await t.putJson(pub.path, pub.json);
   onProgress?.();
