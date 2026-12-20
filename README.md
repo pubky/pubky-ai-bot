@@ -73,13 +73,13 @@ in a separate environment without a signing key.
 
 ## Run Pubchi
 
-These commands use the combined local build. For the dedicated images use
-their default commands. Remove any deployment override that invokes
+Run these commands from the repository root. In Docker, keep the default
+command of each dedicated image. Remove any deployment override that invokes
 `dist/main.js` before switching images.
 
 1. Provision the dedicated Pubchi database. For an existing installation, restore its backup before migrating.
-2. Run `node dist/pubchi-migrate.js` with the migrator’s `DATABASE_URL`. Apply the runtime grants after the command succeeds.
-3. Start `node dist/pubchi-main.js` with the restricted `pubchi_runtime` connection and [Pubchi settings](ops/env/). Check `/healthz` before sending a signed request.
+2. Run `npm run pubchi-migrate` with the migrator’s `DATABASE_URL`. Apply the runtime grants after the command succeeds.
+3. Start `npm run pubchi` with the restricted `pubchi_runtime` connection and [Pubchi settings](ops/env/). Check `/healthz` before sending a signed request.
 
 See [Pubchi images and startup order](docs/pubchi-docker.md) for the SQL
 scripts and container commands. For a local end-to-end check, run
@@ -157,14 +157,14 @@ Image understanding is enabled by default for public images attached to or embed
 ### Jeb signing key
 
 Only `all`, `publish` and `tags` load [Jeb's signing-key reader](apps/jeb/src/signing-key.ts) through the shared CLI.
-The post and profile scripts use it directly. Keep signing credentials out of Pubchi, its migrator and NLQ.
-Both dedicated Pubchi images exclude the signing-key reader and publisher.
+The post and profile scripts use it directly. Unset all three signing variables before
+running keyless commands, including ingest, dashboard, NLQ, Pubchi, its migrator and
+Knowledge. Even an empty value stops startup. Both dedicated Pubchi images exclude
+the signing-key reader and publisher.
 
 - **`PUBKY_BOT_SECRET_KEY_HEX` is preferred** — 32-byte hex.
 - `PUBKY_BOT_SECRET_KEY_FILE` — path to a mode-`0600` file containing the same hex. Used when HEX is unset.
 - `PUBKY_BOT_MNEMONIC` — last resort. Jeb takes the **first 32 bytes of the BIP39 seed** (non-standard; not BIP32 / SLIP-10). Prefer HEX.
-
-Only `all`, `publish` and `tags` load Jeb’s signing key. Unset all three signing variables before running a keyless Jeb command such as `ingest-knowledge`, `requeue` or `weekly`. Even an empty value stops startup.
 
 `npm run keygen -- --out <path>` writes that hex file with mode `0600` and `fsync`. Then set `PUBKY_BOT_SECRET_KEY_FILE` to the same path.
 
@@ -210,9 +210,11 @@ The retrieval gate expects at least 3,000 indexed chunks. The extended
 `npm run typecheck` and `npm run build:contract` commands use the sibling
 contract declarations at `../jeb-contract/types.d.ts`.
 
-After building, `npm run test:jeb-restart` runs the publisher restart check
-against a simulated homeserver. Set `DATABASE_URL` to a fresh local
-`jeb_restart_test` database for this command.
+After building, set `DATABASE_URL` to a fresh local `jeb_restart_test` database
+and run `npm run test:jeb-restart`. A simulated homeserver checks crash recovery
+after an accepted write. The test also restarts each writer (v0 and v1) while
+replies are paused, resumes it and checks that a v1 mention receives one reply
+across another restart.
 
 ### Staging verification
 

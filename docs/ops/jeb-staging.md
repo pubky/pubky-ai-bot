@@ -119,8 +119,9 @@ a held reply.
 - `publish` also needs a signed-in session, a confirmed Social writer epoch
   and zero held requests. Inspect `/healthz` on the publish port for
   `publisher_auth`, `writer_epoch` or `held_publishes` failures. A 401 or 403
-  on a tag write marks authentication as failed and schedules session
-  renewal before the publisher claims more work. The probe
+  on a tag write invalidates the session. Earlier attempts use the normal
+  retry schedule. On the final claim the worker can renew once, recheck
+  the write gates and retry the tag without reposting the reply. The probe
   uses the worker's current session and epoch state without signing in,
   calling the model or posting a reply. The publisher normally checks the
   writer epoch every 30 seconds while idle.
