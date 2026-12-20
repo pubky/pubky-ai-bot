@@ -48,7 +48,8 @@ export type ToolLoopSpec = {
   execute: (args: never) => Promise<unknown>;
 };
 
-export type ToolLoopOutcome = "complete" | "deadline" | "budget";
+export type KnowledgeFailure = "knowledge_empty" | "knowledge_unavailable";
+export type ToolLoopOutcome = "complete" | "deadline" | "budget" | KnowledgeFailure;
 
 /**
  * Caller-supplied policy. The loop executes `tool` before the model and before any other tool,
@@ -164,11 +165,32 @@ function composeReserveMs(timeouts: ToolLoopTimeouts, budgets: ToolLoopBudgets):
   return Math.min(timeouts.modelTimeoutMs * 2, Math.max(500, Math.floor(budget * 0.4)));
 }
 
-function stepHasEvidence(out: { text: string; toolCalls?: unknown[]; toolResults?: unknown[] }): boolean {
-  if (out.text.trim()) return true;
-  if (out.toolCalls && out.toolCalls.length > 0) return true;
-  if (out.toolResults && out.toolResults.length > 0) return true;
-  return false;
+function usableKnowledgeChunk(chunk: unknown): boolean {
+  if (!chunk || typeof chunk !== "object" || !("content" in chunk) || typeof chunk.content !== "string") return false;
+  const text = chunk.content.replace(/\[(?:redacted|removed|filtered)\]|\.\.\.\[truncated\]/gi, "");
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
+// A search with no matches differs from a search whose last passage was lost to screening.
+function knowledgeForModel(value: unknown): { value: unknown; failure?: KnowledgeFailure } {
+  if (!value || typeof value !== "object" || "error" in value || !("chunks" in value) || !Array.isArray(value.chunks)) {
+    return { value, failure: "knowledge_unavailable" };
+  }
+  if (value.chunks.length === 0) {
+    return { value, failure: "truncated" in value && value.truncated ? "knowledge_unavailable" : "knowledge_empty" };
+  }
+  const chunks = value.chunks.filter(usableKnowledgeChunk);
+  if (!chunks.length) return { value: { error: "knowledge unavailable" }, failure: "knowledge_unavailable" };
+  return { value: { ...value, chunks } };
+}
+
+function hasToolEvidence(result: unknown): boolean {
+  // SDK tool results wrap the screened value in output. Other brains may return it directly.
+  const value = result && typeof result === "object" && "output" in result ? result.output : result;
+  if (typeof value === "string") return Boolean(value.trim());
+  if (!value || typeof value !== "object" || "error" in value) return false;
+  if ("chunks" in value) return Array.isArray(value.chunks) && value.chunks.some(usableKnowledgeChunk);
+  return Object.keys(value).length > 0;
 }
 
 function withFlags(trace: unknown[], screenFlags: ScreenFlag[], budgetExhausted: boolean): unknown[] {
@@ -285,7 +307,13 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     registered[name] = tool({
       description: spec.description,
       inputSchema,
-      execute: (args) => wrap(name, spec.execute)(args as never),
+      execute: async (args) => {
+        const result = await wrap(name, spec.execute)(args as never);
+        // Optional calls are serialized into the next message by the SDK.
+        return name === opts.knowledgeFirst?.tool || opts.knowledgeTool?.(name)
+          ? knowledgeForModel(result).value
+          : result;
+      },
     });
   }
   const graphNames = new Set(opts.knowledgeFirst?.graphTools ?? []);
@@ -316,22 +344,26 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     let imageUsageObserved = false;
     let imageUsageUnknown = false;
     let hasEvidence = false;
+    let madeProgress = false;
     let budgetExhausted = false;
     let outcome: ToolLoopOutcome = "complete";
     const remaining = () => deadline - Date.now();
-    const stoppedWithoutEvidence = (stopped: Exclude<ToolLoopOutcome, "complete">): ToolLoopResult => ({
-      text: "",
-      tokens: null,
-      imageCallTokens: null,
-      hasEvidence: false,
-      budgetExhausted: true,
-      outcome: stopped,
-      toolTrace: withFlags(trace, state.screenFlags, true),
-      screenFlags: [...state.screenFlags],
-      knowledgeMs: state.knowledgeMs,
-      toolsMs: state.toolsMs,
-      system,
-    });
+    const stoppedWithoutEvidence = (stopped: Exclude<ToolLoopOutcome, "complete">): ToolLoopResult => {
+      const exhausted = stopped === "budget" || stopped === "deadline";
+      return {
+        text: "",
+        tokens: exhausted ? null : 0,
+        imageCallTokens: null,
+        hasEvidence: false,
+        budgetExhausted: exhausted,
+        outcome: stopped,
+        toolTrace: withFlags(trace, state.screenFlags, exhausted),
+        screenFlags: [...state.screenFlags],
+        knowledgeMs: state.knowledgeMs,
+        toolsMs: state.toolsMs,
+        system,
+      };
+    };
 
     let firstModelStep = 0;
     let forcedKnowledgeEvidence: unknown;
@@ -345,9 +377,9 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       firstModelStep = 1;
       const stepMs = Math.min(opts.timeouts.modelTimeoutMs, Math.max(1, remaining() - reserve));
       const toolCallId = "knowledge-first";
-      let value: unknown;
+      let screened: unknown;
       try {
-        value = await runWithStepTimeout(stepMs, input.abortSignal, (signal) =>
+        screened = await runWithStepTimeout(stepMs, input.abortSignal, (signal) =>
           wrap(route.tool, spec.execute, signal)(route.args as never),
         );
       } catch (e) {
@@ -355,9 +387,16 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         if (isAbort(e)) return stoppedWithoutEvidence("deadline");
         throw e;
       }
-      hasEvidence = true;
-      forcedKnowledgeEvidence = { tool: route.tool, args: route.args, result: value };
+      if (input.abortSignal?.aborted) throw abortError();
       trace.push({ toolCalls: [{ name: route.tool, args: route.args }] });
+      const { value, failure } = knowledgeForModel(screened);
+      if (failure) {
+        trace.push({ knowledge: failure });
+        return stoppedWithoutEvidence(failure);
+      }
+      hasEvidence = true;
+      madeProgress = true;
+      forcedKnowledgeEvidence = { tool: route.tool, args: route.args, result: value };
       messages = [
         ...messages,
         {
@@ -432,7 +471,9 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         trace.push({
           toolCalls: out.toolCalls?.map((c) => ({ name: c.toolName, args: c.args })),
         });
-        if (stepHasEvidence(out)) hasEvidence = true;
+        // A partial reply or a failed optional tool can still merit a compose retry.
+        if (out.text.trim() || out.toolCalls?.length || out.toolResults?.length) madeProgress = true;
+        if (out.toolResults?.some(hasToolEvidence)) hasEvidence = true;
         if (out.text.trim()) text = out.text;
         messages = [...messages, ...out.response.messages];
         if (!out.toolCalls?.length) {
@@ -452,7 +493,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         }
       } catch (e) {
         if (input.abortSignal?.aborted) throw abortError();
-        if (isAbort(e) && hasEvidence) {
+        if (isAbort(e) && madeProgress) {
           budgetExhausted = true;
           outcome = "deadline";
           break;
@@ -476,7 +517,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       }
     }
 
-    if (!hasEvidence && !text.trim()) {
+    if (!madeProgress) {
       return {
         text: "",
         tokens,
@@ -524,7 +565,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       text,
       tokens,
       imageCallTokens: imageUsageObserved && !imageUsageUnknown ? imageCallTokens : null,
-      hasEvidence: true,
+      hasEvidence,
       budgetExhausted,
       outcome,
       toolTrace: withFlags(trace, state.screenFlags, budgetExhausted),

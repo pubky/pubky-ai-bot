@@ -1,8 +1,8 @@
-import { startFakeOpenAI } from "../../../../../tests/fake-openai.js";
+import { completionJson, startFakeOpenAI } from "../../../../../tests/fake-openai.js";
 import { createOpenAICompatibleBrain } from "@pubky/bot-kit/brain/openai-compatible";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import type { ModelMessage } from "ai";
+import type { ModelMessage, ToolExecuteFunction, ToolSet } from "ai";
 import type { ScreenFlag } from "@pubky/bot-kit/security/tool-screen";
 import {
   createToolLoop,
@@ -30,6 +30,37 @@ function abortWait(signal: AbortSignal): Promise<never> {
   });
 }
 
+async function executeTool(tools: ToolSet | undefined, name: string, args: Record<string, unknown> = {}) {
+  const execute = tools?.[name]?.execute as ToolExecuteFunction<Record<string, unknown>, unknown, unknown> | undefined;
+  if (!execute) throw new Error(`Missing tool ${name}`);
+  return execute(args, { toolCallId: name, messages: [], context: undefined });
+}
+
+function toolTurn(toolName: string, output: unknown, args: Record<string, unknown> = {}): ToolLoopGenerateResult {
+  const toolCallId = toolName;
+  return {
+    text: "",
+    toolCalls: [{ toolName, args }],
+    toolResults: [{ toolName, toolCallId, output }],
+    response: {
+      messages: [
+        { role: "assistant", content: [{ type: "tool-call", toolCallId, toolName, input: args }] },
+        {
+          role: "tool",
+          content: [
+            {
+              type: "tool-result",
+              toolCallId,
+              toolName,
+              output: { type: "json", value: JSON.parse(JSON.stringify(output)) },
+            },
+          ],
+        },
+      ],
+    },
+  };
+}
+
 function textResult(text: string, tokens = 2): ToolLoopGenerateResult {
   return {
     text,
@@ -47,18 +78,7 @@ describe("createToolLoop", () => {
       modelCalls += 1;
       outputCaps.push(maxOutputTokens);
       if (tools) {
-        const result = await (tools.post as { execute: (args: unknown) => Promise<unknown> }).execute({});
-        return {
-          text: "",
-          toolCalls: [{ toolName: "post", args: {} }],
-          toolResults: [result],
-          response: {
-            messages: [
-              { role: "assistant", content: "" },
-              { role: "tool", content: JSON.stringify(result) },
-            ],
-          },
-        };
+        return toolTurn("post", await executeTool(tools, "post"));
       }
       return textResult("final-compose");
     };
@@ -76,7 +96,7 @@ describe("createToolLoop", () => {
         beforeCalls += 1;
       },
     });
-    expect((await loop.run({ prompt: "inspect" })).text).toBe("final-compose");
+    expect(await loop.run({ prompt: "inspect" })).toMatchObject({ text: "final-compose", hasEvidence: true });
     expect(modelCalls).toBe(3);
     expect(beforeCalls).toBe(3);
     expect(outputCaps).toEqual([4_096, 4_096, 4_096]);
@@ -91,18 +111,7 @@ describe("createToolLoop", () => {
       seenMessages.push(messages);
       if (calls === 1) {
         if (!tools) throw new Error("post tool required");
-        const result = await (tools.post as { execute: (args: unknown) => Promise<unknown> }).execute({});
-        return {
-          text: "",
-          toolCalls: [{ toolName: "post", args: {} }],
-          toolResults: [result],
-          response: {
-            messages: [
-              { role: "assistant", content: "" },
-              { role: "tool", content: JSON.stringify(result) },
-            ],
-          },
-        };
+        return toolTurn("post", await executeTool(tools, "post"));
       }
       return textResult("used-image");
     };
@@ -138,21 +147,9 @@ describe("createToolLoop", () => {
     const generate: ToolLoopGenerate = async ({ tools }) => {
       calls += 1;
       if (calls === 1) {
-        const boom = tools?.boom as { execute: (args: unknown) => Promise<unknown> };
-        const result = await boom.execute({});
+        const result = await executeTool(tools, "boom");
         seenErrors.push(result);
-        return {
-          text: "",
-          toolCalls: [{ toolName: "boom", args: {} }],
-          toolResults: [result],
-          usage: { totalTokens: 3 },
-          response: {
-            messages: [
-              { role: "assistant", content: "" },
-              { role: "tool", content: JSON.stringify(result) },
-            ],
-          },
-        };
+        return { ...toolTurn("boom", result), usage: { totalTokens: 3 } };
       }
       return textResult("recovered-after-tool-error", 4);
     };
@@ -175,11 +172,88 @@ describe("createToolLoop", () => {
     const out = await loop.run({ prompt: "call boom" });
     expect(seenErrors[0]).toEqual({ error: "nexus down" });
     expect(out.text).toBe("recovered-after-tool-error");
+    expect(out.hasEvidence).toBe(false);
     expect(out.outcome).toBe("complete");
     expect(out.tokens).toBe(7);
     expect(out.toolTrace[0]).toEqual({ toolCalls: [{ name: "boom", args: {} }] });
     expect(calls).toBe(2);
   });
+
+  it.each([
+    ["no tool result", []],
+    ["SDK-wrapped failure", [{ output: { error: "unavailable" } }]],
+    ["SDK-wrapped empty knowledge", [{ output: { chunks: [] } }]],
+    ["SDK-wrapped formatting residue", [{ output: { chunks: [{ content: "> [removed]." }] } }]],
+  ])("still tries to compose after %s without claiming evidence", async (_, toolResults) => {
+    const loop = createToolLoop({
+      model: {
+        generate: async ({ tools }) =>
+          tools
+            ? {
+                text: "partial",
+                toolCalls: [{ toolName: "optional", args: {} }],
+                toolResults,
+                response: { messages: [] },
+              }
+            : textResult("recovered"),
+        temperature: 1,
+      },
+      tools: {},
+      screen: passthroughScreen,
+      compose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 1 },
+    });
+    expect(await loop.run({ prompt: "inspect" })).toMatchObject({ text: "recovered", hasEvidence: false });
+  });
+
+  it.each([
+    ["residue only", [], false],
+    ["mixed passages", [{ content: "復元" }], true],
+  ] as const)(
+    "filters optional knowledge before the SDK sends the next request with %s",
+    async (_, valid, hasEvidence) => {
+      const fake = await startFakeOpenAI({
+        handler: (n) => ({
+          json:
+            n === 1
+              ? completionJson("", {
+                  toolCalls: [
+                    {
+                      id: "k1",
+                      type: "function",
+                      function: { name: "search_knowledge", arguments: '{"query":"help"}' },
+                    },
+                  ],
+                })
+              : completionJson("done"),
+        }),
+      });
+      try {
+        const loop = createToolLoop({
+          model: createOpenAICompatibleBrain({ model: "gpt-4o-mini", apiKey: "sk-test", baseUrl: fake.url }),
+          tools: { search_knowledge: knowledgeSpec([]) },
+          screen: () => ({
+            value: { chunks: [{ content: "> [removed].", source_url: "discarded-url" }, ...valid] },
+            flags: [],
+          }),
+          knowledgeTool: (name) => name === "search_knowledge",
+          compose,
+          timeouts: { modelTimeoutMs: 5_000 },
+          budgets: { answerBudgetMs: 30_000, toolMaxSteps: 2 },
+        });
+        const result = await loop.run({ prompt: "help" });
+        expect(result).toMatchObject({ text: "done", hasEvidence });
+        expect(fake.bodies).toHaveLength(2);
+        const expected = hasEvidence ? { chunks: valid } : { error: "knowledge unavailable" };
+        expect(fake.bodies[1].messages).toContainEqual(
+          expect.objectContaining({ role: "tool", content: JSON.stringify(expected) }),
+        );
+      } finally {
+        await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+      }
+    },
+  );
 
   it("distinguishes a reported zero from missing usage", async () => {
     const loop = createToolLoop({
@@ -271,6 +345,7 @@ function knowledgeSpec(order: string[]): ToolLoopSpec {
       return {
         chunks: [
           {
+            content: "Knowledge excerpt",
             source_url:
               "https://github.com/BitcoinErrorLog/pubky-knowledge-base/blob/main/Explore/Vibes/Vibes%20Portal.md",
           },
@@ -301,6 +376,80 @@ function route(allowGraphTools: boolean, query: string): KnowledgeFirstRoute {
 }
 
 describe("knowledge-first routing", () => {
+  it.each([
+    ["error", { error: "knowledge unavailable", reason: "private failure" }, "knowledge_unavailable"],
+    ["empty", { chunks: [] }, "knowledge_empty"],
+    ["screened away", { chunks: [], truncated: true }, "knowledge_unavailable"],
+    ["missing payload", null, "knowledge_unavailable"],
+    ["malformed payload", { chunks: "invalid" }, "knowledge_unavailable"],
+    [
+      "screening markers",
+      { chunks: [{ content: "[redacted] [removed] [filtered] ...[truncated]" }] },
+      "knowledge_unavailable",
+    ],
+    ["blank content", { chunks: [null, { content: "  " }] }, "knowledge_unavailable"],
+    ["punctuation only", { chunks: [{ content: "…?! —" }] }, "knowledge_unavailable"],
+    ["only a URL", { chunks: [{ source_url: "https://example.org" }] }, "knowledge_unavailable"],
+    ["error with chunks", { error: "failure", chunks: [{ content: "ignored" }] }, "knowledge_unavailable"],
+  ] as const)("stops before generation and compose for a screened %s result", async (_, value, outcome) => {
+    let modelCalls = 0;
+    const loop = createToolLoop({
+      model: {
+        generate: async () => {
+          modelCalls++;
+          return textResult("invented");
+        },
+        temperature: 1,
+      },
+      tools: { search_knowledge: knowledgeSpec([]) },
+      screen: () => ({ value, flags: [] }),
+      compose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 2 },
+      knowledgeFirst: route(false, "What is Paykit?"),
+    });
+    const result = await loop.run({ prompt: "What is Paykit?" });
+    expect(modelCalls).toBe(0);
+    expect(result).toMatchObject({ text: "", hasEvidence: false, tokens: 0, budgetExhausted: false, outcome });
+    expect(result.toolTrace).toContainEqual({ knowledge: outcome });
+    expect(JSON.stringify(result)).not.toMatch(/private failure|budget_exhausted/);
+  });
+
+  it("keeps only usable Unicode passages for forced knowledge and the compose retry", async () => {
+    const requests: string[] = [];
+    const generate: ToolLoopGenerate = async ({ messages }) => {
+      requests.push(JSON.stringify(messages));
+      return textResult(requests.length === 1 ? "" : "done");
+    };
+    const loop = createToolLoop({
+      model: { generate, temperature: 1 },
+      tools: { search_knowledge: knowledgeSpec([]) },
+      screen: () => ({
+        value: {
+          chunks: [
+            { content: "[filtered] [removed].", source_url: "discarded-url" },
+            { content: "復元", source_url: "kept-url" },
+            { content: "١٢٣" },
+          ],
+        },
+        flags: [],
+      }),
+      compose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 1 },
+      knowledgeFirst: route(false, "How does recovery work?"),
+    });
+    const result = await loop.run({ prompt: "How does recovery work?" });
+    expect(result).toMatchObject({ text: "done", hasEvidence: true });
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request).toContain("復元");
+      expect(request).toContain("kept-url");
+      expect(request).toContain("١٢٣");
+      expect(request).not.toMatch(/\[removed\]|discarded-url/);
+    }
+  });
+
   it("calls search_knowledge before a topic-brief and tag-landscape answer", async () => {
     const order: string[] = [];
     const offered: string[][] = [];
@@ -308,8 +457,8 @@ describe("knowledge-first routing", () => {
       offered.push(Object.keys(tools ?? {}));
       expect(JSON.stringify(messages)).toContain("search_knowledge");
       if (tools && "get_topic_brief" in tools) {
-        await (tools.get_topic_brief as { execute: (args: unknown) => Promise<unknown> }).execute({});
-        await (tools.get_tag_landscape as { execute: (args: unknown) => Promise<unknown> }).execute({});
+        await executeTool(tools, "get_topic_brief");
+        await executeTool(tools, "get_tag_landscape");
         return {
           text: "",
           toolCalls: [
@@ -354,8 +503,8 @@ describe("knowledge-first routing", () => {
     const generate: ToolLoopGenerate = async ({ tools }) => {
       offered.push(Object.keys(tools ?? {}));
       if (tools && "search_posts_by_tag" in tools) {
-        await (tools.search_posts_by_tag as { execute: (args: unknown) => Promise<unknown> }).execute({});
-        await (tools.get_post as { execute: (args: unknown) => Promise<unknown> }).execute({});
+        await executeTool(tools, "search_posts_by_tag");
+        await executeTool(tools, "get_post");
         return {
           text: "",
           toolCalls: [
@@ -429,20 +578,8 @@ describe("knowledge-first routing", () => {
       expect(tools && "get_tag_landscape" in tools).toBe(true);
       if (step === 1) {
         if (!tools) throw new Error("search tool required");
-        const result = await (tools.search_posts_by_tag as { execute: (args: unknown) => Promise<unknown> }).execute(
-          {},
-        );
-        return {
-          text: "",
-          toolCalls: [{ toolName: "search_posts_by_tag", args: { tag: "paykit" } }],
-          toolResults: [result],
-          response: {
-            messages: [
-              { role: "assistant", content: "" },
-              { role: "tool", content: JSON.stringify(result) },
-            ],
-          },
-        };
+        const args = { tag: "paykit" };
+        return toolTurn("search_posts_by_tag", await executeTool(tools, "search_posts_by_tag", args), args);
       }
       return textResult("tagged");
     };
@@ -490,7 +627,7 @@ describe("knowledge-first routing", () => {
         },
       },
       screen: () => ({
-        value: { secret: "screened-knowledge" },
+        value: { chunks: [{ content: "[removed] screened-knowledge" }] },
         flags: [{ tool: "search_knowledge", path: "secret", patterns: ["raw"], truncated: false }],
       }),
       compose,
@@ -815,19 +952,8 @@ describe("evidence composition retry", () => {
     const generate: ToolLoopGenerate = async ({ tools, messages }) => {
       if (tools) {
         loopSteps += 1;
-        const result = await (tools.later as { execute: (args: unknown) => Promise<unknown> }).execute({});
-        return {
-          text: "",
-          usage: { totalTokens: 1 },
-          toolCalls: [{ toolName: "later", args: { step: loopSteps } }],
-          toolResults: [result],
-          response: {
-            messages: [
-              { role: "assistant", content: "" },
-              { role: "tool", content: JSON.stringify(result) },
-            ],
-          },
-        };
+        const args = { step: loopSteps };
+        return { ...toolTurn("later", await executeTool(tools, "later", args), args), usage: { totalTokens: 1 } };
       }
       composeCalls += 1;
       if (composeCalls === 1) return textResult("", 7);

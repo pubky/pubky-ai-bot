@@ -92,6 +92,9 @@ describe("SDK chat contract", () => {
       const loop = createToolLoop({
         ...defaults,
         model,
+        tools: {
+          lookup: { ...lookup, execute: async ({ topic }: { topic: string }) => ({ chunks: [{ content: topic }] }) },
+        },
         knowledgeFirst: { tool: "lookup", args: { topic: "docs" }, allowGraphTools: false, graphTools: [] },
       });
       const out = await loop.run({ prompt: "question" });
@@ -101,7 +104,7 @@ describe("SDK chat contract", () => {
         { role: "system" },
         { role: "user" },
         { role: "assistant", tool_calls: [{ id: "knowledge-first", function: { arguments: '{"topic":"docs"}' } }] },
-        { role: "tool", tool_call_id: "knowledge-first", content: '{"topic":"docs"}' },
+        { role: "tool", tool_call_id: "knowledge-first", content: '{"chunks":[{"content":"docs"}]}' },
       ]);
     } finally {
       await close();
