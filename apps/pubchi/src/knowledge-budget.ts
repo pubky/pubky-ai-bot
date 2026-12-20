@@ -1,5 +1,5 @@
 import { ownerBudgetKey } from "./env.js";
-import { UTC_DAY_START_SQL } from "@pubky/bot-kit/scout/budget";
+import { type ScoutBudgetPool, UTC_DAY_START_SQL, withScoutBudgetLock } from "@pubky/bot-kit/scout/budget";
 
 export type PubchiKnowledgeBudget = {
   allow(owner: string): Promise<boolean>;
@@ -24,25 +24,27 @@ export function memoryPubchiKnowledgeBudget(
   };
 }
 
+const KNOWLEDGE_TOOL = "knowledge_search";
+
 export function postgresPubchiKnowledgeBudget(
-  pool: { query(sql: string, values?: unknown[]): Promise<{ rows: Array<{ n?: string }> }> },
+  pool: ScoutBudgetPool,
   opts: { ownerDailyCap?: number } = {},
 ): PubchiKnowledgeBudget {
   const cap = opts.ownerDailyCap ?? 40;
   return {
     async allow(owner) {
       const key = ownerBudgetKey(owner);
-      const found = await pool.query(
-        `SELECT count(*)::text AS n FROM scout_queries WHERE tool = $1 AND mention_key = $2 AND created_at >= ${UTC_DAY_START_SQL}`,
-        ["knowledge_search", key],
-      );
-      if (Number(found.rows[0]?.n ?? 0) >= cap) return false;
-      await pool.query(
-        `INSERT INTO scout_queries (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
-         VALUES ($1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3)`,
-        ["knowledge_search", "budget-reservation", key],
-      );
-      return true;
+      return withScoutBudgetLock(pool, KNOWLEDGE_TOOL, key, async (client) => {
+        const reserved = await client.query(
+          `INSERT INTO scout_queries (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
+           SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
+           FROM scout_queries
+           WHERE tool = $1 AND mention_key = $3 AND created_at >= ${UTC_DAY_START_SQL}
+           HAVING count(*) < $4`,
+          [KNOWLEDGE_TOOL, "budget-reservation", key, cap],
+        );
+        return reserved.rowCount === 1;
+      });
     },
   };
 }
