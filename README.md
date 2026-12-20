@@ -287,7 +287,8 @@ node dist/main.js --role requeue --mention '<original-mention-uri>' --replace --
 
 From the bot checkout run `npm run build` and `npm run build:contract`.
 The adapter needs the sibling contract declarations at build time and
-`dist/main.js` at runtime. Use a fresh disposable database for each harness
+the built `@pubky/jeb/runtime` export (`apps/jeb/dist/jeb-main.js`) at runtime.
+Use a fresh disposable database for each harness
 identity. Since #8, the [adapter](apps/jeb/src/contract-adapter.ts) derives the
 harness public key before migration 110 and passes it to the migrator.
 It refuses to start the workers if the stored Jeb identity is missing or
@@ -312,7 +313,7 @@ npm test
 )
 ```
 
-The adapter starts `--role ingest|reason|publish` child processes from `dist/main.js` and refuses to start unless `JEB_CONTRACT_MODE=1` and the Nexus URL is loopback.
+The adapter starts `--role ingest|reason|publish` child processes through `@pubky/jeb/runtime` and refuses to start unless `JEB_CONTRACT_MODE=1` and the Nexus URL is loopback.
 
 ## Docker
 
