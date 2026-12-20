@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Brain } from "../brain/types.js";
-import { generationTokens } from "../brain/usage.js";
+import { estimateBrainTokens, generationTokens } from "../brain/usage.js";
 import type { AllowedTool } from "./intent.js";
 import type { NlqPlannedCall } from "./types.js";
 
@@ -78,6 +78,7 @@ export async function modelPlanPubchi(opts: {
   tools: ModelPlannerTools;
   screenQuestion?: (question: string) => string;
   abortSignal?: AbortSignal;
+  onPlannerEstimate?: (pending: number) => void;
 }): Promise<ModelPlannerResult> {
   if (!opts.brain) return plannerFailure(0);
   const catalog = renderPubchiToolCatalog(opts.tools);
@@ -86,7 +87,11 @@ export async function modelPlanPubchi(opts: {
   let consumedTokens = 0;
   let timeout: ReturnType<typeof setTimeout> | undefined;
   const controller = new AbortController();
-  const abort = () => controller.abort();
+  let rejectAbort: ((error: Error) => void) | undefined;
+  const abort = () => {
+    controller.abort();
+    rejectAbort?.(new Error("planner aborted"));
+  };
   if (opts.abortSignal) {
     if (opts.abortSignal.aborted) return plannerFailure(0);
     opts.abortSignal.addEventListener("abort", abort, { once: true });
@@ -110,6 +115,10 @@ export async function modelPlanPubchi(opts: {
     ];
     const generation = opts.brain.generate({
       messages,
+      onPossibleSpend: () => {
+        consumedTokens += estimateBrainTokens(messages);
+        opts.onPlannerEstimate?.(consumedTokens);
+      },
       temperature: opts.brain.temperature,
       abortSignal: controller.signal,
       maxOutputTokens: 200,
@@ -124,11 +133,13 @@ export async function modelPlanPubchi(opts: {
     const aborted = opts.abortSignal
       ? new Promise<never>((_, reject) => {
           if (opts.abortSignal?.aborted) reject(new Error("planner aborted"));
-          else opts.abortSignal?.addEventListener("abort", () => reject(new Error("planner aborted")), { once: true });
+          else rejectAbort = reject;
         })
       : undefined;
     generated = await Promise.race([generation, deadline, ...(aborted ? [aborted] : [])]);
+    controller.signal.throwIfAborted();
     consumedTokens = generationTokens(messages, generated);
+    opts.onPlannerEstimate?.(0);
   } catch {
     return plannerFailure(consumedTokens);
   } finally {

@@ -1389,6 +1389,7 @@ describe("budgets", () => {
   });
 
   it("refunds when budget settlement throws without changing a successful response", async () => {
+    const info = vi.spyOn(log, "info");
     const { budget, delegate } = observedBudget();
     vi.spyOn(budget, "settle").mockRejectedValueOnce(new Error("settle failed"));
     const body = { question: "make a bitcoin feed" };
@@ -1412,6 +1413,10 @@ describe("budgets", () => {
       baseListenOpts({ budget, brain }),
     );
     expect(out.status).toBe(200);
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "pubchi_feed", budget_settled: null }),
+      "pubchi feed",
+    );
     expect(delegate.spent.get(`pubchi:${TEST_OWNER}`)).toBe(0);
   });
 
@@ -1494,11 +1499,13 @@ describe("budgets", () => {
   });
 
   it("reserves, resizes, and settles one token for a rejected deterministic ask", async () => {
+    const info = vi.spyOn(log, "info");
     const delegate = memoryTokenBudget({ dailyCeiling: 10_000, perRequestCap: 10_000 });
     let charged = 0;
     const budget: TokenBudget = {
       ...delegate,
       async settle(reservation) {
+        expect(info).not.toHaveBeenCalledWith(expect.objectContaining({ event: "pubchi_budget" }), "pubchi budget");
         charged = reservation.tokens;
         await delegate.settle(reservation);
       },
@@ -1524,6 +1531,10 @@ describe("budgets", () => {
     );
     expect(out.status).toBe(200);
     expect(charged).toBe(1);
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "pubchi_budget", budget_settled: 1 }),
+      "pubchi budget",
+    );
   });
 
   it("BUDGET_EXCEEDED when the daily ceiling is already spent", async () => {

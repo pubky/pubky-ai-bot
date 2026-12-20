@@ -38,12 +38,25 @@ export function createGuardedBrainFetch(opts?: {
       throw new Error(`brain egress refused: host '${host}'`);
     }
     init?.signal?.throwIfAborted();
-    const res = await impl(input, { ...init, redirect: "error" }).catch((error) => {
-      // Resets and generic timeouts can occur after the provider accepted the request.
-      if (!failedBeforeConnect(error)) opts?.onPossibleSpend?.();
+    // Cancellation must report possible spend before an outer deadline settles.
+    // The fetch rejection can arrive later, or the transport may ignore abort.
+    let notified = false;
+    const possibleSpend = () => {
+      if (notified) return;
+      notified = true;
+      opts?.onPossibleSpend?.();
+    };
+    init?.signal?.addEventListener("abort", possibleSpend, { once: true });
+    let res: Response;
+    try {
+      res = await impl(input, { ...init, redirect: "error" });
+    } catch (error) {
+      if (!failedBeforeConnect(error)) possibleSpend();
       throw error;
-    });
-    if (res.ok) opts?.onPossibleSpend?.();
+    } finally {
+      init?.signal?.removeEventListener("abort", possibleSpend);
+    }
+    if (res.ok) possibleSpend();
     if (res.status >= 300 && res.status < 400) {
       throw new Error("brain egress redirect refused");
     }

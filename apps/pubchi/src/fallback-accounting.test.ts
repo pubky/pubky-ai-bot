@@ -119,3 +119,60 @@ it.each(["lost", "rejected"] as const)(
     checkCharge();
   },
 );
+
+it.each([
+  { first: "lost", second: "lost", possible: 2 },
+  { first: "lost", second: "rejected", possible: 1 },
+  { first: "rejected", second: "lost", possible: 1 },
+  { first: "rejected", second: "rejected", possible: 0 },
+])("counts possible prompts with a one-prompt floor after $first then $second", async ({ first, second, possible }) => {
+  const model = (name: string, failure: string) =>
+    createOpenAICompatibleBrain({
+      model: name,
+      apiKey: "test",
+      baseUrl: "http://127.0.0.1:9/v1",
+      fetchImpl: async () => {
+        if (failure === "lost") throw new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
+        return Response.json({ error: "busy" }, { status: 503 });
+      },
+    });
+  const route = withModelFallback(model("primary", first), model("fallback", second));
+  for (const purpose of ["ask", "build-feed"] as const) {
+    const signals = vi.fn<() => void>();
+    const budget = memoryTokenBudget({ dailyCeiling: 10_000, perRequestCap: 10_000 });
+    let prompt = 0;
+    const body = { question: purpose === "ask" ? "Explain the evidence" : "Make a bitcoin feed" };
+    const out = await handlePubchiRequest(
+      "POST",
+      purpose === "ask" ? "/v1/query" : "/v1/feed",
+      JSON.stringify({ request: signedRequest(purpose, body, "d8".repeat(32)), body }),
+      baseListenOpts({
+        budget,
+        nlq: async () =>
+          nlqResult({
+            outcome: "ok",
+            reason: "ok",
+            intent: "answer",
+            knowledgeRoute: "planner",
+          }),
+        brain: {
+          ...route,
+          generate: (args) => {
+            prompt = Math.ceil(args.messages.reduce((n, m) => n + m.content.length, 0) / 4);
+            return route.generate({
+              ...args,
+              onPossibleSpend: () => {
+                signals();
+                args.onPossibleSpend?.();
+              },
+            });
+          },
+        },
+      }),
+    );
+    expect(out.status).toBe(purpose === "ask" ? 200 : 503);
+    expect(prompt).toBeGreaterThan(1);
+    expect(signals).toHaveBeenCalledTimes(possible);
+    expect(budget.spent.get(`pubchi:${TEST_OWNER}`)).toBe(prompt * Math.max(1, possible));
+  }
+});

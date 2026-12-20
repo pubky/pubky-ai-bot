@@ -340,6 +340,22 @@ describe("brain egress allowlist", () => {
     expect(sent.some((row) => row.auth?.includes("sk-secret-key-never-leave"))).toBe(true);
   });
 
+  it("signals an in-flight abort synchronously, without counting the late result again", async () => {
+    const controller = new AbortController();
+    let signals = 0;
+    const guarded = createGuardedBrainFetch({
+      fetchImpl: async () => Response.json({}),
+      onPossibleSpend: () => {
+        signals++;
+      },
+    });
+    const response = guarded("http://127.0.0.1:9/v1/chat/completions", { signal: controller.signal });
+    controller.abort();
+    expect(signals).toBe(1);
+    await response;
+    expect(signals).toBe(1);
+  });
+
   it("records potential spend for a lost response but skips an already cancelled request", async () => {
     let attempts = 0;
     let possibleCharges = 0;

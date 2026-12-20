@@ -442,3 +442,26 @@ describe("runFeed", () => {
     expect(brain.calls).toBe(1);
   });
 });
+
+describe("standalone feed deadline", () => {
+  afterEach(() => vi.useRealTimers());
+
+  it.each(["success", "failure", "timeout"])("clears the deadline timer on %s", async (outcome) => {
+    vi.useFakeTimers();
+    const { brain } = countingBrain(async () => {
+      if (outcome === "failure") throw new Error("provider unavailable");
+      if (outcome === "timeout") return new Promise<string>(() => {});
+      return JSON.stringify(TWO_HOP_BITCOIN_FEED);
+    });
+    const generate = vi.spyOn(brain, "generate");
+    const response = runFeed({ tenant: testTenant(), body: { question: "bitcoin" }, now: TEST_NOW, brain });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(outcome === "timeout" ? 1 : 0);
+    await vi.advanceTimersByTimeAsync(PHASE0_BUDGETS.per_request_wall_clock_ms - 1);
+    expect(generate.mock.calls[0][0].abortSignal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(generate.mock.calls[0][0].abortSignal.aborted).toBe(outcome === "timeout");
+    expect((await response).ok).toBe(outcome === "success");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+});

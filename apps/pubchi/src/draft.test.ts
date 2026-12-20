@@ -67,6 +67,18 @@ function opts(
 }
 
 describe("C6 draft post planner", () => {
+  it.each([false, true])("estimates a failed call only with possible spend = %s", async (possibleSpend) => {
+    const call = opts("draft a post about bitcoin");
+    const generate = vi.spyOn(call.brain, "generate").mockImplementationOnce(async ({ onPossibleSpend }) => {
+      if (possibleSpend) onPossibleSpend?.();
+      throw new Error("provider unavailable");
+    });
+    const out = await runAsk(call);
+    expect(generate).toHaveBeenCalledTimes(1);
+    const prompt = Math.ceil(generate.mock.calls[0][0].messages.reduce((n, m) => n + m.content.length, 0) / 4);
+    expect(out.settlementTokens).toBe(possibleSpend ? prompt : 1);
+  });
+
   it.each([
     "draft a post about bitcoin",
     "Draft a post about Pubky",
@@ -98,7 +110,8 @@ describe("C6 draft post planner", () => {
   it("returns a frozen ask draft_post section and never calls NLQ", async () => {
     const call = opts("draft a post about bitcoin");
     const out = await runAsk(call);
-    expect(out).toMatchObject({ ok: true, settlementTokens: 1 });
+    expect(out).toMatchObject({ ok: true });
+    expect(out.settlementTokens).toBeGreaterThan(1);
     expect(call.nlq).not.toHaveBeenCalled();
     expect(call.reader.getJson).toHaveBeenCalledWith(profile);
     if (!out.ok) return;
@@ -661,6 +674,28 @@ describe("C6 draft post planner", () => {
       ),
     ).toBe(true);
     info.mockRestore();
+  });
+
+  it.each([
+    { usage: { promptTokens: 0, completionTokens: 8 }, expected: 8 },
+    { usage: { promptTokens: 7, completionTokens: 0 }, expected: 7 },
+    { usage: { promptTokens: 0, completionTokens: 0 }, expected: 1 },
+    { usage: { promptTokens: 7, completionTokens: 2, reasoningTokens: 9 }, expected: 18 },
+    { usage: { totalTokens: 19 }, expected: 19 },
+    { usage: undefined, expected: undefined },
+    { usage: { promptTokens: 7 }, expected: undefined },
+    { usage: { promptTokens: -1, completionTokens: 2, totalTokens: 19 }, expected: undefined },
+    { usage: { promptTokens: 2, completionTokens: 0.5 }, expected: undefined },
+    { usage: { promptTokens: 2, completionTokens: Number.MAX_SAFE_INTEGER }, expected: undefined },
+  ])("validates primary-only draft usage $usage", async ({ usage, expected }) => {
+    const call = opts("draft a post about bitcoin");
+    const text = JSON.stringify({ content: "Bitcoin", rationale: "Matches the asked topic." });
+    const generate = vi.spyOn(call.brain, "generate").mockResolvedValue({ text, response: { messages: [] }, usage });
+    const out = await runAsk(call);
+    const { primaryOnly, messages } = generate.mock.calls[0][0];
+    expect(primaryOnly).toBe(true);
+    const prompt = Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4);
+    expect(out).toMatchObject({ ok: true, settlementTokens: expected ?? prompt + Math.ceil(text.length / 4) });
   });
 
   it("settles brain token usage", async () => {

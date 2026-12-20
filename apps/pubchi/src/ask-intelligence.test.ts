@@ -173,7 +173,7 @@ describe("Pubchi ask intelligence", () => {
       brain_prompt_tokens: null,
       brain_completion_tokens: null,
       brain_reasoning_tokens: null,
-      budget_settled: 13,
+      budget_requested: 13,
     });
     expect(JSON.stringify(record)).not.toContain(question);
     expect(JSON.stringify(record)).not.toContain(ownerContext.instructions);

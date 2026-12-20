@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { nlqResult } from "@pubky/bot-kit";
+import { runAsk } from "./ask.js";
 import { log } from "@pubky/bot-kit/log";
 import { INTENT_REGEX_TABLES } from "@pubky/bot-kit/nlq/intent-tables";
 import { queryNlq } from "@pubky/bot-kit/nlq/service";
@@ -7,7 +9,7 @@ import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "@pu
 import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
 import { memoryTokenBudget } from "./budget.js";
 import { handlePubchiRequest } from "./http.js";
-import { baseListenOpts, dummyNlqOpts, signedRequest, TEST_NOW, TEST_OWNER } from "./test-helpers.js";
+import { testTenant, baseListenOpts, dummyNlqOpts, signedRequest, TEST_NOW, TEST_OWNER } from "./test-helpers.js";
 
 const until = TEST_NOW * 1000;
 const template = JSON.stringify({
@@ -153,4 +155,189 @@ it("preserves a failed first plan when its repair outlives the ask deadline", as
   expect((await response).status).toBe(503);
   expect(generate).toHaveBeenCalledTimes(2);
   expect(spent()).toBe(invalid.tokens);
+});
+
+const nestedFeedBody = { question: "Make a bitcoin feed" };
+const nestedFeedPlan = () =>
+  nlqResult({
+    outcome: "ok",
+    reason: "feed",
+    intent: "answer",
+    planKind: "feed",
+    brainTokens: 11,
+    feed: { name: "", icon: "bitcoin", feed: { reach: "wot", layout: "wide", sort: "recent" } },
+  });
+
+it("bounds an invalid nested draft retry by the original ask deadline", async () => {
+  vi.stubEnv("PUBCHI_FEED_PROPOSAL_V2", "1");
+  vi.useFakeTimers({ now: TEST_NOW * 1000 });
+  const budget = memoryTokenBudget({ dailyCeiling: 10_000, perRequestCap: 10_000 });
+  const opts = baseListenOpts({
+    budget,
+    nlq: async () => {
+      await new Promise((resolve) => setTimeout(resolve, 29_900));
+      return nestedFeedPlan();
+    },
+  });
+  const generate = vi.spyOn(opts.brain, "generate").mockImplementationOnce(() => new Promise(() => {}));
+  const info = vi.spyOn(log, "info");
+  const response = handlePubchiRequest(
+    "POST",
+    "/v1/query",
+    JSON.stringify({
+      body: nestedFeedBody,
+      request: signedRequest("ask", nestedFeedBody, "b3".repeat(32)),
+    }),
+    opts,
+  );
+  await vi.advanceTimersByTimeAsync(29_999);
+  expect(generate).toHaveBeenCalledTimes(1);
+  const { abortSignal, messages } = generate.mock.calls[0][0];
+  const prompt = Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4);
+  expect(abortSignal.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(abortSignal.aborted).toBe(true);
+  expect((await response).status).toBe(200);
+  expect(budget.spent.get(`pubchi:${TEST_OWNER}`)).toBe(11 + prompt);
+  expect(info).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: "pubchi_ask",
+      summary_tokens: 0,
+      cost_breakdown: expect.objectContaining({ planner: 11, feed: prompt, composition: 0 }),
+    }),
+    "pubchi ask",
+  );
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("skips the nested retry once the planner has exhausted the wall clock", async () => {
+  vi.stubEnv("PUBCHI_FEED_PROPOSAL_V2", "1");
+  const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+  const opts = baseListenOpts();
+  const generate = vi.spyOn(opts.brain, "generate");
+  const out = await runAsk({
+    tenant: testTenant(),
+    body: nestedFeedBody,
+    now: TEST_NOW,
+    runId: "expired",
+    nlqOpts: dummyNlqOpts(),
+    brain: opts.brain,
+    nlq: async () => {
+      clock.mockReturnValue(30_000);
+      return nestedFeedPlan();
+    },
+  });
+  expect(out).toMatchObject({ ok: true, settlementTokens: 11 });
+  expect(generate).not.toHaveBeenCalled();
+});
+
+it.each([
+  { runId: "valid", charge: 1 },
+  { runId: "invalid id", charge: 0 },
+])("keeps the model-free minimum separate after validation ($runId)", async ({ runId, charge }) => {
+  const info = vi.spyOn(log, "info");
+  const opts = baseListenOpts();
+  const generate = vi.spyOn(opts.brain, "generate");
+  const out = await runAsk({
+    tenant: testTenant(),
+    body: { question: "Which parameters can a feed use?" },
+    now: TEST_NOW,
+    runId,
+    nlq: queryNlq,
+    nlqOpts: dummyNlqOpts(),
+    brain: opts.brain,
+  });
+  expect(out.settlementTokens).toBe(charge);
+  expect(out).toMatchObject(charge ? { ok: true } : { ok: false, code: "SCHEMA_INVALID" });
+  expect(generate).not.toHaveBeenCalled();
+  expect(info).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: "pubchi_ask",
+      summary_tokens: 0,
+      budget_requested: charge,
+      error_code: charge ? null : "SCHEMA_INVALID",
+      cost_breakdown: { planner: 0, repair: 0, composition: 0, feed: 0, web: 0, knowledge: 0, minimum: charge },
+    }),
+    "pubchi ask",
+  );
+});
+
+it("attributes a lost repair to the repair attempt when the planner returns before the deadline", async () => {
+  const { generate, execute, spent } = signedAsk(true, [invalid]);
+  generate.mockImplementationOnce(async ({ onPossibleSpend }) => {
+    onPossibleSpend?.();
+    throw new Error("repair response lost");
+  });
+  const info = vi.spyOn(log, "info");
+  await execute();
+  expect(generate).toHaveBeenCalledTimes(2);
+  const messages = generate.mock.calls[1][0].messages;
+  const estimate = Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4);
+  expect(spent()).toBe(Math.min(10_000, invalid.tokens + estimate));
+  expect(info).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: "pubchi_ask",
+      planner_tokens: invalid.tokens + estimate,
+      interrupted_planner_tokens: estimate,
+      repair_tokens: estimate,
+      cost_breakdown: expect.objectContaining({ planner: invalid.tokens, repair: estimate, composition: 0 }),
+    }),
+    "pubchi ask",
+  );
+});
+
+it.each([false, true])("ignores a late planner repair even with possible spend = %s", async (possibleSpend) => {
+  vi.useFakeTimers({ now: TEST_NOW * 1000 });
+  const { generate, scout, execute, spent } = signedAsk(true, [invalid]);
+  generate.mockImplementationOnce(async ({ onPossibleSpend }) => {
+    if (possibleSpend) onPossibleSpend?.();
+    await new Promise((resolve) => setTimeout(resolve, 30_100));
+    return { text: template, response: { messages: [] }, usage: { totalTokens: 20_000 } };
+  });
+  const info = vi.spyOn(log, "info");
+  const response = execute();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect((await response).status).toBe(503);
+  expect(generate).toHaveBeenCalledTimes(2);
+  expect(generate.mock.calls[1][0].abortSignal.aborted).toBe(true);
+  const messages = generate.mock.calls[1][0].messages;
+  const estimate = possibleSpend ? Math.ceil(messages.reduce((n, m) => n + m.content.length, 0) / 4) : 0;
+  const expected = Math.min(10_000, 11 + estimate);
+  expect(info).toHaveBeenCalledWith(
+    expect.objectContaining({
+      event: "pubchi_planner_interrupted",
+      completed_tokens: 11,
+      estimated_prompt_tokens: estimate,
+    }),
+    "pubchi planning interrupted",
+  );
+  expect(spent()).toBe(expected);
+  await vi.advanceTimersByTimeAsync(100);
+  expect(scout).not.toHaveBeenCalled();
+  expect(spent()).toBe(expected);
+  const charges = info.mock.calls.filter(([record]) => (record as { event?: string }).event === "pubchi_budget");
+  expect(charges).toHaveLength(1);
+  expect(charges[0][0]).toMatchObject({ budget_settled: expected });
+});
+
+it.each([true, false])("replaces the active planner estimate with completed usage (cohort %s)", async (cohort) => {
+  const { generate, execute, spent } = signedAsk(cohort);
+  const attempt = cohort ? first : standalone;
+  generate.mockImplementationOnce(async ({ onPossibleSpend }) => {
+    onPossibleSpend?.();
+    return { text: attempt.text, response: { messages: [] }, usage: { totalTokens: attempt.tokens } };
+  });
+  expect((await execute()).status).toBe(200);
+  expect(spent()).toBe(attempt.tokens);
+});
+
+it.each([true, false])("counts an interrupted planner prompt once (cohort %s)", async (cohort) => {
+  const { generate, execute, spent } = signedAsk(cohort);
+  generate.mockImplementationOnce(async ({ onPossibleSpend }) => {
+    onPossibleSpend?.();
+    throw new Error("response lost");
+  });
+  await execute();
+  const prompt = Math.ceil(generate.mock.calls[0][0].messages.reduce((n, m) => n + m.content.length, 0) / 4);
+  expect(spent()).toBe(Math.min(10_000, prompt));
 });
