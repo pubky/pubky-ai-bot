@@ -1,3 +1,4 @@
+import { registerScrubEnvironment } from "../security/secret-scrub.js";
 import { describe, expect, it } from "vitest";
 import {
   filterOpenTags,
@@ -8,6 +9,8 @@ import {
   TAG_STYLE_MAX_CHARS,
 } from "./policy.js";
 import { isDeniedPersonTag, isDeniedSlurTag } from "./denylist.js";
+
+registerScrubEnvironment({});
 
 describe("open tag style rules", () => {
   it("accepts lowercase hyphenated labels within the spec cap", () => {

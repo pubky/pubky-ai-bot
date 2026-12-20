@@ -1,7 +1,7 @@
 import pg from "pg";
 import { log } from "@pubky/bot-kit/log";
 import { INTENT_REGEX_TABLES } from "@pubky/bot-kit/nlq/intent-tables";
-import { envSwitchOn } from "@pubky/bot-kit/policy/switches";
+import { envSwitchOn } from "./env.js";
 import { switchOn } from "@pubky/bot-kit/queue/switch-store";
 import { PubchiMigrator } from "./infrastructure/database/pubchi-migrator.js";
 import { assertPubchiArgs } from "./pubchi-cli.js";
@@ -13,6 +13,8 @@ import {
   requirePubchiRuntimeTables,
 } from "./pubchi-database.js";
 import { runPubchiProcess } from "./process.js";
+
+log.level = process.env.JEB_LOG_LEVEL ?? "info";
 
 assertPubchiArgs(PUBCHI_RUNTIME_ROLE);
 const cfg = pubchiConfigFromEnv();

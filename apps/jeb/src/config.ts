@@ -1,3 +1,4 @@
+import { scoutBreakerLimits } from "@pubky/bot-kit/scout/circuit";
 import { z } from "zod";
 import { assertBrainEgressAllowed, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "@pubky/bot-kit/brain";
 import { writerConfigFromEnv } from "./writer-config.js";
@@ -72,6 +73,8 @@ const schema = z
     nexusTimeoutMs: z.number().positive(),
     scoutUrl: z.url(),
     scoutEnabled: z.boolean(),
+    scoutBreaker: z.object({ failures: z.number(), windowMs: z.number(), cooldownMs: z.number() }).optional(),
+    skipSchemaRefresh: z.boolean().optional(),
     scoutTimeoutMs: z.number().positive(),
     scoutLimitMax: z.number().int().positive().max(100),
     scoutRawEnabled: z.boolean(),
@@ -380,6 +383,12 @@ export function configFromProcessEnv(opts: ConfigOptions): Config {
     nexusTimeoutMs: num("JEB_NEXUS_TIMEOUT_MS", 10_000),
     scoutUrl: process.env.JEB_SCOUT_URL?.trim() || "https://nexus-scout.pubky.app",
     scoutEnabled: process.env.JEB_SCOUT_ENABLED !== "0",
+    scoutBreaker: scoutBreakerLimits(
+      process.env.JEB_SCOUT_BREAKER_FAILURES,
+      process.env.JEB_SCOUT_BREAKER_WINDOW_MS,
+      process.env.JEB_SCOUT_BREAKER_COOLDOWN_MS,
+    ),
+    skipSchemaRefresh: process.env.JEB_CONTRACT_MODE === "1",
     scoutTimeoutMs: num("JEB_SCOUT_TIMEOUT_MS", 12_000),
     scoutLimitMax: Math.min(100, num("JEB_SCOUT_LIMIT_MAX", 50)),
     scoutRawEnabled: process.env.JEB_SCOUT_RAW_ENABLED === "1",

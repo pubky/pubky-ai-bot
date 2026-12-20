@@ -1,3 +1,4 @@
+import { assertNoKeyMaterial } from "../../../../apps/jeb/src/keys.js";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { IncomingMessage } from "node:http";
 import { Store, switchOnSql } from "../../../../apps/jeb/src/db.js";
@@ -43,6 +44,8 @@ describe("nlq process posture", () => {
     const stub = await startNlqScoutStub();
     const cfg = { ...configFromProcessEnv({ requireSecret: false }), scoutUrl: stub.url, scoutEnabled: true };
     const listening = await listenNlq({
+      token: process.env.JEB_NLQ_TOKEN,
+      allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
       cfg,
       pool: store.pool,
       tables: INTENT_REGEX_TABLES,
@@ -64,9 +67,15 @@ describe("nlq process posture", () => {
       scoutEnabled: true,
       nlqPort: 0,
     };
-    await expect(runNlqProcess({ cfg, pool: store.pool, tables: INTENT_REGEX_TABLES })).rejects.toThrow(
-      /key material must not be present/,
-    );
+    await expect(
+      runNlqProcess({
+        assertNoKeyMaterial,
+        allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
+        cfg,
+        pool: store.pool,
+        tables: INTENT_REGEX_TABLES,
+      }),
+    ).rejects.toThrow(/key material must not be present/);
     await new Promise<void>((resolve) => stub.server.close(() => resolve()));
   });
 
@@ -79,9 +88,15 @@ describe("nlq process posture", () => {
       nlqPort: 0,
       nlqBind: "8.8.8.8",
     };
-    await expect(runNlqProcess({ cfg, pool: store.pool, tables: INTENT_REGEX_TABLES })).rejects.toThrow(
-      /JEB_NLQ_BIND is not loopback/,
-    );
+    await expect(
+      runNlqProcess({
+        assertNoKeyMaterial,
+        allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
+        cfg,
+        pool: store.pool,
+        tables: INTENT_REGEX_TABLES,
+      }),
+    ).rejects.toThrow(/JEB_NLQ_BIND is not loopback/);
     await new Promise<void>((resolve) => stub.server.close(() => resolve()));
   });
 
@@ -96,7 +111,13 @@ describe("nlq process posture", () => {
       nlqPort: 0,
       nlqBind: "0.0.0.0",
     };
-    const stop = await runNlqProcess({ cfg, pool: store.pool, tables: INTENT_REGEX_TABLES });
+    const stop = await runNlqProcess({
+      assertNoKeyMaterial,
+      allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
+      cfg,
+      pool: store.pool,
+      tables: INTENT_REGEX_TABLES,
+    });
     expect(warn.mock.calls.some((c) => String(c[1] ?? c[0]).includes("non-loopback"))).toBe(true);
     await stop();
     await new Promise<void>((resolve) => stub.server.close(() => resolve()));
@@ -106,6 +127,8 @@ describe("nlq process posture", () => {
     const stub = await startNlqScoutStub();
     const cfg = { ...configFromProcessEnv({ requireSecret: false }), scoutUrl: stub.url, scoutEnabled: true };
     const listening = await listenNlq({
+      token: process.env.JEB_NLQ_TOKEN,
+      allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
       cfg,
       pool: store.pool,
       tables: INTENT_REGEX_TABLES,
@@ -132,10 +155,16 @@ describe("nlq process posture", () => {
 
   it("maps nlqCallerKey match to nlq:token, mismatch to IP, and unwraps ::ffff:", () => {
     process.env.JEB_NLQ_TOKEN = "shared-nlq-token";
-    expect(nlqMentionKey(nlqCallerKey(fakeReq({ auth: "Bearer shared-nlq-token" })))).toBe("nlq:token");
-    expect(nlqMentionKey(nlqCallerKey(fakeReq({ auth: "Bearer wrong", addr: "10.1.2.3" })))).toBe("nlq:10.1.2.3");
-    expect(nlqCallerKey(fakeReq({ addr: "::ffff:127.0.0.1" }))).toBe("127.0.0.1");
-    expect(nlqMentionKey(nlqCallerKey(fakeReq({ addr: "::ffff:127.0.0.1" })))).toBe("nlq:127.0.0.1");
+    expect(nlqMentionKey(nlqCallerKey(fakeReq({ auth: "Bearer shared-nlq-token" }), process.env.JEB_NLQ_TOKEN))).toBe(
+      "nlq:token",
+    );
+    expect(
+      nlqMentionKey(nlqCallerKey(fakeReq({ auth: "Bearer wrong", addr: "10.1.2.3" }), process.env.JEB_NLQ_TOKEN)),
+    ).toBe("nlq:10.1.2.3");
+    expect(nlqCallerKey(fakeReq({ addr: "::ffff:127.0.0.1" }), process.env.JEB_NLQ_TOKEN)).toBe("127.0.0.1");
+    expect(nlqMentionKey(nlqCallerKey(fakeReq({ addr: "::ffff:127.0.0.1" }), process.env.JEB_NLQ_TOKEN))).toBe(
+      "nlq:127.0.0.1",
+    );
   });
 
   it("skips startup schema refresh and ticks while the scout switch is on", async () => {
@@ -150,6 +179,8 @@ describe("nlq process posture", () => {
         nlqPort: 0,
       };
       const stop = await runNlqProcess({
+        assertNoKeyMaterial,
+        allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
         cfg,
         pool: store.pool,
         tables: INTENT_REGEX_TABLES,
@@ -170,6 +201,8 @@ describe("nlq process posture", () => {
     const stub = await startNlqScoutStub();
     const cfg = { ...configFromProcessEnv({ requireSecret: false }), scoutUrl: stub.url, scoutEnabled: true };
     const listening = await listenNlq({
+      token: process.env.JEB_NLQ_TOKEN,
+      allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
       cfg,
       pool: store.pool,
       tables: INTENT_REGEX_TABLES,
@@ -202,6 +235,8 @@ describe("nlq process posture", () => {
     const stub = await startNlqScoutStub();
     const cfg = { ...configFromProcessEnv({ requireSecret: false }), scoutUrl: stub.url, scoutEnabled: true };
     const listening = await listenNlq({
+      token: process.env.JEB_NLQ_TOKEN,
+      allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
       cfg,
       pool: store.pool,
       tables: INTENT_REGEX_TABLES,
@@ -228,6 +263,8 @@ describe("nlq process posture", () => {
     const stub = await startNlqScoutStub();
     const cfg = { ...configFromProcessEnv({ requireSecret: false }), scoutUrl: stub.url, scoutEnabled: true };
     const listening = await listenNlq({
+      token: process.env.JEB_NLQ_TOKEN,
+      allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
       cfg,
       pool: store.pool,
       tables: INTENT_REGEX_TABLES,
@@ -253,6 +290,8 @@ describe("nlq process posture", () => {
     const stub = await startNlqScoutStub();
     const cfg = { ...configFromProcessEnv({ requireSecret: false }), scoutUrl: stub.url, scoutEnabled: true };
     const listening = await listenNlq({
+      token: process.env.JEB_NLQ_TOKEN,
+      allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
       cfg,
       pool: store.pool,
       tables: INTENT_REGEX_TABLES,

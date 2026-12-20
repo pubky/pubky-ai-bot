@@ -22,9 +22,9 @@ export function isLoopbackBind(bind: string): boolean {
   return LOOPBACK_IPS.has(bind);
 }
 
-export function assertNlqBindAllowed(bind: string): void {
+export function assertNlqBindAllowed(bind: string, allowNonLoopback = false): void {
   if (isLoopbackBind(bind)) return;
-  if (process.env.JEB_NLQ_BIND_DANGEROUS === "1") {
+  if (allowNonLoopback) {
     log.warn(
       { event: "nlq_bind_dangerous", bind },
       "NLQ listening on non-loopback bind; JEB_NLQ_BIND_DANGEROUS=1 is set",

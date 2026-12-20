@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { assertPubchiProductionConfig } from "./pubchi-production.js";
-import { envSwitchOn } from "@pubky/bot-kit/policy/switches";
+import { envSwitchOn } from "./env.js";
 import { assertExactAllowedOrigins, parsePubchiPort } from "./env.js";
 
 const baseEnv = {

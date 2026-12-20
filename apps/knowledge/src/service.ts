@@ -1,6 +1,7 @@
 import { once } from "node:events";
 import pg from "pg";
-import { disposeLocalEmbeddings, embedderFromEnv, warmLocalEmbeddings } from "@pubky/bot-kit/knowledge/embed";
+import { embedderFromEnv, embeddingRuntime } from "./embedding.js";
+import { disposeLocalEmbeddings, warmLocalEmbeddings } from "@pubky/bot-kit/knowledge/embed";
 import { log } from "@pubky/bot-kit/log";
 import { assertNoKeyMaterial } from "@pubky/bot-kit/security/keyless";
 import { knowledgeAddressFromEnv } from "./address.js";
@@ -32,7 +33,7 @@ const FORBIDDEN_CREDENTIALS = [
 
 export function knowledgeConfigFromEnv() {
   try {
-    assertNoKeyMaterial();
+    assertNoKeyMaterial(process.env);
   } catch {
     throw new KnowledgeStartupError("forbidden_credentials");
   }
@@ -60,7 +61,7 @@ export async function startKnowledge(config: ReturnType<typeof knowledgeConfigFr
 
   let reason: KnowledgeStartupError["reason"] = "embedding_config";
   try {
-    const embedder = embedderFromEnv();
+    const embedder = embedderFromEnv(process.env);
     reason = "database_check";
     // Require the login's own read-only default. A connection override could mask a misconfigured role.
     pool = new pg.Pool({
@@ -74,7 +75,7 @@ export async function startKnowledge(config: ReturnType<typeof knowledgeConfigFr
     await assertReadOnly(pool);
     if (config.local) {
       reason = "embedding_warmup";
-      await warmLocalEmbeddings();
+      await warmLocalEmbeddings(embeddingRuntime(process.env));
     }
     reason = "listener";
     const { bind, port, token, privateHost } = config;

@@ -2,12 +2,7 @@ import { log } from "../log.js";
 import type { ScoutSchemaCacheConfig } from "./scout-config.js";
 import { ScoutClient } from "./client.js";
 import { missingTemplateDeps, templateSchemaDeps } from "./schema-deps.js";
-import {
-  graphIndex,
-  loadGoldenScoutGraph,
-  parseScoutGraph,
-  type ScoutGraph,
-} from "./schema-model.js";
+import { graphIndex, loadGoldenScoutGraph, parseScoutGraph, type ScoutGraph } from "./schema-model.js";
 
 export type SchemaSource = "live" | "golden";
 
@@ -169,7 +164,7 @@ export function ensureScoutSchemaCache(
   ensureActive();
   if (started) return;
   started = true;
-  if (process.env.JEB_CONTRACT_MODE === "1") return;
+  if (cfg.skipSchemaRefresh) return;
   const client = shared ?? new ScoutClient({ ...cfg, scoutLimitMax: 50 });
   const interval = cfg.scoutSchemaRefreshMs;
   retryMs = SCHEMA_RETRY_INITIAL_MS;

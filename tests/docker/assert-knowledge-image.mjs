@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
 import { disposeLocalEmbeddings, localEmbedder } from "@pubky/bot-kit/knowledge/embed";
+import { embeddingRuntime } from "./apps/knowledge/dist/embedding.js";
 import { knowledgeConfigFromEnv } from "./apps/knowledge/dist/service.js";
 
 assert.equal(process.cwd(), "/app");
@@ -43,7 +44,9 @@ for (const name of ["PUBKY_BOT_SECRET_KEY_HEX", "PUBKY_BOT_MNEMONIC", "PUBKY_BOT
 
 assert.equal(process.env.JEB_MODEL_LOCAL_ONLY, "1");
 try {
-  const embedder = localEmbedder();
+  const runtime = embeddingRuntime(process.env);
+  assert.equal(runtime.localFilesOnly, true);
+  const embedder = localEmbedder(runtime);
   assert.equal(embedder.dim, 384);
   const vectors = await embedder.embed(["Pubky homeserver configuration", "Baking sourdough bread"]);
   assert.equal(vectors.length, 2);

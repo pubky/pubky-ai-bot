@@ -14,7 +14,7 @@ import { fetchJebAccountSnapshot } from "../apps/jeb/src/nexus-account.js";
 import { policyLimitsFromEnv, policySummary } from "../apps/jeb/src/policy-summary.js";
 import { collectDashboardFacts } from "../apps/jeb/src/reporting.js";
 
-assertNoKeyMaterial();
+assertNoKeyMaterial(process.env);
 
 const url = process.env.DATABASE_URL?.trim();
 if (!url) {

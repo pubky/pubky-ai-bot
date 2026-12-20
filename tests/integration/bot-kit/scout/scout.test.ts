@@ -487,7 +487,9 @@ describe("client errors and tools against stub", () => {
   });
 
   it("pubchi persistent key with 13 prior ok rows is not exhausted by the per-mention cap", async () => {
-    expect(isPersistentCallerKey("pubchi:owner")).toBe(true);
+    expect(isPersistentCallerKey("pubchi:owner")).toBe(false);
+    const persistentCallerPrefixes = ["pubchi:"];
+    expect(isPersistentCallerKey("pubchi:owner", persistentCallerPrefixes)).toBe(true);
     expect(isPersistentCallerKey("nlq:caller")).toBe(true);
     expect(isPersistentCallerKey("pubky://mention/key")).toBe(false);
     const key = `pubchi:k1b-n2-${Date.now()}`;
@@ -497,10 +499,14 @@ describe("client errors and tools against stub", () => {
        SELECT 'search_posts', 'h' || g, 'p', 0, false, 1, true, $1 FROM generate_series(1, 13) g`,
       [key],
     );
-    const gate = await checkScoutBudgets(store.pool, cfg({ scoutPerMentionCap: 12, scoutDailyCeiling: 400 }), {
-      mentionKey: key,
-      raw: false,
-    });
+    const gate = await checkScoutBudgets(
+      store.pool,
+      { ...cfg({ scoutPerMentionCap: 12, scoutDailyCeiling: 400 }), persistentCallerPrefixes },
+      {
+        mentionKey: key,
+        raw: false,
+      },
+    );
     expect(gate.blocked).toBe(false);
     await store.pool.query("DELETE FROM scout_queries WHERE mention_key = $1", [key]);
   });

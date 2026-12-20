@@ -1,9 +1,17 @@
+import { registerScrubEnvironment } from "../security/secret-scrub.js";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { InjectionDetector } from "./injection-detector.js";
-import { screenToolResult, TOOL_RESULT_STRING_CAP, TOOL_RESULT_TOTAL_CAP, TOOL_RESULT_TOTAL_TRUNCATION_MARKER } from "./tool-screen.js";
+import {
+  screenToolResult,
+  TOOL_RESULT_STRING_CAP,
+  TOOL_RESULT_TOTAL_CAP,
+  TOOL_RESULT_TOTAL_TRUNCATION_MARKER,
+} from "./tool-screen.js";
+
+registerScrubEnvironment({});
 
 const injectedReadme = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../../tests/knowledge/fixtures/injected/README.md"),
@@ -78,15 +86,16 @@ describe("tool result screening (F-03)", () => {
     expect(screened.posts[1].content_preview).toContain("[redacted]");
     expect(screened.posts[1].content_preview).not.toContain("sk-abc123def456ghi");
     expect(screened.posts[2].content_preview).toBe("ordinary post text");
-    expect(r.flags.some((f) => f.path === "posts[0].content_preview" && f.patterns.includes("secret:hex64"))).toBe(true);
+    expect(r.flags.some((f) => f.path === "posts[0].content_preview" && f.patterns.includes("secret:hex64"))).toBe(
+      true,
+    );
     expect(r.flags.some((f) => f.path === "posts[1].content_preview" && f.patterns.includes("secret:api_token"))).toBe(
       true,
     );
   });
 
   it("redacts a BIP39-shaped sequence planted in a knowledge chunk", () => {
-    const mnemonic =
-      "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+    const mnemonic = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
     const value = { chunks: [{ content: `quoted docs: ${mnemonic}` }] };
     const r = screenToolResult(detector, value, { tool: "search_knowledge" });
     const screened = r.value as typeof value;

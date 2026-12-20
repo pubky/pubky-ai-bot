@@ -17,7 +17,7 @@ function clampLimit(n: number, max: number): number {
   return Math.min(max, Math.max(1, Math.floor(n)));
 }
 
-const LOG_HASH_KEY = process.env.PUBCHI_LOG_HASH_KEY ?? randomBytes(32).toString("base64url");
+const LOG_HASH_KEY = randomBytes(32).toString("base64url");
 
 /** Pseudonymization is linkable within the configured key lifetime. */
 export function hashMentionKeyForLog(value: string | undefined, key = LOG_HASH_KEY): string | undefined {
@@ -232,6 +232,7 @@ export const THREAD_NEXUS_FILL_MIN_REMAINING_MS = 2_000;
 export const THREAD_NEXUS_FILL_TIMEOUT_MS = 5_000;
 
 export type ThreadNexusFillBudget = {
+  throwOnError?: boolean;
   remainingFills: { n: number };
   remainingWallMs?: () => number;
   minRemainingMs?: number;
@@ -313,7 +314,7 @@ export async function fillEmptyThreadPosts(
     } catch (error) {
       const errorClass = error instanceof Error ? error.name : typeof error;
       log.warn({ event: "thread_nexus_fill_failed", error_class: errorClass }, "thread nexus fill failed");
-      if (process.env.VITEST) throw error;
+      if (budget.throwOnError) throw error;
     }
   }
   return dedupeThreadPosts(filled);
@@ -510,6 +511,7 @@ export function createScoutTools(opts: {
   persistent?: boolean;
   storeSwitchOn: () => Promise<boolean>;
   envSwitchOn?: ScoutEnvSwitchOn;
+  logHashKey?: string;
   client?: ScoutClient;
   nowMs?: number;
   persona?: ScoutPersonaBudget;
@@ -529,7 +531,12 @@ export function createScoutTools(opts: {
     const started = Date.now();
     const done = (ok: boolean) => {
       log.info(
-        { name: tool, ms: Date.now() - started, ok, mention_key: hashMentionKeyForLog(opts.mentionKey) },
+        {
+          name: tool,
+          ms: Date.now() - started,
+          ok,
+          mention_key: hashMentionKeyForLog(opts.mentionKey, opts.logHashKey),
+        },
         "tool call",
       );
     };

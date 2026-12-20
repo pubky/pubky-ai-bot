@@ -2,7 +2,14 @@ import { isIP } from "node:net";
 import { createHash } from "node:crypto";
 import { PHASE0_BUDGETS } from "@pubky/pubchi-schemas";
 import { log } from "@pubky/bot-kit/log";
-import { ownerBudgetKey as scoutOwnerBudgetKey } from "@pubky/bot-kit/scout/budget";
+
+export function envSwitchOn(name: "scout" | "feed" | "global"): boolean {
+  return (
+    process.env.JEB_DISABLED === "1" ||
+    process.env.JEB_SWITCH_GLOBAL === "1" ||
+    process.env[`JEB_SWITCH_${name.toUpperCase()}`] === "1"
+  );
+}
 
 const LOOPBACK_IPS = new Set(["127.0.0.1", "::1"]);
 
@@ -269,7 +276,15 @@ export function parseBucketBurst(raw?: string): number {
 }
 
 /** Per-owner budget/NLQ/Scout key. `bot` is ignored — Phase 0 enrollment is self-asserted. */
-export const ownerBudgetKey = scoutOwnerBudgetKey;
+export const PUBCHI_OWNER_PREFIX = "pubchi:";
+export const ownerBudgetKey = (owner: string) => `${PUBCHI_OWNER_PREFIX}${owner}`;
+
+export const C5_SCOUT_BUDGET = {
+  ownerKey: (owner: string) => `${ownerBudgetKey(owner)}:c5`,
+  ownerDailyCap: 20,
+  tool: "pubchi_c5",
+};
+export const COMPOSED_QUERY_BUDGET = { ownerKey: ownerBudgetKey, ownerDailyCap: 60, globalDailyCap: 2_000 };
 
 export function scoutMentionKey(_bot: string, owner: string): string {
   return ownerBudgetKey(owner);

@@ -64,7 +64,7 @@ function sha256(value: string): string {
 }
 
 export function ownerKeyHashForLog(owner: string, key?: string): string {
-  return hashMentionKeyForLog(ownerBudgetKey(owner), key)?.slice(0, 8) ?? "";
+  return hashMentionKeyForLog(ownerBudgetKey(owner), key ?? process.env.PUBCHI_LOG_HASH_KEY)?.slice(0, 8) ?? "";
 }
 
 function providerHost(provider: Exclude<PubchiWebProvider, "off">): string {

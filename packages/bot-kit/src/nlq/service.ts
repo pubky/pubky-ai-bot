@@ -3,10 +3,10 @@ import { log } from "../log.js";
 import { Nexus } from "../nexus/nexus.js";
 import { nexusTools } from "../nexus/tools.js";
 import { publicScoutErrorCode, ScoutClient, ScoutToolError } from "../scout/client.js";
-import { checkNlqDailyBudget, isPersistentCallerKey, scoutSwitchBlocked } from "../scout/budget.js";
+import { checkNlqDailyBudget, scoutSwitchBlocked } from "../scout/budget.js";
 import { scoutBreakerBlocked } from "../scout/circuit.js";
 import { createScoutTools } from "../scout/tools.js";
-import type { ScoutToolsConfig } from "../scout/scout-config.js";
+import type { ScoutToolsConfig, ScoutEnvSwitchOn } from "../scout/scout-config.js";
 import { TENANT_BOUND_PARAMS, type IntentRegexTables } from "./intent.js";
 import type { AllowedTool } from "./intent.js";
 import { parseNlqDailyQueries } from "./env.js";
@@ -40,6 +40,8 @@ export type NlqServiceOptions = {
   pool: pg.Pool;
   tables: IntentRegexTables;
   storeSwitchOn?: () => Promise<boolean>;
+  envSwitchOn?: ScoutEnvSwitchOn;
+  logHashKey?: string;
   client: ScoutClient;
   nexus?: Nexus;
   mentionKey?: string;
@@ -551,7 +553,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
   }
 
   const storeSwitchOn = opts.storeSwitchOn ?? (async () => false);
-  if (await scoutSwitchBlocked(storeSwitchOn)) {
+  if (await scoutSwitchBlocked(storeSwitchOn, opts.envSwitchOn)) {
     return nlqResult({
       outcome: "switch_off",
       reason: "graph lookup unavailable right now",
@@ -600,7 +602,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
     }
   }
 
-  const ceiling = opts.nlqDailyQueries ?? parseNlqDailyQueries(process.env.JEB_NLQ_DAILY_QUERIES);
+  const ceiling = opts.nlqDailyQueries ?? parseNlqDailyQueries();
   const nlqGate = await checkNlqDailyBudget(opts.pool, ceiling, opts.mentionKey);
   if (nlqGate.blocked) {
     return nlqResult({
@@ -616,8 +618,9 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
     cfg: opts.cfg,
     pool: opts.pool,
     mentionKey: opts.mentionKey,
-    persistent: opts.mentionKey ? isPersistentCallerKey(opts.mentionKey) : undefined,
     storeSwitchOn,
+    envSwitchOn: opts.envSwitchOn,
+    logHashKey: opts.logHashKey,
     socialV1: req.pubchiMode,
     client: req.pubchiMode === true ? meteredScoutClient(client, meter) : client,
     nowMs: req.now_ms ?? Date.now(),
@@ -641,7 +644,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
     }
     const planner = followup
       ? { ok: true as const, plan: followup, calls: 0, tokens: 0, outcomes: [] }
-      : process.env.PUBCHI_PLANNER_ENABLED === "1" && (opts.plannerCohort?.(req.asker ?? "") ?? true)
+      : opts.plannerCohort?.(req.asker ?? "")
         ? await planConversational({
             brain: opts.brain,
             question,

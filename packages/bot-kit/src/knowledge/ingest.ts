@@ -18,19 +18,21 @@ import type { IngestMetrics, SourceEntry } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
-/** Minimal env for git children — never inherit process.env (D3). */
-export function gitChildEnv(): NodeJS.ProcessEnv {
+type GitEnvironment = { PATH?: string; HOME?: string };
+
+/** Minimal env for git children. Never inherit the caller's credentials (D3). */
+export function gitChildEnv(env?: GitEnvironment): NodeJS.ProcessEnv {
   return {
-    PATH: process.env.PATH ?? "/usr/bin:/bin:/usr/local/bin",
-    HOME: process.env.HOME ?? os.homedir(),
+    PATH: env?.PATH ?? "/usr/bin:/bin:/usr/local/bin",
+    HOME: env?.HOME ?? os.homedir(),
     GIT_TERMINAL_PROMPT: "0",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
   };
 }
 
-function gitExecOpts(timeout: number) {
-  return { timeout, maxBuffer: 8 * 1024 * 1024, env: gitChildEnv() };
+function gitExecOpts(timeout: number, env?: GitEnvironment) {
+  return { timeout, maxBuffer: 8 * 1024 * 1024, env: gitChildEnv(env) };
 }
 
 /** F-09: bounds for HTTP knowledge sources (hostile or broken endpoints). */
@@ -41,8 +43,7 @@ export const GIT_SOURCE_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+$/;
 export const GIT_CLONE_TIMEOUT_MS = 60_000;
 export const GIT_CLONE_MAX_BYTES = 200 * 1024 * 1024;
 
-const HTTP_SOURCE_CONTENT_TYPE =
-  /^(text\/|application\/(json|markdown|xml|x-yaml|yaml|javascript|typescript|x-sh))/;
+const HTTP_SOURCE_CONTENT_TYPE = /^(text\/|application\/(json|markdown|xml|x-yaml|yaml|javascript|typescript|x-sh))/;
 
 export function contentHash(text: string): string {
   return createHash("sha256").update(text).digest("hex");
@@ -100,9 +101,13 @@ async function dirSizeBytes(root: string): Promise<number> {
   return total;
 }
 
-async function gitHead(dir: string): Promise<string | null> {
+async function gitHead(dir: string, env?: GitEnvironment): Promise<string | null> {
   try {
-    const { stdout } = await execFileAsync("git", ["-C", dir, "rev-parse", "HEAD"], gitExecOpts(GIT_CLONE_TIMEOUT_MS));
+    const { stdout } = await execFileAsync(
+      "git",
+      ["-C", dir, "rev-parse", "HEAD"],
+      gitExecOpts(GIT_CLONE_TIMEOUT_MS, env),
+    );
     return stdout.trim() || null;
   } catch {
     return null;
@@ -139,27 +144,27 @@ function sparsePaths(include: string[]): string[] {
   return [...paths];
 }
 
-export async function cloneGitSource(entry: SourceEntry): Promise<{ dir: string; sha: string }> {
+export async function cloneGitSource(entry: SourceEntry, env?: GitEnvironment): Promise<{ dir: string; sha: string }> {
   const url = validateGitLocation(entry.location);
   const ref = entry.ref?.trim();
   if (!ref) throw new Error(`git source ${entry.id} missing ref`);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jeb-git-"));
   const args = ["clone", "--depth", "1", "--branch", ref, "--filter=blob:none", "--sparse", "--", url, dir];
   try {
-    await execFileAsync("git", args, gitExecOpts(GIT_CLONE_TIMEOUT_MS));
+    await execFileAsync("git", args, gitExecOpts(GIT_CLONE_TIMEOUT_MS, env));
     const sparse = sparsePaths(entry.include);
     if (sparse.length) {
       await execFileAsync(
         "git",
         ["-C", dir, "sparse-checkout", "set", "--no-cone", ...sparse],
-        gitExecOpts(GIT_CLONE_TIMEOUT_MS),
+        gitExecOpts(GIT_CLONE_TIMEOUT_MS, env),
       );
     }
     const size = await dirSizeBytes(dir);
     if (size > GIT_CLONE_MAX_BYTES) {
       throw new Error(`git clone exceeds ${GIT_CLONE_MAX_BYTES} bytes (${size}) for ${entry.id}`);
     }
-    const sha = await gitHead(dir);
+    const sha = await gitHead(dir, env);
     if (!sha) throw new Error(`git clone produced no HEAD for ${entry.id}`);
     return { dir, sha };
   } catch (e) {
@@ -207,7 +212,7 @@ export async function listSourceFiles(entry: SourceEntry): Promise<Array<{ path:
 export async function readSourceFile(
   entry: SourceEntry,
   filePath: string,
-  opts?: { timeoutMs?: number; maxBytes?: number; gitSha?: string | null },
+  opts?: { timeoutMs?: number; maxBytes?: number; gitSha?: string | null; gitEnv?: GitEnvironment },
 ): Promise<{ text: string; version: string | null }> {
   if (entry.kind === "http") {
     const timeoutMs = opts?.timeoutMs ?? HTTP_SOURCE_TIMEOUT_MS;
@@ -222,21 +227,15 @@ export async function readSourceFile(
     if (contentType && !HTTP_SOURCE_CONTENT_TYPE.test(contentType)) {
       throw new Error(`http source content-type rejected: ${contentType}`);
     }
-    const text = (await readResponseBodyCapped(res, maxBytes)).toString("utf8").replace(/\u0000/g, "");
+    const text = (await readResponseBodyCapped(res, maxBytes)).toString("utf8").replaceAll("\0", "");
     const etag = res.headers.get("etag");
     const lastMod = res.headers.get("last-modified");
     return { text, version: etag ?? lastMod ?? new Date().toISOString() };
   }
   const raw = await fs.readFile(filePath, "utf8");
-  const text = raw.replace(/\u0000/g, "");
-  const version = opts && "gitSha" in opts ? opts.gitSha ?? null : await gitHead(entry.location);
+  const text = raw.replaceAll("\0", "");
+  const version = opts && "gitSha" in opts ? (opts.gitSha ?? null) : await gitHead(entry.location, opts?.gitEnv);
   return { text, version };
-}
-
-function skipLocal(entry: SourceEntry): "env" | "missing" | null {
-  if (entry.kind !== "local") return null;
-  if (process.env.JEB_SOURCES_SKIP_LOCAL === "1") return "env";
-  return null;
 }
 
 async function localPathExists(location: string): Promise<boolean> {
@@ -248,11 +247,20 @@ async function localPathExists(location: string): Promise<boolean> {
   }
 }
 
+type IngestOptions = {
+  full: boolean;
+  metrics: IngestMetrics;
+  gate?: EvaluateGate;
+  gitEnv?: GitEnvironment;
+  skipLocal?: boolean;
+  collection?: { maxItems?: number; nexusUrl?: string; appUrl?: string };
+};
+
 export async function ingestSource(
   store: KnowledgeStore,
   entry: SourceEntry,
   embedder: Embedder,
-  opts: { full: boolean; metrics: IngestMetrics; gate?: EvaluateGate },
+  opts: IngestOptions,
 ): Promise<void> {
   // An explicit manifest revocation also applies to previously indexed chunks.
   // Leave the last successful index intact when a public source is unavailable.
@@ -272,8 +280,7 @@ export async function ingestSource(
     return;
   }
 
-  const localSkip = skipLocal(entry);
-  if (localSkip === "env") {
+  if (entry.kind === "local" && opts.skipLocal) {
     log.warn({ source: entry.id }, "skipping local knowledge source (JEB_SOURCES_SKIP_LOCAL)");
     opts.metrics.skippedMissingLocal += 1;
     return;
@@ -286,7 +293,10 @@ export async function ingestSource(
 
   if (entry.kind === "pubky-collection") {
     const unavailable: string[] = [];
-    const items = await loadCollectionDocuments(entry, { onUnavailable: (path) => unavailable.push(path) });
+    const items = await loadCollectionDocuments(entry, {
+      ...opts.collection,
+      onUnavailable: (path) => unavailable.push(path),
+    });
     await ingestPreparedDocs(
       store,
       entry,
@@ -325,7 +335,7 @@ export async function ingestSource(
   let workEntry = entry;
   try {
     if (entry.kind === "git") {
-      gitClone = await cloneGitSource(entry);
+      gitClone = await cloneGitSource(entry, opts.gitEnv);
       workEntry = { ...entry, location: gitClone.dir };
     }
     await ingestResolvedSource(store, entry, workEntry, embedder, opts, gitClone?.sha ?? null);
@@ -346,7 +356,7 @@ async function ingestPreparedDocs(
   store: KnowledgeStore,
   catalog: SourceEntry,
   embedder: Embedder,
-  opts: { full: boolean; metrics: IngestMetrics; gate?: EvaluateGate },
+  opts: IngestOptions,
   docs: PreparedDoc[],
   unavailable: readonly string[] = [],
 ): Promise<void> {
@@ -429,7 +439,7 @@ async function ingestResolvedSource(
   catalog: SourceEntry,
   filesRoot: SourceEntry,
   embedder: Embedder,
-  opts: { full: boolean; metrics: IngestMetrics; gate?: EvaluateGate },
+  opts: IngestOptions,
   gitSha: string | null,
 ): Promise<void> {
   assertDimension(null, embedder.dim, embedder.modelId);
@@ -438,8 +448,7 @@ async function ingestResolvedSource(
   await store.upsertSource(catalog, embedder.modelId, embedder.dim);
   opts.metrics.sources += 1;
   const files = await listSourceFiles(filesRoot);
-  const resolvedGitSha =
-    gitSha ?? (filesRoot.kind === "http" ? null : await gitHead(filesRoot.location));
+  const resolvedGitSha = gitSha ?? (filesRoot.kind === "http" ? null : await gitHead(filesRoot.location, opts.gitEnv));
   const kept: string[] = [];
   for (const file of files) {
     const pathGate = evaluate(file.path, null, catalog.confidentiality);

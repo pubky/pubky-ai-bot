@@ -1,5 +1,8 @@
+import { registerScrubEnvironment } from "@pubky/bot-kit/security/secret-scrub";
 import { databaseName, pinSuiteDatabaseEnv, suiteDatabaseName } from "./helpers/suite-database.js";
 
+// Integration tests can call app modules directly without their startup code.
+registerScrubEnvironment(process.env);
 const url = pinSuiteDatabaseEnv();
 const name = databaseName(url);
 if (name !== suiteDatabaseName()) {

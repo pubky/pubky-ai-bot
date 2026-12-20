@@ -126,8 +126,16 @@ export const ENV_SECRET_MIN_LEN = 8;
  */
 export const ENV_SECRET_PARTIAL_MIN_LEN = 16;
 
+// Each process supplies its own live credential source before any screening.
+// A missing registration must never silently turn off value-based checks.
+let scrubEnvironment: NodeJS.ProcessEnv | undefined;
+
+export function registerScrubEnvironment(env: NodeJS.ProcessEnv): void {
+  scrubEnvironment = env;
+}
+
 // Match the key the signer actually loaded, even if its mount changes later.
-// Never export its value through process.env or open a key file during a scan.
+// Never export its value through the environment or open a key file during a scan.
 let fileKeyHex: string | undefined;
 
 export function registerFileSigningKey(hex: string): void {
@@ -143,7 +151,7 @@ export function registerDispatchedInvitation(token: string): void {
 }
 
 function signingKeyHex(env: NodeJS.ProcessEnv): string | undefined {
-  return env.PUBKY_BOT_SECRET_KEY_HEX?.trim() || (env === process.env ? fileKeyHex : undefined);
+  return env.PUBKY_BOT_SECRET_KEY_HEX?.trim() || (env === scrubEnvironment ? fileKeyHex : undefined);
 }
 
 interface ConfiguredSecret {
@@ -152,7 +160,7 @@ interface ConfiguredSecret {
 }
 
 /**
- * Configured secret values from the given env (default: this process's env).
+ * Configured secret values from the given env.
  * Raw values are retained in module memory only for substring matching and
  * redaction spans; they never leave the module.
  */
@@ -169,7 +177,7 @@ function configuredSecrets(env: NodeJS.ProcessEnv): ConfiguredSecret[] {
     seen.add(raw);
     out.push({ rule: name === "JEB_SIGNUP_TOKEN" ? "signup_token" : "env_secret", raw });
   }
-  if (env === process.env && dispatchedInvitation && !seen.has(dispatchedInvitation)) {
+  if (env === scrubEnvironment && dispatchedInvitation && !seen.has(dispatchedInvitation)) {
     out.push({ rule: "signup_token", raw: dispatchedInvitation });
   }
   return out;
@@ -601,7 +609,8 @@ function disabledScrubRules(opts: ScrubOptions | undefined, env: NodeJS.ProcessE
 function scanInternal(text: string, opts: ScrubOptions | undefined, toolResults: boolean): InternalHit[] {
   if (!text) return [];
   const t = normalizeForScan(text);
-  const env = opts?.env ?? process.env;
+  const env = opts?.env ?? scrubEnvironment;
+  if (!env) throw new Error("Secret screening requires a configured environment");
   let hits: InternalHit[] = [];
   if (toolResults) {
     const hex = scanHex64Shape(t);
@@ -646,7 +655,7 @@ function toScanResult(internal: InternalHit[]): ScanResult {
  * Value-matched rules only — no 64-hex or bearer shape blocking (txids,
  * pubkeys, digests, and RFC example tokens are legitimate content here).
  * `opts.env` overrides the env whose configured secret values and key
- * material are matched; defaults to `process.env`. `opts.disabledRules`
+ * material are matched; defaults to the registered application environment. `opts.disabledRules`
  * overrides the JEB_SCRUB_DISABLED_RULES emergency valve.
  */
 export function scanForSecrets(text: string, opts?: ScrubOptions): ScanResult {

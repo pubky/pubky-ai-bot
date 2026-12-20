@@ -34,21 +34,21 @@ export interface CollectionItemDoc {
   version: string;
 }
 
-export function collectionMaxItems(): number {
-  const raw = process.env.JEB_COLLECTION_MAX_ITEMS?.trim();
+export function collectionMaxItems(value?: string): number {
+  const raw = value?.trim();
   if (!raw) return COLLECTION_MAX_ITEMS_DEFAULT;
   const n = Number(raw);
   if (!Number.isFinite(n) || n < 1) return COLLECTION_MAX_ITEMS_DEFAULT;
   return Math.floor(n);
 }
 
-export function defaultNexusUrl(entry: SourceEntry): string {
-  const raw = entry.nexus?.trim() || process.env.JEB_NEXUS_URL?.trim() || "https://nexus.pubky.app";
+export function defaultNexusUrl(entry: SourceEntry, nexusUrl?: string): string {
+  const raw = entry.nexus?.trim() || nexusUrl?.trim() || "https://nexus.pubky.app";
   return new URL(raw).origin;
 }
 
-export function appCiteUrl(author: string, postId: string): string {
-  const base = (process.env.JEB_APP_URL?.trim() || "https://pubky.app").replace(/\/$/, "");
+export function appCiteUrl(author: string, postId: string, appUrl?: string): string {
+  const base = (appUrl?.trim() || "https://pubky.app").replace(/\/$/, "");
   return `${base}/post/${author}/${postId}`;
 }
 
@@ -71,7 +71,8 @@ async function fetchPostView(nexusOrigin: string, uri: string, timeoutMs: number
     }
     throw error;
   });
-  if (status >= 500 || status === 408 || status === 429) throw new CollectionReadUnavailable(`nexus post HTTP ${status}`);
+  if (status >= 500 || status === 408 || status === 429)
+    throw new CollectionReadUnavailable(`nexus post HTTP ${status}`);
   if (status !== 200) throw new Error(`nexus post HTTP ${status} ${uri}`);
   const view = parsePostView(body);
   if (!view || !samePost(view.details.uri, uri)) throw new Error(`Invalid Nexus post response for ${uri}`);
@@ -99,13 +100,21 @@ async function mapLimit<T, R>(
 
 export async function loadCollectionDocuments(
   entry: SourceEntry,
-  opts?: { timeoutMs?: number; maxItems?: number; deadlineMs?: number; concurrency?: number; onUnavailable?: (path: string) => void },
+  opts?: {
+    nexusUrl?: string;
+    appUrl?: string;
+    timeoutMs?: number;
+    maxItems?: number;
+    deadlineMs?: number;
+    concurrency?: number;
+    onUnavailable?: (path: string) => void;
+  },
 ): Promise<CollectionItemDoc[]> {
   const timeoutMs = opts?.timeoutMs ?? HTTP_COLLECTION_TIMEOUT_MS;
   const maxItems = opts?.maxItems ?? collectionMaxItems();
   const deadline = Date.now() + (opts?.deadlineMs ?? COLLECTION_SOURCE_DEADLINE_MS);
   const concurrency = opts?.concurrency ?? COLLECTION_CONCURRENCY;
-  const nexus = defaultNexusUrl(entry);
+  const nexus = defaultNexusUrl(entry, opts?.nexusUrl);
   const collection = await fetchPostView(nexus, entry.location, timeoutMs);
   if (collection.details.kind !== "collection") {
     throw new Error(`expected collection kind, got ${collection.details.kind}`);
@@ -118,10 +127,7 @@ export async function loadCollectionDocuments(
     throw new Error("collection content must contain post URI strings or items with a uri field");
   }
   if (items.length > maxItems) {
-    log.warn(
-      { source: entry.id, total: items.length, cap: maxItems },
-      "collection item list truncated",
-    );
+    log.warn({ source: entry.id, total: items.length, cap: maxItems }, "collection item list truncated");
     items = items.slice(0, maxItems);
   }
   const seen = new Set<string>();
@@ -185,7 +191,7 @@ export async function loadCollectionDocuments(
       path,
       title,
       text: `# ${title}\n\n${body}`,
-      sourceUrl: appCiteUrl(author, postId),
+      sourceUrl: appCiteUrl(author, postId, opts?.appUrl),
       author,
       version: String(view.details.indexed_at),
     } satisfies CollectionItemDoc;

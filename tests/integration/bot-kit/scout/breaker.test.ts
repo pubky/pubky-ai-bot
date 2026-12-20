@@ -47,13 +47,11 @@ describe("scout circuit breaker (D4)", () => {
   });
 
   it("closes after cooldown and logs a successful path", () => {
-    process.env.JEB_SCOUT_BREAKER_FAILURES = "2";
-    process.env.JEB_SCOUT_BREAKER_WINDOW_MS = "60000";
-    process.env.JEB_SCOUT_BREAKER_COOLDOWN_MS = "1";
+    const limits = { failures: 2, windowMs: 60_000, cooldownMs: 1 };
     let now = 1_000_000;
     const breaker = new ScoutCircuitBreaker(() => now);
-    breaker.noteOutcome(false);
-    breaker.noteOutcome(false);
+    breaker.noteOutcome(false, limits);
+    breaker.noteOutcome(false, limits);
     expect(breaker.blocked()).toBe(true);
     now += 1;
     expect(breaker.blocked()).toBe(false);

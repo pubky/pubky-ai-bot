@@ -49,7 +49,7 @@ export const redactPaths = [
 ] as const;
 
 export const log = pino({
-  level: process.env.JEB_LOG_LEVEL ?? "info",
+  level: "info",
   redact: {
     paths: [...redactPaths],
     remove: true,

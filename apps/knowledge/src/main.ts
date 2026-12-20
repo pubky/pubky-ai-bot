@@ -3,6 +3,8 @@ import { SHUTDOWN_GRACE_MS } from "@pubky/bot-kit/shutdown";
 import { knowledgeConfigFromEnv, startKnowledge } from "./service.js";
 import { KnowledgeStartupError } from "./startup-error.js";
 
+log.level = process.env.JEB_LOG_LEVEL ?? "info";
+
 async function main(): Promise<void> {
   const config = knowledgeConfigFromEnv();
   const service = await startKnowledge(config);
