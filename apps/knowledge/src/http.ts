@@ -10,6 +10,7 @@ import { retrieveKnowledge } from "@pubky/bot-kit/knowledge/retrieve";
 import { KnowledgeStore } from "@pubky/bot-kit/knowledge/store";
 import type { RetrievalResult } from "@pubky/bot-kit/knowledge/types";
 import { assertReadOnly } from "./read-only.js";
+import { KnowledgeStartupError } from "./startup-error.js";
 
 export const KNOWLEDGE_PATH = "/internal/knowledge/retrieve";
 export const KNOWLEDGE_DEADLINE_MS = 2_500;
@@ -180,10 +181,10 @@ export function publicKnowledgePayload(result: RetrievalResult): RemoteKnowledge
 }
 export function assertKnowledgeEndpointConfig(token: string | undefined, privateHost: string | undefined): void {
   if (!token || Buffer.byteLength(token, "utf8") < 32) {
-    throw new Error("PUBCHI_KNOWLEDGE_TOKEN must be at least 32 bytes");
+    throw new KnowledgeStartupError("invalid_token");
   }
   if (!privateHost || !/^[a-z0-9][a-z0-9._-]*$/i.test(privateHost)) {
-    throw new Error("JEB_KNOWLEDGE_PRIVATE_HOST must be a hostname without scheme, port or path");
+    throw new KnowledgeStartupError("invalid_private_host");
   }
 }
 

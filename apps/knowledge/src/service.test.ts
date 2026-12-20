@@ -3,6 +3,7 @@ import { disposeLocalEmbeddings, warmLocalEmbeddings } from "@pubky/bot-kit/know
 import { knowledgeProbeOrigin } from "./address.js";
 import { assertReadOnly } from "./read-only.js";
 import { knowledgeConfigFromEnv, startKnowledge } from "./service.js";
+import { KnowledgeStartupError } from "./startup-error.js";
 
 vi.mock("./read-only.js", () => ({ assertReadOnly: vi.fn<typeof assertReadOnly>() }));
 vi.mock("@pubky/bot-kit/knowledge/embed", async (importOriginal) => ({
@@ -107,15 +108,19 @@ describe("knowledge service configuration", () => {
 
 describe("knowledge service lifecycle", () => {
   it("closes the pool without warming or listening if the database role is unsafe", async () => {
-    vi.mocked(assertReadOnly).mockRejectedValueOnce(new Error("unsafe login"));
-    await expect(startKnowledge({ ...knowledgeConfigFromEnv(), port: 0 })).rejects.toThrow("unsafe login");
+    vi.mocked(assertReadOnly).mockRejectedValueOnce(new KnowledgeStartupError("unsafe_database_role"));
+    await expect(startKnowledge({ ...knowledgeConfigFromEnv(), port: 0 })).rejects.toMatchObject({
+      reason: "unsafe_database_role",
+    });
     expect(warmLocalEmbeddings).not.toHaveBeenCalled();
     expect(vi.mocked(assertReadOnly).mock.calls[0]?.[0].ended).toBe(true);
   });
 
   it("does not serve traffic if the local embedder cannot load", async () => {
     vi.mocked(warmLocalEmbeddings).mockRejectedValueOnce(new Error("missing embedding files"));
-    await expect(startKnowledge({ ...knowledgeConfigFromEnv(), port: 0 })).rejects.toThrow("missing embedding files");
+    await expect(startKnowledge({ ...knowledgeConfigFromEnv(), port: 0 })).rejects.toMatchObject({
+      reason: "embedding_warmup",
+    });
     expect(disposeLocalEmbeddings).toHaveBeenCalledTimes(1);
     expect(vi.mocked(assertReadOnly).mock.calls[0]?.[0].ended).toBe(true);
   });

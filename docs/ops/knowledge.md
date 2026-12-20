@@ -70,6 +70,14 @@ do not require the bearer. A readiness failure returns 503. Routing must
 respect this signal. Also verify an authenticated retrieval so that the
 corpus and embedding provider are exercised.
 
+If startup fails, check the `reason` field in the `Knowledge startup failed`
+log. `forbidden_credentials` includes empty variables. `database_check` means
+the connection or privilege query failed. `unsafe_database_role` means the
+query ran and rejected the login. For `embedding_config`, check the provider
+settings. For `embedding_warmup`, verify the local model cache. For
+`listener`, check that the configured address and port are available.
+The service omits credentials, file paths and driver messages from these logs.
+
 ## Rollout
 
 1. If Pubchi currently calls Jeb's legacy endpoint, keep it running while

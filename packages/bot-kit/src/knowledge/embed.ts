@@ -101,7 +101,7 @@ export function embedThreads(): number {
 function knowledgeUnavailable(reason: string): KnowledgeUnavailableError {
   if (!unavailableLogged) {
     unavailableLogged = true;
-    log.warn({ err: reason }, `embeddings unavailable: ${reason}`);
+    log.warn({ event: "embedding_load_failed" }, "Local embeddings unavailable");
   }
   return new KnowledgeUnavailableError(reason);
 }

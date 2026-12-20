@@ -1,4 +1,5 @@
 import type pg from "pg";
+import { KnowledgeStartupError } from "./startup-error.js";
 
 // A read-only transaction default alone can be turned off by the client. Verify
 // effective privileges as well, including grants inherited from PUBLIC.
@@ -42,5 +43,5 @@ export async function assertReadOnly(pool: pg.Pool): Promise<void> {
       ) AS safe
     FROM pg_roles AS r WHERE rolname = current_user
   `);
-  if (result.rows[0]?.safe !== true) throw new Error("Knowledge requires a dedicated read-only corpus login");
+  if (result.rows[0]?.safe !== true) throw new KnowledgeStartupError("unsafe_database_role");
 }
