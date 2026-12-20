@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { matchingSource, stubSearch } from "../../../tests/helpers/knowledge-search.js";
 import type { Config } from "./config.js";
 import { Store } from "./db.js";
 import { FALLBACK_KIND } from "./fallback.js";
@@ -101,6 +102,7 @@ async function freshJob(
 describe("guaranteed fallback reply", () => {
   let store: Store;
   afterEach(async () => {
+    vi.restoreAllMocks();
     await store?.close();
   });
 
@@ -156,11 +158,8 @@ describe("guaranteed fallback reply", () => {
     }
   });
 
-  async function runModelFailure(
-    id: string,
-    status: number,
-    extra: Partial<Config>,
-  ): Promise<{ models: unknown[]; pubs: number; reason: string | null | undefined }> {
+  async function runModelFailure(id: string, status: number, extra: Partial<Config>, searchResult = matchingSource()) {
+    stubSearch(searchResult);
     const uri = post(USER, id);
     const leaf = view(USER, id, `what is pubky ${BOT}`);
     const fake = await startFakeOpenAI({
@@ -200,14 +199,15 @@ describe("guaranteed fallback reply", () => {
         BOT,
         job,
       );
-      const pubs = await store.pool.query<{ n: number }>(
-        `SELECT COUNT(*)::int AS n FROM publish_requests WHERE mention_key = $1 AND status IN ('queued', 'retry', 'publishing', 'published')`,
+      const pubs = await store.pool.query<{ content: string }>(
+        `SELECT content FROM publish_requests WHERE mention_key = $1 AND status IN ('queued', 'retry', 'publishing', 'published')`,
         [uri],
       );
       // The weekly feedback classifier calls the model (without tools) before the answer does.
       return {
         models: fake.bodies.filter((b) => Boolean(b.tools)).map((b) => b.model),
-        pubs: pubs.rows[0]?.n ?? 0,
+        pubs: pubs.rows.length,
+        content: pubs.rows[0]?.content,
         reason: (await store.get(uri))?.fallback_reason,
       };
     } finally {
@@ -215,6 +215,23 @@ describe("guaranteed fallback reply", () => {
       await new Promise<void>((r) => fake.server.close(() => r()));
     }
   }
+
+  it("queues only the safe reply when required Knowledge is unavailable", async () => {
+    const out = await runModelFailure(
+      "FALLBACKKNOW1",
+      429,
+      { modelFallback: "kimi-k3" },
+      {
+        error: "knowledge unavailable",
+        reason: "private error",
+      },
+    );
+    expect(out.models).toEqual([]);
+    expect(out.pubs).toBe(1);
+    expect(out.content).toContain("couldn't check my sources");
+    expect(out.content).not.toContain("private error");
+    expect(out.reason).toBeNull();
+  });
 
   it("primary and fallback both 429: one primary+fallback pair, then exactly one canned reply", async () => {
     const out = await runModelFailure("FALLBACK42901", 429, { model: "kimi-k3.1-pro", modelFallback: "kimi-k3" });

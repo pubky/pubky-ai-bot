@@ -122,7 +122,7 @@ export interface AnswerResult {
 const ZERO_PHASE: PhaseMs = { knowledge: 0, tools: 0, model: 0, compose: 0 };
 
 const COMPOSE_FROM_EVIDENCE = "Compose from the evidence gathered so far; say what you could not check.";
-const DETERMINISTIC_COMPOSE = "I gathered evidence, but answer composition failed or timed out. Please retry.";
+const DETERMINISTIC_COMPOSE = "I couldn't finish the answer. Please try again.";
 
 function abortError(): Error {
   return Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -609,9 +609,17 @@ export async function answerMention(
     if (result.budgetExhausted) {
       log.warn({ budget_exhausted: true }, "answer budget exhausted; composing from evidence");
     }
-    if (!result.text && !result.hasEvidence) throw new Error("no evidence and no text");
+    const knowledgeFallback =
+      result.outcome === "knowledge_empty"
+        ? "I couldn't find a matching source. Could you rephrase the question?"
+        : result.outcome === "knowledge_unavailable"
+          ? "I couldn't check my sources right now. Please try again later."
+          : undefined;
+    const replyText = knowledgeFallback ?? result.text;
+    if (!replyText && !result.hasEvidence) throw new Error("no evidence and no text");
     const composeStarted = Date.now();
-    const composed = composeReply(result.text, modes, sources, {
+    // Keep the original thread for audit, but never cite the question as proof of its answer.
+    const composed = composeReply(replyText, modes, knowledgeFallback ? [] : sources, {
       quotaPrefix,
       longFormFooter: persona?.longFormFooter,
     });
@@ -642,7 +650,7 @@ export async function answerMention(
       violations: composed.violations,
       phaseMs: { knowledge: result.knowledgeMs, tools: result.toolsMs, model: modelMs, compose: composeMs },
       visualReservation,
-      interactionPostUris: explicitInteractionUrisFromAnswer(result.text),
+      interactionPostUris: explicitInteractionUrisFromAnswer(replyText),
       textReservation,
     };
   } catch (error) {
