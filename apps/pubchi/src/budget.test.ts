@@ -362,10 +362,26 @@ describe("postgres token budget", () => {
     }
   });
 
-  it.each(["resize", "refund", "settle"] as const)(
-    "allows a queued refund when %s failed to acquire a connection",
-    async (operation) => {
-      const tenant = testTenant({ owner: `checkout-${operation}-${Date.now()}` });
+  function databaseError(code?: string) {
+    return Object.assign(new pg.DatabaseError(code ?? "missing SQLSTATE", 0, "error"), { code });
+  }
+
+  const refused = Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
+  const rejectedWrites = [
+    ["resize", refused],
+    ["refund", refused],
+    ["settle", refused],
+    ["settle", databaseError("42501")],
+    ["settle", databaseError("42P01")],
+    ["resize", databaseError("22003")],
+    ["resize", databaseError("25006")],
+    ["refund", databaseError("55P03")],
+    ["refund", databaseError("53100")],
+  ] as const;
+  it.each(rejectedWrites)(
+    "allows a queued refund when %s fails with %s and preserves earlier spend",
+    async (operation, error) => {
+      const tenant = testTenant({ owner: `rejected-${operation}-${Date.now()}` });
       const key = ownerBudgetKey(tenant.owner);
       const keys = [key, `${key}:signer:${TEST_OWNER}`];
       const checkout = vi.fn<() => Promise<pg.PoolClient>>(() => pool.connect());
@@ -374,22 +390,37 @@ describe("postgres token budget", () => {
         { dailyCeiling: 30, perRequestCap: 10 },
       );
       try {
+        // A zero baseline would hide an excessive refund behind GREATEST(0, ...).
+        const previous = await budget.reserve(tenant, 10, TEST_OWNER);
+        if (!previous.ok) throw new Error("reservation failed");
+        await budget.settle(previous.reservation);
         const reserved = await budget.reserve(tenant, 10, TEST_OWNER);
         if (!reserved.ok) throw new Error("reservation failed");
         const original = reserved.reservation;
         const handle = operation === "resize" ? original : await budget.resize(original, 4);
-        const refused = Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
-        checkout.mockRejectedValueOnce(refused);
+        if (error === refused) {
+          checkout.mockRejectedValueOnce(error);
+        } else {
+          checkout.mockResolvedValueOnce(
+            Object.assign(new pg.Client(), {
+              query: vi.fn<() => Promise<pg.QueryResult>>().mockRejectedValueOnce(error),
+              release: vi.fn<pg.PoolClient["release"]>(),
+            }),
+          );
+        }
         const write = operation === "resize" ? budget.resize(handle, 0) : budget[operation](handle);
         const refund = budget.refund(original);
-        await expect(write).rejects.toMatchObject({ phase: "checkout", cause: refused });
+        await expect(write).rejects.toMatchObject({ phase: error === refused ? "checkout" : "query", cause: error });
         await refund;
+        await budget.refund(handle);
+        await budget.settle(original);
         const balances = await pool.query(
           "SELECT reserved::int AS n FROM pubchi_budget_day WHERE mention_key = ANY($1)",
           [keys],
         );
-        expect(balances.rows).toEqual([{ n: 0 }, { n: 0 }]);
-        expect((await pool.query("SELECT 1 FROM token_usage WHERE mention_key = $1", [key])).rowCount).toBe(0);
+        expect(balances.rows).toEqual([{ n: 10 }, { n: 10 }]);
+        const usage = await pool.query("SELECT total_tokens AS n FROM token_usage WHERE mention_key = $1", [key]);
+        expect(usage.rows).toEqual([{ n: 10 }]);
       } finally {
         await pool.query("DELETE FROM token_usage WHERE mention_key = $1", [key]);
         await pool.query("DELETE FROM pubchi_budget_day WHERE mention_key = ANY($1)", [keys]);
@@ -397,15 +428,26 @@ describe("postgres token budget", () => {
     },
   );
 
-  it.each(["resize", "refund", "settle"] as const)(
-    "does not replay a committed %s after losing its acknowledgement",
-    async (operation) => {
+  // The same error as a checkout failure cannot justify replay after dispatch.
+  const lostAcknowledgements = [
+    ["resize", refused],
+    ["refund", refused],
+    ["settle", refused],
+    ["settle", databaseError("08006")],
+    ["settle", databaseError("40003")],
+    ["settle", databaseError("57P01")],
+    ["settle", databaseError("58000")],
+    ["settle", databaseError("XX000")],
+    ["settle", databaseError()],
+    ["settle", Object.assign(new Error("not a Postgres response"), { code: "42501" })],
+  ] as const;
+  it.each(lostAcknowledgements)(
+    "does not replay a committed %s after losing its acknowledgement (%s)",
+    async (operation, lost) => {
       const tenant = testTenant({ owner: `lost-ack-${operation}-${Date.now()}` });
       const key = ownerBudgetKey(tenant.owner);
       const keys = [key, `${key}:signer:${TEST_OWNER}`];
       const checkout = vi.fn<() => Promise<pg.PoolClient>>(() => pool.connect());
-      // The same error code as a checkout failure cannot justify replay after dispatch.
-      const lost = Object.assign(new Error("connection lost after commit"), { code: "ECONNREFUSED" });
       const interrupted = Object.assign(new pg.Client(), {
         query: async (sql: string, params: unknown[]) => {
           await pool.query(sql, params);

@@ -299,12 +299,18 @@ export function postgresTokenBudget(
       } catch (error) {
         // Checkout failed before any statement could have reached Postgres.
         if (error instanceof BudgetWriteError && error.phase === "checkout") throw error;
-        // A lost acknowledgement can follow a committed UPDATE or INSERT.
-        // Releasing the same tokens again could erase another request's spend.
-        // Retry only explicit statement failures or confirmed transaction rollbacks.
+        // Each write is one statement. A rejection leaves the reservation refundable,
+        // but a lost acknowledgement can follow a commit. Replaying that write
+        // could erase another request's spend.
         const code = error instanceof BudgetWriteError ? error.sqlstate : undefined;
-        const rolledBack = code?.startsWith("23") || code === "40001" || code === "40P01" || code === "57014";
-        if (!rolledBack) state.phase = "uncertain";
+        const unknownOutcome =
+          !code ||
+          code.startsWith("08") ||
+          code === "40003" ||
+          code.startsWith("57P") ||
+          code.startsWith("58") ||
+          code.startsWith("XX");
+        if (unknownOutcome) state.phase = "uncertain";
         throw error;
       }
     });
