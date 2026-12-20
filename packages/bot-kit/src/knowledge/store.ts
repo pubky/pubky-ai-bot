@@ -1,12 +1,13 @@
 import pg from "pg";
-import { LOCAL_EMBED_DIM, type RetrievalResult, type SourceEntry, type SourceKind, type SourceStatus } from "./types.js";
-import { toSqlVector } from "./embed.js";
 import {
-  EMPTY_QUERY_EXPANSION,
-  GENERIC_HISTORICAL_CUE,
-  extraTsquery,
-  type QueryExpansionConfig,
-} from "./query.js";
+  LOCAL_EMBED_DIM,
+  type RetrievalResult,
+  type SourceEntry,
+  type SourceKind,
+  type SourceStatus,
+} from "./types.js";
+import { toSqlVector } from "./embed.js";
+import { EMPTY_QUERY_EXPANSION, GENERIC_HISTORICAL_CUE, extraTsquery, type QueryExpansionConfig } from "./query.js";
 
 /** Retrieval score multiplier applied to chunks flagged suspect_injection at ingest (F-03). */
 export const SUSPECT_SCORE_FACTOR = 0.25;
@@ -61,10 +62,21 @@ export const EMPTY_RETRIEVAL_CONFIG: RetrievalConfig = {
   pathBoosts: [],
 };
 
+interface DocumentChunk {
+  content: string;
+  ordinal: number;
+  hash: string;
+  embedding: number[];
+  metadata: unknown;
+}
+
 export class KnowledgeStore {
   readonly retrieval: RetrievalConfig;
 
-  constructor(readonly pool: pg.Pool, retrieval: RetrievalConfig = EMPTY_RETRIEVAL_CONFIG) {
+  constructor(
+    readonly pool: pg.Pool,
+    retrieval: RetrievalConfig = EMPTY_RETRIEVAL_CONFIG,
+  ) {
     this.retrieval = retrieval;
   }
 
@@ -110,7 +122,10 @@ export class KnowledgeStore {
     );
   }
 
-  async listDocumentsIngestedSince(since: Date, limit = 40): Promise<
+  async listDocumentsIngestedSince(
+    since: Date,
+    limit = 40,
+  ): Promise<
     Array<{
       source_id: string;
       path: string;
@@ -152,42 +167,62 @@ export class KnowledgeStore {
     return r.rows[0]?.content_hash ?? null;
   }
 
-  async upsertDocument(row: {
-    sourceId: string;
-    path: string;
-    sourceUrl: string | null;
-    version: string | null;
-    contentHash: string;
-  }): Promise<number> {
-    const r = await this.pool.query<{ id: string }>(
-      `INSERT INTO knowledge_documents (source_id, path, source_url, version, content_hash, ingested_at)
-       VALUES ($1,$2,$3,$4,$5, now())
-       ON CONFLICT (source_id, path) DO UPDATE SET
-         source_url = EXCLUDED.source_url,
-         version = EXCLUDED.version,
-         content_hash = EXCLUDED.content_hash,
-         ingested_at = now()
-       RETURNING id`,
-      [row.sourceId, row.path, row.sourceUrl, row.version, row.contentHash],
-    );
-    return Number(r.rows[0].id);
-  }
-
-  async replaceChunks(
-    documentId: number,
-    chunks: Array<{ content: string; ordinal: number; hash: string; embedding: number[]; metadata: unknown }>,
+  /** A matching hash lets incremental ingest skip the document, so commit it with every chunk. */
+  async replaceDocument(
+    row: {
+      sourceId: string;
+      path: string;
+      sourceUrl: string | null;
+      version: string | null;
+      contentHash: string;
+    },
+    chunks: readonly DocumentChunk[],
   ): Promise<void> {
-    await this.pool.query("DELETE FROM knowledge_chunks WHERE document_id = $1", [documentId]);
-    if (chunks.length === 0) return;
     for (const c of chunks) {
       if (c.embedding.length !== LOCAL_EMBED_DIM) {
         throw new Error(`dimension mismatch: chunk embedding ${c.embedding.length}`);
       }
     }
+    const client = await this.pool.connect();
+    let discard = false;
+    try {
+      await client.query("BEGIN");
+      const result = await client.query<{ id: string }>(
+        `INSERT INTO knowledge_documents (source_id, path, source_url, version, content_hash, ingested_at)
+         VALUES ($1,$2,$3,$4,$5, now())
+         ON CONFLICT (source_id, path) DO UPDATE SET
+           source_url = EXCLUDED.source_url,
+           version = EXCLUDED.version,
+           content_hash = EXCLUDED.content_hash,
+           ingested_at = now()
+         RETURNING id`,
+        [row.sourceId, row.path, row.sourceUrl, row.version, row.contentHash],
+      );
+      const documentId = result.rows[0].id;
+      await client.query("DELETE FROM knowledge_chunks WHERE document_id = $1", [documentId]);
+      await this.insertChunks(client, documentId, chunks);
+      await client.query("COMMIT");
+    } catch (error) {
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        discard = true;
+      }
+      throw error;
+    } finally {
+      client.release(discard);
+    }
+  }
+
+  private async insertChunks(
+    client: pg.PoolClient,
+    documentId: string,
+    chunks: readonly DocumentChunk[],
+  ): Promise<void> {
     const BATCH_SIZE = 100;
     for (let offset = 0; offset < chunks.length; offset += BATCH_SIZE) {
       const batch = chunks.slice(offset, offset + BATCH_SIZE);
-      await this.pool.query(
+      await client.query(
         `INSERT INTO knowledge_chunks (document_id, ordinal, content, embedding, metadata, content_hash)
          SELECT $1, u.ordinal, u.content, u.embedding::vector, u.metadata::jsonb, u.content_hash
          FROM unnest($2::int[], $3::text[], $4::text[], $5::text[], $6::text[])
@@ -195,7 +230,7 @@ export class KnowledgeStore {
         [
           documentId,
           batch.map((c) => c.ordinal),
-          batch.map((c) => c.content.replace(/\u0000/g, "")),
+          batch.map((c) => c.content.replaceAll("\0", "")),
           batch.map((c) => toSqlVector(c.embedding)),
           batch.map((c) => JSON.stringify(c.metadata)),
           batch.map((c) => c.hash),
@@ -491,7 +526,10 @@ function queryPathBoost(query: string, sourceUrl: string | null, rules: PathBoos
   const GENERIC_LEAVES = new Set(["readme", "index", "license", "changelog"]);
   let b = 1;
   if (GENERIC_LEAVES.has(ln)) {
-    const segs = sourceUrl.toLowerCase().split("/").filter((p) => p && p !== leaf.toLowerCase());
+    const segs = sourceUrl
+      .toLowerCase()
+      .split("/")
+      .filter((p) => p && p !== leaf.toLowerCase());
     if (segs.some((p) => p.length >= 4 && qn.includes(compact(p)))) b *= 1.75;
   } else if (ln.length >= 3 && qn.includes(ln)) b *= 1.9;
   else if (ln.length >= 8) {
