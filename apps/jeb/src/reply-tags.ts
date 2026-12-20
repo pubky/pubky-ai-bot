@@ -116,7 +116,7 @@ export async function putReplyTags(
   transport: Transport,
   replyUri: string,
   labels: string[],
-  opts?: { stopping?: () => boolean },
+  opts?: { stopping?: () => boolean; onProgress?: () => void },
 ): Promise<string[]> {
   return enginePutReplyTags(transport, replyUri, labels, opts);
 }

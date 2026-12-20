@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { prepareWrite, writePrepared, type PostWrite } from "./engine/publish/post-write.js";
 import type { Transport } from "./homeserver.js";
 
@@ -87,7 +87,10 @@ describe("reconciliation of a v0 write after the account migrates", () => {
     const { home, objects, writes, migrate } = fixture();
     const target = await migrate(noteWrite, note);
     objects.set(subsequent, bytes({ ...note, content: "later edit" }));
-    expect((await writePrepared(home, noteWrite, target, true)).path).toBe(initial);
+    const onProgress = vi.fn<() => void>();
+    expect((await writePrepared(home, noteWrite, target, true, undefined, onProgress)).path).toBe(initial);
+    // Epoch, legacy post, migrated revision, attachment descriptor and blob.
+    expect(onProgress).toHaveBeenCalledTimes(5);
     expect(writes).toEqual([`/pub/pubky.app/posts/${id}`]);
   });
 

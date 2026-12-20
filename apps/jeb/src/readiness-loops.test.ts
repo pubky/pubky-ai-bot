@@ -14,6 +14,7 @@ import * as health from "./health.js";
 import * as reasonLoop from "./engine/queue/reason-loop.js";
 import { runReason } from "./reason.js";
 import { Store } from "./db.js";
+import { log } from "./log.js";
 import type { Config } from "./config.js";
 import type { HandledMentionRow } from "./engine/ingest.js";
 import * as reservations from "./visual-token-reservation.js";
@@ -52,6 +53,7 @@ async function startLoop(role: "ingest" | "publish") {
   const hooks: Partial<PublishHooks> = {
     envSwitchOn: () => false,
     tagVocabulary: [],
+    tagMaxAttempts: 3,
     isArtifactTagLabel: () => true,
     incrementAuthFailed: vi.fn<PublishHooks["incrementAuthFailed"]>(),
     scanOutboundText: () => ({ clean: true, hits: [] }),
@@ -226,6 +228,7 @@ it.each(["reply", "artifact"])(
   async (scope) => {
     const { hooks, reauth, store, stop, probe, switches } = await startLoop("publish");
     switches.delete("proactive");
+    const authLog = vi.spyOn(log, "error");
     const artifact = {
       id: 2,
       post_uri: parent,
@@ -241,6 +244,7 @@ it.each(["reply", "artifact"])(
         mention_key: parent,
         reply_uri: reply,
         categories: ["news"],
+        attempts: 1,
       });
       hooks.putReplyTags = vi.fn<PublishHooks["putReplyTags"]>().mockRejectedValue({ data: { statusCode: 401 } });
     } else {
@@ -264,6 +268,7 @@ it.each(["reply", "artifact"])(
       expect(scope === "reply" ? store.markTagRetry : store.markArtifactTagRetry).toHaveBeenCalledOnce();
       expect(await probe(address)).toEqual({ ok: false, roles: { publish: "publisher_auth" } });
       expect(hooks.incrementAuthFailed).toHaveBeenCalledOnce();
+      expect(authLog).toHaveBeenCalledWith({ scope, attempt: 1, retry: false }, "publisher tag authentication failed");
       expect(store.claimPendingArtifactTag).toHaveBeenCalledTimes(scope === "reply" ? 0 : 1);
       await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS - 1);
       expect(reauth).not.toHaveBeenCalled();
@@ -275,6 +280,30 @@ it.each(["reply", "artifact"])(
     }
   },
 );
+
+it.each(["failed renewal", "pause during renewal"])("stops the last tag attempt on %s", async (outcome) => {
+  const { store, hooks, reauth, stop, switches } = await startLoop("publish");
+  vi.mocked(store.claimPendingTags!).mockResolvedValueOnce({
+    id: 1,
+    mention_key: parent,
+    reply_uri: reply,
+    categories: ["news"],
+    attempts: hooks.tagMaxAttempts!,
+  });
+  hooks.putReplyTags = vi.fn<PublishHooks["putReplyTags"]>().mockRejectedValue({ status: 401 });
+  reauth.mockImplementationOnce(async () => {
+    if (outcome === "failed renewal") throw new Error("sign-in rejected");
+    switches.add("replies");
+  });
+  try {
+    await vi.advanceTimersToNextTimerAsync();
+    expect(reauth).toHaveBeenCalledOnce();
+    expect(hooks.putReplyTags).toHaveBeenCalledOnce();
+    expect(store.markTagRetry).toHaveBeenCalledTimes(outcome === "failed renewal" ? 1 : 0);
+  } finally {
+    await stop();
+  }
+});
 
 it.each(["history", "write verification"])("tracks progress during %s and detects a stalled read", async (step) => {
   const { store, transport, stop, ready } = await startLoop("publish");

@@ -81,6 +81,8 @@ export type PublishPausedScopes = {
 
 export type PendingTagRow = {
   id: number;
+  /** One-based like artifact claims. Reply tag failures are counted after the PUT. */
+  attempts: number;
   mention_key: string;
   reply_uri: string;
   categories: string[];
@@ -653,7 +655,7 @@ export async function claimPendingTags(
   maxAttempts: number,
 ): Promise<PendingTagRow | null> {
   const r = await db.query(
-    `SELECT p.id, p.mention_key, COALESCE(a.uri, h.reply_uri) AS reply_uri, p.categories
+    `SELECT p.id, p.mention_key, COALESCE(a.uri, h.reply_uri) AS reply_uri, p.categories, p.tag_attempts + 1 AS attempts
        FROM publish_requests p
        LEFT JOIN handled_mentions h ON h.mention_key = p.mention_key
        LEFT JOIN published a ON p.standalone AND a.publish_request_id = p.id
@@ -668,6 +670,7 @@ export async function claimPendingTags(
     id: Number(row.id),
     mention_key: row.mention_key as string,
     reply_uri: row.reply_uri as string,
+    attempts: Number(row.attempts),
     categories: Array.isArray(row.categories) ? row.categories.map(String) : [],
   };
 }

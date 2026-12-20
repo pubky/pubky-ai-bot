@@ -5,7 +5,7 @@ import { log } from "@pubky/bot-kit/log";
 import { parseUri, buildUri, decodeObject } from "pubky-social-specs";
 import type { CollectionLayout, StandalonePostKind } from "./post.js";
 import { PublishReconciliationRequired, writePost, type PostHead } from "./post-write.js";
-import { isStorageNotFound, resolveWriterEpoch, WriterEpochUnavailable, type WriterEpoch } from "./writer-epoch.js";
+import { isStorageNotFound, resolveWriterEpoch, type WriterEpoch } from "./writer-epoch.js";
 import { POSTS_PREFIX, samePost } from "@pubky/bot-kit/types";
 
 export interface Published {
@@ -27,8 +27,8 @@ export interface Transport {
   deleteJson(path: string): Promise<void>;
   listPosts(opts?: ListPostsOptions): Promise<Array<{ parent?: string; uri: string }>>;
   writerEpoch?(): Promise<WriterEpoch>;
-  postHead?(id: string): Promise<PostHead | null>;
-  listPostVersions?(id: string, root?: "public" | "private"): Promise<string[]>;
+  postHead?(id: string, onProgress?: () => void): Promise<PostHead | null>;
+  listPostVersions?(id: string, root?: "public" | "private", onProgress?: () => void): Promise<string[]>;
   reauth(): Promise<void>;
 }
 
@@ -156,13 +156,17 @@ export class SessionTransport implements Transport {
     }
   }
 
-  async listPostVersions(id: string, root: "public" | "private" = "public"): Promise<string[]> {
+  async listPostVersions(
+    id: string,
+    root: "public" | "private" = "public",
+    onProgress?: () => void,
+  ): Promise<string[]> {
     const uri = buildUri(this.botPk, "post", id);
     const paths: string[] = [];
     const prefix = uri
       .slice(`pubky://${this.botPk}`.length)
       .replace(/^\/pub\//, root === "private" ? "/priv/" : "/pub/");
-    for await (const path of this.listPaths(prefix + "/")) {
+    for await (const path of this.listPaths(prefix + "/", onProgress)) {
       const at = parseUri(`pubky://${this.botPk}${path}`);
       if (at.kind === "post" && at.id === id && at.editId) paths.push(path);
     }
@@ -170,10 +174,11 @@ export class SessionTransport implements Transport {
     return paths.sort().reverse();
   }
 
-  async postHead(id: string): Promise<PostHead | null> {
-    const [path] = await this.listPostVersions(id);
+  async postHead(id: string, onProgress?: () => void): Promise<PostHead | null> {
+    const [path] = await this.listPostVersions(id, "public", onProgress);
     if (!path) return null;
     const body = await this.getBytes(path);
+    onProgress?.();
     decodeObject(`pubky://${this.botPk}${path}`, body, "post");
     return { path, json: JSON.parse(new TextDecoder().decode(body)), body };
   }
@@ -281,14 +286,7 @@ export async function publishReply(
   return writePost(t, { type: "reply", parent: parentUri, content, id: replacePostId ?? undefined });
 }
 
-export async function getWriterEpoch(t: Transport): Promise<WriterEpoch> {
-  // Legacy injected test transports model only the v0 tree.
-  try {
-    return t.writerEpoch ? await t.writerEpoch() : "v0";
-  } catch (error) {
-    throw WriterEpochUnavailable.from(error);
-  }
-}
+export { getWriterEpoch } from "./writer-epoch.js";
 
 export async function existingReply(
   t: Transport,

@@ -105,7 +105,7 @@ describe("Social v1 homeserver recovery", () => {
 
   it("reports progress for each advancing page of migrated replies even if all v0 reads are skipped", async () => {
     const posts = [buildPost(owner, { content: "First" }), buildPost(owner, { content: "Second" })];
-    const files = new Map(posts.map((post) => [post.path, post.body]));
+    const files = new Map<string, Uint8Array>(posts.map((post) => [post.path, post.body]));
     const pages = [
       posts.map((post) => `pubky://${owner}${post.path}`),
       [],
@@ -123,6 +123,23 @@ describe("Social v1 homeserver recovery", () => {
     expect(await home.listPosts({ epoch: "v1", onProgress })).toHaveLength(2);
     // Two GETs and three nonempty LIST pages, including the two v0 mirrors.
     expect(onProgress).toHaveBeenCalledTimes(5);
+  });
+
+  it("reports completed edit history pages and the head read", async () => {
+    const first = buildPost(owner, { content: "First" });
+    const next = editPost(owner, first.url, { ...first.object, content: "Updated" });
+    const pages = [[`pubky://${owner}${next.path}`], [`pubky://${owner}${first.path}`], []];
+    const home = new SessionTransport(
+      owner,
+      { storage: { getBytes: () => next.body } } as never,
+      { publicStorage: { list: () => pages.shift() } } as never,
+      {} as never,
+      { writerEpoch: "v1", nexusUrl: "http://localhost" },
+    );
+    const remaining: number[] = [];
+    const result = await home.postHead(first.id, () => remaining.push(pages.length));
+    expect(result?.path).toBe(next.path);
+    expect(remaining).toEqual([2, 1, 0]);
   });
 
   it("follows a capped listing, reads only the newest slugged version and verifies the parent alias", async () => {

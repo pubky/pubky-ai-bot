@@ -86,6 +86,7 @@ import {
   reserveWriteTarget as reserveWriteTargetSql,
   deferForWriterEpoch as deferForWriterEpochSql,
   type LockedArtifactTag,
+  type PendingTagRow,
   type PublishClaimRow,
   type PublishCompletion,
   type PublishPausedScopes,
@@ -940,15 +941,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
    * retries on the next tick — re-PUT of a tag is idempotent by spec (the tag
    * id is a hash of uri+label).
    */
-  async claimPendingTags(
-    botPk: string,
-    maxAttempts: number,
-  ): Promise<{
-    id: number;
-    mention_key: string;
-    reply_uri: string;
-    categories: string[];
-  } | null> {
+  async claimPendingTags(botPk: string, maxAttempts: number): Promise<PendingTagRow | null> {
     return claimPendingTagsSql(this.ingestDb(), botPk, maxAttempts);
   }
 
