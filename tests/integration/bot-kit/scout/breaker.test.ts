@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { resetScoutBreakerForTests, scoutBreakerBlocked, ScoutCircuitBreaker } from "./budget.js";
-import { ScoutClient, ScoutToolError } from "./client.js";
+import { resetScoutBreakerForTests, scoutBreakerBlocked, ScoutCircuitBreaker } from "@pubky/bot-kit/scout/budget";
+import { ScoutClient, ScoutToolError } from "@pubky/bot-kit/scout/client";
 import { startScoutStub } from "../../../../apps/jeb/src/scout/stub.js";
 import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
 

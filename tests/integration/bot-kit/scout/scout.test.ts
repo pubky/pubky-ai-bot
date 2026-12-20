@@ -1,12 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import path from "node:path";
+import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
 import { Store } from "../../../../apps/jeb/src/db.js";
 import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
 import { toolsForIntent } from "../../../../apps/jeb/src/intent.js";
-import { ScoutClient, setScoutBackoff, sha256 } from "./client.js";
-import { createScoutTools } from "./tools.js";
+import { ScoutClient, setScoutBackoff, sha256 } from "@pubky/bot-kit/scout/client";
+import { createScoutTools } from "@pubky/bot-kit/scout/tools";
 import {
   allTemplateCyphers,
   followPathCountTemplate,
@@ -18,15 +17,20 @@ import {
   trustViewTopicTemplate,
   trustViewUserTemplate,
   whatDidIMissTemplates,
-} from "./templates.js";
-import { guardRawCypher } from "./guard.js";
+} from "@pubky/bot-kit/scout/templates";
+import { guardRawCypher } from "@pubky/bot-kit/scout/guard";
 import {
   formatScoutEvidenceBlock,
   scoutEvidenceBundle,
   SCOUT_SYSTEM_ADDENDUM,
 } from "../../../../apps/jeb/src/scout/evidence.js";
 import { startScoutStub } from "../../../../apps/jeb/src/scout/stub.js";
-import { checkNlqDailyBudget, checkScoutBudgets, isPersistentCallerKey, resetScoutBreakerForTests } from "./budget.js";
+import {
+  checkNlqDailyBudget,
+  checkScoutBudgets,
+  isPersistentCallerKey,
+  resetScoutBreakerForTests,
+} from "@pubky/bot-kit/scout/budget";
 import type { Config } from "../../../../apps/jeb/src/config.js";
 
 const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
@@ -45,12 +49,7 @@ function cfg(over: Partial<Config> = {}): Config {
 }
 
 describe("templates vs golden schema", () => {
-  const schema = JSON.parse(
-    readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "schema.golden.json"), "utf8"),
-  ) as {
-    nodes: { label: string }[];
-    relationships: { type: string }[];
-  };
+  const schema = loadGoldenScoutGraph();
   it("golden labels and rels match live cache", () => {
     expect(schema.nodes.map((n) => n.label).sort()).toEqual([...GOLDEN_LABELS].sort());
     expect([...new Set(schema.relationships.map((r) => r.type))].sort()).toEqual([...GOLDEN_RELS].sort());
@@ -414,10 +413,7 @@ describe("client errors and tools against stub", () => {
 
   it("replays fixture search_posts and formats evidence", async () => {
     const fixture = JSON.parse(
-      readFileSync(
-        path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../../tests/scout/fixtures/search_posts.json"),
-        "utf8",
-      ),
+      readFileSync(new URL("../../../scout/fixtures/search_posts.json", import.meta.url), "utf8"),
     ) as { results: unknown[]; count: number; truncated: boolean };
     const stub = await startScoutStub([{ status: 200, body: fixture }]);
     const tools = createScoutTools({
@@ -894,13 +890,7 @@ describe("live scout follow tools (SCOUT_LIVE=1)", () => {
 describe("what_did_i_miss bounded branches", () => {
   it("pins the live rejection of the superseded CALL query", () => {
     const fixture = JSON.parse(
-      readFileSync(
-        path.join(
-          path.dirname(fileURLToPath(import.meta.url)),
-          "../../../../tests/scout/fixtures/missed_scope_call_rejected.json",
-        ),
-        "utf8",
-      ),
+      readFileSync(new URL("../../../scout/fixtures/missed_scope_call_rejected.json", import.meta.url), "utf8"),
     ) as {
       query_class: string;
       query_sha256: string;
@@ -1291,7 +1281,7 @@ describe("stage1 scout tools (12f)", () => {
 
   it("param schemas accept bounded inputs and reject trust_view xor", async () => {
     const { followPathParams, trustViewParams, topPostsParams, mentionsOfParams, profileCardParams } =
-      await import("./tools.js");
+      await import("@pubky/bot-kit/scout/tools");
     expect(followPathParams.parse({ a: USER, b: USERB, max_hops: 3 }).max_hops).toBe(3);
     expect(() => followPathParams.parse({ a: USER, b: USERB, max_hops: 4 })).toThrow("max_hops");
     expect(topPostsParams.parse({ metric: "bookmarks" }).metric).toBe("bookmarks");

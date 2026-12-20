@@ -1,24 +1,26 @@
 import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Store, switchOnSql } from "../../../../apps/jeb/src/db.js";
 import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
 import { INTENT_REGEX_TABLES } from "../../../../apps/jeb/src/intent.js";
-import { publicScoutErrorCode, ScoutClient, ScoutToolError } from "../scout/client.js";
-import { createScoutTools } from "../scout/tools.js";
-import { noteScoutOutcome, resetScoutBreakerForTests } from "../scout/circuit.js";
+import { publicScoutErrorCode, ScoutClient, ScoutToolError } from "@pubky/bot-kit/scout/client";
+import { createScoutTools } from "@pubky/bot-kit/scout/tools";
+import { noteScoutOutcome, resetScoutBreakerForTests } from "@pubky/bot-kit/scout/circuit";
 import {
   ensureScoutSchemaCache,
   refreshScoutSchema,
   resetScoutSchemaCacheForTests,
   setActiveScoutSchemaForTests,
-} from "../scout/schema-cache.js";
-import { loadGoldenScoutGraph } from "../scout/schema-model.js";
-import { queryNlq, nlqPublicReason } from "./service.js";
-import { goldenWithoutRel, identitySummaryRules, startNlqScoutStub } from "./stub.js";
+} from "@pubky/bot-kit/scout/schema-cache";
+import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
+import { queryNlq, nlqPublicReason } from "@pubky/bot-kit/nlq/service";
+import {
+  goldenWithoutRel,
+  identitySummaryRules,
+  startNlqScoutStub,
+} from "../../../../packages/bot-kit/src/nlq/stub.js";
 import type { Config } from "../../../../apps/jeb/src/config.js";
-import type { PlanExecutorPort } from "./plan-port.js";
+import type { PlanExecutorPort } from "@pubky/bot-kit/nlq/plan-port";
 import { executeConversationalPlan } from "../../../../apps/pubchi/src/plan-executor.js";
 import {
   createPubchiWebSearch,
@@ -26,10 +28,10 @@ import {
   PUBCHI_WEB_BUDGET_TOOL,
 } from "../../../../apps/pubchi/src/web-search.js";
 import { ownerBudgetKey } from "../../../../apps/pubchi/src/env.js";
-import { UTC_DAY_START_SQL } from "../scout/budget.js";
+import { UTC_DAY_START_SQL } from "@pubky/bot-kit/scout/budget";
 
 const kimiLiveFixture = JSON.parse(
-  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../web/kimi-search-live.fixture.json"), "utf8"),
+  readFileSync(new URL("../../../../packages/bot-kit/src/web/kimi-search-live.fixture.json", import.meta.url), "utf8"),
 ) as { search_results: Array<{ title: string; url: string; snippet: string }> };
 
 const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
@@ -739,7 +741,10 @@ describe("Pubchi deterministic conversational routes", () => {
   });
 
   const plannerFixtures = JSON.parse(
-    readFileSync(new URL("./fixtures/planner-knowledge-schema-invalid.json", import.meta.url), "utf8"),
+    readFileSync(
+      new URL("../../../../packages/bot-kit/src/nlq/fixtures/planner-knowledge-schema-invalid.json", import.meta.url),
+      "utf8",
+    ),
   ) as { outputs: Array<{ model: string; question: string; attempt: number; text: string }> };
 
   it.each(

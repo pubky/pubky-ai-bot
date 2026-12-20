@@ -7,7 +7,7 @@ import {
   SCOUT_TOOLS,
   type Intent,
 } from "../../../../apps/jeb/src/intent.js";
-import { classifyIntent, toolsForIntent } from "./intent.js";
+import { classifyIntent, toolsForIntent } from "@pubky/bot-kit/nlq/intent";
 
 const n = { authorIsBot: false, isSelf: false };
 
