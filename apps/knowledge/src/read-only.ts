@@ -13,8 +13,9 @@ export async function assertReadOnly(pool: pg.Pool): Promise<void> {
       AND current_setting('transaction_read_only') = 'on'
       AND NOT (rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls)
       AND NOT EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
-      AND NOT has_database_privilege(current_database(), 'CREATE')
+      AND NOT has_database_privilege(current_database(), 'CREATE, CONNECT WITH GRANT OPTION, TEMP WITH GRANT OPTION')
       AND has_schema_privilege('public', 'USAGE')
+      AND NOT has_schema_privilege('public', 'USAGE WITH GRANT OPTION')
       AND NOT EXISTS (
         SELECT FROM user_schemas
         WHERE has_schema_privilege(oid, 'CREATE')
@@ -29,7 +30,10 @@ export async function assertReadOnly(pool: pg.Pool): Promise<void> {
           WHEN c.relkind = 'S' THEN has_sequence_privilege(c.oid, 'USAGE, SELECT, UPDATE')
           WHEN c.relkind IN ('r', 'p', 'v', 'm', 'f') THEN
             has_table_privilege(c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
-            OR has_any_column_privilege(c.oid, 'INSERT, UPDATE, REFERENCES')
+            -- PostgreSQL 16 rejects the name MAINTAIN even in a privilege list.
+            OR CASE WHEN current_setting('server_version_num')::int >= 170000
+              THEN has_table_privilege(c.oid, 'MAINTAIN') ELSE false END
+            OR has_any_column_privilege(c.oid, 'INSERT, UPDATE, REFERENCES, SELECT WITH GRANT OPTION')
             OR (has_any_column_privilege(c.oid, 'SELECT')
               AND (s.oid <> 'public'::regnamespace OR c.relname NOT IN (
                 'knowledge_sources', 'knowledge_documents', 'knowledge_chunks',

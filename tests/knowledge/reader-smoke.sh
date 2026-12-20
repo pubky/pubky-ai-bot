@@ -4,6 +4,12 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 jeb=${1:?supply Jeb image}
 reader=${2:?supply Knowledge image}
+major=${3:-16}
+case "$major" in
+  16) database_image=pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30 ;;
+  17) database_image=pgvector/pgvector:pg17@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061 ;;
+  *) echo 'Choose PostgreSQL 16 or 17' >&2; exit 1 ;;
+esac
 network=$(docker network create --internal "knowledge-test-$$-$RANDOM")
 db=
 api=
@@ -21,7 +27,7 @@ cleanup() {
 }
 trap cleanup EXIT
 db=$(docker run -d --network "$network" --network-alias db \
-  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=jeb pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30)
+  -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=jeb "$database_image")
 sql() {
   docker exec -i "$db" psql -X -v ON_ERROR_STOP=1 -U postgres -d jeb "$@"
 }
@@ -102,6 +108,21 @@ check_grant() {
   sql -c "REVOKE $permission FROM $role"
   probe 200
 }
+check_grant_option() {
+  local permission=$1
+  echo "Checking grant option for $permission"
+  sql -c "GRANT $permission TO knowledge_reader WITH GRANT OPTION"
+  probe 503
+  sql -c "REVOKE GRANT OPTION FOR $permission FROM knowledge_reader"
+  probe 200
+}
+check_grant_option 'CONNECT ON DATABASE jeb'
+check_grant_option 'USAGE ON SCHEMA public'
+check_grant_option 'SELECT ON knowledge_chunks'
+check_grant_option 'SELECT (content) ON knowledge_chunks'
+if [[ "$major" == 17 ]]; then
+  check_grant 'MAINTAIN ON knowledge_documents' knowledge_reader
+fi
 check_grant 'UPDATE ON knowledge_chunks' knowledge_reader
 check_grant 'USAGE ON SEQUENCE knowledge_chunks_id_seq' knowledge_reader
 check_grant 'SELECT ON SEQUENCE knowledge_documents_id_seq' PUBLIC

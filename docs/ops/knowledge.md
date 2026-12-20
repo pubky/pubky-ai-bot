@@ -27,6 +27,9 @@ after a restore that omits ACLs, then reconnect the reader.
 Startup and readiness check effective privileges, including grants through
 `PUBLIC`. Keep the reader out of other user schemas. It must have no sequence
 privileges and no table or column privileges beyond the reads listed above.
+The reader cannot hold grant options for database, schema, table or
+column access. On PostgreSQL 17 and later the checks also reject table
+`MAINTAIN` privileges.
 The checks allow PostgreSQL's default database `TEMP` privilege. Revoke it
 from `PUBLIC` separately if your database policy requires that restriction.
 
@@ -108,8 +111,9 @@ The smoke test creates an isolated Docker network and a disposable
 PostgreSQL 16 database. It applies real Jeb migrations, applies grants twice,
 checks unauthenticated and authenticated requests, verifies public results
 from both full-text and vector search, and checks readiness after granting
-and revoking schema, sequence, table and column privileges. The test
-removes its containers and network on exit.
+and revoking schema, sequence, table and column privileges and grant options.
+Pass `17` as the third argument to check the Compose database version and
+the `MAINTAIN` privilege. The test removes its containers and network on exit.
 
 ```bash
 docker build --target jeb -t jeb-check .
@@ -117,4 +121,5 @@ docker build -f Dockerfile.knowledge -t knowledge-check .
 bash tests/docker/check-jeb-image.sh jeb-check
 docker run --rm -i --network none --entrypoint node knowledge-check --input-type=module < tests/docker/assert-knowledge-image.mjs
 bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check
+bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check 17
 ```
