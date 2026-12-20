@@ -14,7 +14,7 @@ import { readResponseBodyCapped } from "./bounded-body.js";
 import { crawlHttpSite } from "./http-site.js";
 import { loadCollectionDocuments } from "./pubky-collection.js";
 import { KnowledgeStore } from "./store.js";
-import type { IngestMetrics, SourceEntry } from "./types.js";
+import type { Chunk, IngestMetrics, SourceEntry } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -53,6 +53,15 @@ function withPathPrefix(rel: string, content: string): string {
   const leaf = rel.replaceAll("\\", "/").split("/").pop() ?? rel;
   if (content.startsWith(leaf) || content.includes(rel)) return content;
   return `${leaf}\n${content}`;
+}
+
+async function embedChunks(embedder: Embedder, chunks: readonly Chunk[]): Promise<number[][]> {
+  if (!chunks.length) return [];
+  const embeddings = await embedder.embed(chunks.map((c) => c.content));
+  if (embeddings.length !== chunks.length) {
+    throw new Error(`embedding count mismatch: expected ${chunks.length}, got ${embeddings.length}`);
+  }
+  return embeddings;
 }
 
 async function walkDir(root: string): Promise<string[]> {
@@ -395,22 +404,21 @@ async function ingestPreparedDocs(
       ...c,
       content: withPathPrefix(doc.rel, c.content),
     }));
-    const embeddings = await embedder.embed(chunks.map((c) => c.content));
+    const embeddings = await embedChunks(embedder, chunks);
     const sourceUrl = doc.sourceUrl;
-    const docId = await store.upsertDocument({
-      sourceId: catalog.id,
-      path: doc.rel,
-      sourceUrl,
-      version: doc.version,
-      contentHash: hash,
-    });
-    await store.replaceChunks(
-      docId,
+    await store.replaceDocument(
+      {
+        sourceId: catalog.id,
+        path: doc.rel,
+        sourceUrl,
+        version: doc.version,
+        contentHash: hash,
+      },
       chunks.map((c, i) => ({
         content: c.content,
         ordinal: c.ordinal,
         hash: contentHash(c.content),
-        embedding: embeddings[i] ?? embeddings[0],
+        embedding: embeddings[i],
         metadata: {
           product: catalog.product,
           component: catalog.component,
@@ -487,21 +495,20 @@ async function ingestResolvedSource(
       ...c,
       content: withPathPrefix(file.rel, c.content),
     }));
-    const embeddings = await embedder.embed(chunks.map((c) => c.content));
-    const docId = await store.upsertDocument({
-      sourceId: catalog.id,
-      path: file.rel,
-      sourceUrl: citeUrl(catalog, file.rel),
-      version,
-      contentHash: hash,
-    });
-    await store.replaceChunks(
-      docId,
+    const embeddings = await embedChunks(embedder, chunks);
+    await store.replaceDocument(
+      {
+        sourceId: catalog.id,
+        path: file.rel,
+        sourceUrl: citeUrl(catalog, file.rel),
+        version,
+        contentHash: hash,
+      },
       chunks.map((c, i) => ({
         content: c.content,
         ordinal: c.ordinal,
         hash: contentHash(c.content),
-        embedding: embeddings[i] ?? embeddings[0],
+        embedding: embeddings[i],
         metadata: {
           product: catalog.product,
           component: catalog.component,

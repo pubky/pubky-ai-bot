@@ -115,8 +115,9 @@ The required `verify` job builds the Jeb and Knowledge images, checks their
 contents without network access and runs an offline embedding probe.
 Run the same commands locally from the repository root.
 
-The smoke test creates an isolated Docker network and a disposable
-PostgreSQL 16 database. It applies real Jeb migrations, applies grants twice,
+CI runs the same image pair against PostgreSQL 16 and 17. Each smoke test
+creates an isolated Docker network and a disposable database. It applies
+real Jeb migrations, applies grants twice,
 checks unauthenticated and authenticated requests, verifies public results
 from both full-text and vector search, and checks readiness after granting
 and revoking schema, sequence, table and column privileges and grant options.
@@ -128,6 +129,6 @@ docker build --target jeb -t jeb-check .
 docker build -f Dockerfile.knowledge -t knowledge-check .
 bash tests/docker/check-jeb-image.sh jeb-check
 docker run --rm -i --network none --entrypoint node knowledge-check --input-type=module < tests/docker/assert-knowledge-image.mjs
-bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check
+bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check 16
 bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check 17
 ```

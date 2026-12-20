@@ -1,11 +1,12 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DatabaseMigrator } from "../../apps/jeb/src/infrastructure/database/migrator.js";
-import { chunkCode, chunkMarkdown } from "../../apps/jeb/src/knowledge/chunker.js";
+import { chunkCode, chunkMarkdown, documentIndexHashInput } from "../../apps/jeb/src/knowledge/chunker.js";
 import { assertDimension, localEmbedder } from "../../apps/jeb/src/knowledge/embed.js";
 import { evaluateGate } from "../../apps/jeb/src/knowledge/gate.js";
 import {
@@ -249,6 +250,84 @@ describe("postgres knowledge", () => {
     );
     expect(n.rows[0].n).toBeGreaterThanOrEqual(1);
   }, 180_000);
+
+  it("rejects a partial embedding response before saving the document hash", async () => {
+    const source = { ...fixtureSource("short-embedding", "canonical", fixtures), include: ["sample.ts"] };
+    const partial = { modelId: "test", dim: 384, embed: async () => [Array<number>(384).fill(1)] };
+    try {
+      await expect(ingestSource(store, source, partial, { full: false, metrics: emptyMetrics() })).rejects.toThrow(
+        /embedding count mismatch/,
+      );
+      expect(await store.getDocumentHash(source.id, "sample.ts")).toBeNull();
+    } finally {
+      await store.deleteSource(source.id);
+    }
+  });
+
+  it.each([false, true])(
+    "rolls back a failed second chunk batch and retries incrementally (existing document: %s)",
+    async (existing) => {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-atomic-"));
+      const file = path.join(dir, "article.md");
+      const source = fixtureSource(`atomic-${existing}`, "canonical", dir);
+      const stub = {
+        modelId: "test",
+        dim: 384,
+        // Avoid filling the cosine index with hundreds of identical test vectors.
+        embed: async (texts: string[]) => texts.map(() => Array<number>(384).fill(0)),
+      };
+      const snapshot = async () => {
+        const result = await pool.query(
+          `SELECT d.id, d.content_hash, d.ingested_at, d.source_url, c.id AS chunk_id, c.ordinal, c.content
+           FROM knowledge_documents d LEFT JOIN knowledge_chunks c ON c.document_id = d.id
+           WHERE d.source_id = $1 ORDER BY c.ordinal`,
+          [source.id],
+        );
+        return result.rows;
+      };
+      try {
+        if (existing) {
+          fs.writeFileSync(file, "# Last good version\n");
+          await ingestSource(store, source, stub, { full: true, metrics: emptyMetrics() });
+        }
+        const before = await snapshot();
+        expect(before).toHaveLength(existing ? 1 : 0);
+        source.cite_base = "https://example.test/updated";
+        const replacement = Array.from({ length: 101 }, (_, i) => `# Section ${i}\n`).join("");
+        fs.writeFileSync(file, replacement);
+        const broken = {
+          ...stub,
+          embed: async (texts: string[]) => {
+            const vectors = await stub.embed(texts);
+            // Keep the dimension valid so pgvector rejects the second INSERT.
+            vectors[100][0] = Number.NaN;
+            return vectors;
+          },
+        };
+        const failed = emptyMetrics();
+        await expect(ingestSource(store, source, broken, { full: false, metrics: failed })).rejects.toThrow(/NaN/);
+        expect(failed).toMatchObject({ documents: 0, chunks: 0 });
+        expect(await snapshot()).toEqual(before);
+
+        const retry = emptyMetrics();
+        await ingestSource(store, source, stub, { full: false, metrics: retry });
+        expect(retry).toMatchObject({ documents: 1, chunks: 101, skippedUnchanged: 0 });
+        const after = await snapshot();
+        expect(after.map((row) => row.ordinal)).toEqual(Array.from({ length: 101 }, (_, i) => i));
+        expect(after[0].content_hash).toBe(contentHash(documentIndexHashInput("article.md", replacement)));
+        expect(after[0].source_url).toBe("https://example.test/updated/article.md");
+
+        fs.writeFileSync(file, "");
+        await ingestSource(store, source, stub, { full: false, metrics: emptyMetrics() });
+        expect(await snapshot()).toMatchObject([
+          { id: after[0].id, content_hash: contentHash(documentIndexHashInput("article.md", "")), chunk_id: null },
+        ]);
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+        await store.deleteSource(source.id);
+      }
+    },
+  );
 
   it("skips unchanged hashes on re-ingest", async () => {
     const dir = path.join(fixtures, "hashdir");

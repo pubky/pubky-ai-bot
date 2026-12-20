@@ -14,12 +14,25 @@ and returns HTTP 429 to new callers while all slots are active.
 ## Layout
 
 - `sources.yaml` — versioned manifest (`git`, `http`, `http-site`, `pubky-collection`, disabled `local`)
-- `apps/jeb/src/knowledge/` — gate, chunker, embedders, hybrid retrieval, evidence rows
+- `apps/jeb/src/knowledge/` — ingestion job, source policy, embedding settings and search tool
+- `packages/bot-kit/src/knowledge/` — document indexing, chunking, embedding adapters and retrieval
 - `scripts/ingest.ts` — `npm run ingest -- [--source id] [--full]`
 - `apps/jeb/src/infrastructure/database/migrations/020_knowledge.sql` — `vector` + `pg_trgm`
 - Tool: `search_knowledge` in `apps/jeb/src/tools.ts`, wired in `apps/jeb/src/answer.ts` with citation rules from plan §4.3
 
 Setting `enabled: false` or `confidentiality: excluded` in `sources.yaml` removes the source and its indexed documents and chunks on the next ingest of that source, including incremental runs. A missing local directory alone leaves its index intact.
+
+### Retrying an interrupted import
+
+Ingestion commits the document hash, metadata and replacement chunks together.
+A reader sees the previous version until the replacement commits. If a write
+fails, retry the same source with `npm run ingest -- --source <id>`. The stored
+hash still identifies the last committed version, so an incremental run picks
+up the changed document. Other documents may already have committed.
+
+If an older import saved the hash without all the chunks, reindex that source
+with `npm run ingest -- --source <id> --full`. An incremental run alone could
+skip a document whose hash already matches.
 
 ## Ecosystem status pages
 

@@ -141,8 +141,11 @@ jobs:
           bash tests/docker/check-jeb-image.sh jeb-check
           docker run --rm -i --network none --entrypoint node knowledge-check --input-type=module < tests/docker/assert-knowledge-image.mjs
 
-      - name: Verify Knowledge grants, public retrieval and readiness
-        run: bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check
+      - name: Verify Knowledge grants, public retrieval and readiness on PostgreSQL 16
+        run: bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check 16
+
+      - name: Verify Knowledge on PostgreSQL 17 including MAINTAIN privilege drift
+        run: bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check 17
 
   pubchi-smoke:
     name: Pubchi migration and App-signed request
