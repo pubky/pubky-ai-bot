@@ -42,7 +42,7 @@ import {
 } from "./env.js";
 import { httpStatusFor, publicError, type ServiceErrorCode } from "./codes.js";
 import type { DelegationResolve, TenantResolver } from "./tenant.js";
-import type { TokenBudget, TokenBucket } from "./budget.js";
+import { BudgetWriteError, type TokenBudget, type TokenBucket } from "./budget.js";
 import { memoryPreauthLimiter, type PreauthLimiter } from "./preauth.js";
 import type { QueryNlqFn, QueryNexus, QueryOutcome } from "./query.js";
 import { runQuery } from "./query.js";
@@ -61,6 +61,19 @@ import type { PublicHomeserverReader } from "./homeserver-read.js";
 
 type Reservation = Extract<Awaited<ReturnType<TokenBudget["reserve"]>>, { ok: true }>["reservation"];
 
+function budgetFailure(error: unknown) {
+  const event = "budget_settle_failed";
+  if (!(error instanceof BudgetWriteError))
+    return { event, error_class: error instanceof Error ? "Error" : typeof error };
+  return {
+    event,
+    error_class: "BudgetWriteError",
+    db_phase: error.phase,
+    sqlstate: error.sqlstate,
+    connection_code: error.connectionCode,
+  };
+}
+
 async function finalizeBudget(
   budget: TokenBudget,
   reservation: Reservation,
@@ -78,20 +91,11 @@ async function finalizeBudget(
     await budget.refund(settlement);
     return 0;
   } catch (error) {
-    log.warn(
-      { event: "budget_settle_failed", error_class: error instanceof Error ? error.name : typeof error },
-      "pubchi budget settlement failed",
-    );
+    log.warn(budgetFailure(error), "pubchi budget settlement failed");
     try {
       await budget.refund(settlement);
     } catch (refundError) {
-      log.warn(
-        {
-          event: "budget_settle_failed",
-          error_class: refundError instanceof Error ? refundError.name : typeof refundError,
-        },
-        "pubchi budget refund failed",
-      );
+      log.warn(budgetFailure(refundError), "pubchi budget refund failed");
     }
     return null;
   }

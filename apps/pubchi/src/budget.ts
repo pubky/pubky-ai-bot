@@ -255,6 +255,23 @@ export function memoryTokenBudget(opts: {
 
 const UTC_DAY_SQL = `(now() AT TIME ZONE 'UTC')::date`;
 
+export class BudgetWriteError extends Error {
+  readonly phase: "checkout" | "query";
+  readonly sqlstate?: string;
+  readonly connectionCode?: string;
+
+  constructor(phase: "checkout" | "query", cause: unknown) {
+    super("Pubchi budget write failed", { cause });
+    this.phase = phase;
+    if (!(cause instanceof Error) || !("code" in cause) || typeof cause.code !== "string") return;
+    if (cause instanceof pg.DatabaseError && /^[0-9A-Z]{5}$/.test(cause.code)) {
+      this.sqlstate = cause.code;
+    } else if (["ECONNREFUSED", "ECONNRESET", "ETIMEDOUT", "EPIPE", "EAI_AGAIN", "ENOTFOUND"].includes(cause.code)) {
+      this.connectionCode = cause.code;
+    }
+  }
+}
+
 export function postgresTokenBudget(
   pool: Pick<pg.Pool, "query"> & Partial<Pick<pg.Pool, "connect">>,
   opts: { dailyCeiling: number; perRequestCap: number; signerDailyCeiling?: number },
@@ -280,21 +297,47 @@ export function postgresTokenBudget(
       try {
         return await fn(state);
       } catch (error) {
+        // Checkout failed before any statement could have reached Postgres.
+        if (error instanceof BudgetWriteError && error.phase === "checkout") throw error;
         // A lost acknowledgement can follow a committed UPDATE or INSERT.
         // Releasing the same tokens again could erase another request's spend.
         // Retry only explicit statement failures or confirmed transaction rollbacks.
-        const code = error instanceof pg.DatabaseError ? error.code : undefined;
+        const code = error instanceof BudgetWriteError ? error.sqlstate : undefined;
         const rolledBack = code?.startsWith("23") || code === "40001" || code === "40P01" || code === "57014";
         if (!rolledBack) state.phase = "uncertain";
         throw error;
       }
     });
   }
+  async function write(sql: string, params: unknown[]) {
+    let client: pg.PoolClient | undefined;
+    try {
+      client = await pool.connect?.();
+    } catch (error) {
+      throw new BudgetWriteError("checkout", error);
+    }
+    // Like pool.query, handle socket errors while we own the client and
+    // discard broken connections. Query-only adapters skip checkout.
+    let discard = false;
+    const onError = () => {
+      discard = true;
+    };
+    client?.on("error", onError);
+    try {
+      await (client ?? pool).query(sql, params);
+    } catch (error) {
+      discard = true;
+      throw new BudgetWriteError("query", error);
+    } finally {
+      client?.off("error", onError);
+      client?.release(discard);
+    }
+  }
   async function release(reservation: BudgetReservation, tokens: number) {
     if (tokens <= 0) return;
     const keys = reservation.signerKey ? [reservation.key, reservation.signerKey] : [reservation.key];
     // A single statement rolls back the owner balance if the signer update fails.
-    await pool.query(
+    await write(
       `UPDATE pubchi_budget_day SET reserved = GREATEST(0, reserved - $2)
        WHERE mention_key = ANY($1::text[]) AND utc_day = $3`,
       [keys, tokens, reservation.utcDay],
@@ -399,7 +442,7 @@ export function postgresTokenBudget(
         if (state.phase === "terminal") return;
         const { current } = state;
         if (current.tokens > 0) {
-          await pool.query(
+          await write(
             `INSERT INTO token_usage (mention_key, public_key, phase, provider, model, input_tokens, output_tokens, total_tokens, created_at)
              VALUES ($1, $2, 'pubchi', 'pubchi', 'pubchi', NULL, NULL, $3, $4::timestamptz)`,
             [current.key, current.owner, current.tokens, `${current.utcDay}T00:00:00.000Z`],

@@ -363,22 +363,59 @@ describe("postgres token budget", () => {
   });
 
   it.each(["resize", "refund", "settle"] as const)(
+    "allows a queued refund when %s failed to acquire a connection",
+    async (operation) => {
+      const tenant = testTenant({ owner: `checkout-${operation}-${Date.now()}` });
+      const key = ownerBudgetKey(tenant.owner);
+      const keys = [key, `${key}:signer:${TEST_OWNER}`];
+      const checkout = vi.fn<() => Promise<pg.PoolClient>>(() => pool.connect());
+      const budget = postgresTokenBudget(
+        { query: pool.query.bind(pool), connect: checkout },
+        { dailyCeiling: 30, perRequestCap: 10 },
+      );
+      try {
+        const reserved = await budget.reserve(tenant, 10, TEST_OWNER);
+        if (!reserved.ok) throw new Error("reservation failed");
+        const original = reserved.reservation;
+        const handle = operation === "resize" ? original : await budget.resize(original, 4);
+        const refused = Object.assign(new Error("connection refused"), { code: "ECONNREFUSED" });
+        checkout.mockRejectedValueOnce(refused);
+        const write = operation === "resize" ? budget.resize(handle, 0) : budget[operation](handle);
+        const refund = budget.refund(original);
+        await expect(write).rejects.toMatchObject({ phase: "checkout", cause: refused });
+        await refund;
+        const balances = await pool.query(
+          "SELECT reserved::int AS n FROM pubchi_budget_day WHERE mention_key = ANY($1)",
+          [keys],
+        );
+        expect(balances.rows).toEqual([{ n: 0 }, { n: 0 }]);
+        expect((await pool.query("SELECT 1 FROM token_usage WHERE mention_key = $1", [key])).rowCount).toBe(0);
+      } finally {
+        await pool.query("DELETE FROM token_usage WHERE mention_key = $1", [key]);
+        await pool.query("DELETE FROM pubchi_budget_day WHERE mention_key = ANY($1)", [keys]);
+      }
+    },
+  );
+
+  it.each(["resize", "refund", "settle"] as const)(
     "does not replay a committed %s after losing its acknowledgement",
     async (operation) => {
       const tenant = testTenant({ owner: `lost-ack-${operation}-${Date.now()}` });
       const key = ownerBudgetKey(tenant.owner);
       const keys = [key, `${key}:signer:${TEST_OWNER}`];
-      let loseReply = false;
-      const query = async (sql: string, params: unknown[]) => {
-        const result = await pool.query(sql, params);
-        if (loseReply) {
-          loseReply = false;
-          throw new Error("connection lost after commit");
-        }
-        return result;
-      };
+      const checkout = vi.fn<() => Promise<pg.PoolClient>>(() => pool.connect());
+      // The same error code as a checkout failure cannot justify replay after dispatch.
+      const lost = Object.assign(new Error("connection lost after commit"), { code: "ECONNREFUSED" });
+      const interrupted = Object.assign(new pg.Client(), {
+        query: async (sql: string, params: unknown[]) => {
+          await pool.query(sql, params);
+          interrupted.emit("error", lost);
+          throw lost;
+        },
+        release: vi.fn<pg.PoolClient["release"]>(),
+      });
       const budget = postgresTokenBudget(
-        { query: query as pg.Pool["query"], connect: pool.connect.bind(pool) },
+        { query: pool.query.bind(pool), connect: checkout },
         { dailyCeiling: 30, perRequestCap: 10 },
       );
       try {
@@ -389,11 +426,13 @@ describe("postgres token budget", () => {
         if (!current.ok) throw new Error("reservation failed");
         const original = current.reservation;
         const handle = operation === "resize" ? original : await budget.resize(original, 4);
-        loseReply = true;
+        checkout.mockResolvedValueOnce(interrupted);
         const write = operation === "resize" ? budget.resize(handle, 0) : budget[operation](handle);
         // HTTP tries to refund after an error. A queued operation must see the same uncertain state.
         const refund = budget.refund(handle);
-        await expect(write).rejects.toThrow("connection lost after commit");
+        await expect(write).rejects.toMatchObject({ phase: "query", cause: lost });
+        expect(interrupted.release).toHaveBeenCalledExactlyOnceWith(true);
+        expect(interrupted.listenerCount("error")).toBe(0);
         await expect(refund).rejects.toThrow("unknown outcome");
         await expect(budget.settle(original)).rejects.toThrow("unknown outcome");
         await expect(budget.resize(original, 0)).rejects.toThrow("unknown outcome");
@@ -429,7 +468,11 @@ describe("postgres token budget", () => {
         (await client.query("SELECT reserved::int AS n FROM pubchi_budget_day ORDER BY mention_key")).rows;
       const adjust = () =>
         operation === "resize" ? budget.resize(reserved.reservation, 4) : budget.refund(reserved.reservation);
-      await expect(adjust()).rejects.toThrow("signer_failure");
+      await expect(adjust()).rejects.toMatchObject({
+        phase: "query",
+        sqlstate: "23514",
+        cause: expect.objectContaining({ constraint: "signer_failure" }),
+      });
       expect(await balances()).toEqual([{ n: 10 }, { n: 10 }]);
       await client.query("ALTER TABLE pubchi_budget_day DROP CONSTRAINT signer_failure");
       await adjust();

@@ -34,7 +34,7 @@ import {
   TWO_HOP_BITCOIN_FEED,
   trackingNlq,
 } from "./test-helpers.js";
-import { memoryTokenBudget, memoryTokenBucket } from "./budget.js";
+import { BudgetWriteError, memoryTokenBudget, memoryTokenBucket } from "./budget.js";
 import type { TokenBudget } from "./budget.js";
 import { memoryPreauthLimiter } from "./preauth.js";
 import type { TenantResolver } from "./tenant.js";
@@ -1391,7 +1391,9 @@ describe("budgets", () => {
   it("refunds when budget settlement throws without changing a successful response", async () => {
     const info = vi.spyOn(log, "info");
     const { budget, delegate } = observedBudget();
-    vi.spyOn(budget, "settle").mockRejectedValueOnce(new Error("settle failed"));
+    const warn = vi.spyOn(log, "warn");
+    const refused = Object.assign(new Error("private database address"), { code: "ECONNREFUSED" });
+    vi.spyOn(budget, "settle").mockRejectedValueOnce(new BudgetWriteError("checkout", refused));
     const body = { question: "make a bitcoin feed" };
     const brain = countingBrain(() =>
       JSON.stringify({
@@ -1413,6 +1415,12 @@ describe("budgets", () => {
       baseListenOpts({ budget, brain }),
     );
     expect(out.status).toBe(200);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "budget_settle_failed", db_phase: "checkout", connection_code: "ECONNREFUSED" }),
+      "pubchi budget settlement failed",
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("private database address");
+    warn.mockRestore();
     expect(info).toHaveBeenCalledWith(
       expect.objectContaining({ event: "pubchi_feed", budget_settled: null }),
       "pubchi feed",
