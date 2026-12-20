@@ -262,11 +262,14 @@ retrieval disabled. It includes these services.
   `reason` and `publish` containers wait for the job to succeed. Compose
   defaults to the local owner URL. Supply all three worker URL overrides to
   exercise restricted grants. Only `publish` receives the admin settings.
-- One-shot `pubchi-migrate` (waiting for `pubchi-postgres: service_healthy`)
-  followed by `pubchi` (waiting for `pubchi-postgres: service_healthy` and
-  `pubchi-migrate: service_completed_successfully`), bound on `127.0.0.1:3015`. Compose defaults
-  to the Pubchi owner for local use. Set `PUBCHI_RUNTIME_DB_URL` in Compose to
-  test the restricted runtime role after provisioning its grants.
+- `pubchi-migrate` waits for a healthy database. After migration, the local
+  `pubchi-grants` job creates the restricted login and applies the deployment
+  grants. `pubchi` waits for the job to succeed before serving on `127.0.0.1:3015`.
+
+To run one application, use `-f compose.jeb.yml` or follow the
+[standalone Pubchi instructions](../pubchi-docker.md#local-pubchi-without-jeb).
+The combined stack also requires distinct `PUBCHI_POSTGRES_PASSWORD` and
+`PUBCHI_RUNTIME_PASSWORD` values. Set `PUBCHI_POSTGRES_PORT` if 5433 is busy.
 
 Start and wait for both databases with
 `docker compose up -d --wait postgres pubchi-postgres`.

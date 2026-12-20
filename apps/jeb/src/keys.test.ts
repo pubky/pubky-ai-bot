@@ -243,6 +243,26 @@ function configEnvRefs(): string[] {
   return [...new Set(src.match(/\bJEB_[A-Z0-9_]+\b/g) ?? [])].sort();
 }
 
+function composeServices() {
+  const stack = yaml.parse(readFileSync(new URL("../../../docker-compose.yml", import.meta.url), "utf8"));
+  expect(stack.include).toEqual(["compose.jeb.yml", "compose.pubchi.yml"]);
+  const services: Record<
+    string,
+    {
+      environment: Record<string, string>;
+      profiles?: string[];
+      command?: string[];
+      depends_on?: Record<string, unknown>;
+      ports?: string[];
+    }
+  > = {};
+  for (const file of stack.include) {
+    const part = yaml.parse(readFileSync(new URL("../../../" + file, import.meta.url), "utf8"));
+    Object.assign(services, part.services);
+  }
+  return services;
+}
+
 describe("allowlist coverage drift guard", () => {
   it("covers every JEB_* var referenced in src/config.ts or documents its exclusion", () => {
     const covered = new Set([...REASON_ALLOWLIST, ...INGEST_ALLOWLIST, ...CONFIG_ENV_EXCLUSIONS]);
@@ -322,27 +342,20 @@ describe("allowlist coverage drift guard", () => {
   });
 
   it("runs a keyless Compose migration job before workers check the ledger", () => {
-    const { services } = yaml.parse(readFileSync(new URL("../../../docker-compose.yml", import.meta.url), "utf8")) as {
-      services: Record<
-        string,
-        { command: string[]; environment: Record<string, unknown>; depends_on: Record<string, unknown> }
-      >;
-    };
+    const services = composeServices();
     const job = services["jeb-migrate"];
     expect(job.command).toEqual(["--role", "jeb-migrate"]);
     expect(Object.keys(job.environment).sort()).toEqual(["DATABASE_URL", "JEB_BOT_PK"]);
     for (const role of ["ingest", "reason", "publish"]) {
       const service = services[role];
-      expect(service.depends_on["jeb-migrate"]).toEqual({ condition: "service_completed_successfully" });
+      expect(service.depends_on?.["jeb-migrate"]).toEqual({ condition: "service_completed_successfully" });
       expect(service.environment.DATABASE_URL).toContain(`JEB_DB_URL_${role.toUpperCase()}`);
       expect(service.environment.JEB_SKIP_MIGRATIONS).toBe("1");
     }
   });
 
   it("isolates the optional Knowledge reader and its credentials from Jeb in Compose", () => {
-    const { services } = yaml.parse(readFileSync(new URL("../../../docker-compose.yml", import.meta.url), "utf8")) as {
-      services: Record<string, { environment: Record<string, unknown>; profiles?: string[]; ports?: unknown }>;
-    };
+    const services = composeServices();
     for (const role of ["ingest", "reason", "publish"]) {
       expect(services[role].environment).not.toHaveProperty("PUBCHI_KNOWLEDGE_TOKEN");
       expect(services[role].environment).not.toHaveProperty("JEB_KNOWLEDGE_ENDPOINT_ENABLED");
@@ -356,13 +369,23 @@ describe("allowlist coverage drift guard", () => {
     for (const name of [...FORBIDDEN, "JEB_MODEL_API_KEY"]) expect(reader.environment).not.toHaveProperty(name);
   });
 
+  it("keeps signing material and the database owner out of the Pubchi runtime", () => {
+    const services = composeServices();
+    for (const role of ["pubchi-postgres", "pubchi-migrate", "pubchi-grants", "pubchi"]) {
+      for (const name of [...FORBIDDEN, "JEB_BOT_PK"]) expect(services[role].environment).not.toHaveProperty(name);
+    }
+    const runtime = services.pubchi;
+    expect(runtime.depends_on?.["pubchi-grants"]).toEqual({ condition: "service_completed_successfully" });
+    expect(services["pubchi-grants"].depends_on?.["pubchi-migrate"]).toEqual({
+      condition: "service_completed_successfully",
+    });
+    expect(runtime.environment.DATABASE_URL).toContain("postgres://pubchi_runtime:${PUBCHI_RUNTIME_PASSWORD:?");
+    expect(JSON.stringify(runtime.environment)).not.toMatch(/pubchi_migrator|PUBCHI_POSTGRES_PASSWORD/);
+  });
+
   it("keeps JEB_GITHUB_TOKEN out of docker-compose publisher/runtime services and Jeb prod/staging templates", () => {
-    const compose = yaml.parse(readFileSync(new URL("../../../docker-compose.yml", import.meta.url), "utf8")) as {
-      services?: Record<string, { environment?: Record<string, unknown> | string[] }>;
-    };
-    for (const svc of ["ingest", "reason", "publish", "knowledge", "pubchi", "pubchi-migrate"]) {
-      const env = compose.services?.[svc]?.environment;
-      const keys = Array.isArray(env) ? env.map((entry) => String(entry).split("=")[0]) : Object.keys(env ?? {});
+    for (const [svc, service] of Object.entries(composeServices())) {
+      const keys = Object.keys(service.environment);
       expect(keys, `docker-compose service ${svc}`).not.toContain("JEB_GITHUB_TOKEN");
       expect(keys, `docker-compose service ${svc}`).not.toContain("GITHUB_TOKEN");
       expect(keys, `docker-compose service ${svc}`).not.toContain("GH_TOKEN");

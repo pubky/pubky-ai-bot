@@ -21,6 +21,36 @@ compiling Jeb or warming an embedding model.
 references. Check the actual service build and startup settings against the
 table before deploying.
 
+## Local Pubchi without Jeb
+
+Use Docker Compose 2.24.4+ from the repository root. In a local, ignored
+`.env.local` file, set `PUBCHI_POSTGRES_PASSWORD` and `PUBCHI_RUNTIME_PASSWORD`
+to **different** values. Generate each once with `openssl rand -hex 24`. Keep them
+stable across restarts. Provide `JEB_MODEL_API_KEY` for the default hosted model.
+The `JEB_MODEL_*` settings are shared provider configuration. No bot identity,
+signing key, Jeb database or Knowledge reader is required.
+
+```sh
+docker compose --env-file .env.local -f compose.pubchi.yml up -d --build pubchi
+curl --fail http://127.0.0.1:3015/healthz
+```
+
+Wait for `/healthz` to return HTTP 200 before sending a request. The default
+App origins are `http://localhost:3000` and `http://localhost:3001`. The database
+listens on `127.0.0.1:5433`. Set `PUBCHI_POSTGRES_PORT` to another free port if needed.
+
+The local Postgres image creates `pubchi_migrator` as its bootstrap administrator.
+After migration the one-shot `pubchi-grants` job creates `pubchi_runtime` if absent
+and applies the same table grants as a managed deployment. The service receives
+only that restricted URL. This replaces the old `PUBCHI_RUNTIME_DB_URL` override.
+For an existing volume keep the original owner password and use the existing
+runtime password if that role is already present. Startup does not rotate passwords.
+
+To stop just these services run
+`docker compose --env-file .env.local -f compose.pubchi.yml down`. This keeps
+the database volume. The root Compose file includes both stacks and retains their
+service names and volumes. Use `-f compose.jeb.yml` to start Jeb separately.
+
 ## Database startup order
 
 1. Provision a dedicated Pubchi database with `ops/sql/bootstrap-pubchi-init.sql`.
