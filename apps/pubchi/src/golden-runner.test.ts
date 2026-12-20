@@ -392,7 +392,7 @@ describe("Pubchi golden planner and executor runner", () => {
     });
     expect(news.result.basis).toBe("knowledge");
     expect(news.result.citations?.every((citation) => citation.kind === "web")).toBe(true);
-    expect(news.result.scope.graph.kind).toBe("none");
+    expect(news.result.scope?.graph.kind).toBe("none");
     expect(news.execution.tools).toEqual(["web"]);
 
     const knowledgeAndWeb = await executeGolden(
@@ -414,7 +414,7 @@ describe("Pubchi golden planner and executor runner", () => {
     expect(knowledgeAndWeb.result.basis).toBe("mixed");
     expect(knowledgeAndWeb.result.citations?.some((citation) => citation.kind === "knowledge")).toBe(true);
     expect(knowledgeAndWeb.result.citations?.some((citation) => citation.kind === "web")).toBe(true);
-    expect(knowledgeAndWeb.result.scope.graph.kind).toBe("none");
+    expect(knowledgeAndWeb.result.scope?.graph.kind).toBe("none");
     expect(knowledgeAndWeb.execution.tools).toEqual(["knowledge", "web"]);
 
     const followUp = await executeGolden(
@@ -455,7 +455,7 @@ describe("Pubchi golden planner and executor runner", () => {
     );
     expect(mixed.result.basis).toBe("mixed");
     expect(mixed.result.citations?.[0]).toMatchObject({ kind: "knowledge" });
-    expect(mixed.result.scope.graph.kind).toBe("whole_graph");
+    expect(mixed.result.scope?.graph.kind).toBe("whole_graph");
 
     const unavailable = await executeGolden("How do Pubky homeservers store data?", homeserver, {
       knowledge: {
@@ -567,6 +567,6 @@ describe("Pubchi golden planner and executor runner", () => {
     );
     expect(news.result.basis).toBe(basis);
     expect(news.result.citations?.every((citation) => citation.kind === "web")).toBe(true);
-    expect(news.result.scope.graph.kind).toBe("none");
+    expect(news.result.scope?.graph.kind).toBe("none");
   });
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { executeConversationalPlan, executeTrendingFallback } from "./plan-executor.js";
 import { ScoutCallBudgetError, ScoutCallMeter } from "@pubky/bot-kit/scout/budget";
+import type { RemoteKnowledgePayload } from "@pubky/bot-kit/knowledge/remote-client";
 import { ScoutToolError } from "@pubky/bot-kit/scout/client";
 import { renderExecutionWindow } from "./execution-scope.js";
 
@@ -15,6 +16,10 @@ const scope = {
   graph: { kind: "whole_graph" as const },
 };
 const firstUser = "ybndrfg8ejkmcpqxot1uwisza345h769ybndrfg8ejkmcpqxot1u";
+
+async function emptyKnowledge(): Promise<RemoteKnowledgePayload> {
+  return { audience: "public", chunks: [], truncated: false };
+}
 
 function meter(opts: { calls?: number; ms?: number } = {}) {
   const instance = new ScoutCallMeter();
@@ -233,6 +238,7 @@ describe("typed plan executor", () => {
       owner: firstUser,
       nowMs: scope.window.until_ms,
       meter: meter(),
+      tools: {},
       plan: {
         kind: "cypher",
         query: "MATCH (u:User {id:$owner}) RETURN u.id LIMIT 1",
@@ -452,7 +458,7 @@ describe("typed plan executor", () => {
         knowledge: {
           search: async (value) => {
             queries.push(value);
-            return {};
+            return emptyKnowledge();
           },
         },
         plan: { kind: "knowledge", query, k: 1 },
@@ -468,7 +474,7 @@ describe("typed plan executor", () => {
       knowledge: {
         search: async (query) => {
           queries.push(query);
-          return {};
+          return emptyKnowledge();
         },
       },
       plan: { kind: "knowledge", query: "constellation is nebula", k: 1 },
@@ -482,7 +488,7 @@ describe("typed plan executor", () => {
       knowledge: {
         search: async (query) => {
           queries.push(query);
-          return {};
+          return emptyKnowledge();
         },
       },
       plan: { kind: "knowledge", query: "homeservers", k: 1 },
@@ -501,7 +507,7 @@ describe("typed plan executor", () => {
         nowMs: scope.window.until_ms,
         meter: meter(),
         tools: {},
-        knowledge: { search: async () => ({}) },
+        knowledge: { search: emptyKnowledge },
         plan: { kind: "knowledge", query, k: 1 },
       });
 
@@ -537,7 +543,7 @@ describe("typed plan executor", () => {
         nowMs: scope.window.until_ms,
         meter: meter(),
         tools: {},
-        knowledge: { search: async () => ({}) },
+        knowledge: { search: emptyKnowledge },
         plan: { kind: "knowledge", query, k: 1 },
       });
 
@@ -562,7 +568,7 @@ describe("typed plan executor", () => {
         nowMs: scope.window.until_ms,
         meter: meter(),
         tools: {},
-        knowledge: { search: async () => ({}) },
+        knowledge: { search: emptyKnowledge },
         plan: { kind: "knowledge", query, k: 1 },
       });
 
@@ -622,7 +628,7 @@ describe("typed plan executor", () => {
       nowMs: scope.window.until_ms,
       meter: meter(),
       tools: {},
-      knowledge: { search: async () => ({}) },
+      knowledge: { search: emptyKnowledge },
       plan: { kind: "knowledge", query, k: 1 },
     });
     expect(result.tools).toEqual(allowed ? ["knowledge"] : []);
@@ -638,7 +644,7 @@ describe("typed plan executor", () => {
         nowMs: scope.window.until_ms,
         meter: meter(),
         tools: {},
-        knowledge: { search: async () => ({}) },
+        knowledge: { search: emptyKnowledge },
         plan: { kind: "knowledge", query: "OWNER_MARKER_7X9 homeservers", k: 1 },
       });
     expect((await run("What is OWNER_MARKER_7X9?")).tools).toEqual(["knowledge"]);

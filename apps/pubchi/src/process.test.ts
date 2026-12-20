@@ -21,6 +21,17 @@ vi.mock("./http.js", () => ({
   }),
 }));
 
+const webDefaults = {
+  webTimeoutMs: pubchiWebProviderTimeoutMs("kimi"),
+  webPerMentionCap: 1,
+  webDailyCeiling: 500,
+  webAllowedAuthorities: new Set(["S", "A", "B"] as const),
+  webFetchMaxChars: 12_000,
+  webPriceBasicUsd: 0.002,
+  webPriceProUsd: 0.003,
+  webPriceFetchUsd: 0.002,
+};
+
 afterEach(() => {
   delete process.env.PUBKY_BOT_SECRET_KEY_HEX;
   delete process.env.PUBKY_BOT_SECRET_KEY_FILE;
@@ -68,9 +79,7 @@ describe("pubchi process posture", () => {
       model: "kimi-k3",
       modelBaseUrl: "https://api.moonshot.ai/v1",
       modelApiKey: "test-key",
-      webTimeoutMs: 7_500,
-      webPerMentionCap: 1,
-      webDailyCeiling: 500,
+      ...webDefaults,
     };
     const run = async (
       owner: string,
@@ -244,14 +253,7 @@ describe("pubchi process posture", () => {
         ...jebCfg,
         webProvider: "kimi",
         webEnabled: true,
-        webTimeoutMs: pubchiWebProviderTimeoutMs("kimi"),
-        webPerMentionCap: 1,
-        webDailyCeiling: 500,
-        webAllowedAuthorities: new Set(["S", "A", "B"]),
-        webFetchMaxChars: 12_000,
-        webPriceBasicUsd: 0.002,
-        webPriceProUsd: 0.003,
-        webPriceFetchUsd: 0.002,
+        ...webDefaults,
       },
       owner: "isolation-owner",
       budget: memoryPubchiWebBudget(),

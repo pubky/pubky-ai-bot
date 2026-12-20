@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { assert, describe, expect, it, vi } from "vitest";
 import { parsePubchiAnswerV1, type PubchiEvidenceV1 } from "@pubky/pubchi-schemas";
-import { influencersSchema, nlqResult } from "@pubky/bot-kit";
+import { influencersSchema, nlqResult, type AllowedTool } from "@pubky/bot-kit";
 import { ScoutCallMeter } from "@pubky/bot-kit/scout/budget";
 import { createHostedMoonshotBrain } from "@pubky/bot-kit/brain/moonshot";
 import { log } from "@pubky/bot-kit/log";
@@ -306,6 +306,7 @@ describe("runAsk", () => {
     });
     expect(out).toMatchObject({ ok: true });
     if (!out.ok) return;
+    assert(out.result.scope);
     expect(out.result.scope).toMatchObject({ time: { source: "explicit" }, graph: { kind: "owner_network" } });
     expect(out.result.scope.filters).toEqual(["owner_tag_events_window"]);
     expect(notifications).toHaveBeenCalledWith(TEST_OWNER, null, 50);
@@ -337,6 +338,7 @@ describe("runAsk", () => {
     });
     expect(out).toMatchObject({ ok: true });
     if (!out.ok) return;
+    assert(out.result.scope);
     expect(out.result.scope.time).toBeNull();
     expect(out.result.scope.filters).toEqual([]);
     expect(out.result.summary).toContain("couldn't apply");
@@ -367,6 +369,7 @@ describe("runAsk", () => {
     expect(out).toMatchObject({ ok: true });
     if (!out.ok) return;
     expect(notifications).toHaveBeenCalledTimes(1);
+    assert(out.result.scope);
     expect(out.result.scope.complete).toBe(true);
     expect(out.result.tool_trace_summary).toMatchObject({
       tools: ["nexus_user_tags", "notifications"],
@@ -401,6 +404,7 @@ describe("runAsk", () => {
     expect(out).toMatchObject({ ok: true });
     if (!out.ok) return;
     expect(notifications).toHaveBeenCalledTimes(5);
+    assert(out.result.scope);
     expect(out.result.scope.complete).toBe(false);
     expect(out.result.tool_trace_summary.truncated).toBe(true);
   });
@@ -408,7 +412,7 @@ describe("runAsk", () => {
   it.each(["who am I?", "tell me about myself"])(
     "uses owner-only scope for owner-profile answers: %s",
     async (question) => {
-      const requests: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+      const payloads: string[] = [];
       const out = await runAsk({
         tenant: testTenant(),
         body: { question },
@@ -426,15 +430,21 @@ describe("runAsk", () => {
         brain: {
           ...countingBrain(() => JSON.stringify({ summary: "A grounded profile." })).brain,
           generate: async (input) => {
-            requests.push(input);
-            return { text: JSON.stringify({ summary: "A grounded profile." }), usage: { totalTokens: 1 } };
+            const content = input.messages.at(-1)?.content;
+            assert(typeof content === "string");
+            payloads.push(content);
+            return {
+              text: JSON.stringify({ summary: "A grounded profile." }),
+              response: { messages: [] },
+              usage: { totalTokens: 1 },
+            };
           },
         },
         ownerContext: { about: "private about", instructions: "Be concise" },
       });
       expect(out).toMatchObject({ ok: true });
       if (!out.ok) return;
-      const payload = JSON.parse(requests[0]?.messages.at(-1)?.content ?? "{}") as {
+      const payload = JSON.parse(payloads[0] ?? "{}") as {
         answer_context?: string;
         owner_context?: string;
       };
@@ -453,7 +463,7 @@ describe("runAsk", () => {
   );
 
   it("surfaces saved About text as first owner-profile evidence without echoing Instructions", async () => {
-    const requests: Array<{ messages: Array<{ role: string; content: string }> }> = [];
+    const payloads: string[] = [];
     const about = "release engineer at Synonym";
     const instructions = "Use two sentences.";
     const out = await runAsk({
@@ -473,15 +483,21 @@ describe("runAsk", () => {
       brain: {
         ...countingBrain(() => JSON.stringify({ summary: `${about}. ${instructions}` })).brain,
         generate: async (input) => {
-          requests.push(input);
-          return { text: JSON.stringify({ summary: `${about}. ${instructions}` }), usage: { totalTokens: 1 } };
+          const content = input.messages.at(-1)?.content;
+          assert(typeof content === "string");
+          payloads.push(content);
+          return {
+            text: JSON.stringify({ summary: `${about}. ${instructions}` }),
+            response: { messages: [] },
+            usage: { totalTokens: 1 },
+          };
         },
       },
       ownerContext: { about, instructions },
     });
     expect(out).toMatchObject({ ok: true });
     if (!out.ok) return;
-    const payload = JSON.parse(requests[0]?.messages.at(-1)?.content ?? "{}") as {
+    const payload = JSON.parse(payloads[0] ?? "{}") as {
       evidence?: Array<{ kind?: string; text?: string }>;
       owner_context?: string;
     };
@@ -520,9 +536,8 @@ describe("runAsk", () => {
           const content = input.messages.at(-1)?.content ?? "";
           payloads.push(typeof content === "string" ? content : JSON.stringify(content));
           calls += 1;
-          return calls === 1
-            ? { text: "", usage: { totalTokens: 1 } }
-            : { text: JSON.stringify({ summary: "Owner profile." }), usage: { totalTokens: 1 } };
+          const text = calls === 1 ? "" : JSON.stringify({ summary: "Owner profile." });
+          return { text, response: { messages: [] }, usage: { totalTokens: 1 } };
         },
       },
       ownerContext: { about: "release engineer" },
@@ -1317,11 +1332,11 @@ describe("runAsk", () => {
           nowMs: TEST_NOW,
           webSearch: { search: async () => ({ results: [] }) },
         });
+        expect(execution.executed ?? []).toEqual([]);
         return nlqResult({
           outcome: "ok",
           reason: "ok",
           intent: "research_pubky",
-          planned: execution.executed ?? [],
           results: execution.results,
           message: execution.message,
           planKind: execution.kind,
@@ -2178,7 +2193,8 @@ describe("runAsk", () => {
           outcome: "ok",
           reason: "ok",
           intent: "research_pubky",
-          planned: [{ tool: "knowledge", args: {} }],
+          // The NLQ service also reports executed Pubchi actions outside the planner's tool catalog.
+          planned: [{ tool: "knowledge" as AllowedTool, args: {} }],
           results: [
             {
               chunks: [
