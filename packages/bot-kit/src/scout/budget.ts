@@ -1,14 +1,9 @@
 import type pg from "pg";
 import { ScoutToolError } from "./client.js";
-import { defaultScoutEnvSwitchOn, type ScoutBudgetConfig, type ScoutEnvSwitchOn } from "./scout-config.js";
+import type { ScoutBudgetConfig, ScoutEnvSwitchOn } from "./scout-config.js";
 import { assertCeiling, type PersonaLedgerIdentity } from "../policy/persona-ledger.js";
 
-export {
-  noteScoutOutcome,
-  resetScoutBreakerForTests,
-  scoutBreakerBlocked,
-  ScoutCircuitBreaker,
-} from "./circuit.js";
+export { noteScoutOutcome, resetScoutBreakerForTests, scoutBreakerBlocked, ScoutCircuitBreaker } from "./circuit.js";
 
 export interface BudgetGate {
   blocked: boolean;
@@ -23,9 +18,15 @@ export type C5ScoutBudget = {
   reserve(owner: string, queries: number, now?: Date): Promise<boolean>;
 };
 
-const C5_SCOUT_TOOL = "pubchi_c5";
+type OwnerBudgetOptions = {
+  ownerKey: (owner: string) => string;
+  ownerDailyCap: number;
+};
 
-export function memoryC5ScoutBudget(cap = 20, now: () => Date = () => new Date()): C5ScoutBudget & { counts: Map<string, number> } {
+export function memoryC5ScoutBudget(
+  cap: number,
+  now: () => Date = () => new Date(),
+): C5ScoutBudget & { counts: Map<string, number> } {
   const counts = new Map<string, number>();
   return {
     counts,
@@ -41,24 +42,24 @@ export function memoryC5ScoutBudget(cap = 20, now: () => Date = () => new Date()
 
 export function postgresC5ScoutBudget(
   pool: Pick<pg.Pool, "query"> & Partial<Pick<pg.Pool, "connect">>,
-  cap = 20,
+  opts: OwnerBudgetOptions & { tool: string },
 ): C5ScoutBudget {
   return {
     async reserve(owner, queries) {
       if (!Number.isInteger(queries) || queries < 1) return false;
-      const key = `pubchi:${owner}:c5`;
+      const key = opts.ownerKey(owner);
       const client = pool.connect ? await pool.connect() : undefined;
       const db = client ?? pool;
       try {
         if (client) await client.query("BEGIN");
-        if (client) await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [C5_SCOUT_TOOL, key]);
+        if (client) await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [opts.tool, key]);
         const used = await db.query<{ n: string }>(
           `SELECT count(*)::text AS n FROM scout_queries
            WHERE tool = $1 AND mention_key = $2 AND created_at >= ${UTC_DAY_START_SQL}
              AND (ok = TRUE OR error_code = 'BUDGET_RESERVED')`,
-          [C5_SCOUT_TOOL, key],
+          [opts.tool, key],
         );
-        if (Number(used.rows[0]?.n ?? 0) + queries > cap) {
+        if (Number(used.rows[0]?.n ?? 0) + queries > opts.ownerDailyCap) {
           if (client) await client.query("COMMIT");
           return false;
         }
@@ -67,7 +68,7 @@ export function postgresC5ScoutBudget(
             `INSERT INTO scout_queries
              (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
              VALUES ($1, $2, $3, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $4)`,
-            [C5_SCOUT_TOOL, "budget-reservation", "budget-reservation", key],
+            [opts.tool, "budget-reservation", "budget-reservation", key],
           );
         }
         if (client) await client.query("COMMIT");
@@ -84,21 +85,16 @@ export function postgresC5ScoutBudget(
 
 const COMPOSED_TOOL = "composed_cypher";
 
-export function ownerBudgetKey(owner: string): string {
-  return `pubchi:${owner}`;
-}
+type ComposedBudgetOptions = OwnerBudgetOptions & { globalDailyCap: number };
 
-export function memoryComposedQueryBudget(opts: {
-  ownerDailyCap?: number;
-  globalDailyCap?: number;
-  now?: () => Date;
-} = {}): ComposedQueryBudget & { ownerCounts: Map<string, number>; globalCount: () => number } {
+export function memoryComposedQueryBudget(
+  opts: ComposedBudgetOptions & { now?: () => Date },
+): ComposedQueryBudget & { ownerCounts: Map<string, number>; globalCount: () => number } {
   const ownerCounts = new Map<string, number>();
   let global = 0;
-  const ownerDailyCap = opts.ownerDailyCap ?? 60;
-  const globalDailyCap = opts.globalDailyCap ?? 2_000;
+  const { ownerDailyCap, globalDailyCap } = opts;
   const currentDay = () => (opts.now ?? (() => new Date()))().toISOString().slice(0, 10);
-  const key = (owner: string) => `${currentDay()}:${ownerBudgetKey(owner)}`;
+  const key = (owner: string) => `${currentDay()}:${opts.ownerKey(owner)}`;
   let activeDay = currentDay();
   const resetIfDayChanged = () => {
     const day = currentDay();
@@ -128,13 +124,12 @@ export function memoryComposedQueryBudget(opts: {
 
 export function postgresComposedQueryBudget(
   pool: Pick<pg.Pool, "query"> & Partial<Pick<pg.Pool, "connect">>,
-  opts: { ownerDailyCap?: number; globalDailyCap?: number } = {},
+  opts: ComposedBudgetOptions,
 ): ComposedQueryBudget {
-  const ownerDailyCap = opts.ownerDailyCap ?? 60;
-  const globalDailyCap = opts.globalDailyCap ?? 2_000;
+  const { ownerDailyCap, globalDailyCap } = opts;
   return {
     async allow(owner) {
-      const key = ownerBudgetKey(owner);
+      const key = opts.ownerKey(owner);
       const client = pool.connect ? await pool.connect() : undefined;
       const db = client ?? pool;
       try {
@@ -155,8 +150,7 @@ export function postgresComposedQueryBudget(
           [COMPOSED_TOOL],
         );
         const allowed =
-          Number(ownerResult.rows[0]?.n ?? 0) < ownerDailyCap &&
-          Number(globalResult.rows[0]?.n ?? 0) < globalDailyCap;
+          Number(ownerResult.rows[0]?.n ?? 0) < ownerDailyCap && Number(globalResult.rows[0]?.n ?? 0) < globalDailyCap;
         if (allowed) {
           await db.query(
             `INSERT INTO scout_queries
@@ -189,7 +183,10 @@ export class ScoutCallMeter {
   private scoutMs = 0;
   private pendingReservations = 0;
 
-  constructor(private readonly maxCalls = 10, private readonly maxScoutMs = 20_000) {}
+  constructor(
+    private readonly maxCalls = 10,
+    private readonly maxScoutMs = 20_000,
+  ) {}
 
   record(durationMs: number): void {
     if (this.pendingReservations > 0) this.pendingReservations -= 1;
@@ -229,8 +226,8 @@ export class ScoutCallMeter {
  * `checkNlqDailyBudget` (UTC-day ceiling) only. Jeb reason-loop keys are
  * unique per mention and are not persistent.
  */
-export function isPersistentCallerKey(key: string): boolean {
-  return key.startsWith("nlq:") || key.startsWith("pubchi:");
+export function isPersistentCallerKey(key: string, prefixes: readonly string[] = ["nlq:"]): boolean {
+  return prefixes.some((prefix) => prefix.length > 0 && key.startsWith(prefix));
 }
 
 /** Inclusive start of the current UTC calendar day as timestamptz. */
@@ -238,9 +235,9 @@ export const UTC_DAY_START_SQL = `((now() AT TIME ZONE 'UTC')::date)::timestamp 
 
 export async function scoutSwitchBlocked(
   storeSwitchOn: () => Promise<boolean>,
-  envSwitchOn: ScoutEnvSwitchOn = defaultScoutEnvSwitchOn,
+  envSwitchOn?: ScoutEnvSwitchOn,
 ): Promise<boolean> {
-  if (envSwitchOn("scout") || envSwitchOn("global")) return true;
+  if (envSwitchOn?.("scout") || envSwitchOn?.("global")) return true;
   return storeSwitchOn();
 }
 
@@ -258,9 +255,10 @@ export async function checkScoutBudgets(
     return { blocked: true, reason: "daily_scout_ceiling" };
   }
   // Reason-loop keys are unique per mention, so all-time ≈ per mention.
-  // Persistent callers (NLQ `nlq:*`, Pubchi `pubchi:*`) pass `persistent` or
+  // Persistent callers pass `persistent` or
   // match `isPersistentCallerKey` and use checkNlqDailyBudget only.
-  const persistent = opts.persistent ?? (opts.mentionKey ? isPersistentCallerKey(opts.mentionKey) : false);
+  const persistent =
+    opts.persistent ?? (opts.mentionKey ? isPersistentCallerKey(opts.mentionKey, cfg.persistentCallerPrefixes) : false);
   if (opts.mentionKey && !persistent) {
     const m = await pool.query<{ n: string }>(
       `SELECT count(*)::text AS n FROM scout_queries
@@ -406,10 +404,9 @@ export async function reserveScoutCall(
  * upstream queries the call made are already recorded as their own rows.
  */
 export async function releaseScoutCall(pool: Pick<pg.Pool, "query">, reservationId: string): Promise<void> {
-  await pool.query(
-    `DELETE FROM scout_queries WHERE id = $1 AND error_code = '${SCOUT_CALL_RESERVED}'`,
-    [reservationId],
-  );
+  await pool.query(`DELETE FROM scout_queries WHERE id = $1 AND error_code = '${SCOUT_CALL_RESERVED}'`, [
+    reservationId,
+  ]);
 }
 
 /**

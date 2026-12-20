@@ -1,9 +1,8 @@
 import type pg from "pg";
-import { assertNoKeyMaterial } from "../security/keyless.js";
 import { scoutSwitchBlocked } from "../scout/budget.js";
 import { ScoutClient } from "../scout/client.js";
 import { ensureScoutSchemaCache, refreshScoutSchema, stopScoutSchemaCache } from "../scout/schema-cache.js";
-import type { ScoutToolsConfig } from "../scout/scout-config.js";
+import type { ScoutToolsConfig, ScoutEnvSwitchOn } from "../scout/scout-config.js";
 import type { IntentRegexTables } from "./intent.js";
 import {
   assertNlqBindAllowed,
@@ -20,6 +19,7 @@ export type NlqProcessConfig = ScoutToolsConfig & {
   nlqBind?: string;
   nlqDailyQueries?: number;
   scoutSchemaRefreshMs?: number;
+  skipSchemaRefresh?: boolean;
 };
 
 /**
@@ -28,18 +28,22 @@ export type NlqProcessConfig = ScoutToolsConfig & {
  */
 export async function runNlqProcess(opts: {
   cfg: NlqProcessConfig;
+  assertNoKeyMaterial: () => void;
+  envSwitchOn?: ScoutEnvSwitchOn;
+  token?: string;
+  allowNonLoopback?: boolean;
   pool: pg.Pool;
   tables: IntentRegexTables;
   storeSwitchOn?: () => Promise<boolean>;
 }): Promise<() => Promise<void>> {
-  assertNoKeyMaterial();
-  const bind = nlqBind(opts.cfg.nlqBind ?? process.env.JEB_NLQ_BIND);
+  opts.assertNoKeyMaterial();
+  const bind = nlqBind(opts.cfg.nlqBind);
   if (!isLoopbackBind(bind)) {
-    assertNlqBindAllowed(bind);
+    assertNlqBindAllowed(bind, opts.allowNonLoopback);
   }
   const client = new ScoutClient(opts.cfg, opts.pool);
   const storeSwitchOn = opts.storeSwitchOn ?? (async () => false);
-  const switchBlocked = () => scoutSwitchBlocked(storeSwitchOn);
+  const switchBlocked = () => scoutSwitchBlocked(storeSwitchOn, opts.envSwitchOn);
   if (!(await switchBlocked())) {
     await refreshScoutSchema(client);
   }
@@ -47,6 +51,7 @@ export async function runNlqProcess(opts: {
     {
       scoutUrl: opts.cfg.scoutUrl,
       scoutTimeoutMs: opts.cfg.scoutTimeoutMs,
+      skipSchemaRefresh: opts.cfg.skipSchemaRefresh,
       scoutSchemaRefreshMs: opts.cfg.scoutSchemaRefreshMs ?? 21_600_000,
     },
     client,
@@ -57,9 +62,12 @@ export async function runNlqProcess(opts: {
     pool: opts.pool,
     tables: opts.tables,
     storeSwitchOn,
+    envSwitchOn: opts.envSwitchOn,
+    token: opts.token,
+    allowNonLoopback: opts.allowNonLoopback,
     client,
-    nlqDailyQueries: opts.cfg.nlqDailyQueries ?? parseNlqDailyQueries(process.env.JEB_NLQ_DAILY_QUERIES),
-    port: opts.cfg.nlqPort ?? parseNlqPort(process.env.JEB_NLQ_PORT),
+    nlqDailyQueries: opts.cfg.nlqDailyQueries ?? parseNlqDailyQueries(),
+    port: opts.cfg.nlqPort ?? parseNlqPort(),
     bind,
   });
   return async () => {

@@ -31,6 +31,8 @@ it("keeps Pubchi defaults independent of Jeb signing, writer and worker configur
     pubchiPort: 3015,
     pubchiBind: "127.0.0.1",
     scoutEnabled: true,
+    scoutBreaker: { failures: 5, windowMs: 60_000, cooldownMs: 60_000 },
+    skipSchemaRefresh: false,
     scoutTimeoutMs: 12_000,
     scoutLimitMax: 50,
     scoutRawEnabled: false,
@@ -66,6 +68,9 @@ it("honors the deployment port, model, Scout limits and existing aliases", () =>
     JEB_SCOUT_RAW_ENABLED: "1",
     JEB_SCOUT_LIMIT_MAX: "125",
     JEB_SCOUT_MAX_QPS: "0.5",
+    JEB_SCOUT_BREAKER_FAILURES: "2",
+    JEB_SCOUT_BREAKER_WINDOW_MS: "5000",
+    JEB_CONTRACT_MODE: "1",
     JEB_WEB_PROVIDER: "moonshot",
     JEB_TESTNET: "1",
   });
@@ -77,6 +82,8 @@ it("honors the deployment port, model, Scout limits and existing aliases", () =>
     scoutRawEnabled: true,
     scoutLimitMax: 100,
     scoutMaxQps: 0.5,
+    scoutBreaker: { failures: 2, windowMs: 5_000, cooldownMs: 60_000 },
+    skipSchemaRefresh: true,
     webProvider: "kimi",
     testnet: true,
   });

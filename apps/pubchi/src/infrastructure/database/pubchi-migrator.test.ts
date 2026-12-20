@@ -1,13 +1,9 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import pg from "pg";
+import type pg from "pg";
 import { describe, expect, it, vi } from "vitest";
-import {
-  adminDatabaseUrl,
-  rewriteDatabaseName,
-  suiteDatabaseName,
-} from "../../../../../tests/helpers/suite-database.js";
+import { withFreshDatabase } from "../../../../../tests/helpers/fresh-database.js";
 import { DatabaseMigrator } from "../../../../jeb/src/infrastructure/database/migrator.js";
 import { PubchiMigrator, type PubchiMigration } from "./pubchi-migrator.js";
 
@@ -23,31 +19,6 @@ const requiredTables = [
   "switches",
   "scout_queries",
 ];
-
-async function withFreshPubchiDatabase(run: (pool: pg.Pool) => Promise<void>): Promise<void> {
-  const url = process.env.DATABASE_URL;
-  if (!url) throw new Error("Expected a pinned suite database");
-  expect(new pg.Client({ connectionString: url }).database).toBe(suiteDatabaseName());
-
-  // Jeb's suite keeps persona columns and constraints that the Pubchi manifest doesn't create.
-  const name = `jeb_vitest_pubchi_${process.pid}_${Date.now()}`;
-  const admin = new pg.Client({ connectionString: adminDatabaseUrl(url) });
-  const pool = new pg.Pool({ connectionString: rewriteDatabaseName(url, name) });
-  await admin.connect();
-  try {
-    await admin.query(`CREATE DATABASE ${name} TEMPLATE template0`);
-    try {
-      const current = await pool.query<{ name: string }>("SELECT current_database() AS name");
-      expect(current.rows[0]?.name).toBe(name);
-      await run(pool);
-    } finally {
-      await pool.end();
-      await admin.query(`DROP DATABASE ${name}`);
-    }
-  } finally {
-    await admin.end();
-  }
-}
 
 describe("Pubchi migration manifest", () => {
   it("contains only the required Pubchi tables and no extension", async () => {
@@ -236,7 +207,7 @@ describe("Pubchi migration manifest", () => {
   });
 
   it("applies the packaged manifest so scout_queries has the 030 columns and indexes", async () => {
-    await withFreshPubchiDatabase(async (pool) => {
+    await withFreshDatabase(async (pool) => {
       await new PubchiMigrator(pool).runMigrations();
       const cols = await pool.query<{ column_name: string; data_type: string; is_nullable: string }>(
         `SELECT column_name, data_type, is_nullable

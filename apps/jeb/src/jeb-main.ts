@@ -14,6 +14,7 @@ import {
   reasonChildEnv,
 } from "./keys.js";
 import { log } from "./log.js";
+import { envSwitchOn } from "./switches.js";
 import { runKnowledgeIngest } from "./knowledge/run-ingest.js";
 import { mentionUrisFromArgv, replaceFlagFromArgv, replyUriFromArgv, runRequeue } from "./requeue.js";
 import { superviseRoles } from "./role-supervisor.js";
@@ -201,6 +202,10 @@ if (role === "nlq") {
   const nlqBind = parseNlqBind(process.env.JEB_NLQ_BIND);
   const nlqPort = parseNlqPort(process.env.JEB_NLQ_PORT);
   const stopNlq = await runNlqProcess({
+    assertNoKeyMaterial,
+    envSwitchOn,
+    token: process.env.JEB_NLQ_TOKEN,
+    allowNonLoopback: process.env.JEB_NLQ_BIND_DANGEROUS === "1",
     cfg: {
       ...cfg,
       nexusUrl: cfg.nexusUrl,

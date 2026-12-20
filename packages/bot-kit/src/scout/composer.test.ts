@@ -1,11 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadGoldenScoutGraph } from "./schema-model.js";
-import {
-  COMPOSER_HINTS,
-  ComposerErrorCode,
-  composeCypher,
-  revalidateResolvedParams,
-} from "./composer.js";
+import { COMPOSER_HINTS, ComposerErrorCode, composeCypher, revalidateResolvedParams } from "./composer.js";
 import { memoryComposedQueryBudget, ScoutCallBudgetError, ScoutCallMeter } from "./budget.js";
 
 const owner = "a".repeat(52);
@@ -20,7 +15,10 @@ describe("composeCypher", () => {
   it.each([
     ["CREATE (u:User {id:$id}) RETURN u LIMIT 1", ComposerErrorCode.QUERY_NOT_READ_ONLY],
     ["MATCH (u:User {id:$id}) CALL db.labels() RETURN u LIMIT 1", ComposerErrorCode.QUERY_NOT_READ_ONLY],
-    ["MATCH (u:User {id:$id}) RETURN u LIMIT 1; MATCH (x:User) RETURN x LIMIT 1", ComposerErrorCode.MULTIPLE_STATEMENTS],
+    [
+      "MATCH (u:User {id:$id}) RETURN u LIMIT 1; MATCH (x:User) RETURN x LIMIT 1",
+      ComposerErrorCode.MULTIPLE_STATEMENTS,
+    ],
     ["// no\nMATCH (u:User {id:$id}) RETURN u LIMIT 1", ComposerErrorCode.COMMENT],
     ["MATCH (u:User {id:$id})-[:FOLLOWS*]->(x:User) RETURN x.id LIMIT 1", ComposerErrorCode.UNBOUNDED_PATH],
     ["MATCH (u:User {id:$id}) RETURN u.id LIMIT 51", ComposerErrorCode.LIMIT_TOO_HIGH],
@@ -29,7 +27,10 @@ describe("composeCypher", () => {
     ["MATCH (u:User {id:$id}) UNWIND range(1, 100) AS n RETURN n LIMIT 1", ComposerErrorCode.COST],
     ["MATCH (u:User {id:$id}) RETURN u.name ORDER BY u.name LIMIT 1", ComposerErrorCode.ORDER_BY_UNINDEXED],
     ["MATCH (u:User {id:$missing}) RETURN u.id LIMIT 1", ComposerErrorCode.PARAM_REQUIRED],
-    ["MATCH (u:User {id:$id}) WHERE u.name = 'private question from context' RETURN u.id LIMIT 1", ComposerErrorCode.LITERAL_LEAK],
+    [
+      "MATCH (u:User {id:$id}) WHERE u.name = 'private question from context' RETURN u.id LIMIT 1",
+      ComposerErrorCode.LITERAL_LEAK,
+    ],
     ["MATCH (u:User {id:$owner}) RETURN u.id LIMIT 1", ComposerErrorCode.TENANT_PARAM_REJECTED],
     ["MATCH (a:User)-[m:MUTED]->(b:User) RETURN a.id,b.id LIMIT 50", ComposerErrorCode.MUTED_VISIBILITY],
     ["MERGE (u:User {id:$id}) RETURN u LIMIT 1", ComposerErrorCode.QUERY_NOT_READ_ONLY],
@@ -40,8 +41,14 @@ describe("composeCypher", () => {
     ["MATCH (u:User {id:$id}) CALL { RETURN u } RETURN u LIMIT 1", ComposerErrorCode.QUERY_NOT_READ_ONLY],
     ["MATCH (u:User {id:$id}) RETURN u.id LIMIT 0", ComposerErrorCode.LIMIT_TOO_HIGH],
     ["MATCH (u:User {id:$id}) RETURN u.id LIMIT 100", ComposerErrorCode.LIMIT_TOO_HIGH],
-    ["MATCH (u:User {id:$id}) OPTIONAL MATCH (u)-[:FOLLOWS]->(a:User) OPTIONAL MATCH (u)-[:FOLLOWS]->(b:User) OPTIONAL MATCH (u)-[:FOLLOWS]->(c:User) RETURN u.id LIMIT 1", ComposerErrorCode.OPTIONAL_MATCH_CAP],
-    ["MATCH (u:User {id:$id}) UNWIND [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22] AS n RETURN n LIMIT 1", ComposerErrorCode.COST],
+    [
+      "MATCH (u:User {id:$id}) OPTIONAL MATCH (u)-[:FOLLOWS]->(a:User) OPTIONAL MATCH (u)-[:FOLLOWS]->(b:User) OPTIONAL MATCH (u)-[:FOLLOWS]->(c:User) RETURN u.id LIMIT 1",
+      ComposerErrorCode.OPTIONAL_MATCH_CAP,
+    ],
+    [
+      "MATCH (u:User {id:$id}) UNWIND [1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22] AS n RETURN n LIMIT 1",
+      ComposerErrorCode.COST,
+    ],
     ["MATCH (u:User {id:$id}) RETURN u.id ORDER BY u.bio LIMIT 1", ComposerErrorCode.ORDER_BY_UNINDEXED],
     ["MATCH (u:User {id:$id}) MATCH (p:Post) RETURN p.id LIMIT 1", ComposerErrorCode.CARTESIAN_PRODUCT],
     ["MATCH (u:User {id:$id})-[:FOLLOWS*1..]->(x:User) RETURN x.id LIMIT 1", ComposerErrorCode.UNBOUNDED_PATH],
@@ -50,10 +57,19 @@ describe("composeCypher", () => {
     ["MATCH (u:User {id:$id}) RETURN u.id // leaked\nLIMIT 1", ComposerErrorCode.COMMENT],
     ["MATCH (u:User {id:$id}),(x:User) RETURN x.id LIMIT 50", ComposerErrorCode.CARTESIAN_PRODUCT],
   ])("rejects forbidden query (%s)", (query, code) => {
-    const result = compose(query, code === ComposerErrorCode.PARAM_REQUIRED ? {} :
-      code === ComposerErrorCode.TENANT_PARAM_REJECTED ? { owner } : query.includes("$id") ? { id: owner } : {}, {
-      untrustedTexts: query.includes("$id") ? [] : ["untrusted"],
-    });
+    const result = compose(
+      query,
+      code === ComposerErrorCode.PARAM_REQUIRED
+        ? {}
+        : code === ComposerErrorCode.TENANT_PARAM_REJECTED
+          ? { owner }
+          : query.includes("$id")
+            ? { id: owner }
+            : {},
+      {
+        untrustedTexts: query.includes("$id") ? [] : ["untrusted"],
+      },
+    );
     expect(result).toMatchObject({ ok: false, code });
   });
 
@@ -67,10 +83,15 @@ describe("composeCypher", () => {
     "MATCH (u:User {id:$id})-[:AUTHORED]->(p:Post) RETURN count(p) AS posts LIMIT 1",
     "MATCH (u:User {id:$owner})-[m:MUTED]->(w:User) RETURN count(m) AS muted LIMIT 1",
   ])("accepts bounded composed query %s", (query) => {
-    const result = compose(query, query.includes("$owner") ? {} : {
-      id: owner,
-      ...(query.includes("$since") ? { since: 1_700_000_000_000 } : {}),
-    });
+    const result = compose(
+      query,
+      query.includes("$owner")
+        ? {}
+        : {
+            id: owner,
+            ...(query.includes("$since") ? { since: 1_700_000_000_000 } : {}),
+          },
+    );
     expect(result.ok).toBe(true);
   });
 
@@ -79,8 +100,7 @@ describe("composeCypher", () => {
       "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since AND t.indexed_at <= $until RETURN t.label AS label,count(*) AS count ORDER BY count DESC LIMIT 10",
       { user: owner, since: 1_700_000_000_000, until: 1_700_000_100_000 },
     );
-    expect(result).toMatchObject({ ok: true, limit: 10 });
-    if (result.ok) expect(result.params.owner).toBe(owner);
+    expect(result).toMatchObject({ ok: true, limit: 10, params: { owner } });
   });
 
   it("accepts an owner-anchored muted aggregate", () => {
@@ -94,33 +114,50 @@ describe("composeCypher", () => {
 
   it("holds usage-site uri params to the pubky public-path validator", () => {
     const query = "MATCH (f:File {id:$id}) WHERE f.uri = $target RETURN f.name LIMIT 1";
-    expect(compose(query, { id: owner, target: "pubky://n9fzu63meroxfcxccz1budmqbn3e7yj97cy6jjyyoqpamacyod8y/pub/social/v1/posts/0035NV17R994G" }).ok).toBe(true);
+    expect(
+      compose(query, {
+        id: owner,
+        target: "pubky://n9fzu63meroxfcxccz1budmqbn3e7yj97cy6jjyyoqpamacyod8y/pub/social/v1/posts/0035NV17R994G",
+      }).ok,
+    ).toBe(true);
     for (const path of ["priv/social/v1/feeds/test.json", "pub/pubky.app/files/abc", "pub/social/v1/mutes/test.json"]) {
-      expect(compose(query, { id: owner, target: `pubky://${owner}/${path}` }))
-        .toMatchObject({ ok: false, code: ComposerErrorCode.PARAM_INVALID });
+      expect(compose(query, { id: owner, target: `pubky://${owner}/${path}` })).toMatchObject({
+        ok: false,
+        code: ComposerErrorCode.PARAM_INVALID,
+      });
     }
-    expect(compose(query, { id: owner, target: "https://evil.example/exfil?q=secret" }))
-      .toMatchObject({ ok: false, code: ComposerErrorCode.PARAM_INVALID });
-    expect(compose(query, { id: owner, target: `pubky://${owner}/pub/other.app/files/abc` }))
-      .toMatchObject({ ok: false, code: ComposerErrorCode.PARAM_INVALID });
+    expect(compose(query, { id: owner, target: "https://evil.example/exfil?q=secret" })).toMatchObject({
+      ok: false,
+      code: ComposerErrorCode.PARAM_INVALID,
+    });
+    expect(compose(query, { id: owner, target: `pubky://${owner}/pub/other.app/files/abc` })).toMatchObject({
+      ok: false,
+      code: ComposerErrorCode.PARAM_INVALID,
+    });
   });
 
   it("allows a whole-graph muted count but never muted enumeration", () => {
-    expect(compose(
-      "MATCH (a:User)-[m:MUTED]->(b:User) WHERE m.indexed_at >= $since RETURN count(*) AS muted_edges LIMIT 1",
-      { since: 1_700_000_000_000 },
-    ).ok).toBe(true);
-    expect(compose(
-      "MATCH (a:User)-[m:MUTED]->(b:User) WHERE m.indexed_at >= $since RETURN b.id AS muted, count(*) AS n LIMIT 50",
-      { since: 1_700_000_000_000 },
-    )).toMatchObject({ ok: false, code: ComposerErrorCode.MUTED_VISIBILITY });
+    expect(
+      compose(
+        "MATCH (a:User)-[m:MUTED]->(b:User) WHERE m.indexed_at >= $since RETURN count(*) AS muted_edges LIMIT 1",
+        { since: 1_700_000_000_000 },
+      ).ok,
+    ).toBe(true);
+    expect(
+      compose(
+        "MATCH (a:User)-[m:MUTED]->(b:User) WHERE m.indexed_at >= $since RETURN b.id AS muted, count(*) AS n LIMIT 50",
+        { since: 1_700_000_000_000 },
+      ),
+    ).toMatchObject({ ok: false, code: ComposerErrorCode.MUTED_VISIBILITY });
   });
 
   it("splits comma-separated patterns without splitting map literals", () => {
-    expect(compose(
-      "MATCH (u:User {id:$id, indexed_at:1})-[:FOLLOWS]->(f:User), (f)-[:AUTHORED]->(p:Post) RETURN p.id LIMIT 10",
-      { id: owner },
-    ).ok).toBe(true);
+    expect(
+      compose(
+        "MATCH (u:User {id:$id, indexed_at:1})-[:FOLLOWS]->(f:User), (f)-[:AUTHORED]->(p:Post) RETURN p.id LIMIT 10",
+        { id: owner },
+      ).ok,
+    ).toBe(true);
   });
 
   it.each([
@@ -134,29 +171,34 @@ describe("composeCypher", () => {
   });
 
   it("allows explicit safe post properties and mentions from other authors", () => {
-    expect(compose(
-      "MATCH (u:User {id:$id})-[:AUTHORED]->(p:Post) RETURN p.id, p.indexed_at LIMIT 10",
-      { id: owner },
-    ).ok).toBe(true);
-    expect(compose(
-      "MATCH (u:User {id:$id})<-[:MENTIONED]-(p:Post) RETURN p.content LIMIT 10",
-      { id: owner },
-    ).ok).toBe(true);
+    expect(
+      compose("MATCH (u:User {id:$id})-[:AUTHORED]->(p:Post) RETURN p.id, p.indexed_at LIMIT 10", { id: owner }).ok,
+    ).toBe(true);
+    expect(compose("MATCH (u:User {id:$id})<-[:MENTIONED]-(p:Post) RETURN p.content LIMIT 10", { id: owner }).ok).toBe(
+      true,
+    );
   });
 
   it("caps parameter size and validates usage sites", () => {
-    expect(compose("UNWIND $ids AS id MATCH (u:User {id:$id}) RETURN u.id LIMIT 1", {
-      id: owner,
-      ids: Array.from({ length: 51 }, () => owner),
-    })).toMatchObject({ ok: false, code: ComposerErrorCode.PARAM_INVALID });
-    expect(compose("MATCH (u:User {id:$target}) RETURN u.id LIMIT 1", { target: "not-z32" }))
-      .toMatchObject({ ok: false, code: ComposerErrorCode.PARAM_INVALID });
-    expect(compose("MATCH (u:User {id:$id}) WHERE u.name = $note RETURN u.id LIMIT 1", { id: owner, note: "x".repeat(513) }))
-      .toMatchObject({ ok: false, code: ComposerErrorCode.PARAM_INVALID });
-    expect(compose("UNWIND $chunks AS chunk MATCH (u:User {id:$id}) RETURN u.id LIMIT 1", {
-      id: owner,
-      chunks: Array.from({ length: 10 }, () => "x".repeat(500)),
-    })).toMatchObject({ ok: false, code: ComposerErrorCode.PARAM_INVALID });
+    expect(
+      compose("UNWIND $ids AS id MATCH (u:User {id:$id}) RETURN u.id LIMIT 1", {
+        id: owner,
+        ids: Array.from({ length: 51 }, () => owner),
+      }),
+    ).toMatchObject({ ok: false, code: ComposerErrorCode.PARAM_INVALID });
+    expect(compose("MATCH (u:User {id:$target}) RETURN u.id LIMIT 1", { target: "not-z32" })).toMatchObject({
+      ok: false,
+      code: ComposerErrorCode.PARAM_INVALID,
+    });
+    expect(
+      compose("MATCH (u:User {id:$id}) WHERE u.name = $note RETURN u.id LIMIT 1", { id: owner, note: "x".repeat(513) }),
+    ).toMatchObject({ ok: false, code: ComposerErrorCode.PARAM_INVALID });
+    expect(
+      compose("UNWIND $chunks AS chunk MATCH (u:User {id:$id}) RETURN u.id LIMIT 1", {
+        id: owner,
+        chunks: Array.from({ length: 10 }, () => "x".repeat(500)),
+      }),
+    ).toMatchObject({ ok: false, code: ComposerErrorCode.PARAM_INVALID });
   });
 
   it("rejects non-ASCII syntax outside literals", () => {
@@ -164,16 +206,22 @@ describe("composeCypher", () => {
   });
 
   it("rejects leaked context literals and validates resolved params", () => {
-    expect(compose("MATCH (u:User {id:$id}) WHERE u.name = 'a private question with words' RETURN u.id LIMIT 1", { id: owner }, {
-      untrustedTexts: ["A private question with words"],
-    })).toMatchObject({ ok: false, code: ComposerErrorCode.LITERAL_LEAK });
-    expect(() => revalidateResolvedParams({ user: "bad" })).toThrow();
+    expect(
+      compose(
+        "MATCH (u:User {id:$id}) WHERE u.name = 'a private question with words' RETURN u.id LIMIT 1",
+        { id: owner },
+        {
+          untrustedTexts: ["A private question with words"],
+        },
+      ),
+    ).toMatchObject({ ok: false, code: ComposerErrorCode.LITERAL_LEAK });
+    expect(() => revalidateResolvedParams({ user: "bad" })).toThrow("invalid composed parameter: user");
   });
 });
 
 describe("composer budgets", () => {
   it("caps owner queries at 60 and calls at 10/20000ms", async () => {
-    const budget = memoryComposedQueryBudget();
+    const budget = memoryComposedQueryBudget({ ownerKey: String, ownerDailyCap: 60, globalDailyCap: 2000 });
     for (let i = 0; i < 60; i += 1) expect(await budget.allow(owner)).toBe(true);
     expect(await budget.allow(owner)).toBe(false);
     const meter = new ScoutCallMeter();
@@ -185,7 +233,7 @@ describe("composer budgets", () => {
 
   it("resets the memory budget at the UTC-day boundary", async () => {
     let now = new Date("2026-09-10T23:59:59.000Z");
-    const budget = memoryComposedQueryBudget({ ownerDailyCap: 1, globalDailyCap: 1, now: () => now });
+    const budget = memoryComposedQueryBudget({ ownerKey: String, ownerDailyCap: 1, globalDailyCap: 1, now: () => now });
     expect(await budget.allow(owner)).toBe(true);
     expect(await budget.allow(owner)).toBe(false);
     now = new Date("2026-09-11T00:00:00.000Z");
@@ -193,7 +241,7 @@ describe("composer budgets", () => {
   });
 
   it("admits only one concurrent request at owner cap", async () => {
-    const budget = memoryComposedQueryBudget({ ownerDailyCap: 1, globalDailyCap: 10 });
+    const budget = memoryComposedQueryBudget({ ownerKey: String, ownerDailyCap: 1, globalDailyCap: 10 });
     await expect(Promise.all([budget.allow(owner), budget.allow(owner), budget.allow(owner)])).resolves.toEqual([
       true,
       false,

@@ -4,7 +4,8 @@ import type pg from "pg";
 import { z } from "zod";
 import { InjectionDetector } from "@pubky/bot-kit/security/injection-detector";
 import { log } from "@pubky/bot-kit/log";
-import { embedderFromEnv, type Embedder } from "@pubky/bot-kit/knowledge/embed";
+import { embedderFromEnv } from "./embedding.js";
+import type { Embedder } from "@pubky/bot-kit/knowledge/embed";
 import { PUBKY_RETRIEVAL_CONFIG } from "@pubky/bot-kit/knowledge/pubky-retrieval";
 import { retrieveKnowledge } from "@pubky/bot-kit/knowledge/retrieve";
 import { KnowledgeStore } from "@pubky/bot-kit/knowledge/store";
@@ -199,7 +200,7 @@ export function createKnowledgeHandler(
   const retrieve =
     opts.retrieve ??
     (async (query: string, k: number) =>
-      retrieveKnowledge(store, opts.embedder ?? embedderFromEnv(), query, {
+      retrieveKnowledge(store, opts.embedder ?? embedderFromEnv(process.env), query, {
         confidentiality: "public",
         statuses: PUBLIC_STATUSES,
         k,

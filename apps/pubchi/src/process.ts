@@ -1,12 +1,15 @@
 import type pg from "pg";
 import { PHASE0_BRAIN } from "@pubky/pubchi-schemas";
+import { registerScrubEnvironment } from "@pubky/bot-kit/security/secret-scrub";
 import { assertNoKeyMaterial } from "@pubky/bot-kit/security/keyless";
 import { modelRouteSnapshot } from "@pubky/bot-kit/brain/fallback";
 import type { Brain, BrainId } from "@pubky/bot-kit/brain/types";
 import { createPubchiBrainServe } from "./brain-serve.js";
 import { createPubchiDeploymentBrain } from "./brain-fallback.js";
+import { parseNlqDailyQueries } from "@pubky/bot-kit/nlq/env";
 import { queryNlq, type NlqServiceOptions } from "@pubky/bot-kit/nlq/service";
 import type { IntentRegexTables } from "@pubky/bot-kit/nlq/intent";
+import type { scoutBreakerLimits } from "@pubky/bot-kit/scout/circuit";
 import { ScoutClient } from "@pubky/bot-kit/scout/client";
 import { createScoutTools } from "@pubky/bot-kit/scout/tools";
 import { Nexus } from "@pubky/bot-kit/nexus/nexus";
@@ -24,7 +27,7 @@ import {
   parsePubchiPort,
   pubchiBind,
 } from "./env.js";
-import { scoutMentionKey } from "./env.js";
+import { C5_SCOUT_BUDGET, COMPOSED_QUERY_BUDGET, PUBCHI_OWNER_PREFIX, envSwitchOn, scoutMentionKey } from "./env.js";
 import { createPublicHomeserverReader } from "./homeserver-read.js";
 import { postgresNonceStore, sweepExpiredNonces } from "./nonce.js";
 import { createTenantResolver } from "./tenant.js";
@@ -95,6 +98,8 @@ export type PubchiProcessConfig = {
   scoutUrl: string;
   scoutEnabled: boolean;
   scoutTimeoutMs: number;
+  scoutBreaker?: ReturnType<typeof scoutBreakerLimits>;
+  skipSchemaRefresh?: boolean;
   scoutLimitMax: number;
   scoutRawEnabled: boolean;
   scoutPerMentionCap: number;
@@ -126,7 +131,8 @@ export async function runPubchiProcess(opts: {
   readiness?: () => Promise<{ config: boolean; database: boolean; migrations: boolean }>;
   brain?: Brain;
 }): Promise<() => Promise<void>> {
-  assertNoKeyMaterial();
+  assertNoKeyMaterial(process.env);
+  registerScrubEnvironment(process.env);
   const configuredPubchiWebProvider = process.env.PUBCHI_WEB_PROVIDER?.trim().toLowerCase() || "off";
   const braveApiKey = opts.cfg.braveApiKey ?? process.env.JEB_BRAVE_API_KEY;
   assertPubchiExternalConfig({
@@ -157,8 +163,8 @@ export async function runPubchiProcess(opts: {
   const dailyCeiling = parseDailyTokenCeiling(process.env.PUBCHI_DAILY_TOKEN_CEILING);
   const perRequestCap = parsePerRequestTokenCap(process.env.PUBCHI_PER_REQUEST_TOKEN_CAP);
   const budget = postgresTokenBudget(opts.pool, { dailyCeiling, perRequestCap });
-  const scoutBudget = postgresC5ScoutBudget(opts.pool);
-  const composedQueryBudget = postgresComposedQueryBudget(opts.pool);
+  const scoutBudget = postgresC5ScoutBudget(opts.pool, C5_SCOUT_BUDGET);
+  const composedQueryBudget = postgresComposedQueryBudget(opts.pool, COMPOSED_QUERY_BUDGET);
   const knowledge =
     pubchiKnowledgeEnabled() && process.env.PUBCHI_KNOWLEDGE_URL && process.env.PUBCHI_KNOWLEDGE_TOKEN
       ? createRemoteKnowledgeClient({
@@ -213,7 +219,7 @@ export async function runPubchiProcess(opts: {
   const client = new ScoutClient(opts.cfg, opts.pool);
   const nexus = new Nexus(opts.cfg.nexusUrl, 5_000, "v1");
   const storeSwitchOn = opts.storeSwitchOn ?? (async () => false);
-  const switchBlocked = () => scoutSwitchBlocked(storeSwitchOn);
+  const switchBlocked = () => scoutSwitchBlocked(storeSwitchOn, envSwitchOn);
   // Planner fails closed unless the live Scout schema is loaded. NLQ does the
   // same await+cache; without it every who-tagged-me maps to UPSTREAM_UNAVAILABLE.
   if (!(await switchBlocked())) {
@@ -223,6 +229,7 @@ export async function runPubchiProcess(opts: {
     {
       scoutUrl: opts.cfg.scoutUrl,
       scoutTimeoutMs: opts.cfg.scoutTimeoutMs,
+      skipSchemaRefresh: opts.cfg.skipSchemaRefresh,
       scoutSchemaRefreshMs: opts.cfg.scoutSchemaRefreshMs ?? 21_600_000,
     },
     client,
@@ -230,7 +237,11 @@ export async function runPubchiProcess(opts: {
   );
   const nlqOpts: NlqServiceOptions = {
     nexus,
-    cfg: opts.cfg,
+    cfg: { ...opts.cfg, persistentCallerPrefixes: [PUBCHI_OWNER_PREFIX] },
+    plannerCohort: () => pubchiPlannerEnabled(),
+    nlqDailyQueries: parseNlqDailyQueries(process.env.JEB_NLQ_DAILY_QUERIES),
+    logHashKey: process.env.PUBCHI_LOG_HASH_KEY,
+    envSwitchOn,
     pool: opts.pool,
     tables: opts.tables,
     storeSwitchOn,
@@ -262,6 +273,8 @@ export async function runPubchiProcess(opts: {
         client,
         mentionKey: scoutMentionKey(tenant.bot, tenant.owner),
         persistent: true,
+        envSwitchOn,
+        logHashKey: process.env.PUBCHI_LOG_HASH_KEY,
         storeSwitchOn,
         nowMs: now > 100_000_000_000 ? now : now * 1000,
       });

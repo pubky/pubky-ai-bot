@@ -39,6 +39,7 @@ import type { TokenBudget } from "./budget.js";
 import { memoryPreauthLimiter } from "./preauth.js";
 import type { TenantResolver } from "./tenant.js";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
+import { COMPOSED_QUERY_BUDGET } from "./env.js";
 import { memoryComposedQueryBudget, ScoutCallMeter, type C5ScoutBudget } from "@pubky/bot-kit/scout/budget";
 import { ScoutClient } from "@pubky/bot-kit/scout/client";
 import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
@@ -278,7 +279,7 @@ describe("composed query budget through HTTP", () => {
   it("denies the 61st owner query, leaves the 60th executable, and isolates owners", async () => {
     process.env.PUBCHI_COMPOSED_CYPHER_ENABLED = "1";
     setActiveScoutSchemaForTests(loadGoldenScoutGraph(), "live");
-    const budget = memoryComposedQueryBudget({ ownerDailyCap: 60 });
+    const budget = memoryComposedQueryBudget(COMPOSED_QUERY_BUDGET);
     let scoutCalls = 0;
     const brain = countingBrain(() => JSON.stringify({ summary: "One result." }));
     const info = vi.spyOn(log, "info");

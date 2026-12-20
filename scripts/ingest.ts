@@ -2,7 +2,7 @@
 import { assertNoKeyMaterial } from "@pubky/bot-kit/security/keyless";
 import { runKnowledgeIngest } from "../apps/jeb/src/knowledge/run-ingest.js";
 
-assertNoKeyMaterial();
+assertNoKeyMaterial(process.env);
 
 function argValue(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);

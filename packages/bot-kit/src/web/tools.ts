@@ -180,6 +180,7 @@ export function createSearchWebTool(opts: {
   pool?: pg.Pool;
   mentionKey?: string;
   storeSwitchOn: () => Promise<boolean>;
+  envSwitchOn?: (name: "web" | "global") => boolean;
   store?: WebStore;
   persona?: WebPersonaBudget;
   description?: string;
@@ -228,7 +229,7 @@ export function createSearchWebTool(opts: {
       } else if (!query) {
         return webUnavailable("UNAVAILABLE");
       }
-      if (await webSwitchBlocked(opts.storeSwitchOn)) return webUnavailable("SWITCH");
+      if (await webSwitchBlocked(opts.storeSwitchOn, opts.envSwitchOn)) return webUnavailable("SWITCH");
       if (!opts.pool) return webBudgetError("budgets_unavailable").toPublic();
       const budgetSubject = mode === "fetch" ? fetchTarget! : query!;
       const gate = await reserveWebCall(opts.pool, opts.cfg, {

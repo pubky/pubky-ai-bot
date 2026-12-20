@@ -70,13 +70,10 @@ export * from "./knowledge/http-site.js";
 export {
   modelCacheDir,
   embedDtype,
-  localFilesOnly,
-  skipEmbeddingWarmup,
   warmLocalEmbeddings,
   disposeLocalEmbeddings,
   localEmbedder,
   openaiCompatibleEmbedder,
-  embedderFromEnv,
   assertDimension,
   toSqlVector,
   KnowledgeUnavailableError,

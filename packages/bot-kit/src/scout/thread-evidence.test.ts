@@ -95,14 +95,17 @@ describe("thread post mapping", () => {
 
   it("parses Scout JSON-encoded attachment URLs without rewriting content", () => {
     const file = "pubky://gi169rgooxb3mza8j9uf1xoqjacakgwp4za1dz1hgghbhet4m86y/pub/pubky.app/files/0035QYQSVNDAG";
-    const mapped = mapScoutThreadPost({
-      author_id: "gi169rgooxb3mza8j9uf1xoqjacakgwp4za1dz1hgghbhet4m86y",
-      post_id: "0035QYQSVNK60",
-      content: "",
-      attachments: JSON.stringify([file]),
-      taggers: [],
-      labels: [],
-    }, 12);
+    const mapped = mapScoutThreadPost(
+      {
+        author_id: "gi169rgooxb3mza8j9uf1xoqjacakgwp4za1dz1hgghbhet4m86y",
+        post_id: "0035QYQSVNK60",
+        content: "",
+        attachments: JSON.stringify([file]),
+        taggers: [],
+        labels: [],
+      },
+      12,
+    );
     expect(mapped.content).toBe("");
     expect(attachmentUrls(mapped.attachments)).toEqual([file]);
   });
@@ -123,13 +126,15 @@ describe("Scout-empty Nexus fallback", () => {
     const fromNexus = threadPostFromNexus(view);
     expect(fromNexus.attachments).toEqual(view.details.attachments);
     const posts = await fillEmptyThreadPosts(
-      [{
-        uri: view.details.uri,
-        author_id: view.details.author,
-        author_name: "Ada",
-        content: "",
-        taggers: [view.details.author],
-      }],
+      [
+        {
+          uri: view.details.uri,
+          author_id: view.details.author,
+          author_name: "Ada",
+          content: "",
+          taggers: [view.details.author],
+        },
+      ],
       view.details.uri,
       async () => view,
     );
@@ -142,7 +147,7 @@ describe("Scout-empty Nexus fallback", () => {
 
   it("omits a synthetic fallback when Nexus has no post or the fill budget is exhausted", async () => {
     const uri = postViewSchema.parse(TEXT_CAPTURE.body).details.uri;
-    const fetch = vi.fn(async () => null);
+    const fetch = vi.fn<() => Promise<null>>(async () => null);
     await expect(fillEmptyThreadPosts([], uri, fetch)).resolves.toEqual([]);
     await expect(fillEmptyThreadPosts([], uri, fetch, { remainingFills: { n: 0 } })).resolves.toEqual([]);
     expect(fetch).toHaveBeenCalledTimes(1);
@@ -204,13 +209,18 @@ describe("Scout-empty Nexus fallback", () => {
       uri: `pubky://wzggsym1558jc1d5k6nd5o33rpj5wefypemb1na1niwytbnrm9qy/pub/pubky.app/posts/${String(i).padStart(13, "0")}`,
       content: "",
     }));
-    const out = await fillEmptyThreadPosts(posts, posts[0]?.uri ?? "", async () => {
-      calls += 1;
-      return view;
-    }, {
-      remainingFills: { n: THREAD_NEXUS_FILL_MAX },
-      remainingWallMs: () => THREAD_NEXUS_FILL_MIN_REMAINING_MS - 1,
-    });
+    const out = await fillEmptyThreadPosts(
+      posts,
+      posts[0]?.uri ?? "",
+      async () => {
+        calls += 1;
+        return view;
+      },
+      {
+        remainingFills: { n: THREAD_NEXUS_FILL_MAX },
+        remainingWallMs: () => THREAD_NEXUS_FILL_MIN_REMAINING_MS - 1,
+      },
+    );
     expect(calls).toBe(0);
     expect(out).toEqual(posts);
   });
@@ -247,8 +257,15 @@ describe("Scout-empty Nexus fallback", () => {
     try {
       const nexus = new Nexus(fixture.url, 5_000);
       const uri = (TEXT_CAPTURE.body as { details: { uri: string } }).details.uri;
-      await expect(fillEmptyThreadPosts([{ uri, content: "" }], uri, (id) => nexus.post(id))).rejects.toThrow();
-      expect(warn.mock.calls.some((call) => (call[0] as { event?: string })?.event === "thread_nexus_fill_failed")).toBe(true);
+      await expect(
+        fillEmptyThreadPosts([{ uri, content: "" }], uri, (id) => nexus.post(id), {
+          remainingFills: { n: 1 },
+          throwOnError: true,
+        }),
+      ).rejects.toThrow(TypeError);
+      expect(
+        warn.mock.calls.some((call) => (call[0] as { event?: string })?.event === "thread_nexus_fill_failed"),
+      ).toBe(true);
       expect(fixture.requests).toEqual([TEXT_CAPTURE.path]);
     } finally {
       warn.mockRestore();
@@ -256,7 +273,7 @@ describe("Scout-empty Nexus fallback", () => {
     }
   });
 
-  it("fails loudly in test mode when Nexus.post is detached", async () => {
+  it("fails loudly in strict mode when Nexus.post is detached", async () => {
     const fixture = await listenFixture((_request, response) => {
       response.writeHead(200, { "content-type": "application/json" });
       response.end(JSON.stringify(TEXT_CAPTURE.body));
@@ -265,7 +282,12 @@ describe("Scout-empty Nexus fallback", () => {
     try {
       const nexus = new Nexus(fixture.url, 5_000);
       const uri = (TEXT_CAPTURE.body as { details: { uri: string } }).details.uri;
-      await expect(fillEmptyThreadPosts([{ uri, content: "" }], uri, nexus.post)).rejects.toThrow(TypeError);
+      // Deliberately detach the method to exercise loss of its receiver.
+      // oxlint-disable-next-line typescript/unbound-method
+      const detached = nexus.post;
+      await expect(
+        fillEmptyThreadPosts([{ uri, content: "" }], uri, detached, { remainingFills: { n: 1 }, throwOnError: true }),
+      ).rejects.toThrow(TypeError);
       expect(warn).toHaveBeenCalledWith(
         expect.objectContaining({ event: "thread_nexus_fill_failed", error_class: "TypeError" }),
         "thread nexus fill failed",

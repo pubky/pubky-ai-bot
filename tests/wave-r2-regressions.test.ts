@@ -3,7 +3,7 @@ import { z } from "zod";
 import { generateMnemonic } from "bip39";
 import { clearSwitchCache, setSwitch, switchOn } from "@pubky/bot-kit/queue/switch-store";
 import { declaredAutomation } from "../apps/jeb/src/engine/policy/policy.js";
-import { embedDevice, embedThreads } from "@pubky/bot-kit/knowledge/embed";
+import { embedDevice, embedThreads } from "../apps/jeb/src/knowledge/embed.js";
 import { modelPlanPubchi } from "@pubky/bot-kit/nlq/model-planner";
 import { InjectionDetector } from "@pubky/bot-kit/security/injection-detector";
 import { screenToolResult } from "@pubky/bot-kit/security/tool-screen";

@@ -1,3 +1,4 @@
+import { scoutBreakerLimits } from "@pubky/bot-kit/scout/circuit";
 import { assertBrainEgressAllowed, MOONSHOT_BASE_URL, OLLAMA_BASE_URL } from "@pubky/bot-kit/brain/egress";
 import { log } from "@pubky/bot-kit/log";
 import { SECRET_SCRUB_RULES } from "@pubky/bot-kit/security/secret-scrub";
@@ -74,6 +75,12 @@ export function pubchiConfigFromEnv(env: NodeJS.ProcessEnv = process.env) {
     pubchiPort: parsePubchiPort(env.PUBCHI_PORT?.trim() || env.PORT?.trim() || String(PUBCHI_DEFAULT_PORT)),
     pubchiBind: pubchiBind(env.PUBCHI_BIND),
     scoutEnabled: env.JEB_SCOUT_ENABLED !== "0",
+    scoutBreaker: scoutBreakerLimits(
+      env.JEB_SCOUT_BREAKER_FAILURES,
+      env.JEB_SCOUT_BREAKER_WINDOW_MS,
+      env.JEB_SCOUT_BREAKER_COOLDOWN_MS,
+    ),
+    skipSchemaRefresh: env.JEB_CONTRACT_MODE === "1",
     scoutTimeoutMs: positive("JEB_SCOUT_TIMEOUT_MS", 12_000),
     scoutLimitMax: count("JEB_SCOUT_LIMIT_MAX", 50, 100),
     scoutRawEnabled: env.JEB_SCOUT_RAW_ENABLED === "1",

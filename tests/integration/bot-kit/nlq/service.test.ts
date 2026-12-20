@@ -756,45 +756,39 @@ describe("Pubchi deterministic conversational routes", () => {
     "routes a qualified ecosystem question through the model planner (fixture %i, %s attempt %i)",
     async (_index, _model, _attempt, question, text) => {
       setActiveScoutSchemaForTests(loadGoldenScoutGraph(), "live");
-      const previousPlannerFlag = process.env.PUBCHI_PLANNER_ENABLED;
-      process.env.PUBCHI_PLANNER_ENABLED = "1";
       let routed: unknown;
       let brainCalls = 0;
-      try {
-        const out = await queryNlq(
-          { question, asker: USER, pubchiMode: true },
-          {
-            cfg: cfg(),
-            pool: store.pool,
-            tables: INTENT_REGEX_TABLES,
-            client: {} as never,
-            knowledge: emptyKnowledge,
-            brain: {
-              generate: async () => {
-                brainCalls += 1;
-                return { text };
-              },
-            } as never,
-            planExecutor: async (request) => {
-              routed = request.plan;
-              return {
-                kind: "answer",
-                results: [{ chunks: [{ title: "Pubky", url: "https://docs.pubky.org/" }] }],
-                tools: ["knowledge"],
-                scope: noLookupScope,
-                complete: true,
-                executed: [{ tool: "knowledge", args: { k: 6 } }],
-              };
+      const out = await queryNlq(
+        { question, asker: USER, pubchiMode: true },
+        {
+          cfg: cfg(),
+          plannerCohort: () => true,
+          pool: store.pool,
+          tables: INTENT_REGEX_TABLES,
+          client: {} as never,
+          knowledge: emptyKnowledge,
+          brain: {
+            generate: async () => {
+              brainCalls += 1;
+              return { text };
             },
+          } as never,
+          planExecutor: async (request) => {
+            routed = request.plan;
+            return {
+              kind: "answer",
+              results: [{ chunks: [{ title: "Pubky", url: "https://docs.pubky.org/" }] }],
+              tools: ["knowledge"],
+              scope: noLookupScope,
+              complete: true,
+              executed: [{ tool: "knowledge", args: { k: 6 } }],
+            };
           },
-        );
-        expect(out.knowledgeRoute).not.toBe("deterministic");
-        expect(brainCalls).toBe(1);
-        expect(routed).toEqual(expect.objectContaining({ kind: "knowledge", query: "What is Pubky?" }));
-      } finally {
-        if (previousPlannerFlag === undefined) delete process.env.PUBCHI_PLANNER_ENABLED;
-        else process.env.PUBCHI_PLANNER_ENABLED = previousPlannerFlag;
-      }
+        },
+      );
+      expect(out.knowledgeRoute).not.toBe("deterministic");
+      expect(brainCalls).toBe(1);
+      expect(routed).toEqual(expect.objectContaining({ kind: "knowledge", query: "What is Pubky?" }));
     },
   );
 
@@ -909,45 +903,39 @@ describe("Pubchi deterministic conversational routes", () => {
   it("keeps the model answer path when web search is unavailable", async () => {
     setActiveScoutSchemaForTests(loadGoldenScoutGraph(), "live");
     let executorCalls = 0;
-    const previousPlannerFlag = process.env.PUBCHI_PLANNER_ENABLED;
-    process.env.PUBCHI_PLANNER_ENABLED = "1";
-    try {
-      const out = await queryNlq(
-        { question: "What is the latest news about the Lightning Network this week?", asker: USER, pubchiMode: true },
-        {
-          cfg: cfg(),
-          pool: store.pool,
-          tables: INTENT_REGEX_TABLES,
-          client: {} as never,
-          brain: {
-            generate: async () => ({
-              text: JSON.stringify({
-                kind: "answer",
-                text: "The model answer remains available.",
-                basis: "model",
-                reason: "conversational",
-              }),
-            }),
-          } as never,
-          planExecutor: async () => {
-            executorCalls += 1;
-            return {
+    const out = await queryNlq(
+      { question: "What is the latest news about the Lightning Network this week?", asker: USER, pubchiMode: true },
+      {
+        cfg: cfg(),
+        plannerCohort: () => true,
+        pool: store.pool,
+        tables: INTENT_REGEX_TABLES,
+        client: {} as never,
+        brain: {
+          generate: async () => ({
+            text: JSON.stringify({
               kind: "answer",
-              results: [],
-              tools: [],
-              scope: noLookupScope,
-              complete: true,
-              failureCode: "WEB_DISABLED",
-            };
-          },
+              text: "The model answer remains available.",
+              basis: "model",
+              reason: "conversational",
+            }),
+          }),
+        } as never,
+        planExecutor: async () => {
+          executorCalls += 1;
+          return {
+            kind: "answer",
+            results: [],
+            tools: [],
+            scope: noLookupScope,
+            complete: true,
+            failureCode: "WEB_DISABLED",
+          };
         },
-      );
-      expect(out.answer).toBe("The model answer remains available.");
-      expect(executorCalls).toBe(0);
-    } finally {
-      if (previousPlannerFlag === undefined) delete process.env.PUBCHI_PLANNER_ENABLED;
-      else process.env.PUBCHI_PLANNER_ENABLED = previousPlannerFlag;
-    }
+      },
+    );
+    expect(out.answer).toBe("The model answer remains available.");
+    expect(executorCalls).toBe(0);
   });
 
   it("does not spend web on a non-current model question", async () => {

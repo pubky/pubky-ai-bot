@@ -3,13 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { log } from "../log.js";
 import { schemaHealthSnapshot } from "../scout/schema-cache.js";
-import {
-  assertNlqBindAllowed,
-  isLoopbackBind,
-  nlqBind,
-  nlqHttpBase,
-  parseNlqPort,
-} from "./env.js";
+import { assertNlqBindAllowed, isLoopbackBind, nlqBind, nlqHttpBase, parseNlqPort } from "./env.js";
 import { queryNlq, type NlqServiceOptions } from "./service.js";
 import { nlqResult, type NlqRequest } from "./types.js";
 
@@ -30,6 +24,8 @@ export const NLQ_MAX_CONNECTIONS = 128;
 export type NlqListenOptions = NlqServiceOptions & {
   port?: number;
   bind?: string;
+  token?: string;
+  allowNonLoopback?: boolean;
 };
 
 function readBody(req: IncomingMessage): Promise<string> {
@@ -67,8 +63,8 @@ function tokenEquals(a: string, b: string): boolean {
 }
 
 /** True when the request Bearer matches JEB_NLQ_TOKEN. Never logs the token. */
-export function nlqBearerMatches(req: IncomingMessage): boolean {
-  const configured = process.env.JEB_NLQ_TOKEN?.trim();
+export function nlqBearerMatches(req: IncomingMessage, token?: string): boolean {
+  const configured = token?.trim();
   if (!configured) return false;
   const bearer = readBearer(req);
   if (!bearer) return false;
@@ -76,26 +72,28 @@ export function nlqBearerMatches(req: IncomingMessage): boolean {
 }
 
 /** Caller identity for budgets. Never returns or logs JEB_NLQ_TOKEN. */
-export function nlqCallerKey(req: IncomingMessage): string {
-  if (nlqBearerMatches(req)) return "token";
+export function nlqCallerKey(req: IncomingMessage, token?: string): string {
+  if (nlqBearerMatches(req, token)) return "token";
   const addr = req.socket.remoteAddress ?? "unknown";
   return addr.startsWith("::ffff:") ? addr.slice("::ffff:".length) : addr;
 }
 
 /** Token is required auth only when set and the bind is non-loopback. */
-export function nlqRequiresBearer(bind: string): boolean {
-  return Boolean(process.env.JEB_NLQ_TOKEN?.trim()) && !isLoopbackBind(bind);
+export function nlqRequiresBearer(bind: string, token?: string): boolean {
+  return Boolean(token?.trim()) && !isLoopbackBind(bind);
 }
 
 export function nlqMentionKey(callerKey: string): string {
   return `nlq:${callerKey}`;
 }
 
-export function listenNlq(opts: NlqListenOptions): Promise<{ server: Server; url: string; bind: string; port: number }> {
+export function listenNlq(
+  opts: NlqListenOptions,
+): Promise<{ server: Server; url: string; bind: string; port: number }> {
   const bind = nlqBind(opts.bind);
-  assertNlqBindAllowed(bind);
-  const port = opts.port ?? parseNlqPort(process.env.JEB_NLQ_PORT);
-  const server = createServer(async (req, res) => {
+  assertNlqBindAllowed(bind, opts.allowNonLoopback);
+  const port = opts.port ?? parseNlqPort();
+  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     try {
       const url = new URL(req.url ?? "/", nlqHttpBase(bind));
       if (req.method === "GET" && url.pathname === "/healthz") {
@@ -103,7 +101,7 @@ export function listenNlq(opts: NlqListenOptions): Promise<{ server: Server; url
         return;
       }
       if (req.method === "POST" && (url.pathname === "/v1/query" || url.pathname === "/query")) {
-        if (nlqRequiresBearer(bind) && !nlqBearerMatches(req)) {
+        if (nlqRequiresBearer(bind, opts.token) && !nlqBearerMatches(req, opts.token)) {
           writeJson(res, 403, nlqResult({ outcome: "unauthorized", reason: "unauthorized", intent: "ignore" }));
           req.resume();
           return;
@@ -130,7 +128,7 @@ export function listenNlq(opts: NlqListenOptions): Promise<{ server: Server; url
           writeJson(res, 400, nlqResult({ outcome: "unsupported", reason: "question is required", intent: "ignore" }));
           return;
         }
-        const mentionKey = opts.mentionKey ?? nlqMentionKey(nlqCallerKey(req));
+        const mentionKey = opts.mentionKey ?? nlqMentionKey(nlqCallerKey(req, opts.token));
         const result = await queryNlq(body, { ...opts, mentionKey });
         writeJson(res, 200, result);
         return;
@@ -148,6 +146,9 @@ export function listenNlq(opts: NlqListenOptions): Promise<{ server: Server; url
         }),
       );
     }
+  }
+  const server = createServer((req, res) => {
+    void handleRequest(req, res);
   });
   server.requestTimeout = NLQ_REQUEST_TIMEOUT_MS;
   server.headersTimeout = NLQ_HEADERS_TIMEOUT_MS;

@@ -1,24 +1,20 @@
 import { log } from "../log.js";
+import type { ScoutClientConfig } from "./scout-config.js";
 
-const DEFAULT_BREAKER_FAILURES = 5;
-const DEFAULT_BREAKER_WINDOW_MS = 60_000;
-const DEFAULT_BREAKER_COOLDOWN_MS = 60_000;
-
-function envPositiveInt(name: string, fallback: number): number {
-  const raw = process.env[name]?.trim();
-  if (!raw) return fallback;
+function positiveInt(raw: string | undefined, fallback: number): number {
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < 1) return fallback;
-  return Math.floor(n);
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : fallback;
 }
 
-function breakerLimits() {
+export function scoutBreakerLimits(failures?: string, windowMs?: string, cooldownMs?: string) {
   return {
-    n: envPositiveInt("JEB_SCOUT_BREAKER_FAILURES", DEFAULT_BREAKER_FAILURES),
-    windowMs: envPositiveInt("JEB_SCOUT_BREAKER_WINDOW_MS", DEFAULT_BREAKER_WINDOW_MS),
-    cooldownMs: envPositiveInt("JEB_SCOUT_BREAKER_COOLDOWN_MS", DEFAULT_BREAKER_COOLDOWN_MS),
+    failures: positiveInt(failures, 5),
+    windowMs: positiveInt(windowMs, 60_000),
+    cooldownMs: positiveInt(cooldownMs, 60_000),
   };
 }
+
+const DEFAULT_LIMITS = scoutBreakerLimits();
 
 /** Error-rate circuit breaker. State is per instance so tests cannot share it. */
 export class ScoutCircuitBreaker {
@@ -48,7 +44,7 @@ export class ScoutCircuitBreaker {
     return this.openUntil > t;
   }
 
-  noteOutcome(ok: boolean): void {
+  noteOutcome(ok: boolean, limits = DEFAULT_LIMITS): void {
     const t = this.now();
     if (ok) {
       this.failures = [];
@@ -59,10 +55,10 @@ export class ScoutCircuitBreaker {
       }
       return;
     }
-    const { n, windowMs, cooldownMs } = breakerLimits();
+    const { failures, windowMs, cooldownMs } = limits;
     this.failures.push(t);
     this.failures = this.failures.filter((ts) => t - ts <= windowMs);
-    if (this.failures.length >= n && !this.open) {
+    if (this.failures.length >= failures && !this.open) {
       this.open = true;
       this.openUntil = t + cooldownMs;
       log.warn(
@@ -84,6 +80,6 @@ export function scoutBreakerBlocked(): boolean {
   return defaultBreaker.blocked();
 }
 
-export function noteScoutOutcome(ok: boolean): void {
-  defaultBreaker.noteOutcome(ok);
+export function noteScoutOutcome(ok: boolean, limits?: ScoutClientConfig["scoutBreaker"]): void {
+  defaultBreaker.noteOutcome(ok, limits);
 }

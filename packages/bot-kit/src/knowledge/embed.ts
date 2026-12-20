@@ -43,16 +43,19 @@ let unavailableLogged = false;
 
 export type EmbedRuntime = {
   cacheDir?: string;
+  localFilesOnly?: boolean;
+  dtype?: string;
+  device?: string;
+  threads?: string;
 };
 
 export function modelCacheDir(runtime?: EmbedRuntime): string {
   if (runtime?.cacheDir) return runtime.cacheDir;
-  if (process.env.JEB_MODEL_CACHE) return process.env.JEB_MODEL_CACHE;
   return path.join(path.dirname(fileURLToPath(import.meta.url)), "../../../../.cache/jeb-models");
 }
 
-export function embedDtype(): EmbedDtype {
-  const raw = (process.env.JEB_EMBED_DTYPE ?? "q8").trim().toLowerCase();
+export function embedDtype(value?: string): EmbedDtype {
+  const raw = (value ?? "q8").trim().toLowerCase();
   if (raw === "fp32" || raw === "q8" || raw === "q4" || raw === "fp16") return raw;
   throw new Error(`invalid JEB_EMBED_DTYPE ${raw}`);
 }
@@ -67,26 +70,13 @@ async function cacheHasLocalModel(cacheDir: string, dtype: EmbedDtype): Promise<
   return stats.every((file) => file?.isFile() && file.size > 0);
 }
 
-export function localFilesOnly(): boolean {
-  if (process.env.JEB_MODEL_LOCAL_ONLY === "0") return false;
-  if (process.env.JEB_MODEL_LOCAL_ONLY === "1") return true;
-  return process.env.NODE_ENV === "production";
-}
-
-/** Contract and canned-reply processes never load onnxruntime. */
-export function skipEmbeddingWarmup(): boolean {
-  if (process.env.JEB_CONTRACT_MODE === "1") return true;
-  const canned = process.env.JEB_CANNED_REPLY;
-  return canned !== undefined && canned.trim() !== "";
-}
-
-export function embedDevice(): string {
-  const raw = (process.env.JEB_EMBED_DEVICE ?? "cpu").trim().toLowerCase();
+export function embedDevice(value?: string): string {
+  const raw = (value ?? "cpu").trim().toLowerCase();
   return raw || "cpu";
 }
 
-export function embedThreads(): number {
-  const raw = process.env.JEB_EMBED_THREADS?.trim();
+export function embedThreads(value?: string): number {
+  const raw = value?.trim();
   if (raw) {
     const parsed = Number(raw);
     if (!Number.isInteger(parsed) || parsed < 1) {
@@ -126,13 +116,13 @@ async function loadLocalExtractor(runtime?: EmbedRuntime): Promise<Extractor> {
     loading = (async () => {
       try {
         const cacheDir = modelCacheDir(runtime);
-        const onlyLocal = localFilesOnly();
-        const dtype = embedDtype();
+        const onlyLocal = runtime?.localFilesOnly ?? false;
+        const dtype = embedDtype(runtime?.dtype);
         if (onlyLocal && !(await cacheHasLocalModel(cacheDir, dtype))) {
           throw knowledgeUnavailable(`embedding model missing in ${cacheDir}; runtime must not download`);
         }
-        const device = embedDevice();
-        const threads = embedThreads();
+        const device = embedDevice(runtime?.device);
+        const threads = embedThreads(runtime?.threads);
         const mod = await import("@huggingface/transformers");
         configureTransformersEnv(mod, cacheDir, onlyLocal, threads);
         const extractor = (await mod.pipeline("feature-extraction", LOCAL_EMBED_MODEL, {
@@ -214,10 +204,10 @@ export function localEmbedder(runtime?: EmbedRuntime): Embedder {
   };
 }
 
-export function openaiCompatibleEmbedder(): Embedder {
-  const model = process.env.JEB_EMBED_MODEL?.trim();
-  const apiKey = process.env.JEB_EMBED_API_KEY?.trim();
-  const baseUrl = (process.env.JEB_EMBED_BASE_URL?.trim() || "https://api.openai.com/v1").replace(/\/$/, "");
+export function openaiCompatibleEmbedder(opts: { model?: string; apiKey?: string; baseUrl?: string }): Embedder {
+  const model = opts.model?.trim();
+  const apiKey = opts.apiKey?.trim();
+  const baseUrl = (opts.baseUrl?.trim() || "https://api.openai.com/v1").replace(/\/$/, "");
   if (!model) throw new Error("JEB_EMBED_MODEL required for openai-compatible embeddings");
   if (!apiKey) throw new Error("JEB_EMBED_API_KEY required for openai-compatible embeddings");
   return {
@@ -242,12 +232,6 @@ export function openaiCompatibleEmbedder(): Embedder {
       });
     },
   };
-}
-
-export function embedderFromEnv(runtime?: EmbedRuntime): Embedder {
-  const provider = (process.env.JEB_EMBED_PROVIDER ?? "local").trim();
-  if (provider === "openai-compatible") return openaiCompatibleEmbedder();
-  return localEmbedder(runtime);
 }
 
 export function assertDimension(expected: number | null, actual: number, modelId: string): void {

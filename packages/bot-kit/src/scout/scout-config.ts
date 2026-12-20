@@ -4,9 +4,11 @@ export type ScoutClientConfig = {
   scoutTimeoutMs: number;
   scoutLimitMax: number;
   scoutMaxQps?: number;
+  scoutBreaker?: { failures: number; windowMs: number; cooldownMs: number };
 };
 
 export type ScoutBudgetConfig = {
+  persistentCallerPrefixes?: readonly string[];
   scoutPerMentionCap: number;
   scoutDailyCeiling: number;
   scoutRawPerUserDaily: number;
@@ -23,6 +25,7 @@ export type ScoutToolsConfig = ScoutClientConfig &
 
 export type ScoutSchemaCacheConfig = Pick<ScoutClientConfig, "scoutUrl" | "scoutTimeoutMs"> & {
   scoutSchemaRefreshMs: number;
+  skipSchemaRefresh?: boolean;
 };
 
 export type ScoutCanaryConfig = ScoutSchemaCacheConfig & {
@@ -30,11 +33,3 @@ export type ScoutCanaryConfig = ScoutSchemaCacheConfig & {
 };
 
 export type ScoutEnvSwitchOn = (name: "scout" | "global") => boolean;
-
-/** Same env names as `src/switches.ts` (`JEB_DISABLED`, `JEB_SWITCH_*`). */
-export function defaultScoutEnvSwitchOn(name: "scout" | "global"): boolean {
-  if (process.env.JEB_DISABLED === "1") return true;
-  if (process.env.JEB_SWITCH_GLOBAL === "1") return true;
-  const key = `JEB_SWITCH_${name.toUpperCase()}`;
-  return process.env[key] === "1";
-}

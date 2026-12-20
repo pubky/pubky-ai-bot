@@ -476,7 +476,10 @@ export async function handlePubchiRequest(
     return finish(fail(enrolled.code, "tenant", enrolled.cause ?? enrolled.code));
   }
   const tenant: TenantV1 = enrolled.tenant;
-  ownerHash = hashMentionKeyForLog(scoutMentionKey(tenant.bot, tenant.owner))?.slice(0, 8);
+  ownerHash = hashMentionKeyForLog(scoutMentionKey(tenant.bot, tenant.owner), process.env.PUBCHI_LOG_HASH_KEY)?.slice(
+    0,
+    8,
+  );
   if (request.asker !== tenant.owner) {
     if (request.signer) return finish(fail("UNAUTHORIZED", "verify", "enrollment:ASKER_MISMATCH"));
     return finish(fail("ASKER_MISMATCH", "verify", "asker"));

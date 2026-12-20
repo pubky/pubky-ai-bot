@@ -27,7 +27,6 @@ async function loadModule(pipeline: ReturnType<typeof vi.fn>) {
 describe("local embedding teardown", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    delete process.env.JEB_MODEL_LOCAL_ONLY;
   });
 
   it("disposes a loaded extractor once", async () => {
@@ -110,10 +109,8 @@ it.each([
     .fn<() => Promise<Extractor>>()
     .mockResolvedValue(async () => ({ data: Array.from({ length: 384 }, () => 0) }));
   const mod = await loadModule(pipeline);
-  vi.stubEnv("JEB_MODEL_LOCAL_ONLY", "1");
-  vi.stubEnv("JEB_EMBED_DTYPE", dtype);
   try {
-    const embedder = mod.localEmbedder({ cacheDir });
+    const embedder = mod.localEmbedder({ cacheDir, localFilesOnly: true, dtype });
     mkdirSync(join(model, "onnx"), { recursive: true });
     const files = ["config.json", "tokenizer.json", "tokenizer_config.json", join("onnx", file)];
     for (const name of files) writeFileSync(join(model, name), "data");
@@ -129,7 +126,6 @@ it.each([
     await expect(embedder.embed(["ready"])).resolves.toHaveLength(1);
     expect(pipeline).toHaveBeenCalledOnce();
   } finally {
-    vi.unstubAllEnvs();
     rmSync(cacheDir, { recursive: true, force: true });
   }
 });

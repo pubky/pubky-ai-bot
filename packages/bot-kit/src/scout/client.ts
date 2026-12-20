@@ -182,7 +182,7 @@ export class ScoutClient {
         error_code: code,
         mention_key: opts.mentionKey ?? null,
       });
-      noteScoutOutcome(false);
+      noteScoutOutcome(false, this.cfg.scoutBreaker);
       throw new ScoutToolError(code, "graph lookup unavailable right now");
     }
     const duration = Date.now() - started;
@@ -199,7 +199,7 @@ export class ScoutClient {
         error_code: "RATE_LIMITED",
         mention_key: opts.mentionKey ?? null,
       });
-      noteScoutOutcome(false);
+      noteScoutOutcome(false, this.cfg.scoutBreaker);
       throw new ScoutToolError("RATE_LIMITED", "graph lookup unavailable right now");
     }
     if (status === 504) {
@@ -214,7 +214,7 @@ export class ScoutClient {
         error_code: "QUERY_TIMEOUT",
         mention_key: opts.mentionKey ?? null,
       });
-      noteScoutOutcome(false);
+      noteScoutOutcome(false, this.cfg.scoutBreaker);
       throw new ScoutToolError("QUERY_TIMEOUT", "graph lookup timed out");
     }
     const err = scoutErrorSchema.safeParse(body);
@@ -231,7 +231,7 @@ export class ScoutClient {
         error_code: code,
         mention_key: opts.mentionKey ?? null,
       });
-      noteScoutOutcome(false);
+      noteScoutOutcome(false, this.cfg.scoutBreaker);
       throw new ScoutToolError(code, "graph lookup unavailable right now");
     }
     const parsed = scoutEnvelopeSchema.safeParse(body);
@@ -247,7 +247,7 @@ export class ScoutClient {
         error_code: "SHAPE_ERROR",
         mention_key: opts.mentionKey ?? null,
       });
-      noteScoutOutcome(false);
+      noteScoutOutcome(false, this.cfg.scoutBreaker);
       throw new ScoutToolError("SHAPE_ERROR", "unexpected scout payload");
     }
     const envelope = parsed.data;
@@ -303,13 +303,7 @@ export class ScoutClient {
            persona_id, persona_version, persona_manifest_hash, target_bot_pk
          )
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-        [
-          ...values,
-          this.persona.id,
-          this.persona.version,
-          this.persona.manifestHash,
-          this.persona.botPk,
-        ],
+        [...values, this.persona.id, this.persona.version, this.persona.manifestHash, this.persona.botPk],
       );
       return;
     }

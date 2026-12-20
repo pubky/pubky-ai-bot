@@ -25,7 +25,7 @@ import {
   parseRankingScope,
   extractPostUri,
 } from "@pubky/bot-kit/nlq/planner";
-import { appCompatibleBasis, pubchiComposedCypherEnabled, scoutMentionKey } from "./env.js";
+import { appCompatibleBasis, pubchiComposedCypherEnabled, pubchiPlannerEnabled, scoutMentionKey } from "./env.js";
 import { screenAskUntrusted, screenUntrusted } from "./screen.js";
 import { renderOwnerContext, type OwnerContext } from "./owner-context.js";
 import { log } from "@pubky/bot-kit/log";
@@ -1408,7 +1408,7 @@ export async function runAsk(opts: {
             knowledgeBudget: opts.knowledgeBudget,
             webSearch: opts.webSearch,
             mentionKey,
-            plannerCohort: opts.plannerCohort,
+            plannerCohort: (owner) => pubchiPlannerEnabled() && (opts.plannerCohort?.(owner) ?? true),
             onPlannerEstimate: (pending, attempt) => {
               interruptedPlannerTokens = pending;
               interruptedRepairTokens = attempt === 2 ? pending : 0;
