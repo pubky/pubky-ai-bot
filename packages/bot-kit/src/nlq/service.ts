@@ -47,6 +47,8 @@ export type NlqServiceOptions = {
   brain?: Brain;
   screenQuestion?: (question: string) => string;
   plannerAbortSignal?: AbortSignal;
+  /** Cumulative spend after each completed planner call, in case the caller times out before NLQ returns. */
+  onPlannerTokens?: (total: number) => void;
   /**
    * Executes cypher/chain/feed conversational plans. Injected by the Pubchi
    * service so bot-kit does not depend on the Pubchi package. Without it the
@@ -430,7 +432,6 @@ async function dispatchPlan(input: {
   meter: ScoutCallMeter;
   nowMs: number;
   question: string;
-  plannerTokens: number;
   knowledge?: RemoteKnowledgeClient;
   webSearch?: { search(query: string, k?: number): Promise<unknown> };
   knowledgeBudget?: { allow(owner: string): Promise<boolean> };
@@ -458,7 +459,6 @@ async function dispatchPlan(input: {
       answer: INVALID_PLAN_COPY,
       planKind: "none",
       scope: { time: null, graph: { kind: "none" }, filters: [], complete: false },
-      brainTokens: input.plannerTokens,
       meter: input.meter.snapshot(),
     });
   }
@@ -480,7 +480,6 @@ async function dispatchPlan(input: {
     sources: [...new Set(execution.results.flatMap(collectSources))],
     planKind: execution.kind,
     scope: execution.scope,
-    brainTokens: input.plannerTokens,
     meter: input.meter.snapshot(),
     ...(execution.failedStep ? { failedStep: execution.failedStep } : {}),
     ...(execution.message ? { message: execution.message } : {}),
@@ -626,11 +625,10 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
     (opts.cfg.nexusUrl ? new Nexus(opts.cfg.nexusUrl, undefined, req.pubchiMode ? "v1" : "v0") : undefined);
   const rest = nexus ? nexusTools(nexus) : undefined;
   let modelFallback = false;
-  let plannerTokens = 0;
-  let plannerOutcomes: NonNullable<NlqResult["plannerOutcomes"]> = [];
-  let plannerFailureCode: string | undefined;
-  let planKind: NlqResult["planKind"];
-  let plannerSource: NlqResult["plannerSource"];
+  // Keep the per-attempt breakdown with the total on every return, including early tool failures.
+  const plannerMeta: Pick<NlqResult, "plannerOutcomes" | "plannerSource" | "planKind"> & { brainTokens: number } = {
+    brainTokens: 0,
+  };
   let executionReq = req;
   const conversationalDeterministicPlan =
     deterministicFeed ?? deterministicPlan ?? deterministicWeb ?? deterministicKnowledge;
@@ -653,15 +651,16 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
             tools: { ...scout, ...rest } as ModelPlannerTools,
             screenQuestion: opts.screenQuestion,
             abortSignal: opts.plannerAbortSignal,
+            onPlannerTokens: opts.onPlannerTokens,
           })
         : undefined;
     if (deterministicPlan) {
-      plannerSource = "followup_deterministic";
+      plannerMeta.plannerSource = "followup_deterministic";
       log.info(
         {
           event: "planner_outcome",
           run_id: req.run_id ?? null,
-          source: plannerSource,
+          source: plannerMeta.plannerSource,
           plan_kind: "template",
           calls: 0,
           tokens: 0,
@@ -672,9 +671,8 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
         "planner outcome",
       );
     }
-    plannerTokens = planner?.tokens ?? 0;
-    plannerOutcomes = planner?.outcomes ?? [];
-    plannerFailureCode = planner && !planner.ok ? planner.failureCode : undefined;
+    plannerMeta.brainTokens = planner?.tokens ?? 0;
+    if (planner?.outcomes.length) plannerMeta.plannerOutcomes = planner.outcomes;
     for (const outcome of planner?.outcomes ?? []) {
       log.info({ event: "planner_outcome", run_id: req.run_id ?? null, ...outcome }, "planner outcome");
     }
@@ -687,10 +685,8 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
         answer: planner.code === "timeout" ? PLANNER_TIMEOUT_COPY : INVALID_PLAN_COPY,
         planKind: "invalid",
         scope: { time: null, graph: { kind: "none" }, filters: [], complete: false },
-        brainTokens: plannerTokens,
+        ...plannerMeta,
         plannerFailureCode: planner.failureCode,
-        plannerOutcomes: planner.outcomes,
-        ...(plannerSource ? { plannerSource } : {}),
         meter: meter.snapshot(),
       });
     }
@@ -702,9 +698,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
         answer: planner.plan.text,
         planKind: "answer",
         scope: { time: null, graph: { kind: "none" }, filters: [], complete: true },
-        brainTokens: plannerTokens,
-        plannerOutcomes: planner.outcomes,
-        ...(plannerSource ? { plannerSource } : {}),
+        ...plannerMeta,
         meter: meter.snapshot(),
       });
     }
@@ -717,7 +711,6 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
         meter,
         nowMs: req.now_ms ?? Date.now(),
         question,
-        plannerTokens,
         knowledge: opts.knowledge,
         webSearch: opts.webSearch,
         knowledgeBudget: opts.knowledgeBudget,
@@ -729,9 +722,9 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
               : "planner"
             : undefined,
       });
-      return plannerSource ? { ...dispatched, plannerSource } : dispatched;
+      return { ...dispatched, ...plannerMeta };
     }
-    if (planner?.ok && planner.plan.kind === "template") planKind = "template";
+    if (planner?.ok && planner.plan.kind === "template") plannerMeta.planKind = "template";
     const model =
       planner?.ok && planner.plan.kind === "template"
         ? {
@@ -755,14 +748,15 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
             screenQuestion: opts.screenQuestion,
             abortSignal: opts.plannerAbortSignal,
           });
-    plannerTokens += model.consumedTokens ?? 0;
+    plannerMeta.brainTokens += model.consumedTokens ?? 0;
+    if (model.consumedTokens) opts.onPlannerTokens?.(plannerMeta.brainTokens);
     if (!model.ok) {
       log.info({ event: "nlq_route", route_source: "none", tool: null }, "nlq route");
       return nlqResult({
         outcome: "unsupported",
         reason: "no allowlisted typed tool matches this question",
         intent: "intent" in plan ? plan.intent : "answer",
-        brainTokens: plannerTokens,
+        ...plannerMeta,
       });
     }
     const schema = loadPlannerSchema();
@@ -772,7 +766,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
         outcome: "unsupported",
         reason: "no allowlisted typed tool matches this question",
         intent: "intent" in plan ? plan.intent : "answer",
-        brainTokens: plannerTokens,
+        ...plannerMeta,
       });
     }
     plan = {
@@ -805,8 +799,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
         reason: `tool ${call.tool} is not registered on this service`,
         intent: plan.intent,
         planned: plan.planned,
-        brainTokens: plannerTokens,
-        ...(plannerSource ? { plannerSource } : {}),
+        ...plannerMeta,
       });
     }
     const parsed = tool.parameters.safeParse(scopedArgs);
@@ -816,8 +809,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
         reason: "tool arguments are invalid",
         intent: plan.intent,
         planned: plan.planned,
-        brainTokens: plannerTokens,
-        ...(plannerSource ? { plannerSource } : {}),
+        ...plannerMeta,
       });
     }
     const executedArgs = parsed.data as Record<string, unknown>;
@@ -845,8 +837,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
         results,
         toolTrace,
         sources,
-        brainTokens: plannerTokens,
-        ...(plannerSource ? { plannerSource } : {}),
+        ...plannerMeta,
       });
     }
     if (isPublicToolError(out)) {
@@ -860,8 +851,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
         results: [...results, publicErr],
         toolTrace,
         sources,
-        brainTokens: plannerTokens,
-        ...(plannerSource ? { plannerSource } : {}),
+        ...plannerMeta,
       });
     }
     toolTrace.push({ toolCalls: [{ name: call.tool, args: call.args }], result: out });
@@ -877,11 +867,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
     results,
     toolTrace,
     sources: [...new Set(sources)],
-    brainTokens: plannerTokens,
-    ...(plannerOutcomes.length ? { plannerOutcomes } : {}),
-    ...(plannerFailureCode ? { plannerFailureCode } : {}),
-    ...(planKind ? { planKind } : {}),
-    ...(plannerSource ? { plannerSource } : {}),
+    ...plannerMeta,
     knowledgeRoute: deterministicKnowledge ? "deterministic" : "none",
     ...(deterministicPlan ? { scope: scopeFromDeterministicPlan(deterministicPlan) } : {}),
     ...(plan.planned[0]?.tool === "get_what_did_i_miss"

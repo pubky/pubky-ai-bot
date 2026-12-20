@@ -1794,6 +1794,62 @@ describe("runAsk", () => {
     expect(out).toMatchObject({ ok: true, settlementTokens: 17 });
   });
 
+  it.each(["style", "thread", "summary"])("charges one estimated prompt when %s generation rejects", async (route) => {
+    const { brain } = countingBrain(() => {
+      throw new Error("provider unavailable");
+    });
+    const generate = vi.spyOn(brain, "generate");
+    const source =
+      route === "style"
+        ? nlqResult({
+            outcome: "ok",
+            reason: "ok",
+            intent: "research_pubky",
+            planned: [{ tool: "rank_users", args: { metric: "followers" } }],
+            results: [{ users: [{ name: "Ada", pubky: TEST_OWNER, followers: 2 }] }],
+          })
+        : nlq(TEST_OWNER);
+    const question =
+      route === "thread"
+        ? `summarize this thread pubky://${TEST_OWNER}/pub/social/v1/posts/0035NV17R994G`
+        : "Summarize this topic.";
+    const out = await runAsk({
+      tenant: testTenant(),
+      body: { question },
+      now: TEST_NOW,
+      runId: "rejected-summary",
+      nlq: async () => ({ ...source, brainTokens: 7 }),
+      nlqOpts: {} as never,
+      ownerContext: { instructions: "Use a calm tone." },
+      brain,
+    });
+    expect(generate).toHaveBeenCalledTimes(1);
+    const chars = generate.mock.calls[0][0].messages.reduce((n, m) => n + m.content.length, 0);
+    expect(out).toMatchObject({ ok: true, settlementTokens: 7 + Math.ceil(chars / 4) });
+  });
+
+  it("counts both attempts when a summary fallback follows a lost primary", async () => {
+    const { brain } = countingBrain(() => "");
+    const generate = vi.spyOn(brain, "generate").mockResolvedValueOnce({
+      text: JSON.stringify({ summary: "A public post." }),
+      response: { messages: [] },
+      usage: {},
+      fallbackUsage: { totalTokens: 23 },
+    });
+    const out = await runAsk({
+      tenant: testTenant(),
+      body: { question: "Summarize this topic." },
+      now: TEST_NOW,
+      runId: "summary-fallback",
+      nlq: async () => nlq(TEST_OWNER),
+      nlqOpts: {} as never,
+      brain,
+    });
+    expect(generate).toHaveBeenCalledTimes(1);
+    const chars = generate.mock.calls[0][0].messages.reduce((n, m) => n + m.content.length, 0);
+    expect(out).toMatchObject({ ok: true, settlementTokens: Math.ceil(chars / 4) + 23 });
+  });
+
   it("settles thread-summary brain usage", async () => {
     const out = await runAsk({
       tenant: testTenant(),

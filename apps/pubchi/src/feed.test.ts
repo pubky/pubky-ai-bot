@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseFeedProposalV1, PHASE0_BUDGETS } from "@pubky/pubchi-schemas";
 import type { Brain } from "@pubky/bot-kit/brain/types";
 import { estimateInputTokens, runFeed } from "./feed.js";
@@ -82,6 +82,27 @@ describe("runFeed", () => {
     expect(outcome.usage?.estimated).toBe(true);
     expect(outcome.usage?.promptTokens).toBeGreaterThan(1);
     expect(outcome.settlementTokens).toBe(outcome.usage!.promptTokens + outcome.usage!.completionTokens);
+  });
+
+  it("settles a lost primary prompt plus the fallback and includes both in feed telemetry", async () => {
+    const { brain } = countingBrain(() => JSON.stringify(v2()));
+    const original = brain.generate;
+    let prompt = 0;
+    brain.generate = async (args) => {
+      prompt = Math.ceil(args.messages.reduce((n, m) => n + m.content.length, 0) / 4);
+      return { ...(await original(args)), usage: {}, fallbackUsage: { promptTokens: 5, completionTokens: 3 } };
+    };
+    const outcome = await runFeed({
+      tenant: testTenant(),
+      body: { question: "bitcoin", proposal_version: 2 },
+      now: TEST_NOW,
+      brain,
+    });
+    expect(outcome).toMatchObject({
+      ok: true,
+      settlementTokens: prompt + 8,
+      usage: { promptTokens: prompt + 5, completionTokens: 3, estimated: true },
+    });
   });
 
   it("omits content for all content and preserves name/icon", async () => {
@@ -182,6 +203,33 @@ describe("runFeed", () => {
     });
     expect(out).toMatchObject({ ok: true, result: { version: 2 } });
     expect(brain.calls).toBe(0);
+  });
+
+  it.each(["error", "timeout"])("reports the estimated feed prompt on a provider %s", async (failure) => {
+    vi.useFakeTimers();
+    try {
+      const { brain } = countingBrain(() => {
+        if (failure === "error") throw new Error("provider unavailable");
+        return new Promise<string>(() => {});
+      });
+      const generate = vi.spyOn(brain, "generate");
+      const outcome = runFeed({
+        tenant: testTenant(),
+        body: { question: "bitcoin", proposal_version: 2 },
+        now: TEST_NOW,
+        brain,
+      });
+      await vi.advanceTimersByTimeAsync(PHASE0_BUDGETS.per_request_wall_clock_ms);
+      const chars = generate.mock.calls[0][0].messages.reduce((n, m) => n + m.content.length, 0);
+      const promptTokens = Math.ceil(chars / 4);
+      expect(await outcome).toMatchObject({
+        ok: false,
+        settlementTokens: promptTokens,
+        usage: { promptTokens, completionTokens: 0, estimated: true },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("settles both v2 attempts after retry failure", async () => {

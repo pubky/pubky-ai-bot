@@ -1,4 +1,5 @@
 import type { Brain } from "../brain/types.js";
+import { generationBreakdown } from "../brain/usage.js";
 import { log } from "../log.js";
 import { getActiveScoutSchema, getActiveScoutSchemaVersion } from "../scout/schema-cache.js";
 import { summarizeScoutSchema } from "../scout/schema-summary.js";
@@ -21,6 +22,7 @@ export type PlannerOptions = {
   nowMs: number;
   screenQuestion?: (value: string) => string;
   abortSignal?: AbortSignal;
+  onPlannerTokens?: (total: number) => void;
 };
 
 export type ConversationalPlannerResult =
@@ -347,29 +349,24 @@ async function generate(
   maxOutputTokens: number,
 ): Promise<{ text: string; tokens: number; tokens_prompt: number; tokens_completion: number; estimated: boolean }> {
   if (!opts.brain) throw new Error("planner unavailable");
+  const messages = [
+    { role: "system" as const, content: systemContent },
+    { role: "user" as const, content },
+  ];
   const generated = await opts.brain.generate({
-    messages: [
-      { role: "system", content: systemContent },
-      { role: "user", content },
-    ],
+    messages,
     temperature: 0.6,
     maxOutputTokens,
     abortSignal: opts.abortSignal ?? new AbortController().signal,
     providerOptions: { moonshot: { thinking: { type: "disabled" } } },
   });
-  const promptTokens = generated.usage?.promptTokens;
-  const completionTokens = generated.usage?.completionTokens;
-  const estimated = promptTokens === undefined || completionTokens === undefined;
-  const estimatedPrompt = Math.max(1, Math.ceil((systemContent.length + content.length) / 4));
-  const estimatedCompletion = Math.max(1, Math.ceil(generated.text.length / 4));
-  const tokens_prompt = promptTokens ?? estimatedPrompt;
-  const tokens_completion = completionTokens ?? estimatedCompletion;
+  const usage = generationBreakdown(messages, generated);
   return {
     text: generated.text,
-    tokens: generated.usage?.totalTokens ?? tokens_prompt + tokens_completion,
-    tokens_prompt,
-    tokens_completion,
-    estimated,
+    tokens: usage.tokens,
+    tokens_prompt: usage.promptTokens,
+    tokens_completion: usage.completionTokens,
+    estimated: usage.estimated,
   };
 }
 
@@ -530,6 +527,7 @@ export async function planConversational(opts: PlannerOptions): Promise<Conversa
     const first = await generate(opts, systemPrompt, userPrompt, 350);
     calls += 1;
     tokens += first.tokens;
+    opts.onPlannerTokens?.(tokens);
     const extracted = firstJsonObject(first.text);
     let firstValue: unknown = null;
     let validationCode: string | null = null;
@@ -636,6 +634,7 @@ export async function planConversational(opts: PlannerOptions): Promise<Conversa
     );
     calls += 1;
     tokens += repair.tokens;
+    opts.onPlannerTokens?.(tokens);
     const repairExtracted = firstJsonObject(repair.text);
     let repairedValue: unknown = null;
     let repairCode: string | null = null;
