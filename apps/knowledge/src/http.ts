@@ -192,6 +192,8 @@ export function createKnowledgeHandler(
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const now = opts.now ?? Date.now;
   const buckets = new Map<string, Bucket>();
+  // Share only outstanding probes. A completed result could mask a grant or revoke.
+  let readiness: Promise<void> | undefined;
   const store = new KnowledgeStore(opts.pool, PUBKY_RETRIEVAL_CONFIG);
   const retrieve =
     opts.retrieve ??
@@ -205,7 +207,12 @@ export function createKnowledgeHandler(
   return async (req, res) => {
     const path = (req.url ?? "").split("?")[0];
     if (req.method === "GET" && (path === "/healthz" || path === "/readyz")) {
-      if (path === "/readyz") await assertReadOnly(opts.pool);
+      if (path === "/readyz") {
+        readiness ??= assertReadOnly(opts.pool).finally(() => {
+          readiness = undefined;
+        });
+        await readiness;
+      }
       writeJson(res, 200, { ok: true });
       return;
     }

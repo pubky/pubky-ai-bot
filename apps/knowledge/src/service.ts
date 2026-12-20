@@ -3,6 +3,7 @@ import pg from "pg";
 import { disposeLocalEmbeddings, embedderFromEnv, warmLocalEmbeddings } from "@pubky/bot-kit/knowledge/embed";
 import { log } from "@pubky/bot-kit/log";
 import { assertNoKeyMaterial } from "@pubky/bot-kit/security/keyless";
+import { knowledgeAddressFromEnv } from "./address.js";
 import { assertReadOnly } from "./read-only.js";
 import { assertKnowledgeEndpointConfig, listenKnowledge } from "./http.js";
 
@@ -20,11 +21,16 @@ const FORBIDDEN_CREDENTIALS = [
   "OPENAI_API_KEY",
   "MOONSHOT_API_KEY",
   "ANTHROPIC_API_KEY",
+  "JEB_DATABASE_URL",
+  "JEB_DB_URL_INGEST",
+  "JEB_DB_URL_REASON",
+  "PUBCHI_RUNTIME_DATABASE_URL",
+  "PUBCHI_MIGRATOR_DATABASE_URL",
 ];
 
 export function knowledgeConfigFromEnv() {
   assertNoKeyMaterial();
-  if (FORBIDDEN_CREDENTIALS.some((name) => process.env[name])) {
+  if (FORBIDDEN_CREDENTIALS.some((name) => process.env[name] !== undefined)) {
     throw new Error("Knowledge does not accept non-retrieval credentials");
   }
   const databaseUrl = process.env.DATABASE_URL?.trim();
@@ -34,9 +40,7 @@ export function knowledgeConfigFromEnv() {
   const token = process.env.PUBCHI_KNOWLEDGE_TOKEN?.trim() ?? "";
   const privateHost = process.env.JEB_KNOWLEDGE_PRIVATE_HOST?.trim() ?? "";
   assertKnowledgeEndpointConfig(token, privateHost);
-  const bind = process.env.JEB_KNOWLEDGE_BIND?.trim() || "127.0.0.1";
-  const port = Number(process.env.JEB_KNOWLEDGE_PORT?.trim() || "8091");
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("Invalid JEB_KNOWLEDGE_PORT");
+  const { bind, port } = knowledgeAddressFromEnv();
   const provider = process.env.JEB_EMBED_PROVIDER?.trim() || "local";
   if (provider !== "local" && provider !== "openai-compatible") throw new Error("Invalid JEB_EMBED_PROVIDER");
   return { databaseUrl, token, privateHost, bind, port, local: provider === "local" };

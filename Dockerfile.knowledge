@@ -43,5 +43,5 @@ ENV JEB_EMBED_DTYPE=q8
 ENV JEB_MODEL_LOCAL_ONLY=1
 ENV JEB_KNOWLEDGE_BIND=0.0.0.0
 EXPOSE 8091
-HEALTHCHECK --timeout=5s --start-period=30s CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.JEB_KNOWLEDGE_PORT || 8091) + '/readyz').then(r => process.exit(r.status === 200 ? 0 : 1)).catch(() => process.exit(1))"]
+HEALTHCHECK --timeout=5s --start-period=30s CMD ["node", "--input-type=module", "-e", "import { knowledgeProbeOrigin } from './apps/knowledge/dist/address.js'; const r = await fetch(knowledgeProbeOrigin() + '/readyz', { signal: AbortSignal.timeout(4000) }); process.exit(r.status === 200 ? 0 : 1)"]
 ENTRYPOINT ["node", "apps/knowledge/dist/main.js"]

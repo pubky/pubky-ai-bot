@@ -34,17 +34,26 @@ const config = knowledgeConfigFromEnv();
 assert.equal(config.port, 8091);
 assert.equal(config.bind, "0.0.0.0");
 for (const name of ["PUBKY_BOT_SECRET_KEY_HEX", "PUBKY_BOT_MNEMONIC", "PUBKY_BOT_SECRET_KEY_FILE"]) {
-  process.env[name] = "forbidden";
-  assert.throws(() => knowledgeConfigFromEnv(), /key material/);
+  for (const value of ["", "forbidden"]) {
+    process.env[name] = value;
+    assert.throws(() => knowledgeConfigFromEnv(), /key material/);
+  }
   delete process.env[name];
 }
 
 assert.equal(process.env.JEB_MODEL_LOCAL_ONLY, "1");
 try {
   const embedder = localEmbedder();
-  const [vector] = await embedder.embed(["offline knowledge probe"]);
-  assert.equal(vector.length, embedder.dim);
-  assert.ok(vector.every(Number.isFinite));
+  assert.equal(embedder.dim, 384);
+  const vectors = await embedder.embed(["Pubky homeserver configuration", "Baking sourdough bread"]);
+  assert.equal(vectors.length, 2);
+  for (const vector of vectors) {
+    assert.equal(vector.length, embedder.dim);
+    assert.ok(vector.every(Number.isFinite));
+    assert.ok(Math.abs(Math.hypot(...vector) - 1) < 0.001, "Expected a normalized vector");
+  }
+  const distance = Math.hypot(...vectors[0].map((value, i) => value - vectors[1][i]));
+  assert.ok(distance > 0.01, "Distinct inputs should produce distinct vectors");
 } finally {
   await disposeLocalEmbeddings();
 }

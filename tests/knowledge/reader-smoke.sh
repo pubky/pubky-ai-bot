@@ -8,9 +8,16 @@ network=$(docker network create --internal "knowledge-test-$$-$RANDOM")
 db=
 api=
 cleanup() {
+  local status=$?
+  set +e
+  if (( status != 0 )); then
+    if [[ -n "$api" ]]; then docker logs --tail 80 "$api" >&2; fi
+    if [[ -n "$db" ]]; then docker logs --tail 80 "$db" >&2; fi
+  fi
   if [[ -n "$api" ]]; then docker rm -fv "$api" >/dev/null; fi
   if [[ -n "$db" ]]; then docker rm -fv "$db" >/dev/null; fi
   docker network rm "$network" >/dev/null
+  exit "$status"
 }
 trap cleanup EXIT
 db=$(docker run -d --network "$network" --network-alias db \
@@ -37,11 +44,17 @@ REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 CREATE ROLE knowledge_reader LOGIN;
 INSERT INTO knowledge_sources (id,product,component,kind,location,status,audience,confidentiality,owner)
 SELECT id,'Pubky','test','git','fixture','canonical','developer',visibility,'test'
-FROM (VALUES ('visible','public'),('hidden','internal')) AS fixtures(id,visibility);
+FROM (VALUES ('visible','public'),('semantic','public'),('hidden','internal')) AS fixtures(id,visibility);
 INSERT INTO knowledge_documents (source_id,path,source_url,version,content_hash)
-SELECT id,'guide.md','https://example.org/guide','1',id FROM knowledge_sources;
-INSERT INTO knowledge_chunks (document_id,content,content_hash)
-SELECT id,'A Pubky homeserver guide for ' || source_id,source_id FROM knowledge_documents;
+SELECT id,'guide.md','https://example.org/' || id,'1',id FROM knowledge_sources;
+-- The semantic row can only match through pgvector. The hidden row matches both channels.
+INSERT INTO knowledge_chunks (document_id,content,content_hash,embedding)
+SELECT id, CASE WHEN source_id = 'semantic' THEN 'Network architecture' ELSE 'A Pubky homeserver guide' END,
+  source_id, CASE WHEN source_id <> 'visible' THEN array_fill(1::real, ARRAY[384])::vector END
+FROM knowledge_documents;
+CREATE SCHEMA other;
+CREATE SEQUENCE other.seq;
+CREATE TABLE other.knowledge_sources (id text);
 SQL
 for _ in 1 2; do sql < ops/sql/bootstrap-knowledge-grants.sql; done
 if sql -v knowledge_role=postgres < ops/sql/bootstrap-knowledge-grants.sql 2>/dev/null; then
@@ -58,28 +71,45 @@ api=$(docker run -d --network "$network" --network-alias knowledge --read-only -
   -e DATABASE_URL=postgres://knowledge_reader@db/jeb -e PUBCHI_KNOWLEDGE_TOKEN="$token" \
   -e JEB_KNOWLEDGE_PRIVATE_HOST=knowledge "$reader")
 probe() {
-  docker exec "$api" node -e "fetch('http://127.0.0.1:8091/readyz').then(r => process.exit(r.status === $1 ? 0 : 1))"
+  docker exec "$api" node --input-type=module -e "
+    const r = await fetch('http://127.0.0.1:8091/readyz', { signal: AbortSignal.timeout(4000) });
+    if (r.status !== $1) throw new Error('Expected /readyz $1, got ' + r.status);
+  "
 }
 for _ in {1..30}; do
   if probe 200 2>/dev/null; then break; fi
   sleep 1
 done
-probe 200 || { docker logs "$api"; exit 1; }
+probe 200
 docker run --rm -i --network "$network" --entrypoint node -e PUBCHI_KNOWLEDGE_TOKEN="$token" \
   "$jeb" --input-type=module <<'JS'
 import assert from "node:assert/strict";
 import { createRemoteKnowledgeClient } from "@pubky/bot-kit/knowledge/remote-client";
 const baseUrl = "http://knowledge:8091/internal/knowledge/retrieve";
 const token = process.env.PUBCHI_KNOWLEDGE_TOKEN;
-assert.equal((await fetch(baseUrl, { method: "POST" })).status, 401);
+assert.equal((await fetch(baseUrl, { method: "POST", signal: AbortSignal.timeout(4000) })).status, 401);
 const client = createRemoteKnowledgeClient({ baseUrl, token });
 const { chunks } = await client.search("Pubky homeserver");
-assert.deepEqual(chunks.map(chunk => chunk.source_id), ["visible"]);
+assert.deepEqual(chunks.map(chunk => chunk.source_id).sort(), ["semantic", "visible"]);
+const vectorOnly = await client.search("routing");
+assert.deepEqual(vectorOnly.chunks.map(chunk => chunk.source_id), ["semantic"]);
 JS
-sql -c 'GRANT UPDATE ON knowledge_chunks TO knowledge_reader'
-probe 503
-sql -c 'REVOKE UPDATE ON knowledge_chunks FROM knowledge_reader'
-probe 200
+check_grant() {
+  local permission=$1 role=$2
+  echo "Checking $permission granted to $role"
+  sql -c "GRANT $permission TO $role"
+  probe 503
+  sql -c "REVOKE $permission FROM $role"
+  probe 200
+}
+check_grant 'UPDATE ON knowledge_chunks' knowledge_reader
+check_grant 'USAGE ON SEQUENCE knowledge_chunks_id_seq' knowledge_reader
+check_grant 'SELECT ON SEQUENCE knowledge_documents_id_seq' PUBLIC
+check_grant 'UPDATE ON SEQUENCE other.seq' PUBLIC
+check_grant 'CREATE ON SCHEMA other' PUBLIC
+check_grant 'USAGE ON SCHEMA other' knowledge_reader
+check_grant 'SELECT (id) ON other.knowledge_sources' PUBLIC
+check_grant 'UPDATE ON other.knowledge_sources' knowledge_reader
 docker stop -t 15 "$api" >/dev/null
 test "$(docker inspect --format '{{.State.ExitCode}}' "$api")" = 0
 echo 'PASS: read-only grants, authentication, public-only results, privilege drift and shutdown'
