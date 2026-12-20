@@ -177,10 +177,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   async tripScoutSwitch(): Promise<void> {
-    await this.pool.query(
-      `INSERT INTO public.scout_switch (name, on_flag) VALUES ('scout', TRUE)
-       ON CONFLICT (name) DO UPDATE SET on_flag = TRUE, updated_at = now()`,
-    );
+    await this.pool.query("SELECT public.trip_scout_switch()");
     clearSwitchCache();
   }
 

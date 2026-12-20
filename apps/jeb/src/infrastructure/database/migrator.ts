@@ -224,7 +224,7 @@ export class DatabaseMigrator {
         client.release();
       }
     }
-    await this.ensurePublicReadGrants();
+    await this.ensureRestorePrivileges();
   }
 
   /**
@@ -232,9 +232,10 @@ export class DatabaseMigrator {
    * 123 independently of the migration ledger. Restoring a head-123 archive
    * with `pg_restore --no-acl` preserves ledger rows while stripping table
    * ACLs; running this idempotently ensures least-privilege ingest/reason roles
-   * retain read access without re-running DDL.
+   * retain read access. The same restore also reopens EXECUTE to PUBLIC on
+   * the worker functions, even when there are no pending migrations.
    */
-  private async ensurePublicReadGrants(): Promise<void> {
+  private async ensureRestorePrivileges(): Promise<void> {
     await this.pool.query(`
       DO $$
       DECLARE
@@ -246,6 +247,13 @@ export class DatabaseMigrator {
             EXECUTE format('GRANT SELECT ON public.%I TO PUBLIC', tbl);
           END IF;
         END LOOP;
+        -- A restore without ACLs also resets function privileges to PUBLIC EXECUTE.
+        IF to_regprocedure('public.trip_scout_switch()') IS NOT NULL THEN
+          REVOKE EXECUTE ON FUNCTION public.trip_scout_switch() FROM PUBLIC;
+        END IF;
+        IF to_regprocedure('public.enqueue_interaction_tag(text,text,text)') IS NOT NULL THEN
+          REVOKE EXECUTE ON FUNCTION public.enqueue_interaction_tag(text,text,text) FROM PUBLIC;
+        END IF;
       END $$;
     `);
   }

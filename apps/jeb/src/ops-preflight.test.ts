@@ -368,6 +368,29 @@ describe("scripts/ops/preflight-handoff.sh Jeb healthz, role identity, #53 readi
     expect(noInputs.code).toBe(2);
   });
 
+  it.each(["JEB_DATABASE_URL", "JEB_DB_URL_INGEST", "JEB_DB_URL_REASON", "JEB_DB_URL_PUBLISH"])(
+    "fails before any checks when split Jeb lacks a usable %s",
+    async (name) => {
+      const url = "postgres://login:private-password@example.invalid/staging";
+      for (const value of [undefined, "", "   "]) {
+        const result = await runPreflight(
+          {
+            JEB_DATABASE_URL: url,
+            JEB_DB_URL_INGEST: url,
+            JEB_DB_URL_REASON: url,
+            JEB_DB_URL_PUBLISH: url,
+            [name]: value,
+          },
+          ["--db-only"],
+        );
+        expect(result.code).toBe(2);
+        expect(result.stdout).toBe("");
+        expect(result.stderr).toContain(name);
+        expect(result.stderr).not.toContain("private-password");
+      }
+    },
+  );
+
   it("fails if a requested database check cannot run without psql", async () => {
     const bin = mkdtempSync(join(tmpDir, "bin-"));
     for (const tool of ["bash", "mktemp", "chmod", "rm", "dirname", "find", "sed", "grep", "sort", "tail"]) {
@@ -458,6 +481,10 @@ esac
     expect(missing.stderr).toContain("JEB_DATABASE_URL");
     writeFileSync(inventory, names.filter((name) => name !== "JEB_WRITER_EPOCH").join("\n"));
     expect((await runPreflight(env, ["--jeb-only"])).stdout).toContain("FAIL  jeb missing JEB_WRITER_EPOCH");
+    writeFileSync(inventory, names.concat("JEB_DB_URL_INGEST", "JEB_DATABASE_URL").join("\n") + "\n");
+    const mixed = await runPreflight(env, ["--jeb-only"]);
+    expect(mixed.stdout).toContain("FAIL  jeb must not set JEB_DB_URL_INGEST");
+    expect(mixed.stdout).toContain("FAIL  jeb must not set JEB_DATABASE_URL");
     writeFileSync(inventory, names.concat("GITHUB_TOKEN").join("\n") + "\n");
     const unsafe = await runPreflight(env, ["--jeb-only"]);
     expect(unsafe.code).toBe(1);

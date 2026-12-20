@@ -25,6 +25,9 @@ per line, without values. The files are optional and checked outside
   checks expect `ADMIN_TOKEN`. For [standalone Jeb](jeb-staging.md#check-readiness),
   `--jeb-only` requires `JEB_WRITER_EPOCH` in the inventory and `JEB_DATABASE_URL`
   in the operator shell. Omit all Pubchi and Knowledge check inputs.
+  Keep `JEB_DATABASE_URL` out of the service inventory. For separate roles
+  include all three worker URL names and `JEB_SKIP_MIGRATIONS` in the
+  supervisor inventory and supply the worker URLs to preflight.
 - `KNOWLEDGE_ENV_NAMES_FILE` requires `DATABASE_URL`, `JEB_KNOWLEDGE_PRIVATE_HOST`
   and `PUBCHI_KNOWLEDGE_TOKEN`. Bind address and port are optional. The check
   rejects signing keys, unrelated credentials and other services' database URLs.

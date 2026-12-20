@@ -157,10 +157,10 @@ if (role === "tags") {
 if (role === "scout-canary") {
   const { runScoutCanaryOnce } = await import("./scout/canary.js");
   const store = new Store(cfg.databaseUrl);
-  await store.migrate();
   let code = 1;
   try {
-    const result = await runScoutCanaryOnce(cfg, store.pool, () => store.setSwitch("scout", true));
+    await store.migrate();
+    const result = await runScoutCanaryOnce(cfg, store.pool, () => store.tripScoutSwitch());
     console.log(JSON.stringify(result, null, 2));
     code = result.outcome === "fail" ? 1 : result.outcome === "unknown" ? 2 : 0;
   } finally {

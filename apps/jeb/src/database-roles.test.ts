@@ -1,14 +1,27 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
 import pg from "pg";
 import { afterEach, expect, it, vi } from "vitest";
 import { adminDatabaseUrl, rewriteDatabaseName } from "../../../tests/helpers/suite-database.js";
+import { findPgBinary } from "../../../tests/helpers/pg-client.js";
+import { closeServer } from "./health.js";
+import { startScoutStub } from "./scout/stub.js";
 import { reconcileCollections, retryPendingCollections } from "./collections-maintain.js";
 import { Store } from "./db.js";
 import { approveDraftToPublishRequest } from "./drafts/publish-request.js";
 import { JEB_COLLECTION_RULES } from "./engine/collections/rules.js";
 import { publicBotPk } from "./homeserver.js";
 import { migrateJeb } from "./jeb-migrate.js";
+
+import { MAX_OPEN_TAGS } from "@pubky/bot-kit/tags/policy";
+import { applyArtifactTagOne } from "./engine/publish/publisher.js";
+import type { Transport } from "./homeserver.js";
+import { storePublishHooks } from "./publish.js";
+import { enqueueAnsweredArtifactTags } from "./tags-propose.js";
 
 // Run the real supervisor startup checks but never launch network workers.
 vi.mock("node:child_process", async (original) => ({
@@ -31,6 +44,97 @@ it.each(["PUBKY_BOT_SECRET_KEY_HEX", "PUBKY_BOT_SECRET_KEY_FILE", "PUBKY_BOT_MNE
     await expect(migrateJeb()).rejects.toThrow(/key material/);
   },
 );
+
+// Restore into a fresh database so the source grants cannot mask missing
+// privileges. Apply only the split-role bootstrap, without an owner restart.
+async function verifyRestore(
+  admin: pg.Client,
+  id: string,
+  owner: string,
+  url: (role: string) => string,
+  ingest: string,
+  reason: string,
+  publish: string,
+  major: number,
+  grant: (publisher: string, db: string) => void,
+) {
+  const restored = `${id}_restored`;
+  const dir = mkdtempSync(join(tmpdir(), "jeb-roles-"));
+  const dump = join(dir, "jeb.dump");
+  const restoredUrl = (role: string) => rewriteDatabaseName(url(role), restored);
+  const [reader, worker, writer] = [ingest, reason, publish].map((role) => new Store(restoredUrl(role)));
+  try {
+    execFileSync(findPgBinary("pg_dump", major), ["-Fc", "-f", dump, url(owner)], { stdio: "pipe" });
+    await admin.query(`CREATE DATABASE ${restored} OWNER ${owner}`);
+    await admin.query(`REVOKE CONNECT, TEMP ON DATABASE ${restored} FROM PUBLIC`);
+    const db = new pg.Client({ connectionString: rewriteDatabaseName(process.env.DATABASE_URL!, restored) });
+    await db.connect();
+    try {
+      await db.query("CREATE EXTENSION vector; CREATE EXTENSION pg_trgm");
+    } finally {
+      await db.end();
+    }
+    execFileSync(
+      findPgBinary("pg_restore", major),
+      ["--no-owner", "--no-acl", "--no-comments", "--exit-on-error", "-d", restoredUrl(owner), dump],
+      { stdio: "pipe" },
+    );
+    grant(publish, restored);
+    for (const store of [reader, worker, writer]) await store.migrate();
+    await reader.listMaintenanceWindows("bot", "http://nexus.invalid");
+    expect(await reader.claim("restore", "alice", "bot")).toBe("claimed");
+    await worker.tripScoutSwitch();
+    expect(await writer.switchOn("scout")).toBe(true);
+    await writer.setSwitch("scout", false);
+    await expect(reader.tripScoutSwitch()).rejects.toMatchObject({ code: "42501" });
+  } finally {
+    await Promise.all([reader.close(), worker.close(), writer.close()]);
+    await admin.query(`DROP DATABASE IF EXISTS ${restored}`);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function verifyInteractionTags(inbox: Store, worker: Store, writer: Store, bot: string, key: string) {
+  const source = key.replace("/pubky.app/", "/social/v1/");
+  const tag = { targetUri: key, sourceMentionUri: source, labels: ["homeserver"] };
+  await enqueueAnsweredArtifactTags(worker, tag);
+  const row = await writer.claimPendingArtifactTag(bot, 3);
+  expect(row).toMatchObject({ post_uri: key, label: "homeserver", approved_by: `jeb-interaction:${source}` });
+  const transport = {
+    botPk: bot,
+    putJson: vi.fn<Transport["putJson"]>().mockResolvedValue(undefined),
+    putBytes: vi.fn<Transport["putBytes"]>(),
+    getJson: vi.fn<Transport["getJson"]>(),
+    deleteJson: vi.fn<Transport["deleteJson"]>(),
+    listPosts: vi.fn<Transport["listPosts"]>(),
+    reauth: vi.fn<Transport["reauth"]>(),
+  };
+  await applyArtifactTagOne(writer, transport, { disabledEnv: false }, row!, storePublishHooks(writer));
+  expect(transport.putJson).toHaveBeenCalledTimes(1);
+  expect(await writer.listArtifactTags()).toMatchObject([{ status: "published" }]);
+
+  await expect(
+    worker.pool.query("INSERT INTO artifact_tags (post_uri, label, approved_by) VALUES ($1, 'news', 'operator')", [
+      key,
+    ]),
+  ).rejects.toMatchObject({ code: "42501" });
+  await expect(worker.insertArtifactTag({ postUri: key, label: "news", approvedBy: "operator" })).rejects.toMatchObject(
+    {
+      code: "42501",
+    },
+  );
+  for (const other of [inbox, writer]) {
+    await expect(enqueueAnsweredArtifactTags(other, tag)).rejects.toMatchObject({ code: "42501" });
+  }
+
+  // Concurrent approvals for either spelling share the same per-post limit.
+  await Promise.all(
+    ["one", "two", "three", "four", "five", "six"].map((label, i) =>
+      enqueueAnsweredArtifactTags(worker, { ...tag, targetUri: i % 2 ? key : source, labels: [label] }),
+    ),
+  );
+  expect(await writer.listArtifactTags()).toHaveLength(MAX_OPEN_TAGS);
+}
 
 async function verifyPublisherCollections(writer: Store, setup: pg.Client, bot: string) {
   vi.stubEnv("JEB_DISABLED", "0");
@@ -119,9 +223,11 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
       expect(() => migrate("y".repeat(52))).toThrow(/different bot/);
       // An unknown ID must block even a pending migration with a lower ID.
       await setup.query(`
-        DELETE FROM public.migrations WHERE id = 125;
+        DELETE FROM public.migrations WHERE id >= 125;
         DROP TABLE public.debug_state;
-        DROP VIEW public.scout_switch;
+        DROP VIEW IF EXISTS public.scout_switch;
+        DROP FUNCTION IF EXISTS public.trip_scout_switch();
+        DROP FUNCTION IF EXISTS public.enqueue_interaction_tag(text,text,text);
         INSERT INTO public.migrations (id, filename) VALUES (999, '999_other_branch.sql');
       `);
       const ledger = async () => (await setup.query("SELECT * FROM public.migrations ORDER BY id")).rows;
@@ -132,13 +238,13 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
       await setup.query("DELETE FROM public.migrations WHERE id = 999");
       migrate(bot);
       const connection = new URL(url(owner));
-      const grant = (publisher = publish) =>
+      const grant = (publisher = publish, database = id) =>
         execFileSync(
           "psql",
           [
             "-X",
             "-d",
-            id,
+            database,
             "-h",
             connection.hostname,
             "-p",
@@ -157,7 +263,96 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
           { env: { PATH: process.env.PATH, PGPASSWORD: password }, stdio: "pipe" },
         );
       expect(() => grant(reason)).toThrow(/distinct/);
+      // A restore with --no-acl needs the worker grants even when the
+      // operator's own checks and the two PUBLIC read grants already pass.
+      const split = {
+        JEB_DB_URL_INGEST: url(ingest),
+        JEB_DB_URL_REASON: url(reason),
+        JEB_DB_URL_PUBLISH: url(publish),
+      };
+      const preflight = (overrides: Record<string, string>, expected: number) => {
+        const result = spawnSync("bash", ["scripts/ops/preflight-handoff.sh", "--jeb-only", "--db-only"], {
+          env: { PATH: process.env.PATH, JEB_DATABASE_URL: url(owner), ...overrides },
+          encoding: "utf8",
+        });
+        const output = result.stdout + result.stderr;
+        expect(output.includes(password) || output.includes("postgres://")).toBe(false);
+        expect(result.status, output).toBe(expected);
+        return output;
+      };
+      preflight({}, 0);
+      const missingGrants = preflight(split, 1);
+      for (const role of ["ingest", "reason", "publish"]) {
+        expect(missingGrants).toContain(`FAIL  jeb ${role} runtime login`);
+      }
       grant();
+      grant();
+      const {
+        rows: [{ major }],
+      } = await setup.query<{ major: number }>("SELECT current_setting('server_version_num')::int / 10000 AS major");
+      await verifyRestore(admin, id, owner, url, ingest, reason, publish, major, grant);
+
+      // Re-provision logins with stale privileges, including grants at column level.
+      await setup.query(`
+        REVOKE EXECUTE ON FUNCTION public.persona_default_bot_pk() FROM PUBLIC;
+        GRANT INSERT, UPDATE ON public.switches TO ${reason};
+        GRANT SELECT ON public.switches TO ${reason} WITH GRANT OPTION;
+        GRANT UPDATE (status) ON public.publish_requests TO ${ingest};
+        GRANT USAGE ON public.artifact_tags_id_seq TO ${reason};
+        GRANT EXECUTE ON FUNCTION public.trip_scout_switch() TO ${ingest};
+        ${major >= 17 ? "GRANT MAINTAIN ON public.work_queue TO " + ingest : ""}`);
+      grant();
+      await expect(worker.setSwitch("global", true)).rejects.toMatchObject({ code: "42501" });
+      await expect(inbox.tripScoutSwitch()).rejects.toMatchObject({ code: "42501" });
+      await expect(worker.pool.query("SELECT nextval('public.artifact_tags_id_seq')")).rejects.toMatchObject({
+        code: "42501",
+      });
+      const ready = preflight(split, 0);
+      for (const role of ["ingest", "reason", "publish"]) {
+        expect(ready).toContain(`PASS  jeb ${role} runtime login and grants`);
+      }
+      await setup.query("GRANT UPDATE ON public.switches TO PUBLIC");
+      expect(() => grant()).toThrow(/PUBLIC grants/);
+      await setup.query("REVOKE UPDATE ON public.switches FROM PUBLIC");
+      await setup.query(`CREATE FUNCTION public.owned_by_worker() RETURNS int LANGUAGE sql AS 'SELECT 1';
+        ALTER FUNCTION public.owned_by_worker() OWNER TO ${reason}`);
+      expect(() => grant()).toThrow(/ownership/);
+      await setup.query("DROP FUNCTION public.owned_by_worker()");
+      await setup.query(`REVOKE EXECUTE ON FUNCTION public.trip_scout_switch() FROM ${reason}`);
+      await setup.query(`REVOKE EXECUTE ON FUNCTION public.persona_default_bot_pk() FROM ${ingest}`);
+      const missingFunctions = preflight(split, 1);
+      expect(missingFunctions).toContain("FAIL  jeb reason runtime login (privilege_missing)");
+      expect(missingFunctions).toContain("FAIL  jeb ingest runtime login (privilege_missing)");
+      grant();
+      // Valid grants alone cannot make a read-only login usable or make
+      // unqualified worker SQL resolve to the intended schema.
+      await admin.query(`ALTER ROLE ${ingest} SET search_path = pg_catalog`);
+      await admin.query(`ALTER ROLE ${reason} SET default_transaction_read_only = on`);
+      const settings = preflight(split, 1);
+      expect(settings).toContain("FAIL  jeb ingest runtime login (unsafe_login)");
+      expect(settings).toContain("FAIL  jeb reason runtime login (unsafe_login)");
+      await admin.query(`ALTER ROLE ${ingest} RESET search_path`);
+      await admin.query(`ALTER ROLE ${reason} RESET default_transaction_read_only`);
+      // The suite DB has its own migrated ledger on the same server.
+      const wrong = preflight(
+        { JEB_DB_URL_INGEST: base, JEB_DB_URL_REASON: url(ingest), JEB_DB_URL_PUBLISH: url(owner) },
+        1,
+      );
+      expect(wrong).toContain("FAIL  jeb ingest runtime login (database_mismatch)");
+      expect(wrong).toContain("FAIL  jeb reason runtime login");
+      expect(wrong).toContain("FAIL  jeb publish runtime login (unsafe_login)");
+      const invalid = preflight({ ...split, JEB_DB_URL_REASON: url(reason).replace(password, password + "%zz") }, 1);
+      expect(invalid).toContain("FAIL  jeb reason runtime login (invalid_connection_uri)");
+      await setup.query(`
+        REVOKE USAGE ON SEQUENCE work_queue_id_seq FROM ${ingest};
+        GRANT UPDATE (status) ON publish_requests TO ${reason};
+        REVOKE UPDATE (pending_items) ON collection_rules FROM ${publish};
+      `);
+      const drift = preflight(split, 1);
+      expect(drift).toContain("FAIL  jeb ingest runtime login (privilege_missing)");
+      expect(drift).toContain("FAIL  jeb reason runtime login (privilege_excessive)");
+      expect(drift).toContain("FAIL  jeb publish runtime login (privilege_missing)");
+
       grant();
 
       await setup.query("UPDATE public.migrations SET filename = 'unexpected.sql' WHERE id = 119");
@@ -194,7 +389,7 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
         expect(child.PUBKY_BOT_SECRET_KEY_HEX).toBe(login === publish ? secret : undefined);
       }
       await writer.assertPublisherIdentity(bot);
-      const key = "db-roles-mention";
+      const key = "pubky://a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko/pub/pubky.app/posts/00363DRJZP1EC";
       const nexus = "http://127.0.0.1:9999";
       await inbox.getCursor(bot, nexus);
       await inbox.listMaintenanceWindows(bot, nexus);
@@ -245,17 +440,38 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
       await writer.mergeEvidencePhaseMs(evidenceId, { publish: 1 });
       expect((await inbox.get(key))?.status).toBe("published");
       expect(await writer.claimPendingArtifactTag(bot, 3)).toBeNull();
+      await verifyInteractionTags(inbox, worker, writer, bot, key);
       await verifyPublisherCollections(writer, setup, bot);
       await worker.tripScoutSwitch();
       expect(await inbox.switchOn("scout")).toBe(true);
       await writer.setSwitch("scout", false);
       expect(await inbox.switchOn("scout")).toBe(false);
-      await worker.tripScoutSwitch();
-      expect(await inbox.switchOn("scout")).toBe(true);
+      // A standalone canary must trip the same switch using only the reason login.
+      const stub = await startScoutStub([{ status: 200, body: { results: [], count: 0, truncated: false } }]);
+      try {
+        await expect(
+          promisify(execFile)(process.execPath, ["apps/jeb/dist/jeb-main.js", "--role", "scout-canary"], {
+            env: { JEB_DB_URL_REASON: url(reason), JEB_SKIP_MIGRATIONS: "1", JEB_SCOUT_URL: stub.url, JEB_BOT_PK: bot },
+            timeout: 10_000,
+          }),
+        ).rejects.toMatchObject({ code: 1, stdout: expect.stringContaining('"switchFlipped": true') });
+      } finally {
+        await closeServer(stub.server);
+      }
+      // The standalone CLI cannot invalidate the parent process's switch cache.
+      expect((await inbox.pool.query("SELECT on_flag FROM public.switches WHERE name='scout'")).rows).toEqual([
+        { on_flag: true },
+      ]);
       await expect(worker.setSwitch("replies", false)).rejects.toMatchObject({ code: "42501" });
       await expect(
-        worker.pool.query("INSERT INTO public.scout_switch (name, on_flag) VALUES ('replies', FALSE)"),
-      ).rejects.toMatchObject({ code: "44000" });
+        worker.pool.query("UPDATE public.switches SET on_flag=false WHERE name='scout'"),
+      ).rejects.toMatchObject({ code: "42501" });
+      expect(
+        (await worker.pool.query("SELECT to_regclass('public.scout_switch') AS legacy")).rows[0].legacy,
+      ).toBeNull();
+      for (const other of [inbox, writer]) {
+        await expect(other.tripScoutSwitch()).rejects.toMatchObject({ code: "42501" });
+      }
       await writer.setSwitch("global", true);
       expect(await inbox.switchOn("consumption")).toBe(true);
     } finally {

@@ -304,11 +304,12 @@ export function configFromProcessEnv(opts: ConfigOptions): Config {
       ...(process.env.JEB_IMAGE_ALLOWED_HOSTS ?? "").split(",").map((s) => s.trim().toLowerCase()),
     ].filter(Boolean),
   );
-  // Standalone roles follow the supervisor's per-child overrides.
+  // Standalone workers follow the supervisor's overrides. Corpus imports
+  // use the operator DATABASE_URL because the ingest worker only queues mentions.
   const roleDbUrl =
-    role === "reason" || role === "nlq" || role === "weekly" || role === "projects"
+    role === "reason" || role === "scout-canary" || role === "nlq" || role === "weekly" || role === "projects"
       ? process.env.JEB_DB_URL_REASON
-      : role === "ingest" || role === "ingest-knowledge"
+      : role === "ingest"
         ? process.env.JEB_DB_URL_INGEST
         : role === "publish"
           ? process.env.JEB_DB_URL_PUBLISH

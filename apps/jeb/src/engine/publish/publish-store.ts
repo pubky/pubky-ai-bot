@@ -3,6 +3,7 @@ import type { MentionStatus, Queryable } from "../queue/ingest-store.js";
 import type { SwitchName } from "@pubky/bot-kit/policy/switches";
 import { postIdentityKey } from "@pubky/bot-kit/types";
 import { MAX_OPEN_TAGS } from "@pubky/bot-kit/tags/policy";
+import { AUTO_INTERACTION_APPROVER_PREFIX } from "../tags/approval.js";
 
 export type { Queryable, MentionStatus };
 
@@ -728,12 +729,21 @@ export async function insertArtifactTag(
   db: Queryable,
   row: { postUri: string; label: string; approvedBy: string },
 ): Promise<boolean> {
-  const r = await db.query("SELECT approve_artifact_tag($1, $2, $3, $4) AS inserted", [
-    row.postUri.trim(),
-    row.label,
-    row.approvedBy,
-    MAX_OPEN_TAGS,
-  ]);
+  const target = row.postUri.trim();
+  // The restricted reason worker may supply only the source mention. Postgres
+  // constructs the approval marker and enforces the same per-post cap.
+  const r = row.approvedBy.startsWith(AUTO_INTERACTION_APPROVER_PREFIX)
+    ? await db.query("SELECT public.enqueue_interaction_tag($1, $2, $3) AS inserted", [
+        target,
+        row.label,
+        row.approvedBy.slice(AUTO_INTERACTION_APPROVER_PREFIX.length),
+      ])
+    : await db.query("SELECT public.approve_artifact_tag($1, $2, $3, $4) AS inserted", [
+        target,
+        row.label,
+        row.approvedBy,
+        MAX_OPEN_TAGS,
+      ]);
   return r.rows[0]?.inserted === true;
 }
 

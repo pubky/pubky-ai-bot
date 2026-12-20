@@ -74,9 +74,9 @@ describe("model fallback config (JEB_MODEL_FALLBACK / JEB_MODEL_FALLBACK_AFTER_M
 });
 
 describe("per-role database URLs (JEB_DB_URL_REASON / JEB_DB_URL_INGEST)", () => {
-  it("reason role prefers JEB_DB_URL_REASON", () => {
+  it.each(["reason", "scout-canary"] as const)("%s prefers JEB_DB_URL_REASON", (role) => {
     withDbEnv({ JEB_DB_URL_REASON: "postgres://jeb_reason@127.0.0.1:5432/jeb" });
-    const cfg = configFromProcessEnv({ requireSecret: false, role: "reason" });
+    const cfg = configFromProcessEnv({ requireSecret: false, role });
     expect(cfg.databaseUrl).toBe("postgres://jeb_reason@127.0.0.1:5432/jeb");
   });
 
@@ -90,6 +90,12 @@ describe("per-role database URLs (JEB_DB_URL_REASON / JEB_DB_URL_INGEST)", () =>
     withDbEnv({ JEB_DB_URL_INGEST: "postgres://jeb_ingest@127.0.0.1:5432/jeb" });
     const cfg = configFromProcessEnv({ requireSecret: false, role: "ingest" });
     expect(cfg.databaseUrl).toBe("postgres://jeb_ingest@127.0.0.1:5432/jeb");
+  });
+
+  it("ingest-knowledge uses the operator URL even with a restricted ingest override", () => {
+    withDbEnv({ JEB_DB_URL_INGEST: "postgres://jeb_ingest@127.0.0.1:5432/jeb" });
+    const cfg = configFromProcessEnv({ requireSecret: false, role: "ingest-knowledge" });
+    expect(cfg.databaseUrl).toBe("postgres://shared@127.0.0.1:5432/jeb");
   });
 
   it("publish alone prefers its dedicated URL", () => {

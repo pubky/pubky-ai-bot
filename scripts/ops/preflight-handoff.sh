@@ -21,7 +21,10 @@
 #                                    without the optional admin, Pubchi or knowledge service
 #   --db-only                        run database checks only (for Stage C3 before Jeb starts);
 #                                    default mode ALWAYS requires all three Jeb /healthz URLs + publisher_auth:"ok"
-#   JEB_DATABASE_URL                 Jeb database URL (checked as current_user)
+#   JEB_DATABASE_URL                 Jeb operator database URL (checked as current_user)
+#   JEB_DB_URL_INGEST                optional split-role checks, supply all three with JEB_DATABASE_URL
+#   JEB_DB_URL_REASON                actual reason login
+#   JEB_DB_URL_PUBLISH               actual publish login
 #   PUBCHI_RUNTIME_DATABASE_URL      Pubchi runtime role URL (grants checked as current_user)
 #   PUBCHI_MIGRATOR_DATABASE_URL     optional; checked for non-superuser, DB ownership, ledger head
 #   JEB_ENV_NAMES_FILE               optional; one variable NAME per line as set on Jeb
@@ -71,6 +74,19 @@ if [ "$JEB_ONLY" -eq 1 ]; then
     KNOWLEDGE_PROBE_URL KNOWLEDGE_PRIVATE_HOST PUBCHI_KNOWLEDGE_TOKEN; do
     if [ -n "${!joint_input:-}" ]; then
       printf '%s\n' '--jeb-only cannot be combined with Pubchi or knowledge checks' >&2
+      exit 2
+    fi
+  done
+fi
+
+# The operator connection cannot prove that the workers can use their grants.
+JEB_SPLIT=0
+if [ -n "${JEB_DB_URL_INGEST+x}${JEB_DB_URL_REASON+x}${JEB_DB_URL_PUBLISH+x}" ]; then
+  JEB_SPLIT=1
+  for input in JEB_DATABASE_URL JEB_DB_URL_INGEST JEB_DB_URL_REASON JEB_DB_URL_PUBLISH; do
+    value="${!input:-}"
+    if [[ ! "$value" =~ [^[:space:]] ]]; then
+      printf 'split Jeb database checks require %s\n' "$input" >&2
       exit 2
     fi
   done
@@ -354,13 +370,17 @@ classify_psql_err() {
 
 # Run one query returning a single scalar. Never echoes the URL or raw stderr.
 psqlq() {
+  run_psql "$1" -c "$2"
+}
+
+run_psql() {
   local url="$1"
-  local sql="$2"
+  shift
   local err_file out rc cat_code
   err_file="$WORK_TMP_DIR/psql_stderr"
   : > "$err_file"
   : > "$PSQL_ERR_FILE"
-  out="$(PGCONNECT_TIMEOUT=10 psql -X -A -t -q -v ON_ERROR_STOP=1 -d "$url" -c "$sql" 2>"$err_file")"
+  out="$(PGCONNECT_TIMEOUT=10 psql -X -w -A -t -q -v ON_ERROR_STOP=1 -d "$url" "$@" 2>"$err_file")"
   rc=$?
   if [ "$rc" -ne 0 ]; then
     cat_code="$(classify_psql_err "$err_file")"
@@ -408,6 +428,25 @@ version_at_least() {
   return 1
 }
 
+# Compare the same server, database and ledger object across connections.
+# Server-side identity allows aliases and avoids parsing credentials or URLs.
+jeb_identity_sql="select json_build_array(current_database(), extract(epoch from pg_postmaster_start_time()), 'public.migrations'::regclass::oid)"
+check_jeb_worker() {
+  local worker="$1" url="$2" result status
+  if ! result="$(run_psql "$url" -c "$jeb_identity_sql" -v "worker=$worker" -f "$here/ops/sql/preflight-jeb-runtime.sql")"; then
+    bad "jeb $worker runtime login ($(db_err_code))"
+  elif [ "${result%$'\n'*}" != "$jeb_identity" ]; then
+    bad "jeb $worker runtime login (database_mismatch)"
+  else
+    status="${result##*$'\n'}"
+    case "$status" in
+      ok) ok "jeb $worker runtime login and grants" ;;
+      unsafe_login|privilege_missing|privilege_excessive) bad "jeb $worker runtime login ($status)" ;;
+      *) bad "jeb $worker runtime login (unexpected_value)" ;;
+    esac
+  fi
+}
+
 # ---------- database: Jeb ----------
 if [ -n "${JEB_DATABASE_URL:-}" ]; then
   if command -v psql >/dev/null 2>&1; then
@@ -439,6 +478,16 @@ if [ -n "${JEB_DATABASE_URL:-}" ]; then
       ok "jeb role is not superuser"
     else
       bad "jeb role non-superuser check ($(db_err_code superuser_or_unknown))"
+    fi
+
+    if [ "$JEB_SPLIT" -eq 1 ]; then
+      if jeb_identity="$(psqlq "$JEB_DATABASE_URL" "$jeb_identity_sql")" && [ -n "$jeb_identity" ]; then
+        check_jeb_worker ingest "$JEB_DB_URL_INGEST"
+        check_jeb_worker reason "$JEB_DB_URL_REASON"
+        check_jeb_worker publish "$JEB_DB_URL_PUBLISH"
+      else
+        bad "jeb operator database identity ($(db_err_code))"
+      fi
     fi
 
     for t in handled_mentions publish_requests published work_queue knowledge_chunks maintenance_windows; do
@@ -653,8 +702,14 @@ if [ -n "${JEB_ENV_NAMES_FILE:-}" ]; then
   else
     jeb_required="$jeb_required ADMIN_TOKEN"
   fi
-  check_names jeb "$JEB_ENV_NAMES_FILE" "$jeb_required" \
-    "PUBKY_BOT_MNEMONIC PUBKY_BOT_SECRET_KEY_FILE JEB_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN PUBCHI_KNOWLEDGE_TOKEN"
+  jeb_forbidden="PUBKY_BOT_MNEMONIC PUBKY_BOT_SECRET_KEY_FILE JEB_GITHUB_TOKEN GITHUB_TOKEN GH_TOKEN PUBCHI_KNOWLEDGE_TOKEN JEB_DATABASE_URL"
+  jeb_workers="JEB_DB_URL_INGEST JEB_DB_URL_REASON JEB_DB_URL_PUBLISH"
+  if [ "$JEB_SPLIT" -eq 1 ]; then
+    jeb_required="$jeb_required $jeb_workers JEB_SKIP_MIGRATIONS"
+  else
+    jeb_forbidden="$jeb_forbidden $jeb_workers"
+  fi
+  check_names jeb "$JEB_ENV_NAMES_FILE" "$jeb_required" "$jeb_forbidden"
 else
   skip "jeb variable names (JEB_ENV_NAMES_FILE unset)"
 fi
