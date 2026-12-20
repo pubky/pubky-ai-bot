@@ -11,10 +11,12 @@ const turns = Array.from({ length: 8 }, (_, index) => ({
 
 describe("AskBody conversation", () => {
   it("accepts the optional canonical C5 target", () => {
-    expect(parseAskBody({
-      question: "Suggest tags for this post",
-      target: { kind: "post", uri: post },
-    }).ok).toBe(true);
+    expect(
+      parseAskBody({
+        question: "Suggest tags for this post",
+        target: { kind: "post", uri: post },
+      }).ok,
+    ).toBe(true);
   });
 
   it("rejects a C5 target with a mismatched kind or path", () => {
@@ -34,12 +36,39 @@ describe("AskBody conversation", () => {
     expect(parseAskBody({ question: "and last month?", conversation: { turns } }).ok).toBe(true);
   });
 
+  it.each(["web", "corpus-v2", "x", "x".repeat(40)])("preserves the prior assistant basis %s", (basis) => {
+    const conversation = { turns: [turns[0], { ...turns[1], basis }] };
+    expect(parseAskBody({ conversation })).toEqual({ ok: true, value: { conversation } });
+  });
+
+  it.each(["", "x".repeat(41), 1, null, { label: "web" }])("rejects an invalid prior basis %#", (basis) => {
+    const conversation = { turns: [turns[0], { ...turns[1], basis }] };
+    expect(parseAskBody({ conversation })).toEqual({ ok: false, code: "SCHEMA_INVALID" });
+  });
+
+  it("still validates citations and rejects extra fields on a turn with a future basis", () => {
+    const assistant = { ...turns[1], basis: "corpus-v2" };
+    const citations = [{ kind: "web", title: "News", url: "http://example.com" }];
+    expect(parseAskBody({ conversation: { turns: [turns[0], { ...assistant, citations }] } })).toEqual({
+      ok: false,
+      code: "SCHEMA_INVALID",
+    });
+    expect(parseAskBody({ conversation: { turns: [turns[0], { ...assistant, newField: true }] } })).toEqual({
+      ok: false,
+      code: "UNKNOWN_FIELD",
+    });
+  });
+
   it("rejects more than eight turns", () => {
     expect(parseAskBody({ conversation: { turns: [...turns, { role: "user", text: "again" }] } }).ok).toBe(false);
   });
 
   it("rejects non-alternating turns", () => {
-    expect(parseAskBody({ conversation: { turns: turns.map((turn, index) => index === 1 ? { ...turn, role: "user" } : turn) } }).ok).toBe(false);
+    expect(
+      parseAskBody({
+        conversation: { turns: turns.map((turn, index) => (index === 1 ? { ...turn, role: "user" } : turn)) },
+      }).ok,
+    ).toBe(false);
   });
 
   it("measures turn length in Unicode code points", () => {
@@ -55,7 +84,14 @@ describe("AskBody conversation", () => {
   });
 
   it("keeps App-owned additive keys under the open boundary", () => {
-    const currentAppBody = { question: "hello", conversation: { turns }, proposal_version: 2, target_feed_id: "feed-1", current_feed: { cursor: "c" }, target: { kind: "post", uri: post } };
+    const currentAppBody = {
+      question: "hello",
+      conversation: { turns },
+      proposal_version: 2,
+      target_feed_id: "feed-1",
+      current_feed: { cursor: "c" },
+      target: { kind: "post", uri: post },
+    };
     expect(AskBodySchema.strict().safeParse(currentAppBody).success).toBe(false);
     expect(parseAskBody(currentAppBody).ok).toBe(true);
     expect(parseAskBody({ question: "hello", context: { future: true }, proposal_version: 2 }).ok).toBe(true);

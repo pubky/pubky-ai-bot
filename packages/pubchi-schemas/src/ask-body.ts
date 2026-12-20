@@ -2,7 +2,7 @@ import { z } from "zod";
 import { parsePubchiTarget } from "./uri.js";
 import { fromZod } from "./zod.js";
 import type { ParseResult } from "./codes.js";
-import { PubchiCitationSchema, type PubchiAnswerBasis } from "./answer.js";
+import { PubchiCitationSchema } from "./answer.js";
 
 const MAX_TURN_CODE_POINTS = 600;
 const MAX_CONVERSATION_CODE_POINTS = 4_800;
@@ -29,7 +29,8 @@ export const ConversationTurnSchema = z
     text: z.string().refine((value) => codePointLength(value) <= MAX_TURN_CODE_POINTS, {
       message: `conversation turns must be at most ${MAX_TURN_CODE_POINTS} Unicode code points`,
     }),
-    basis: z.enum(["graph", "knowledge", "model", "mixed", "web"]).optional(),
+    // Prior answers may carry a newer App label. Only the server's own answers use the closed enum.
+    basis: z.string().min(1).max(40).optional(),
     citations: z.array(PubchiCitationSchema).max(8).optional(),
   })
   .strict();
@@ -78,4 +79,4 @@ export function parseAskBody(input: unknown): ParseResult<AskBody> {
   return fromZod(AskBodySchema, input);
 }
 
-export type ConversationBasis = PubchiAnswerBasis;
+export type ConversationBasis = NonNullable<ConversationTurn["basis"]>;
