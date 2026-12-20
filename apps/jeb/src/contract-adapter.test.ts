@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
+import { resolve } from "node:path";
 import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adminDatabaseUrl, rewriteDatabaseName } from "../../../tests/helpers/suite-database.js";
@@ -65,7 +66,8 @@ describe("JebAdapter.start", () => {
           expect(persona.rows).toEqual([{ bot_pk: expectedPk }]);
           const calls = vi.mocked(spawn).mock.calls;
           expect(calls.map(([, args]) => args[2])).toEqual(["ingest", "reason", "publish"]);
-          for (const [, , options] of calls) {
+          for (const [, args, options] of calls) {
+            expect(args[0]).toBe(resolve("apps/jeb/dist/jeb-main.js"));
             expect(options.env?.DATABASE_URL).toBe(pgUrl);
             expect(options.env?.JEB_BOT_PK).toBe(expectedPk);
             expect(options.env?.JEB_SKIP_MIGRATIONS).toBe("1");

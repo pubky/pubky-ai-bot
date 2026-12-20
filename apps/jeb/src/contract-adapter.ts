@@ -1,6 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import path from "node:path";
 import { Store } from "./db.js";
 import { publicBotPk } from "./homeserver.js";
 import { ingestChildEnv, publishChildEnv, reasonChildEnv } from "./keys.js";
@@ -52,8 +51,7 @@ export default class JebAdapter {
       throw error;
     }
     this.store = store;
-    const here = path.dirname(fileURLToPath(import.meta.url));
-    const mainJs = path.resolve(here, "../dist/main.js");
+    const mainJs = fileURLToPath(import.meta.resolve("@pubky/jeb/runtime"));
     const base: NodeJS.ProcessEnv = {
       ...process.env,
       DATABASE_URL: databaseUrl,

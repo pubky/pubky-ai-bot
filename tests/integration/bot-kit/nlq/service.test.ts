@@ -39,6 +39,7 @@ const USER = "1111111111111111111111111111111111111111111111111111";
 const USERB = "2222222222222222222222222222222222222222222222222222";
 
 const store = new Store(DB);
+const emptyKnowledge = { search: async () => ({ audience: "public" as const, chunks: [], truncated: false }) };
 
 beforeAll(async () => {
   process.env.DATABASE_URL ??= DB;
@@ -597,7 +598,7 @@ describe("Pubchi deterministic conversational routes", () => {
         pool: store.pool,
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
-        knowledge: { search: async () => ({ chunks: [] }) },
+        knowledge: emptyKnowledge,
         planExecutor: executor,
       },
     );
@@ -619,7 +620,7 @@ describe("Pubchi deterministic conversational routes", () => {
         pool: store.pool,
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
-        knowledge: { search: async () => ({ chunks: [] }) },
+        knowledge: emptyKnowledge,
         planExecutor: executor,
       },
     );
@@ -692,7 +693,7 @@ describe("Pubchi deterministic conversational routes", () => {
         pool: store.pool,
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
-        knowledge: { search: async () => ({ chunks: [] }) },
+        knowledge: emptyKnowledge,
         webSearch: {
           search: async () => {
             throw new Error("must not search in the planner");
@@ -727,7 +728,7 @@ describe("Pubchi deterministic conversational routes", () => {
         pool: store.pool,
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
-        knowledge: { search: async () => ({ chunks: [] }) },
+        knowledge: emptyKnowledge,
         webSearch: {
           search: async () => {
             throw new Error("must not search");
@@ -767,7 +768,7 @@ describe("Pubchi deterministic conversational routes", () => {
             pool: store.pool,
             tables: INTENT_REGEX_TABLES,
             client: {} as never,
-            knowledge: { search: async () => ({ chunks: [] }) },
+            knowledge: emptyKnowledge,
             brain: {
               generate: async () => {
                 brainCalls += 1;
@@ -858,7 +859,7 @@ describe("Pubchi deterministic conversational routes", () => {
         pool: store.pool,
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
-        knowledge: { search: async () => ({ chunks: [] }) },
+        knowledge: emptyKnowledge,
         webSearch: {
           search: async () => {
             throw new Error("must not search in the planner");
@@ -896,7 +897,7 @@ describe("Pubchi deterministic conversational routes", () => {
         pool: store.pool,
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
-        knowledge: { search: async () => ({ chunks: [] }) },
+        knowledge: emptyKnowledge,
         webSearch: { search: async () => ({}) },
         planExecutor: executor,
       },
@@ -1004,7 +1005,7 @@ describe("Pubchi deterministic conversational routes", () => {
         pool: store.pool,
         tables: INTENT_REGEX_TABLES,
         client: {} as never,
-        knowledge: { search: async () => ({ chunks: [] }) },
+        knowledge: emptyKnowledge,
         planExecutor: executor,
       },
     );
@@ -1026,7 +1027,7 @@ describe("Pubchi deterministic conversational routes", () => {
           pool: store.pool,
           tables: INTENT_REGEX_TABLES,
           client: {} as never,
-          knowledge: { search: async () => ({ chunks: [] }) },
+          knowledge: emptyKnowledge,
           planExecutor: executor,
         },
       );
@@ -1043,7 +1044,6 @@ describe("Pubchi deterministic conversational routes", () => {
       providerConfig: {
         webProvider: "kimi",
         webEnabled: true,
-        model: "kimi-k3",
         modelBaseUrl: "https://api.moonshot.ai/v1",
         modelApiKey: "test-key",
         webTimeoutMs: 7_500,

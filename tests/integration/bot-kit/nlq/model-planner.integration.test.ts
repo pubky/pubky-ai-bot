@@ -18,6 +18,7 @@ function testBrain(text: string | (() => Promise<string>), calls: BrainCalls, us
       name: "test",
       providerId: "test",
       supportsTools: false,
+      supportsImages: false,
       maxContextTokens: 1000,
       samplingDefaults: { temperature: 0 },
     },
