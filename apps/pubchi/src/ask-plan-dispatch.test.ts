@@ -533,7 +533,7 @@ describe("runAsk dispatches every conversational plan kind", () => {
     const telemetry = askTelemetry(info);
     expect(telemetry).toMatchObject({ plan_kind: "feed" });
     const breakdown = telemetry.cost_breakdown as Record<string, number>;
-    expect(Object.values(breakdown).reduce((sum, value) => sum + value, 0)).toBe(telemetry.budget_settled);
+    expect(Object.values(breakdown).reduce((sum, value) => sum + value, 0)).toBe(telemetry.budget_requested);
   });
 
   it("feed: rejects a draft this App cannot author", async () => {

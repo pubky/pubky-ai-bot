@@ -2,10 +2,24 @@ import { execFileSync } from "node:child_process";
 import {
   assertSuiteDatabaseIdle,
   ensureSuiteDatabase,
-  migrateSuiteDatabase,
+  postgresUnreachableError,
   pinSuiteDatabaseEnv,
   truncateOwnedTables,
 } from "./helpers/suite-database.js";
+
+// The Vitest config bundles suite-database.ts before workspaces exist.
+// Keep Jeb imports in global setup, after the workspace build.
+async function migrateSuiteDatabase(url: string): Promise<void> {
+  const { Store } = await import("../apps/jeb/src/db.js");
+  const store = new Store(url);
+  try {
+    await store.migrate();
+  } catch (e) {
+    throw postgresUnreachableError(url, e);
+  } finally {
+    await store.close();
+  }
+}
 
 export default async function globalSetup(): Promise<() => Promise<void>> {
   // Direct Vitest runs bypass the root build. Test consumers against the same

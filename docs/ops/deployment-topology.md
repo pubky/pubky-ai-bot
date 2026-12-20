@@ -88,8 +88,10 @@ database requires `JEB_BOT_PK` for the persona registry in migration 110.
 
 Jeb migrations 108 and 109 created earlier Pubchi tables in the Jeb schema.
 The dedicated Pubchi service uses its own database and migration ledger.
-Run `node dist/pubchi-migrate.js` with only the Pubchi owner's `DATABASE_URL` as
-application configuration. The runtime verifies migration versions,
+From the repository root, run `npm run pubchi-migrate` with the Pubchi
+owner's `DATABASE_URL`. After applying the runtime grants, start `npm run pubchi`
+with the restricted runtime connection. The two Docker images supply their
+own commands. The runtime verifies migration versions,
 filenames, checksums and required tables before listening.
 
 ### Knowledge reader on the Jeb database

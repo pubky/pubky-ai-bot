@@ -11,7 +11,7 @@ imports `@pubky/pubchi-schemas` through its single public entry point.
 Keep test vectors and fixtures out of the runtime package.
 
 With the [disposable test databases](../../docs/test-database.md) configured, run
-`npx vitest run packages/pubchi-schemas/src src/pubchi-request-v2.test.ts`
+`npx vitest run packages/pubchi-schemas/src apps/pubchi/src/pubchi-request-v2.test.ts`
 to check both the source and the compiled package against the signing vectors.
 The [Docker smoke test](../../tests/docker/pubchi-app-smoke.sh) uses the App's
 own signer. The App still maintains a separate browser implementation.
@@ -70,7 +70,7 @@ Both versions sign the canonical JSON of the unsigned object with Ed25519 using 
 
 **`RequestObjectV2`** uses `schema: "pubchi-request-object-v2"` and `version: 2`. It adds the API origin `audience`, positive integer `key_generation` and optional signed `context`. The served purposes are `ask`, `who-tagged-me` and `build-feed`. V2 rejects `now > expires_at` without an expiry grace period.
 
-`verifySignedRequestObjectV2` checks the signature, timestamps and body hash. The [gateway](../pubchi/src/http.ts) passes `consumeNonce: false`, checks audience, purpose, enrollment, available key generation and any device delegation, then consumes the nonce. `PUBCHI_REQUIRE_DEVICE_SIGNER=1` requires a signer for either version.
+`verifySignedRequestObjectV2` checks the signature, timestamps and body hash. The [gateway](../../apps/pubchi/src/http.ts) passes `consumeNonce: false`, checks audience, purpose, enrollment, available key generation and any device delegation, then consumes the nonce. `PUBCHI_REQUIRE_DEVICE_SIGNER=1` requires a signer for either version.
 
 **`RequestObjectV1`** uses `schema: "pubchi-request-object"` and `version: 1`. At or after `PUBCHI_V1_SUNSET` the gateway rejects V1 with `VERSION_UNSUPPORTED`. The HTTP paths stay under `/v1/`.
 
@@ -167,7 +167,7 @@ These are not schema/verifier concerns and have no fixtures here:
 
 ## Error codes
 
-See [schema and verifier codes](src/codes.ts) and [gateway codes and HTTP statuses](../pubchi/src/codes.ts).
+See [schema and verifier codes](src/codes.ts) and [gateway codes and HTTP statuses](../../apps/pubchi/src/codes.ts).
 
 ## Fixtures
 

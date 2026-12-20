@@ -48,9 +48,17 @@ class FakeTransport {
 process.env.JEB_SWITCH_COLLECTIONS = "1";
 const store = new Store(url, JEB_PUBKY);
 const { pool } = store;
+let oldReqId;
+let seededMention = false;
+let seededWeekly = false;
 try {
   const active = await pool.query("SELECT 1 FROM publish_requests LIMIT 1");
   assert.equal(active.rowCount, 0, "use a disposable database with an empty publish queue");
+  const occupied = await pool.query(
+    `SELECT 1 FROM weekly_posts WHERE series = 'feedback' AND week_key = '2026-W36'
+     UNION ALL SELECT 1 FROM weekly_legacy_recoveries WHERE series = 'feedback' AND week_key = '2026-W36'`,
+  );
+  assert.equal(occupied.rowCount, 0, "use a disposable database without a feedback row or recovery for 2026-W36");
   const identity = await pool.query("SELECT bot_pk FROM personas WHERE id = 'jeb'");
   assert.equal(identity.rows[0]?.bot_pk, JEB_PUBKY, "migrate the fixture database for Jeb first");
 
@@ -61,23 +69,20 @@ try {
    RETURNING id`,
     [ORIGIN_KEY, CONTENT, OLD_ID],
   );
-  const oldReqId = ins.rows[0].id;
+  oldReqId = ins.rows[0].id;
   await pool.query(
     `INSERT INTO handled_mentions (mention_key, status, author, bot_id, reply_uri)
-   VALUES ($1, 'published', $2, $2, $3)
-   ON CONFLICT (mention_key) DO UPDATE SET
-     author = EXCLUDED.author,
-     reply_uri = EXCLUDED.reply_uri,
-     status = 'published'
-   WHERE handled_mentions.bot_id = EXCLUDED.bot_id`,
+   VALUES ($1, 'published', $2, $2, $3)`,
     [ORIGIN_KEY, JEB_PUBKY, OLD_URI],
   );
+  seededMention = true;
   await pool.query(
     `INSERT INTO weekly_posts (series, week_key, post_uri, mention_key, status, tags)
    VALUES ('feedback', '2026-W36', $1, $2, 'published', '{}')`,
     [OLD_URI, ORIGIN_KEY],
   );
 
+  seededWeekly = true;
   const applied = await recoverLegacyWeeklyPost(pool, {
     series: "feedback",
     weekKey: "2026-W36",
@@ -118,12 +123,40 @@ try {
   assert.notEqual(after.rows[0].post_uri, OLD_URI);
   assert.equal(after.rows[0].weekly_status, "published");
 
-  await pool.query("DELETE FROM weekly_legacy_recoveries WHERE series = 'feedback' AND week_key = '2026-W36'");
-  await pool.query("DELETE FROM weekly_posts WHERE series = 'feedback' AND week_key = '2026-W36'");
-  await pool.query("DELETE FROM published WHERE publish_request_id = $1", [row.id]);
-  await pool.query("DELETE FROM publish_requests WHERE id = $1 OR mention_key = $2", [oldReqId, replacementKey]);
-  await pool.query("DELETE FROM handled_mentions WHERE mention_key IN ($1, $2)", [ORIGIN_KEY, replacementKey]);
   console.log("PASS recovery integration via runPublish hooks", after.rows[0].replacement_post_uri);
 } finally {
-  await store.close();
+  try {
+    // Even an assertion immediately after recovery can fail before we read
+    // the replacement key. Only clean a replacement bound to our own seed.
+    if (seededWeekly) {
+      const recovery = await pool.query(
+        `DELETE FROM weekly_legacy_recoveries WHERE old_publish_request_id = $1 AND old_mention_key = $2
+         RETURNING replacement_mention_key`,
+        [oldReqId, ORIGIN_KEY],
+      );
+      const replacement = recovery.rows[0]?.replacement_mention_key;
+      if (replacement) {
+        await pool.query(
+          "DELETE FROM published WHERE publish_request_id IN (SELECT id FROM publish_requests WHERE mention_key = $1)",
+          [replacement],
+        );
+        await pool.query("DELETE FROM publish_requests WHERE mention_key = $1 AND parent_uri = $2", [
+          replacement,
+          ORIGIN_KEY,
+        ]);
+        await pool.query("DELETE FROM handled_mentions WHERE mention_key = $1 AND bot_id = $2", [
+          replacement,
+          JEB_PUBKY,
+        ]);
+      }
+      await pool.query(
+        "DELETE FROM weekly_posts WHERE series = 'feedback' AND week_key = '2026-W36' AND mention_key = $1",
+        [ORIGIN_KEY],
+      );
+    }
+    if (oldReqId) await pool.query("DELETE FROM publish_requests WHERE id = $1", [oldReqId]);
+    if (seededMention) await pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [ORIGIN_KEY]);
+  } finally {
+    await store.close();
+  }
 }

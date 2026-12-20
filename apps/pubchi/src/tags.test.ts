@@ -74,6 +74,18 @@ function expectAnswer(out: AskOutcome): asserts out is AskOk {
 }
 
 describe("C5 tag suggestion route", () => {
+  it.each([false, true])("estimates a failed call only with possible spend = %s", async (possibleSpend) => {
+    const call = opts("Suggest tags for this post", { kind: "post", uri: post });
+    const generate = vi.spyOn(call.brain, "generate").mockImplementationOnce(async ({ onPossibleSpend }) => {
+      if (possibleSpend) onPossibleSpend?.();
+      throw new Error("provider unavailable");
+    });
+    const out = await runAsk(call);
+    expect(generate).toHaveBeenCalledTimes(1);
+    const prompt = Math.ceil(generate.mock.calls[0][0].messages.reduce((n, m) => n + m.content.length, 0) / 4);
+    expect(out.settlementTokens).toBe(possibleSpend ? prompt : 1);
+  });
+
   it.each([
     ["Suggest tags for this post", undefined],
     ["Suggest tags for this post", { kind: "post", uri: post.replace("/pub/", "/priv/") }],

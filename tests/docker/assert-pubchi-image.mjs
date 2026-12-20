@@ -63,6 +63,10 @@ if (runtime) {
   assert.deepEqual(readdirSync(kit), ["log.js"]);
   for (const path of [
     "packages/pubchi-schemas",
+    "node_modules/@types/json-schema",
+    "node_modules/@ai-sdk/openai",
+    "node_modules/@prometheus-io/client",
+    "node_modules/pubky-app-specs",
     "node_modules/@synonymdev/pubky",
     "node_modules/bip39",
     "node_modules/pubky-social-specs",

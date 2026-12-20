@@ -18,31 +18,33 @@ export function reportedUsageTokens(usage: ToolLoopGenerateResult["usage"]): num
 
 type BrainMessage = { role: string; content: string };
 
+function promptEstimate(messages: BrainMessage[]): number {
+  return Math.ceil(messages.reduce((total, message) => total + message.content.length, 0) / 4);
+}
+
 export function estimateBrainTokens(messages: BrainMessage[], output?: string): number {
-  const promptChars = messages.reduce((total, message) => total + message.content.length, 0);
-  const outputChars = output?.length ?? 0;
-  return Math.max(1, Math.ceil(promptChars / 4) + Math.ceil(outputChars / 4));
+  return Math.max(1, promptEstimate(messages) + Math.ceil((output?.length ?? 0) / 4));
 }
 
 /** For text callers that settle estimates. The tool loop still needs an exact total. */
 export function generationTokens(messages: BrainMessage[], result: ToolLoopGenerateResult): number {
-  if (result.fallbackUsage) {
-    // The same prompt was sent twice. Only the second output is observable.
-    const fallback = reportedUsageTokens(result.fallbackUsage) ?? estimateBrainTokens(messages, result.text);
-    return estimateBrainTokens(messages) + fallback;
-  }
-  return reportedUsageTokens(result.usage) ?? estimateBrainTokens(messages, result.text);
+  return generationBreakdown(messages, result).tokens;
 }
 
 /** The total drives settlement. Prompt and completion counts are telemetry and may be estimates. */
 export function generationBreakdown(messages: BrainMessage[], result: ToolLoopGenerateResult) {
   const usage = result.fallbackUsage ?? result.usage;
-  const counters = reportedUsageTokens(usage) === undefined ? undefined : usage;
-  const lostPrompt = result.fallbackUsage ? estimateBrainTokens(messages) : 0;
+  const reported = reportedUsageTokens(usage);
+  const prompt = promptEstimate(messages);
+  // A lost primary sent the same prompt. Reject even valid counters if the combined total overflows.
+  const lostPrompt = result.fallbackUsage ? prompt : 0;
+  const measured = reported !== undefined && isTokenCount(lostPrompt + reported);
+  const counters = measured ? usage : undefined;
   return {
-    tokens: generationTokens(messages, result),
-    promptTokens: lostPrompt + (counters?.promptTokens ?? estimateBrainTokens(messages)),
+    tokens: lostPrompt + (measured ? reported : estimateBrainTokens(messages, result.text)),
+    promptTokens: lostPrompt + (counters?.promptTokens ?? prompt),
     completionTokens: counters?.completionTokens ?? Math.ceil(result.text.length / 4),
-    estimated: lostPrompt > 0 || counters?.promptTokens === undefined || counters?.completionTokens === undefined,
+    estimated:
+      Boolean(result.fallbackUsage) || counters?.promptTokens === undefined || counters?.completionTokens === undefined,
   };
 }

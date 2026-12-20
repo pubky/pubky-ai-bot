@@ -2,14 +2,8 @@ import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import { isValidTagLabel } from "../tags/suggest.js";
 import { parsePostUri, postIdentityKey } from "@pubky/bot-kit/types";
-import {
-  assertSigningKeyMatchesBotPk,
-  existingReply,
-  openTransport,
-  getWriterEpoch,
-  type Transport,
-} from "./homeserver.js";
-import { WriterEpochUnavailable, type WriterEpoch } from "./writer-epoch.js";
+import { assertSigningKeyMatchesBotPk, existingReply, openTransport, type Transport } from "./homeserver.js";
+import { getWriterEpoch, WriterEpochUnavailable, type WriterEpoch } from "./writer-epoch.js";
 import {
   PublishReconciliationRequired,
   prepareWrite,
@@ -87,12 +81,7 @@ export type PublishHooks = {
   incrementAuthFailed: () => void;
   scanOutboundText: (text: string) => OutboundScanResult;
   secretDeclineReply?: string;
-  putReplyTags: (
-    transport: Transport,
-    replyUri: string,
-    labels: string[],
-    opts?: { stopping?: () => boolean; onProgress?: () => void },
-  ) => Promise<string[]>;
+  putReplyTags: (transport: Transport, replyUri: string, labels: string[], opts?: ReplyTagOptions) => Promise<string[]>;
   putArtifactTag: (
     transport: Transport,
     postUri: string,
@@ -117,6 +106,12 @@ export type PublishHooks = {
     stage: "replies" | "tags",
     locked?: Pick<LockedArtifactTag, "personaSwitchOn">,
   ) => Promise<boolean>;
+};
+
+export type ReplyTagOptions = {
+  stopping?: () => boolean;
+  onProgress?: () => void;
+  beforePut?: () => Promise<void>;
 };
 
 export type TagOneOptions = {
@@ -436,9 +431,9 @@ export async function tagOne(
     lg.info({ tag_uris: uris }, "reply tags published");
   } catch (e) {
     if (e instanceof StoppingError || stopping()) return;
-    if (e instanceof WriterEpochUnavailable) throw e;
+    if (e instanceof WriterEpochUnavailable || e instanceof TagsBlockedError) throw e;
     await store.markTagRetry(row.id, String(e));
-    lg.warn({ err: String(e) }, "reply tag PUT failed; retrying on a later tick");
+    lg.warn({ err: String(e) }, "reply tag PUT failed");
   }
 }
 
@@ -816,7 +811,8 @@ export async function publishOne(
   }
 
   const verifyOnly = Boolean(row.reconcile_only || pauseConfirmOnly);
-  const candidate = row.write_target ?? (await withSession(() => prepareWrite(transport, op, epoch)));
+  const candidate =
+    row.write_target ?? (await withSession(() => prepareWrite(transport, op, epoch, undefined, onProgress)));
   if (!verifyOnly) {
     await checkWriteSwitches();
   }
@@ -928,24 +924,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     if (lastTickAt !== null) lastTickAt = Date.now();
   };
 
-  // Only classify transport errors from the tag hooks. Validation errors and
-  // storage bookkeeping must never trigger a session renewal.
-  async function tagPut<T>(send: () => Promise<T>): Promise<T> {
-    try {
-      return await send();
-    } catch (error) {
-      if (error instanceof WriterEpochUnavailable || !isAuthError(error)) throw error;
-      authFailed = true;
-      deps.hooks.incrementAuthFailed();
-      throw new PublisherAuthError("tag publication not authorized");
-    }
-  }
-  const hooks: PublishHooks = {
-    ...deps.hooks,
-    putReplyTags: (transport, uri, labels, opts) =>
-      tagPut(() => deps.hooks.putReplyTags(transport, uri, labels, { ...opts, onProgress: recordProgress })),
-    putArtifactTag: (...args) => tagPut(() => deps.hooks.putArtifactTag(...args)),
-  };
+  const hooks = deps.hooks;
 
   const refreshHardPause = async (): Promise<boolean> => {
     hardPaused = await hardPauseActive(store, cfg, hooks.envSwitchOn);
@@ -1035,6 +1014,65 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
       return false;
     }
   };
+
+  // Ordinarily the next tick renews the session before claiming more work. On
+  // the last claim there is no next attempt, so retry the idempotent tag PUT
+  // once in this claim. A failed renewal or another rejection exhausts it.
+  async function tagPut<T>(
+    session: Transport,
+    scope: "reply" | "artifact",
+    attempt: number,
+    send: (beforePut: () => Promise<void>) => Promise<T>,
+  ): Promise<T> {
+    const checkGates = async () => {
+      let paused: boolean;
+      try {
+        paused =
+          stopped ||
+          (await refreshHardPause()) ||
+          (await repliesBlocked(store, cfg, hooks.envSwitchOn)) ||
+          (scope === "artifact" && (await proactiveBlocked(store, cfg, hooks.envSwitchOn))) ||
+          (await personaStageBlocked(hooks, "tags")) ||
+          stopped;
+      } catch {
+        // A failed switch read must not consume a tag attempt or expose database errors.
+        log.warn({ scope, attempt }, "deferring tag write after failed pause check");
+        throw new TagsBlockedError("tag pause check failed");
+      }
+      if (paused) throw new TagsBlockedError("tag publication paused");
+    };
+    const putOnce = async (retry: boolean) => {
+      try {
+        return await send(checkGates);
+      } catch (error) {
+        if (error instanceof WriterEpochUnavailable || error instanceof TagsBlockedError || !isAuthError(error))
+          throw error;
+        authFailed = true;
+        hooks.incrementAuthFailed();
+        log.error({ scope, attempt, retry }, "publisher tag authentication failed");
+        throw new PublisherAuthError("tag publication not authorized");
+      }
+    };
+    try {
+      return await putOnce(false);
+    } catch (error) {
+      if (!(error instanceof PublisherAuthError) || attempt !== hooks.tagMaxAttempts) throw error;
+      await checkGates();
+      if (!(await renewSession(session))) throw new PublisherAuthError("tag session renewal failed");
+      await checkGates();
+      return putOnce(true);
+    }
+  }
+
+  const tagHooks = (attempt: number): PublishHooks => ({
+    ...hooks,
+    putReplyTags: (session, uri, labels, opts) =>
+      tagPut(session, "reply", attempt, (beforePut) =>
+        hooks.putReplyTags(session, uri, labels, { ...opts, onProgress: recordProgress, beforePut }),
+      ),
+    putArtifactTag: (session, ...args) =>
+      tagPut(session, "artifact", attempt, () => hooks.putArtifactTag(session, ...args)),
+  });
 
   const tick = (): void => {
     if (stopped) return;
@@ -1142,14 +1180,22 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
               if (stopped) return;
               const tagRow = await store.claimPendingTags(botPk, hooks.tagMaxAttempts);
               if (tagRow && !stopped) {
+                await tagOne(
+                  store,
+                  transport,
+                  cfg,
+                  tagRow,
+                  { stopping, tagVocabulary: hooks.tagVocabulary },
+                  tagHooks(tagRow.attempts),
+                );
+                // Keep the idle backoff when a gate defers the same uncharged row.
                 didWork = true;
-                await tagOne(store, transport, cfg, tagRow, { stopping, tagVocabulary: hooks.tagVocabulary }, hooks);
               }
             } catch (e) {
               if (e instanceof WriterEpochUnavailable) throw e;
-              if (!(e instanceof TagsBlockedError) && !(e instanceof StoppingError)) {
-                log.warn({ err: String(e) }, "reply tag pass failed");
-              }
+              // The artifact pause snapshot predates the block observed by this tag pass.
+              if (e instanceof TagsBlockedError || e instanceof StoppingError) return;
+              log.warn({ err: String(e) }, "reply tag pass failed");
             }
           }
           if (stopped || authFailed) return;
@@ -1159,7 +1205,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
               if (artifactRow && !stopped) {
                 didWork = true;
                 try {
-                  await applyArtifactTagOne(store, transport, cfg, artifactRow, hooks);
+                  await applyArtifactTagOne(store, transport, cfg, artifactRow, tagHooks(artifactRow.attempts));
                 } catch (e) {
                   if (e instanceof WriterEpochUnavailable) {
                     await store.deferForWriterEpoch(

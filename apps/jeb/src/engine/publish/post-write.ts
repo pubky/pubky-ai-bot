@@ -22,9 +22,9 @@ import {
   type CollectionLayout,
   type StandalonePostKind,
 } from "./post.js";
-import { getWriterEpoch, type Published, type Transport } from "./homeserver.js";
+import type { Published, Transport } from "./homeserver.js";
 import { detectImageContentType, MAX_ATTACHMENT_BYTES } from "./upload.js";
-import { isStorageNotFound, type WriterEpoch } from "./writer-epoch.js";
+import { getWriterEpoch, isStorageNotFound, type WriterEpoch } from "./writer-epoch.js";
 
 type Collection = { title: string; description: string; itemUris: string[]; layout?: CollectionLayout };
 export type PostWrite =
@@ -214,17 +214,22 @@ function build(
   };
 }
 
-async function head(t: Transport, id: string): Promise<PostHead | null> {
+async function head(t: Transport, id: string, onProgress?: () => void): Promise<PostHead | null> {
   if (!t.postHead) throw new Error("transport cannot resolve v1 post versions");
-  return t.postHead(id);
+  return t.postHead(id, onProgress);
 }
 
 /** Rebuild the migrator's public media URI from the bot's own v0 descriptor and blob. */
-async function migratedImage(t: Transport, uri: string): Promise<{ uri: string; name: string } | null> {
+async function migratedImage(
+  t: Transport,
+  uri: string,
+  onProgress?: () => void,
+): Promise<{ uri: string; name: string } | null> {
   const origin = `pubky://${t.botPk}`;
   const prefix = origin + "/pub/pubky.app/files/";
   if (!uri.startsWith(prefix) || !PUBKY_POST_ID_RE.test(uri.slice(prefix.length)) || !t.getBytes) return null;
   const metadata = await readMaybe(t, uri.slice(origin.length));
+  onProgress?.();
   if (!metadata || typeof metadata !== "object") return null;
   const { name, src, size, content_type } = metadata as Record<string, unknown>;
   const blobs = origin + "/pub/pubky.app/blobs/";
@@ -246,6 +251,7 @@ async function migratedImage(t: Transport, uri: string): Promise<{ uri: string; 
     if (isStorageNotFound(error)) return null;
     throw error;
   }
+  onProgress?.();
   if (media.length !== size) return null;
   const type = detectImageContentType(media);
   if (type !== content_type) return null;
@@ -253,7 +259,12 @@ async function migratedImage(t: Transport, uri: string): Promise<{ uri: string; 
   return file.id === src.slice(blobs.length) ? { uri: file.url, name } : null;
 }
 
-async function matchesMigratedPost(t: Transport, op: PostWrite, stored: Post): Promise<boolean> {
+async function matchesMigratedPost(
+  t: Transport,
+  op: PostWrite,
+  stored: Post,
+  onProgress?: () => void,
+): Promise<boolean> {
   const expected = buildV1NewPost(t.botPk, op).object;
   if (
     stored.parent !== expected.parent &&
@@ -275,7 +286,7 @@ async function matchesMigratedPost(t: Transport, op: PostWrite, stored: Post): P
     if (typeof legacy?.cover_image === "string") {
       cover = legacy.cover_image;
       if (legacy.cover_image.startsWith(filePrefix)) {
-        const image = await migratedImage(t, legacy.cover_image);
+        const image = await migratedImage(t, legacy.cover_image, onProgress);
         if (!image) return false;
         cover = image.uri;
       }
@@ -287,7 +298,7 @@ async function matchesMigratedPost(t: Transport, op: PostWrite, stored: Post): P
       attachments.push(item);
       continue;
     }
-    const image = await migratedImage(t, item.uri);
+    const image = await migratedImage(t, item.uri, onProgress);
     if (!image) return false;
     if (!cover && article?.kind === "article") cover = image.uri;
     else attachments.push({ ...item, ...image });
@@ -303,13 +314,14 @@ export async function prepareWrite(
   op: PostWrite,
   epoch: WriterEpoch,
   id = op.id ?? allocateUniquePostId(),
+  onProgress?: () => void,
 ): Promise<WriteTarget> {
   let editId = id;
   let base: PostHead | null = null;
   const legacyPath = `/pub/pubky.app/posts/${id}`;
   let before: unknown = null;
   if (epoch === "v1") {
-    base = await head(t, id);
+    base = await head(t, id, onProgress);
     if (base) {
       const baseUrl = `pubky://${t.botPk}${base.path}`;
       const current = decodeHead(t.botPk, base);
@@ -374,6 +386,7 @@ export async function writePrepared(
     if (target.epoch !== "v1" || at.kind !== "post" || at.root !== "public" || at.id !== target.id || !at.editId)
       throw new Error("invalid publish base version");
     base = await readVersion(t, target.base);
+    onProgress?.();
     if (!base) throw new Error("publish base version disappeared");
   }
   const pub = build(t, op, target, base);
@@ -387,6 +400,7 @@ export async function writePrepared(
       // The official migration writes the original revision at <id>/<id>.json. A later edit
       // must neither hide a successful migration nor make an unrelated initial write look successful.
       const migrated = await readVersion(t, `/pub/social/v1/posts/${target.id}/${target.id}.json`, true);
+      onProgress?.();
       if (migrated && (there == null || matchesLegacy(there, pub.json))) {
         let content: Post;
         try {
@@ -394,7 +408,7 @@ export async function writePrepared(
         } catch {
           throw new PublishReconciliationRequired(`cannot decode migrated revision: ${migrated.path}`);
         }
-        if (await matchesMigratedPost(t, op, content)) {
+        if (await matchesMigratedPost(t, op, content, onProgress)) {
           return { path: migrated.path, uri: buildUri(t.botPk, "post", target.id), json: migrated.json };
         }
       }
@@ -409,10 +423,10 @@ export async function writePrepared(
         !(op.type === "reply" && op.id) &&
         !(op.type === "standalone" && op.edit) &&
         t.listPostVersions &&
-        !(await t.listPostVersions(target.id)).length &&
-        !(await t.listPostVersions(target.id, "private")).length
+        !(await t.listPostVersions(target.id, "public", onProgress)).length &&
+        !(await t.listPostVersions(target.id, "private", onProgress)).length
       ) {
-        const candidate = await prepareWrite(t, op, epoch, target.id);
+        const candidate = await prepareWrite(t, op, epoch, target.id, onProgress);
         if (!candidate.base)
           return writePrepared(t, op, await moveUnusedTarget(candidate), false, undefined, onProgress);
       }
@@ -429,11 +443,11 @@ export async function writePrepared(
   // A worker can die after its final allowed PUT. Its successor only verifies that write.
   if (verifyOnly) throw new Error("publish attempts exhausted without a matching stored post");
   if (target.epoch === "v1") {
-    if (there != null || (await head(t, target.id))?.path !== base?.path)
+    if (there != null || (await head(t, target.id, onProgress))?.path !== base?.path)
       throw new Error("post head changed before publish");
     // Post ids and revision ids share their identity across both roots, including private drafts.
     if (!t.listPostVersions) throw new Error("transport cannot check the private versions of this post");
-    const privatePaths = await t.listPostVersions(target.id, "private");
+    const privatePaths = await t.listPostVersions(target.id, "private", onProgress);
     onProgress?.();
     if (!base && privatePaths.length) throw new Error("reserved post id belongs to a private draft");
     if (

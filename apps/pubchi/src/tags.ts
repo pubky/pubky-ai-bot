@@ -1,3 +1,4 @@
+import { withDeadline } from "./deadline.js";
 import { createHash } from "node:crypto";
 import {
   parsePubchiAnswerV1,
@@ -13,7 +14,7 @@ import { normalizeForMatching } from "@pubky/bot-kit/security/injection-detector
 import { MAX_OPEN_TAGS, preferExistingTags } from "@pubky/bot-kit/tags/policy";
 import { type PostView, type UserDetails } from "@pubky/bot-kit/types";
 import type { Brain } from "@pubky/bot-kit/brain/types";
-import { generationTokens } from "@pubky/bot-kit/brain/usage";
+import { estimateBrainTokens, generationTokens } from "@pubky/bot-kit/brain/usage";
 import { canonicalNexusPostUri, type Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { evaluateC5Candidate, taintField, type TaintedField } from "./tags-policy.js";
 import { log } from "@pubky/bot-kit/log";
@@ -368,8 +369,7 @@ export async function runTagSuggestions(input: {
   }
   let brainTokens = 0;
   if (candidates.length < MAX_OPEN_TAGS && input.brain) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5_000);
+    const brain = input.brain;
     const messages = [
       {
         role: "system" as const,
@@ -391,18 +391,18 @@ export async function runTagSuggestions(input: {
       },
     ];
     try {
-      const generated = await Promise.race([
-        input.brain.generate({
+      const generated = await withDeadline(5_000, (abortSignal) =>
+        brain.generate({
           messages,
-          temperature: input.brain.temperature,
-          abortSignal: controller.signal,
+          temperature: brain.temperature,
+          onPossibleSpend: () => {
+            brainTokens += estimateBrainTokens(messages);
+          },
+          abortSignal,
           maxOutputTokens: 300,
           providerOptions: { moonshot: { thinking: { type: "disabled" } } },
         }),
-        new Promise<never>((_, reject) =>
-          setTimeout(() => reject(new DOMException("C5 brain timeout", "TimeoutError")), 5_000),
-        ),
-      ]);
+      );
       brainTokens = generationTokens(messages, generated);
       const parsed = JSON.parse(generated.text) as {
         items?: Array<{ label?: unknown; rationale?: unknown; evidence_indexes?: unknown }>;
@@ -441,8 +441,6 @@ export async function runTagSuggestions(input: {
       }
     } catch {
       // Keep vocabulary suggestions and any usage already incurred by invalid output.
-    } finally {
-      clearTimeout(timeout);
     }
   }
   const suggestions = candidates.sort((a, b) => a.label.localeCompare(b.label, "en-US"));

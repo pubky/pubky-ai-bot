@@ -1,9 +1,9 @@
 import { assert, describe, expect, it, beforeEach, afterEach } from "vitest";
-import { loadGoldenScoutGraph } from "../scout/schema-model.js";
-import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "../scout/schema-cache.js";
-import { classifyIntent, WHAT_DID_I_MISS, type IntentRegexTables } from "./intent.js";
+import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
+import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "@pubky/bot-kit/scout/schema-cache";
+import { classifyIntent, WHAT_DID_I_MISS, type IntentRegexTables } from "@pubky/bot-kit/nlq/intent";
 import { INTENT_REGEX_TABLES } from "../../../../apps/jeb/src/intent.js";
-import { extractPostUri, planNlq } from "./planner.js";
+import { extractPostUri, planNlq } from "@pubky/bot-kit/nlq/planner";
 
 const OWNER = "fgp3fnesafwnp3eb9hq6xfb8p3i8cqnh5awyjsoe6uqas3pautzy";
 const TABLES: IntentRegexTables = {

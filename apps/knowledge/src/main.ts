@@ -1,6 +1,7 @@
 import { log } from "@pubky/bot-kit/log";
 import { SHUTDOWN_GRACE_MS } from "@pubky/bot-kit/shutdown";
 import { knowledgeConfigFromEnv, startKnowledge } from "./service.js";
+import { KnowledgeStartupError } from "./startup-error.js";
 
 async function main(): Promise<void> {
   const config = knowledgeConfigFromEnv();
@@ -24,7 +25,8 @@ async function main(): Promise<void> {
 }
 
 // Driver errors can include credentials or the connection string.
-await main().catch(() => {
-  log.error("Knowledge startup failed");
+await main().catch((error: unknown) => {
+  const reason = error instanceof KnowledgeStartupError ? error.reason : "unexpected";
+  log.error({ reason }, "Knowledge startup failed");
   process.exitCode = 1;
 });

@@ -1,21 +1,21 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Store } from "../../../../apps/jeb/src/db.js";
 import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
-import { ScoutClient } from "../scout/client.js";
-import { createScoutTools } from "../scout/tools.js";
-import { resetScoutBreakerForTests } from "../scout/circuit.js";
-import { refreshScoutSchema, resetScoutSchemaCacheForTests } from "../scout/schema-cache.js";
-import { extractCypherSchemaRefs } from "../scout/schema-refs.js";
+import { ScoutClient } from "@pubky/bot-kit/scout/client";
+import { createScoutTools } from "@pubky/bot-kit/scout/tools";
+import { resetScoutBreakerForTests } from "@pubky/bot-kit/scout/circuit";
+import { refreshScoutSchema, resetScoutSchemaCacheForTests } from "@pubky/bot-kit/scout/schema-cache";
+import { extractCypherSchemaRefs } from "@pubky/bot-kit/scout/schema-refs";
 import {
   identityFollowersTemplate,
   identityFollowingTemplate,
   identityTagsTemplate,
   RELATED,
   TOP_POST_METRICS,
-} from "../scout/templates.js";
-import { SCOUT_TOOLS, type AllowedTool } from "./intent.js";
-import { cyphersForTool } from "./tool-deps.js";
-import { startNlqScoutStub } from "./stub.js";
+} from "@pubky/bot-kit/scout/templates";
+import { SCOUT_TOOLS, type AllowedTool } from "@pubky/bot-kit/nlq/intent";
+import { cyphersForTool } from "@pubky/bot-kit/nlq";
+import { startNlqScoutStub } from "../../../../packages/bot-kit/src/nlq/stub.js";
 
 const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 const USER = "1111111111111111111111111111111111111111111111111111";

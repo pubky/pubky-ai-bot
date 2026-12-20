@@ -3,12 +3,12 @@ import type { IncomingMessage } from "node:http";
 import { Store, switchOnSql } from "../../../../apps/jeb/src/db.js";
 import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
 import { INTENT_REGEX_TABLES } from "../../../../apps/jeb/src/intent.js";
-import { log } from "../log.js";
-import { ScoutClient } from "../scout/client.js";
-import { listenNlq, nlqBind, nlqCallerKey, nlqMentionKey, parseNlqPort } from "./http.js";
-import { runNlqProcess } from "./process.js";
-import { startNlqScoutStub } from "./stub.js";
-import { resetScoutSchemaCacheForTests } from "../scout/schema-cache.js";
+import { log } from "@pubky/bot-kit/log";
+import { ScoutClient } from "@pubky/bot-kit/scout/client";
+import { listenNlq, nlqBind, nlqCallerKey, nlqMentionKey, parseNlqPort } from "@pubky/bot-kit/nlq";
+import { runNlqProcess } from "@pubky/bot-kit/nlq/process";
+import { startNlqScoutStub } from "../../../../packages/bot-kit/src/nlq/stub.js";
+import { resetScoutSchemaCacheForTests } from "@pubky/bot-kit/scout/schema-cache";
 
 const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 const store = new Store(DB);

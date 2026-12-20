@@ -64,6 +64,26 @@ describe("internal knowledge retrieval", () => {
     expect(() => assertKnowledgeEndpointConfig(TOKEN, "jeb.internal")).not.toThrow();
   });
 
+  it("shares only concurrent readiness checks and retries immediately after a failure", async () => {
+    const query = vi
+      .fn<() => Promise<{ rows: { safe: boolean }[] }>>()
+      .mockResolvedValueOnce({ rows: [{ safe: false }] })
+      .mockResolvedValue({ rows: [{ safe: true }] });
+    const handle = createKnowledgeHandler({ pool: { query } as never, token: TOKEN, privateHost: "knowledge" });
+    const probe = () =>
+      handle(
+        { method: "GET", url: "/readyz" } as IncomingMessage,
+        { writeHead() {}, end() {} } as unknown as ServerResponse,
+      );
+    const results = await Promise.allSettled([probe(), probe(), probe()]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected", "rejected"]);
+    expect(query).toHaveBeenCalledTimes(1);
+    await Promise.all([probe(), probe()]);
+    expect(query).toHaveBeenCalledTimes(2);
+    await probe();
+    expect(query).toHaveBeenCalledTimes(3);
+  });
+
   it("bounds callers without evicting active limits and releases idle buckets", async () => {
     let now = 0;
     const handle = createKnowledgeHandler({

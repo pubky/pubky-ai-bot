@@ -10,6 +10,7 @@ import { retrieveKnowledge } from "@pubky/bot-kit/knowledge/retrieve";
 import { KnowledgeStore } from "@pubky/bot-kit/knowledge/store";
 import type { RetrievalResult } from "@pubky/bot-kit/knowledge/types";
 import { assertReadOnly } from "./read-only.js";
+import { KnowledgeStartupError } from "./startup-error.js";
 
 export const KNOWLEDGE_PATH = "/internal/knowledge/retrieve";
 export const KNOWLEDGE_DEADLINE_MS = 2_500;
@@ -180,10 +181,10 @@ export function publicKnowledgePayload(result: RetrievalResult): RemoteKnowledge
 }
 export function assertKnowledgeEndpointConfig(token: string | undefined, privateHost: string | undefined): void {
   if (!token || Buffer.byteLength(token, "utf8") < 32) {
-    throw new Error("PUBCHI_KNOWLEDGE_TOKEN must be at least 32 bytes");
+    throw new KnowledgeStartupError("invalid_token");
   }
   if (!privateHost || !/^[a-z0-9][a-z0-9._-]*$/i.test(privateHost)) {
-    throw new Error("JEB_KNOWLEDGE_PRIVATE_HOST must be a hostname without scheme, port or path");
+    throw new KnowledgeStartupError("invalid_private_host");
   }
 }
 
@@ -192,6 +193,8 @@ export function createKnowledgeHandler(
 ): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   const now = opts.now ?? Date.now;
   const buckets = new Map<string, Bucket>();
+  // Share only outstanding probes. A completed result could mask a grant or revoke.
+  let readiness: Promise<void> | undefined;
   const store = new KnowledgeStore(opts.pool, PUBKY_RETRIEVAL_CONFIG);
   const retrieve =
     opts.retrieve ??
@@ -205,7 +208,12 @@ export function createKnowledgeHandler(
   return async (req, res) => {
     const path = (req.url ?? "").split("?")[0];
     if (req.method === "GET" && (path === "/healthz" || path === "/readyz")) {
-      if (path === "/readyz") await assertReadOnly(opts.pool);
+      if (path === "/readyz") {
+        readiness ??= assertReadOnly(opts.pool).finally(() => {
+          readiness = undefined;
+        });
+        await readiness;
+      }
       writeJson(res, 200, { ok: true });
       return;
     }

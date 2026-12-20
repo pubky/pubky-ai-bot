@@ -1,3 +1,4 @@
+import { withDeadline } from "./deadline.js";
 import { createHash } from "node:crypto";
 import { parsePostId, parseUri, ValidationError } from "pubky-social-specs";
 import {
@@ -87,11 +88,18 @@ export function pubchiAskCostBreakdown(input: {
   feedTokens: number;
   knowledgeTokens: number;
   webTokens: number;
-}): { planner: number; repair: number; composition: number; feed: number; knowledge: number; web: number } {
+  minimum?: number;
+}) {
   const planner = Math.max(0, input.plannerTokens - input.repairTokens);
   const composition = Math.max(
     0,
-    input.settledTokens - planner - input.repairTokens - input.feedTokens - input.knowledgeTokens - input.webTokens,
+    input.settledTokens -
+      (input.minimum ?? 0) -
+      planner -
+      input.repairTokens -
+      input.feedTokens -
+      input.knowledgeTokens -
+      input.webTokens,
   );
   return {
     planner,
@@ -100,6 +108,7 @@ export function pubchiAskCostBreakdown(input: {
     feed: input.feedTokens,
     knowledge: input.knowledgeTokens,
     web: input.webTokens,
+    minimum: input.minimum ?? 0,
   };
 }
 
@@ -1161,7 +1170,7 @@ export async function runAsk(opts: {
   const started = performance.now();
   const deadline = started + opts.tenant.budgets.per_request_wall_clock_ms;
   const remaining = () => Math.max(0, deadline - performance.now());
-  const timedOut = Symbol("ask_timeout");
+
   const mentionKey = scoutMentionKey(opts.tenant.bot, opts.tenant.owner);
   const routingQuestion = normalizePubchiCourtesyPrefix(question);
   const c5Kind = c5QuestionKind(routingQuestion);
@@ -1241,6 +1250,8 @@ export async function runAsk(opts: {
   const influencerAllTime = /\b(?:all[\s-]?time|ever)\b/i.test(question);
   const nlqStarted = performance.now();
   let consumedTokens = 0;
+  let interruptedPlannerTokens = 0;
+  let interruptedRepairTokens = 0;
   if (isFeedCatalogQuestion(question)) {
     nlq = {
       outcome: "ok",
@@ -1269,10 +1280,9 @@ export async function runAsk(opts: {
           const eventKeys = new Set<string>();
           for (let page = 0; page < 5; page += 1) {
             usedOwnerTagNotifications = true;
-            const notifications = await Promise.race([
-              opts.nexus.notifications(opts.tenant.owner, end, 50),
-              new Promise<never>((_, reject) => setTimeout(() => reject(timedOut), remaining())),
-            ]);
+            const notifications = await withDeadline(remaining(), () =>
+              opts.nexus!.notifications!(opts.tenant.owner, end, 50),
+            );
             if (!notifications.length) break;
             const fresh = notifications.filter((notification) => {
               const key = [
@@ -1320,11 +1330,7 @@ export async function runAsk(opts: {
         }
       }
       if (!timeRange || notificationsFailed) {
-        tags =
-          (await Promise.race([
-            opts.nexus.userTags(opts.tenant.owner),
-            new Promise<never>((_, reject) => setTimeout(() => reject(timedOut), remaining())),
-          ])) ?? [];
+        tags = (await withDeadline(remaining(), () => opts.nexus!.userTags!(opts.tenant.owner))) ?? [];
       }
       nlq = {
         outcome: "ok",
@@ -1359,10 +1365,7 @@ export async function runAsk(opts: {
     }
   } else if (influencerIntent && influencerAllTime && opts.nexus?.influencers) {
     try {
-      const users = await Promise.race([
-        opts.nexus.influencers(10, "all_time"),
-        new Promise<never>((_, reject) => setTimeout(() => reject(timedOut), remaining())),
-      ]);
+      const users = await withDeadline(remaining(), () => opts.nexus!.influencers!(10, "all_time"));
       nlq = {
         outcome: "ok",
         reason: "ok",
@@ -1384,7 +1387,7 @@ export async function runAsk(opts: {
     // A deadline can win while Scout or a repair call is still pending. Only use this snapshot if NLQ never returns.
     let completedPlannerTokens = 0;
     try {
-      nlq = await Promise.race([
+      nlq = await withDeadline(remaining(), (plannerAbortSignal) =>
         opts.nlq(
           {
             question,
@@ -1406,12 +1409,16 @@ export async function runAsk(opts: {
             webSearch: opts.webSearch,
             mentionKey,
             plannerCohort: opts.plannerCohort,
+            onPlannerEstimate: (pending, attempt) => {
+              interruptedPlannerTokens = pending;
+              interruptedRepairTokens = attempt === 2 ? pending : 0;
+            },
             onPlannerTokens: (total) => {
               completedPlannerTokens = total;
             },
             brain: opts.brain,
             screenQuestion: (value) => String(screenAskUntrusted(value)),
-            plannerAbortSignal: AbortSignal.timeout(Math.max(1, Math.floor(remaining()))),
+            plannerAbortSignal,
             planExecutor: (request) =>
               executeConversationalPlan({
                 ...request,
@@ -1425,23 +1432,31 @@ export async function runAsk(opts: {
               }),
           },
         ),
-        new Promise<never>((_, reject) => setTimeout(() => reject(timedOut), remaining())),
-      ]);
+      );
     } catch {
       if (route !== "what_did_i_miss") {
+        log.info(
+          {
+            event: "pubchi_planner_interrupted",
+            run_id: opts.runId,
+            completed_tokens: completedPlannerTokens,
+            estimated_prompt_tokens: interruptedPlannerTokens,
+          },
+          "pubchi planning interrupted",
+        );
         return {
           ok: false,
           code: "UPSTREAM_UNAVAILABLE",
           stage: "upstream",
           cause: "nlq_timeout_or_throw",
-          settlementTokens: completedPlannerTokens,
+          settlementTokens: completedPlannerTokens + interruptedPlannerTokens,
         };
       }
       partialFailure = true;
       nlq = {
         outcome: "tool_error",
         reason: "Scout aggregation failed",
-        brainTokens: completedPlannerTokens,
+        brainTokens: completedPlannerTokens + interruptedPlannerTokens,
         intent: "what_did_i_miss",
         planned: [],
         results: [],
@@ -1490,7 +1505,7 @@ export async function runAsk(opts: {
     // The planner can discover feed intent after the ask reservation.
     let disabled: boolean | undefined;
     try {
-      disabled = await opts.feedSwitchOn?.();
+      if (opts.feedSwitchOn) disabled = await withDeadline(remaining(), opts.feedSwitchOn);
     } catch {
       // The planner already ran. Return its cost through normal settlement.
       return {
@@ -1511,6 +1526,7 @@ export async function runAsk(opts: {
       };
     }
     const feed = await runFeed({
+      deadline,
       tenant: opts.tenant,
       body: { question, proposal_version: 2 },
       internalDraft: nlq.feed as Parameters<typeof runFeed>[0]["internalDraft"],
@@ -1518,15 +1534,13 @@ export async function runAsk(opts: {
       brain: opts.brain,
       ownerContext: opts.ownerContext,
     });
+    feedTokens = feed.settlementTokens ?? 0;
+    consumedTokens += feedTokens;
     if (feed.ok) {
       feedProposal = feed.result;
       nlq.message = FEED_HANDOFF_COPY;
-      feedTokens = feed.settlementTokens ?? 0;
-      consumedTokens += feedTokens;
     } else {
       nlq.message = FEED_INVALID_COPY;
-      feedTokens = feed.settlementTokens ?? 0;
-      consumedTokens += feedTokens;
     }
   }
   consumedTokens += nlq.brainTokens ?? 0;
@@ -1715,16 +1729,24 @@ export async function runAsk(opts: {
     maxOutputTokens: number,
   ) => {
     let result: Awaited<ReturnType<Brain["generate"]>>;
+    let possibleAttempts = 0;
+    const ms = remaining();
+    if (ms < 1) throw new DOMException("Ask deadline exceeded", "TimeoutError");
     try {
-      result = await opts.brain.generate({
-        messages,
-        temperature: opts.brain.temperature,
-        abortSignal: AbortSignal.timeout(Math.max(1, Math.floor(remaining()))),
-        maxOutputTokens,
-        providerOptions: BRAIN_PROVIDER_OPTIONS,
-      });
+      result = await withDeadline(ms, (abortSignal) =>
+        opts.brain.generate({
+          messages,
+          temperature: opts.brain.temperature,
+          onPossibleSpend: () => {
+            possibleAttempts++;
+          },
+          abortSignal,
+          maxOutputTokens,
+          providerOptions: BRAIN_PROVIDER_OPTIONS,
+        }),
+      );
     } catch (error) {
-      consumedTokens += estimateBrainTokens(messages);
+      consumedTokens += Math.max(1, possibleAttempts) * estimateBrainTokens(messages);
       throw error;
     }
     consumedTokens += generationTokens(messages, result);
@@ -2111,14 +2133,17 @@ export async function runAsk(opts: {
   const parsed = parsePubchiAnswerV1(result);
   // Standalone plans and some execution paths report the total without individual outcomes.
   const plannerAttemptTokens = nlq.brainTokens ?? 0;
-  const repairTokens =
+  const completedRepairTokens =
     nlq.plannerOutcomes?.filter((outcome) => outcome.attempt === 2).reduce((sum, outcome) => sum + outcome.tokens, 0) ??
     0;
-  const summaryTokens = Math.max(0, consumedTokens - plannerAttemptTokens);
-  const answerTokens = Math.max(0, summaryTokens - feedTokens);
-  const knowledgeTokens = nlq.knowledgeRoute === "planner" || nlq.knowledgeRoute === "deterministic" ? answerTokens : 0;
+  const repairTokens = completedRepairTokens + interruptedRepairTokens;
+  const summaryTokens = Math.max(0, consumedTokens - plannerAttemptTokens - feedTokens);
+  const settlementTokens = parsed.ok ? Math.max(1, consumedTokens) : consumedTokens;
+  const knowledgeTokens =
+    nlq.knowledgeRoute === "planner" || nlq.knowledgeRoute === "deterministic" ? summaryTokens : 0;
   const costBreakdown = pubchiAskCostBreakdown({
-    settledTokens: consumedTokens,
+    settledTokens: settlementTokens,
+    minimum: settlementTokens - consumedTokens,
     plannerTokens: plannerAttemptTokens,
     repairTokens,
     feedTokens,
@@ -2169,6 +2194,7 @@ export async function runAsk(opts: {
           .join("\n"),
       ),
       planner_tokens: plannerAttemptTokens,
+      interrupted_planner_tokens: interruptedPlannerTokens,
       repair_tokens: repairTokens,
       summary_tokens: summaryTokens,
       cost_breakdown: costBreakdown,
@@ -2176,7 +2202,8 @@ export async function runAsk(opts: {
       citation_count: citations.length,
       conversation_turns: parsedBody.value.conversation?.turns.length ?? 0,
       budget_reserved: opts.budgetReserved ?? null,
-      budget_settled: Math.max(1, consumedTokens),
+      budget_requested: settlementTokens,
+      error_code: parsed.ok ? null : "SCHEMA_INVALID",
     },
     "pubchi ask",
   );
@@ -2187,7 +2214,7 @@ export async function runAsk(opts: {
       stage: "query",
       cause: parsed.code,
       timings: { nlq_ms: nlqMs, brain_ms: brainMs },
-      settlementTokens: consumedTokens,
+      settlementTokens,
     };
   }
   return {
@@ -2195,7 +2222,7 @@ export async function runAsk(opts: {
     result: parsed.value,
     timings: { nlq_ms: nlqMs, brain_ms: brainMs },
     ...(feedProposal ? { feedProposal } : {}),
-    settlementTokens: Math.max(1, consumedTokens),
+    settlementTokens,
   };
 }
 

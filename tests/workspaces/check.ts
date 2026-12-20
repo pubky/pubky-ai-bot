@@ -39,6 +39,7 @@ const directories = [".", ...root.workspaces];
 const sourceRoots = directories.map((dir) => resolve(dir, "src") + sep);
 const scriptProjects = ["tsconfig.ops.json", "tsconfig.drill.json"];
 const jebSource = resolve("apps/jeb/src") + sep;
+const operatorImports = new Set<string>();
 
 for (const dir of directories) {
   const owner = join(dir, "package.json");
@@ -60,11 +61,17 @@ for (const dir of directories) {
     for (const file of sources) files.add(file);
     for (const file of inputs) {
       // Operator scripts use Jeb internals. Check those against Jeb's manifest below.
-      if (scripts && file.startsWith(jebSource)) continue;
+      if (scripts && file.startsWith(jebSource)) {
+        if (!file.endsWith(".json")) operatorImports.add(file);
+        continue;
+      }
       if (!file.startsWith(source) && sourceRoots.some((root) => file.startsWith(root))) {
         problems.add(`${project} includes another workspace's source: ${relative(process.cwd(), file)}`);
       }
     }
+  }
+  if (manifest.name === "@pubky/jeb") {
+    for (const file of operatorImports) files.add(file);
   }
   for (const file of files) {
     const path = relative(process.cwd(), file);

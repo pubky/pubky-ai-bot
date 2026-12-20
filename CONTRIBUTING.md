@@ -3,6 +3,8 @@
 [Jeb](apps/jeb/src/jeb-main.ts) publishes public replies. [Pubchi](apps/pubchi/README.md) verifies signed App requests and
 returns results for the App to use. They share [Bot Kit](packages/bot-kit/src) and run independently with
 [separate databases, migrations and credentials](docs/ops/deployment-topology.md).
+The optional [Knowledge reader](docs/ops/knowledge.md) searches Jeb's corpus with
+a restricted read-only connection.
 
 ## Check a change
 
@@ -24,13 +26,15 @@ Use the root lockfile for all installs. [Jeb](apps/jeb), [Pubchi](apps/pubchi), 
 Use the public `@pubky/bot-kit` subpaths in runtime code and the
 `@pubky/pubchi-schemas` entry point for the App contract.
 The build, type checks, Vitest, `npm run drafts` and `npm run pubchi` build the workspaces first.
+Lint, precommit and content commands run `npm run build:shared` for Bot Kit and the schemas.
+CI also checks workflows with actionlint and tracked shell scripts with ShellCheck.
 Use `npm run build:knowledge` to compile the optional reader. See the [read-only database smoke test](docs/ops/knowledge.md#local-verification).
 Use `npm run build:jeb` for the standalone Jeb runtime and its SQL migrations.
 To check the final Linux image, including model assets and the operator entry point, run
 
 ```bash
 docker build --target jeb -t jeb-check .
-docker run --rm -i --network none --entrypoint node jeb-check --input-type=module < tests/docker/assert-jeb-image.mjs
+bash tests/docker/check-jeb-image.sh jeb-check
 ```
 
 The isolated builds `npm run build:pubchi` and `npm run build:pubchi-migrate`

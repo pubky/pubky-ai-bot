@@ -42,7 +42,7 @@ import {
 } from "./env.js";
 import { httpStatusFor, publicError, type ServiceErrorCode } from "./codes.js";
 import type { DelegationResolve, TenantResolver } from "./tenant.js";
-import type { TokenBudget, TokenBucket } from "./budget.js";
+import { BudgetWriteError, type TokenBudget, type TokenBucket } from "./budget.js";
 import { memoryPreauthLimiter, type PreauthLimiter } from "./preauth.js";
 import type { QueryNlqFn, QueryNexus, QueryOutcome } from "./query.js";
 import { runQuery } from "./query.js";
@@ -61,11 +61,24 @@ import type { PublicHomeserverReader } from "./homeserver-read.js";
 
 type Reservation = Extract<Awaited<ReturnType<TokenBudget["reserve"]>>, { ok: true }>["reservation"];
 
+function budgetFailure(error: unknown) {
+  const event = "budget_settle_failed";
+  if (!(error instanceof BudgetWriteError))
+    return { event, error_class: error instanceof Error ? "Error" : typeof error };
+  return {
+    event,
+    error_class: "BudgetWriteError",
+    db_phase: error.phase,
+    sqlstate: error.sqlstate,
+    connection_code: error.connectionCode,
+  };
+}
+
 async function finalizeBudget(
   budget: TokenBudget,
   reservation: Reservation,
   tokens: number | undefined,
-): Promise<void> {
+): Promise<number | null> {
   let settlement = reservation;
   try {
     if (tokens !== undefined && tokens < settlement.tokens) {
@@ -73,25 +86,18 @@ async function finalizeBudget(
     }
     if (tokens === undefined || tokens > 0) {
       await budget.settle(settlement);
-    } else {
-      await budget.refund(settlement);
+      return settlement.tokens;
     }
+    await budget.refund(settlement);
+    return 0;
   } catch (error) {
-    log.warn(
-      { event: "budget_settle_failed", error_class: error instanceof Error ? error.name : typeof error },
-      "pubchi budget settlement failed",
-    );
+    log.warn(budgetFailure(error), "pubchi budget settlement failed");
     try {
       await budget.refund(settlement);
     } catch (refundError) {
-      log.warn(
-        {
-          event: "budget_settle_failed",
-          error_class: refundError instanceof Error ? refundError.name : typeof refundError,
-        },
-        "pubchi budget refund failed",
-      );
+      log.warn(budgetFailure(refundError), "pubchi budget refund failed");
     }
+    return null;
   }
 }
 
@@ -603,62 +609,49 @@ export async function handlePubchiRequest(
     await finalizeBudget(opts.budget, reserved.reservation, 0);
     throw e;
   }
-  const settledTokens =
-    "settlementTokens" in outcome && outcome.settlementTokens !== undefined ? outcome.settlementTokens : 0;
-  if (isFeed) {
-    log.info(
-      {
-        event: "pubchi_feed",
-        run_id: requestRunId,
-        owner_hash: ownerHash,
-        budget_reserved: reserved.reservation.tokens,
-        budget_settled: settledTokens,
-        tokens_prompt: "usage" in outcome && outcome.usage ? outcome.usage.promptTokens : null,
-        tokens_completion: "usage" in outcome && outcome.usage ? outcome.usage.completionTokens : null,
-        estimated: "usage" in outcome && outcome.usage ? outcome.usage.estimated : true,
-      },
-      "pubchi feed",
+  const requestedTokens =
+    ("settlementTokens" in outcome ? outcome.settlementTokens : undefined) ?? (outcome.ok ? undefined : 0);
+  if (requestedTokens !== undefined && requestedTokens > reserved.reservation.tokens) {
+    log.warn(
+      { event: "budget_usage_over_reservation", usage: requestedTokens, reserved: reserved.reservation.tokens },
+      "pubchi budget usage over reservation",
     );
   }
-  if (!outcome.ok) {
-    const consumedTokens =
-      "settlementTokens" in outcome && outcome.settlementTokens !== undefined ? outcome.settlementTokens : 0;
-    if (consumedTokens > 0) {
-      if (consumedTokens > reserved.reservation.tokens) {
-        log.warn(
-          { event: "budget_usage_over_reservation", usage: consumedTokens, reserved: reserved.reservation.tokens },
-          "pubchi budget usage over reservation",
-        );
-      }
-      await finalizeBudget(opts.budget, reserved.reservation, consumedTokens);
+  const settledTokens = await finalizeBudget(opts.budget, reserved.reservation, requestedTokens);
+  if (needsBrain) {
+    const budget = {
+      run_id: requestRunId,
+      owner_hash: ownerHash,
+      budget_reserved: reserved.reservation.tokens,
+      budget_requested: requestedTokens ?? reserved.reservation.tokens,
+      budget_settled: settledTokens,
+    };
+    if (isFeed) {
+      const usage = "usage" in outcome ? outcome.usage : undefined;
+      log.info(
+        {
+          event: "pubchi_feed",
+          ...budget,
+          tokens_prompt: usage?.promptTokens ?? null,
+          tokens_completion: usage?.completionTokens ?? null,
+          estimated: usage?.estimated ?? true,
+        },
+        "pubchi feed",
+      );
     } else {
-      await finalizeBudget(opts.budget, reserved.reservation, 0);
+      log.info({ event: "pubchi_budget", ...budget }, "pubchi budget");
     }
+  }
+  stages.handler = Math.round(performance.now() - handlerStarted);
+  if (!outcome.ok) {
     const stage: PubchiStage = "stage" in outcome && outcome.stage ? outcome.stage : isQuery ? "query" : "feed";
     const cause = "cause" in outcome && typeof outcome.cause === "string" ? outcome.cause : outcome.code;
     const hostMatch = / ([a-z0-9._-]+(?::\d+)?)$/i.exec(cause);
-    stages.handler = Math.round(performance.now() - handlerStarted);
     return finish(
       fail(outcome.code, stage, cause, hostMatch ? { upstream_host: hostMatch[1] } : undefined),
       outcome.timings,
     );
   }
-  if ("settlementTokens" in outcome && outcome.settlementTokens !== undefined) {
-    if (outcome.settlementTokens > reserved.reservation.tokens) {
-      log.warn(
-        {
-          event: "budget_usage_over_reservation",
-          usage: outcome.settlementTokens,
-          reserved: reserved.reservation.tokens,
-        },
-        "pubchi budget usage over reservation",
-      );
-    }
-    await finalizeBudget(opts.budget, reserved.reservation, outcome.settlementTokens);
-  } else {
-    await finalizeBudget(opts.budget, reserved.reservation, undefined);
-  }
-  stages.handler = Math.round(performance.now() - handlerStarted);
   if (isQuery && request.purpose === "ask" && "feedProposal" in outcome && outcome.feedProposal) {
     return finish({ status: 200, body: outcome.feedProposal }, outcome.timings);
   }

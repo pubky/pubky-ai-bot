@@ -2,7 +2,8 @@
 
 Read-only hosted Pubchi. Two trust domains only: **Gateway/API** and **Reason/NLQ**. No scheduler, no publisher, no session broker, no bot key.
 
-Run `npm run pubchi` from source or `node dist/pubchi-main.js` after building.
+Run `npm run pubchi` at the repository root or use the runtime image's
+default command. The local workspace entry point is `apps/pubchi/dist/pubchi-main.js`.
 Follow the [database startup order](pubchi-docker.md#database-startup-order)
 first. Only the migrator (`npm run pubchi-migrate`) applies Pubchi migrations. The runtime checks
 the ledger and required tables before listening.
@@ -408,7 +409,7 @@ defaults to the owner's full daily ceiling.
 | `PUBCHI_V1_SUNSET` | unset | **Optional.** ISO instant with an explicit zone; when set, v1 returns `VERSION_UNSUPPORTED` at or after this instant. |
 | `PUBCHI_DELEGATION_CAP_AT` | unset | **Optional.** ISO instant with an explicit zone; when set, delegations created at or after this instant are capped at seven days for v1 and v2. |
 | `PUBCHI_ALLOW_LOOPBACK_AUDIENCE` | unset | Optional, development only. Set to `1` to allow loopback HTTP audience origins; production API origins remain HTTPS. |
-| `DATABASE_URL` | — | Runtime Postgres URL for `--role pubchi` only. The migrator `DATABASE_URL` belongs solely to the separate `--role pubchi-migrate` service and is not a runtime alternative. `JEB_DB_URL_REASON` is forbidden. |
+| `DATABASE_URL` | — | Use the restricted runtime Postgres URL for `npm run pubchi`. Give only `npm run pubchi-migrate` the owner URL. `JEB_DB_URL_REASON` is forbidden. |
 | `JEB_BRAIN` | required | `moonshot`, `openai-compatible` or `ollama`. Hosted tenant descriptors naming `kimi-k3.1-pro` or `kimi-k3` use the deployment brain. Other hosted model IDs select a separate Moonshot adapter. |
 | `JEB_MODEL_API_KEY` | unset | Required unless using Ollama. Kimi web search always requires it. |
 | `JEB_MODEL_BASE_URL` | adapter default | Required for `openai-compatible`. Explicit values must use HTTPS and pass the adapter's egress checks. |
@@ -482,15 +483,25 @@ the first eight hexadecimal characters of the HMAC pseudonym. A homeserver
 failure can include the owner's public identifier in `upstream_host`. Redact
 that field before sharing logs.
 
-- `pubchi_ask`: planner, repair, composition, feed, knowledge, and web token
-  totals in `cost_breakdown`; `planner_tokens`, `repair_tokens`,
-  `summary_tokens`, provider prompt/completion/reasoning fields, route and
-  scope metadata.
+- `pubchi_ask` reports model usage by stage in `cost_breakdown` and the
+  requested charge in `budget_requested`. A deterministic answer can use
+  zero model tokens and still incur the one-token minimum. Feed retries
+  share the original ask deadline and count toward feed usage.
+- `pubchi_planner_interrupted` distinguishes `completed_tokens` from
+  `estimated_prompt_tokens` for calls that may have reached the provider.
+  A late completion cannot trigger another charge.
+- `pubchi_budget` and `pubchi_feed` report `budget_reserved`, `budget_requested`
+  and `budget_settled`. The last field records the confirmed charge, capped
+  at the reservation. A null value means settlement could not be confirmed.
+  A single SQL statement releases owner and signer tokens together. Reservation
+  handles belong to the issuing process and cannot be replayed after a restart.
+  A lost database acknowledgement blocks further writes on that reservation.
+  The daily balance may retain a hold until the next UTC day.
 - `planner_outcome`: `attempt`, `tokens_prompt`, `tokens_completion`, `tokens`,
   and `estimated`; `estimated` is true when provider usage was unavailable and
   the bounded character estimator was used.
-- `pubchi_feed`: reserved/settled totals and provider `tokens_prompt` /
-  `tokens_completion` split, with `estimated`.
+- `pubchi_feed` also includes provider `tokens_prompt` and `tokens_completion`
+  with `estimated`.
 - `pubchi_request_timing`: monotonic stage durations and cache hit/miss data.
 - `pubchi non-2xx`: sanitized code/stage/status/cause, request correlation,
   and `owner_hash` after owner resolution; upstream host/status are included
@@ -503,7 +514,7 @@ The code default is `200000`.
 
 ```bash
 npm run build
-PUBCHI_AUDIENCE_ORIGINS=https://pubchi.example PUBCHI_V1_SUNSET=2026-10-09T00:00:00Z PUBCHI_DELEGATION_CAP_AT=2026-09-09T18:00:00Z npx vitest run src/pubchi packages/pubchi-schemas/src apps/pubchi/src/pubchi-query.test.ts apps/pubchi/src/pubchi-production.test.ts packages/bot-kit/src/nlq
+npx vitest run apps/pubchi/src packages/pubchi-schemas/src packages/bot-kit/src/nlq tests/integration/bot-kit/nlq
 ```
 
 Vitest needs a disposable PostgreSQL server with pgvector for the

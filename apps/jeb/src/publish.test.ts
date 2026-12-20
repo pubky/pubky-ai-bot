@@ -51,6 +51,7 @@ async function failQueuedPublish(store: Store): Promise<void> {
 }
 
 class FakeTransport implements Transport {
+  writerEpoch?: Transport["writerEpoch"];
   private files = new Map<string, unknown>();
   botPk = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
   puts = 0;
@@ -152,7 +153,13 @@ describe("publisher hard pause during authentication", () => {
       expect(store.failExhaustedArtifactTags).toHaveBeenCalledTimes(1);
       expect(store.reclaimUnstartedStalePublishes).toHaveBeenCalledTimes(polls.length);
       expect(store.reclaimUnstartedStaleArtifactTags).toHaveBeenCalledTimes(polls.length);
-      store.claimPendingTags.mockResolvedValueOnce({ id: 1, mention_key: "test", reply_uri: "test", categories: [] });
+      store.claimPendingTags.mockResolvedValueOnce({
+        id: 1,
+        mention_key: "test",
+        reply_uri: "test",
+        categories: [],
+        attempts: 1,
+      });
       await vi.advanceTimersToNextTimerAsync();
       expect(store.failExhaustedPublishes).toHaveBeenCalledTimes(2);
       expect(store.failExhaustedArtifactTags).toHaveBeenCalledTimes(2);
@@ -963,7 +970,14 @@ describe("publisher waits for a confirmed writer epoch", () => {
           return get(path);
         };
         const stop = await runPublishLoop(
-          { databaseUrl: url, maxPublishAttempts: 1, selfTags: false, disabledEnv: false },
+          {
+            databaseUrl: url,
+            maxPublishAttempts: 1,
+            selfTags: false,
+            disabledEnv: false,
+            nexusUrl: "http://localhost",
+            writerEpoch: "v0",
+          },
           {
             transport,
             createStore: () => new Store(url),
@@ -1169,6 +1183,7 @@ describe("publisher category self-tags (ticket 12c)", () => {
       categories,
     });
     const transport = new TagAwareTransport();
+    transport.botPk = JEB_PUBKY;
     const row = await store.claimPublish(JEB_PUBKY, 5);
     expect(row).not.toBeNull();
     await publishOne(store, transport, tagCfg, row!);
@@ -1298,6 +1313,74 @@ describe("publisher category self-tags (ticket 12c)", () => {
     expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS), "gives up after the attempt cap").toBeNull();
     // And the reply itself was published exactly once.
     expect(transport.posts.filter((p) => p.parent === key)).toHaveLength(1);
+  });
+
+  describe.each(["reply", "artifact"])("final %s tag attempt", (scope) => {
+    it.each([
+      [401, true],
+      [403, true],
+      [401, false],
+      [403, false],
+    ] as const)("renews once after HTTP %i (access restored: %s)", async (status, restored) => {
+      const key = `pubky://${"b".repeat(52)}/pub/pubky.app/posts/003641VSSK0KA`;
+      const { transport } = await seedPublished(key, scope === "reply" ? ["answer"] : []);
+      const replyUri = (await store.get(key))!.reply_uri;
+      const prior = TAG_MAX_ATTEMPTS - 1;
+      if (scope === "reply") {
+        await store.pool.query("UPDATE publish_requests SET tag_attempts=$2 WHERE mention_key=$1", [key, prior]);
+      } else {
+        await store.insertArtifactTag({ postUri: key, label: "news", approvedBy: "operator" });
+        await store.pool.query("UPDATE artifact_tags SET attempts=$2 WHERE post_uri=$1", [key, prior]);
+      }
+      const denied = { data: { statusCode: status } };
+      const put = vi.spyOn(transport, "putJson").mockRejectedValueOnce(denied);
+      if (!restored) put.mockRejectedValue(denied);
+      const renew = vi.spyOn(transport, "reauth");
+      const stop = await runPublishLoop(
+        { ...tagCfg, databaseUrl: url },
+        {
+          createStore: () => new Store(url),
+          transport,
+          hooks: createRunPublishHooks(() => store),
+          listenHealth: () => createServer(),
+          listenAdmin: () => createServer(),
+          closeServer: async () => {},
+        },
+      );
+      try {
+        const uri = expect.any(String);
+        const expected =
+          scope === "reply"
+            ? {
+                status: "published",
+                tag_attempts: restored ? prior : TAG_MAX_ATTEMPTS,
+                tag_uris: restored ? [uri] : null,
+              }
+            : { status: restored ? "published" : "retry", tag_uri: restored ? uri : null };
+        await vi.waitFor(
+          async () => {
+            const row = scope === "reply" ? await tagRow(key) : await store.getArtifactTag(key, "news");
+            expect(row).toMatchObject(expected);
+          },
+          { timeout: 3_000 },
+        );
+        expect(renew).toHaveBeenCalledOnce();
+        expect(put).toHaveBeenCalledTimes(2);
+        expect(put.mock.calls[0]![0]).toContain("/tags/");
+        expect(put.mock.calls[1]![0]).toEqual(put.mock.calls[0]![0]);
+        expect(transport.tagPuts).toHaveLength(restored ? 1 : 0);
+        expect(transport.posts).toHaveLength(1);
+        expect((await store.get(key))?.reply_uri).toBe(replyUri);
+        expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS)).toBeNull();
+        await store.failExhaustedArtifactTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
+        expect((await store.getArtifactTag(key, "news"))?.status).toBe(
+          scope === "reply" ? undefined : restored ? "published" : "failed",
+        );
+      } finally {
+        await stop();
+        await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [key]);
+      }
+    });
   });
 
   it("recovers when a later attempt succeeds: tags written and recorded", async () => {
@@ -1438,7 +1521,8 @@ describe("rejected tag logging", () => {
     const label = "test-signup-token";
     const uri = "pubky://cccccccccccccccccccccccccccccccccccccccccccccccccccc/pub/pubky.app/posts/00000000000S1";
     const warn = vi.spyOn(log, "warn").mockImplementation(() => {});
-    vi.spyOn(log, "child").mockReturnValue(log);
+    const logger: { child: typeof log.child<never> } = log;
+    vi.spyOn(logger, "child").mockReturnValue(log);
     const hooks = createRunPublishHooks(() => null);
     const home = new FakeTransport();
     const store = {
@@ -1839,7 +1923,7 @@ describe("standalone posts, collections, and artifact tags", () => {
       await publishOne(store, t, cfg, row);
       const uri = `pubky://${t.botPk}${t.lastPath}`;
       const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
-      expect(pending).toEqual({ id: row.id, mention_key: key, reply_uri: uri, categories });
+      expect(pending).toEqual({ id: row.id, mention_key: key, reply_uri: uri, categories, attempts: 1 });
       const recovery = await store.pool.query(
         "SELECT status, replacement_post_uri FROM weekly_legacy_recoveries WHERE replacement_mention_key=$1",
         [key],

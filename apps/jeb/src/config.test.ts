@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { configFromProcessEnv, warnLowProductionLimits } from "./config.js";
+import { configFromProcessEnv, parseRole, warnLowProductionLimits } from "./config.js";
 import { publicBotPk } from "./homeserver.js";
 import { secretFromEnv } from "./signing-key.js";
 import { log } from "./log.js";
@@ -34,6 +34,15 @@ afterEach(() => {
   ])
     delete process.env[k];
   Object.assign(process.env, saved);
+});
+
+it.each([
+  ["--role="],
+  ["--role=ingest"],
+  ["--role=ingest", "--role", "publish"],
+  ["--role", "publish", "--role=ingest"],
+])("rejects equals-form roles before selecting a signing role (%s)", (...args) => {
+  expect(() => parseRole(["node", "main.js", ...args])).toThrow(/--role/);
 });
 
 function withDbEnv(extra: Record<string, string>): void {

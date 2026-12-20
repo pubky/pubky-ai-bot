@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { disposeLocalEmbeddings, warmLocalEmbeddings } from "@pubky/bot-kit/knowledge/embed";
+import { knowledgeProbeOrigin } from "./address.js";
 import { assertReadOnly } from "./read-only.js";
 import { knowledgeConfigFromEnv, startKnowledge } from "./service.js";
+import { KnowledgeStartupError } from "./startup-error.js";
 
 vi.mock("./read-only.js", () => ({ assertReadOnly: vi.fn<typeof assertReadOnly>() }));
 vi.mock("@pubky/bot-kit/knowledge/embed", async (importOriginal) => ({
@@ -28,9 +30,15 @@ const unrelatedCredentials = [
   "OPENAI_API_KEY",
   "MOONSHOT_API_KEY",
   "ANTHROPIC_API_KEY",
+  "JEB_DATABASE_URL",
+  "JEB_DB_URL_INGEST",
+  "JEB_DB_URL_REASON",
+  "PUBCHI_RUNTIME_DATABASE_URL",
+  "PUBCHI_MIGRATOR_DATABASE_URL",
 ];
 
 beforeEach(() => {
+  vi.mocked(assertReadOnly).mockResolvedValue(undefined);
   for (const name of unrelatedCredentials) vi.stubEnv(name, undefined);
   vi.stubEnv("DATABASE_URL", "postgres://reader@localhost/corpus");
   vi.stubEnv("PUBCHI_KNOWLEDGE_TOKEN", TOKEN);
@@ -55,9 +63,27 @@ describe("knowledge service configuration", () => {
     expect(knowledgeConfigFromEnv()).toMatchObject({ bind: "0.0.0.0", port: 9080 });
   });
 
+  it.each([
+    ["localhost", "localhost"],
+    ["0.0.0.0", "127.0.0.1"],
+    ["192.0.2.10", "192.0.2.10"],
+    ["::", "[::1]"],
+    ["::1", "[::1]"],
+    ["2001:db8::7", "[2001:db8::7]"],
+  ])("probes the listening interface for %s and normalizes the port", (bind, host) => {
+    vi.stubEnv("JEB_KNOWLEDGE_BIND", " " + bind + " ");
+    vi.stubEnv("JEB_KNOWLEDGE_PORT", " 9100 ");
+    expect(knowledgeConfigFromEnv()).toMatchObject({ bind, port: 9100 });
+    expect(knowledgeProbeOrigin()).toBe(`http://${host}:9100`);
+    vi.stubEnv("JEB_KNOWLEDGE_PORT", " ");
+    expect(knowledgeProbeOrigin()).toBe(`http://${host}:8091`);
+  });
+
   it.each(unrelatedCredentials)("refuses %s before connecting or warming the model", (name) => {
-    vi.stubEnv(name, "sensitive-value");
-    expect(knowledgeConfigFromEnv).toThrow(/key material|non-retrieval credentials/);
+    for (const value of ["", "sensitive-value"]) {
+      vi.stubEnv(name, value);
+      expect(knowledgeConfigFromEnv).toThrow(/key material|non-retrieval credentials/);
+    }
     expect(assertReadOnly).not.toHaveBeenCalled();
     expect(warmLocalEmbeddings).not.toHaveBeenCalled();
   });
@@ -67,6 +93,9 @@ describe("knowledge service configuration", () => {
     ["DATABASE_URL", "https://example.test"],
     ["PUBCHI_KNOWLEDGE_TOKEN", " " + TOKEN.slice(1) + " "],
     ["JEB_KNOWLEDGE_PRIVATE_HOST", ""],
+    ["JEB_KNOWLEDGE_BIND", "http://localhost:8091"],
+    ["JEB_KNOWLEDGE_BIND", "fe80::1%eth0"],
+    ["JEB_KNOWLEDGE_BIND", "remote.example"],
     ["JEB_KNOWLEDGE_PORT", "0"],
     ["JEB_KNOWLEDGE_PORT", "65536"],
     ["JEB_KNOWLEDGE_PORT", "1.5"],
@@ -79,15 +108,19 @@ describe("knowledge service configuration", () => {
 
 describe("knowledge service lifecycle", () => {
   it("closes the pool without warming or listening if the database role is unsafe", async () => {
-    vi.mocked(assertReadOnly).mockRejectedValueOnce(new Error("unsafe login"));
-    await expect(startKnowledge({ ...knowledgeConfigFromEnv(), port: 0 })).rejects.toThrow("unsafe login");
+    vi.mocked(assertReadOnly).mockRejectedValueOnce(new KnowledgeStartupError("unsafe_database_role"));
+    await expect(startKnowledge({ ...knowledgeConfigFromEnv(), port: 0 })).rejects.toMatchObject({
+      reason: "unsafe_database_role",
+    });
     expect(warmLocalEmbeddings).not.toHaveBeenCalled();
     expect(vi.mocked(assertReadOnly).mock.calls[0]?.[0].ended).toBe(true);
   });
 
   it("does not serve traffic if the local embedder cannot load", async () => {
     vi.mocked(warmLocalEmbeddings).mockRejectedValueOnce(new Error("missing embedding files"));
-    await expect(startKnowledge({ ...knowledgeConfigFromEnv(), port: 0 })).rejects.toThrow("missing embedding files");
+    await expect(startKnowledge({ ...knowledgeConfigFromEnv(), port: 0 })).rejects.toMatchObject({
+      reason: "embedding_warmup",
+    });
     expect(disposeLocalEmbeddings).toHaveBeenCalledTimes(1);
     expect(vi.mocked(assertReadOnly).mock.calls[0]?.[0].ended).toBe(true);
   });

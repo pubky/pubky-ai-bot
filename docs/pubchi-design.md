@@ -1,6 +1,6 @@
 # Pubchi: definitive Stage 4 design
 
-> This document records the original design. The current [Jeb engine](../src/engine) owns publishing. See the [Pubchi deployment guide](pubchi-docker.md) for the keyless runtime and migrator.
+> This document records the original design. The current [Jeb engine](../apps/jeb/src/engine) owns publishing. See the [Pubchi deployment guide](pubchi-docker.md) for the keyless runtime and migrator.
 
 **Status:** design for implementation
 **Roadmap position:** Rise of the Robots, Stage 4
@@ -271,48 +271,31 @@ Nexus does index canonical profiles, posts, follows, tags, bookmarks, and files,
 which is enough for launch graph reads and bot-authored post/tag visibility.
 
 Bot Kit's Scout layer supplies typed, parameterized tools and evidence metadata
-in `pubky-ai-bot-jeb/packages/bot-kit/src/scout/`. The NLQ service in
+in `packages/bot-kit/src/scout/`. The NLQ service in
 `packages/bot-kit/src/nlq/service.ts` plans only allowlisted tools, checks the
 live Scout schema, applies per-caller and global budgets, and returns sources
 and tool traces. Its documented `asker` is currently an unauthenticated hint
-(`pubky-ai-bot-jeb/docs/nlq.md`); Pubchi must override it from the enrolled
+([NLQ guide](nlq.md)); Pubchi must override it from the enrolled
 tenant binding rather than trusting a request body.
 
 ### Jeb and Bot Kit
 
-Bot Kit extraction is complete according to
-`pubky-ai-bot-jeb/docs/bot-kit-extraction.md`. Reusable modules include ingest,
-context, Nexus REST, Scout, NLQ, policy, switches, security, answer loop,
-knowledge retrieval, web search, publish gateway, and tags.
+Jeb and Pubchi use [Bot Kit](../packages/bot-kit/src) through its public
+workspace exports, including [NLQ](../packages/bot-kit/src/nlq) and
+[Scout](../packages/bot-kit/src/scout). Pubchi returns proposals for the App
+to review and apply. It runs without Jeb's signing key or a user session.
 
-The concrete launch boundaries are:
+The [Jeb engine](../apps/jeb/src/engine) owns the
+[role environment](../apps/jeb/src/engine/security/keys.ts),
+[tool loop](../apps/jeb/src/engine/answer/tool-loop.ts),
+[publisher](../apps/jeb/src/engine/publish/publisher.ts),
+[homeserver transport](../apps/jeb/src/engine/publish/homeserver.ts)
+and [tag writes](../apps/jeb/src/engine/tags/apply.ts).
+Any future autonomous Pubchi writer would need a session broker and its
+own transport. It must never import Jeb's key loader.
 
-- fail-closed blacklist, rate, and token policy:
-  `packages/bot-kit/src/policy/policy.ts`;
-- named switches:
-  `packages/bot-kit/src/policy/switches.ts`;
-- key-free reason/ingest environment allowlists:
-  `packages/bot-kit/src/security/keys.ts`;
-- bounded model/tool loop:
-  `packages/bot-kit/src/answer/tool-loop.ts`;
-- typed NLQ:
-  `packages/bot-kit/src/nlq/`;
-- typed Scout:
-  `packages/bot-kit/src/scout/`;
-- idempotent, switch-gated publisher:
-  `packages/bot-kit/src/publish/publisher.ts`; and
-- self/artifact tag write gates:
-  `packages/bot-kit/src/tags/apply.ts`.
-
-Jeb's `SessionTransport` in
-`packages/bot-kit/src/publish/homeserver.ts` signs in from a bot key. Pubchi
-must implement a different transport backed by the session broker. Importing
-Jeb's key loader into Pubchi is forbidden.
-
-Bot Kit's existing `suggestTags()` is deterministic categorization of Jeb
-intents/products; it is not the general semantic Tagky described by the vision.
-The apply/vocabulary/approval boundary is reusable. Semantic tag generation is
-new work and must be evaluated separately.
+Evaluate semantic tag suggestions separately from Jeb's deterministic
+categorization and the rules for applying approved tags.
 
 ### Locks and Paykit
 
@@ -1154,9 +1137,11 @@ personalized context, provider vector stores, and resumable hosted runs are
 forbidden. Each invocation is self-contained. A provider that cannot run
 without opaque durable state is not a valid adapter.
 
-### What Bot Kit already provides
+### Bot Kit at the time of the proposal
 
-Bot Kit is partly ready:
+The original assessment and task list below refer to the pre-workspace tree.
+The current [Brain adapters](../packages/bot-kit/src/brain) live in Bot Kit.
+[Jeb's tool loop](../apps/jeb/src/engine/answer/tool-loop.ts) lives in the Jeb workspace.
 
 - `packages/bot-kit/src/answer/tool-loop.ts` already injects
   `ToolLoopModel.generate` and `temperature`; the loop itself does not name a

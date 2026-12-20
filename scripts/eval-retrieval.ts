@@ -143,7 +143,7 @@ async function main(): Promise<void> {
     if (report.overallRate < 0.9 || cats.length) process.exitCode = 2;
     if (questions.filter(isAnswerable).length !== report.answerableTotal) process.exitCode = 2;
   } finally {
-    await teardownEvalResources(pool.end.bind(pool), disposeLocalEmbeddings, process.exitCode);
+    await teardownEvalResources(pool.end.bind(pool), disposeLocalEmbeddings, Number(process.exitCode ?? 0));
   }
 }
 

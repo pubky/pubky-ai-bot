@@ -157,24 +157,7 @@ export async function publishOne(
   store: Store,
   transport: Transport,
   cfg: Config,
-  row: {
-    id: number;
-    mention_key: string;
-    parent_uri: string;
-    content: string;
-    attempts: number;
-    fail_first_attempt: boolean;
-    evidence_id?: number | null;
-    scrubbed?: boolean;
-    replace_post_id?: string | null;
-    standalone?: boolean;
-    post_kind?: string | null;
-    attachments?: string[] | null;
-    collection_id?: string | null;
-    approved_by?: string | null;
-    categories?: string[];
-    persona_snapshot?: unknown;
-  },
+  row: Parameters<typeof enginePublishOne>[3],
   hooks?: PublishHooks,
 ): Promise<void> {
   return enginePublishOne(store, transport, cfg, row, hooks ?? storePublishHooks(store));

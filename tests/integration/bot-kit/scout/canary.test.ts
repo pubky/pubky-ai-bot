@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { closeServer } from "../../../../apps/jeb/src/health.js";
 import { Store } from "../../../../apps/jeb/src/db.js";
 import { configFromProcessEnv } from "../../../../apps/jeb/src/config.js";
-import { classifyWriteResponse, ScoutWriteCanary } from "./canary.js";
-import { TokenBucket } from "./limiter.js";
-import { ScoutClient, ScoutToolError } from "./client.js";
+import { classifyWriteResponse, ScoutWriteCanary } from "@pubky/bot-kit/scout/canary";
+import { TokenBucket } from "@pubky/bot-kit/scout/limiter";
+import { ScoutClient, ScoutToolError } from "@pubky/bot-kit/scout/client";
 import { startScoutStub } from "../../../../apps/jeb/src/scout/stub.js";
-import { resetScoutBreakerForTests } from "./budget.js";
+import { resetScoutBreakerForTests } from "@pubky/bot-kit/scout/budget";
 
 const DB = process.env.DATABASE_URL ?? "postgres://127.0.0.1:5432/jeb_vitest";
 

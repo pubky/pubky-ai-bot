@@ -19,6 +19,7 @@
         "../../../jeb-contract/types.d.ts"
       ]
     },
+    "incremental": true,
     "tsBuildInfoFile": "./tsconfig.tsbuildinfo"
   },
   "include": [

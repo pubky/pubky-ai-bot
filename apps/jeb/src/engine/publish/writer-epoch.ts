@@ -36,6 +36,15 @@ export class WriterEpochUnavailable extends Error {
   }
 }
 
+export async function getWriterEpoch(t: Transport): Promise<WriterEpoch> {
+  // Legacy injected test transports model only the v0 tree.
+  try {
+    return t.writerEpoch ? await t.writerEpoch() : "v0";
+  } catch (error) {
+    throw WriterEpochUnavailable.from(error);
+  }
+}
+
 export async function resolveWriterEpoch(
   transport: EpochStorage,
   expected: WriterEpoch,

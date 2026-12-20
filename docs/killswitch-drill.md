@@ -114,7 +114,7 @@ and emits only `src/**` — **the plain build does not emit `scripts/` to `dist/
 `tsx` is a devDependency and is pruned from the production image
 (`npm prune --omit=dev`), so `npx tsx` is not available there either. The build
 therefore includes a dedicated step (`npm run build:drill`, `tsconfig.drill.json`)
-that emits `dist/scripts/killswitch-drill.js` (with its own `dist/src/` dependency
+that emits `dist/scripts/killswitch-drill.js` (with its own `dist/apps/jeb/src/` dependency
 closure), and the Dockerfile runs it in the build stage. Production command:
 
 ```bash

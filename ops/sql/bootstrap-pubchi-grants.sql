@@ -7,7 +7,7 @@
 --     -v runtime_role=pubchi_runtime \
 --     -f ops/sql/bootstrap-pubchi-grants.sql
 --
--- Exact least-privilege matrix (matches runtime SQL in packages/pubchi and
+-- Exact least-privilege matrix (matches runtime SQL in apps/pubchi and
 -- packages/bot-kit/src/scout):
 --   public.pubchi_migrations   SELECT
 --   public.switches            SELECT

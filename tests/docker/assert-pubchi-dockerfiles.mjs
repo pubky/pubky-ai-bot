@@ -15,6 +15,35 @@ const jebWorkspaces = ["apps/jeb", "packages/bot-kit"];
 const knowledgeWorkspaces = ["apps/knowledge", "packages/bot-kit"];
 const manifests = pkg.workspaces.map((dir) => `${dir}/package.json`);
 
+// Read redirections outside quoted arguments and shell comments. A BuildKit
+// heredoc may also use a quoted or escaped delimiter, or attach to a command.
+function heredocDelimiters(line) {
+  const result = [];
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "\\" && quote !== "'") {
+      i++;
+      continue;
+    }
+    if (quote) {
+      if (c === quote) quote = "";
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      quote = c;
+      continue;
+    }
+    if (c === "#" && /\s/.test(line[i - 1])) break;
+    if (c !== "<" || line[i + 1] !== "<" || line[i - 1] === "<") continue;
+    const match = /^<<(-?)[ \t]*(?:"([\w.-]+)"|'([\w.-]+)'|\\?([\w.-]+))(?=[\s;&|<>]|$)/.exec(line.slice(i));
+    if (!match) continue;
+    result.push({ delimiter: match[2] ?? match[3] ?? match[4], stripTabs: match[1] === "-" });
+    i += match[0].length - 1;
+  }
+  return result;
+}
+
 function parseDockerfile(text) {
   const lines = [];
   const heredocs = [];
@@ -31,9 +60,7 @@ function parseDockerfile(text) {
     if (raw.trimEnd().endsWith("\\")) continue;
     // A Dockerfile instruction inside a BuildKit heredoc is data.
     if (/^(RUN|COPY|ADD)\s/i.test(buf)) {
-      for (const match of buf.matchAll(/\s<<(-?)(["']?)([\w.-]+)\2(?=\s|$)/g)) {
-        heredocs.push({ delimiter: match[3], stripTabs: match[1] === "-" });
-      }
+      heredocs.push(...heredocDelimiters(buf));
     }
     lines.push(buf);
     buf = "";
@@ -231,7 +258,11 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
   assert(isNonRootUser(user?.rest), `${label}: final USER must be nonroot, got ${JSON.stringify(user?.rest ?? null)}`);
   const entry = lastOf(finalStage.instructions, "ENTRYPOINT");
   const knowledge = expectedRole === "knowledge";
-  const workspaces = knowledge ? knowledgeWorkspaces : pubchiWorkspaces;
+  const workspaces = knowledge
+    ? knowledgeWorkspaces
+    : expectedRole === "pubchi-migrate"
+      ? ["apps/pubchi", "packages/bot-kit"]
+      : pubchiWorkspaces;
   const entryName = knowledge
     ? "apps/knowledge/dist/main.js"
     : expectedRole === "pubchi"
@@ -637,6 +668,18 @@ deepStrictEqual(
     (i) => i.op,
   ),
   ["COPY", "RUN", "USER"],
+);
+deepStrictEqual(
+  parseDockerfile(`RUN printf '%s' "example <<FAKE" '<<ALSO_FAKE' # <<ignored
+RUN cat<<\\STOP
+USER root
+STOP
+RUN echo ok && \\
+  cat <<- "DONE"
+CMD bad
+\tDONE
+USER good`).map((item) => item.op),
+  ["RUN", "RUN", "RUN", "USER"],
 );
 throws(() => parseDockerfile("RUN <<EOF\nUSER good"), /Unterminated/);
 negativeDedicatedChecks(runtime, migrator);

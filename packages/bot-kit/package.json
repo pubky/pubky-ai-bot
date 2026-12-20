@@ -3,7 +3,7 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Shared capabilities for Jeb and Pubchi.",
+  "description": "Shared capabilities for Jeb, Pubchi and the Knowledge reader.",
   "main": "./dist/index.js",
   "exports": {
     ".": {

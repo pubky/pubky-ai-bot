@@ -24,6 +24,15 @@ database and grants `CONNECT`, schema `USAGE` and `SELECT` on
 and `maintenance_windows`. The script preserves those grants. Reapply it
 after a restore that omits ACLs, then reconnect the reader.
 
+Startup and readiness check effective privileges, including grants through
+`PUBLIC`. Keep the reader out of other user schemas. It must have no sequence
+privileges and no table or column privileges beyond the reads listed above.
+The reader cannot hold grant options for database, schema, table or
+column access. On PostgreSQL 17 and later the checks also reject table
+`MAINTAIN` privileges.
+The checks allow PostgreSQL's default database `TEMP` privilege. Revoke it
+from `PUBLIC` separately if your database policy requires that restriction.
+
 The login can read the full corpus tables. Keep private material out of the
 index. The HTTP response further restricts results to public sources with
 status `canonical` or `released`. The wire field `audience: "public"` denotes
@@ -40,10 +49,14 @@ separately in each environment.
 - Set `JEB_KNOWLEDGE_PRIVATE_HOST` to the hostname used by Pubchi, without
   a scheme, port or path. Bind only on a private network. The process
   defaults to loopback and the container listens on `0.0.0.0:8091`.
+  Set `JEB_KNOWLEDGE_BIND` to `localhost` or an IPv4 or IPv6 address
+  without brackets or a zone identifier. The container probes the same
+  address and port, using loopback for `0.0.0.0` or `::`.
 - Generate a random bearer with at least 32 bytes of entropy and encode it
   for HTTP. Supply the same `PUBCHI_KNOWLEDGE_TOKEN` to Knowledge and Pubchi.
   Keep signing, signup, GitHub, chat model and administrator secrets out of
-  the reader. Use a different token in each environment.
+  the reader. Omit unrelated credentials and database URLs entirely,
+  since even empty values fail startup. Use a different token in each environment.
 - Use the same embedding model and dimensions as the indexed chunks.
   The image includes the local model and runs offline. A local checkout
   needs a populated model cache. For an existing OpenAI-compatible index
@@ -56,6 +69,14 @@ model warms up during startup. Use `GET /healthz` for liveness and
 do not require the bearer. A readiness failure returns 503. Routing must
 respect this signal. Also verify an authenticated retrieval so that the
 corpus and embedding provider are exercised.
+
+If startup fails, check the `reason` field in the `Knowledge startup failed`
+log. `forbidden_credentials` includes empty variables. `database_check` means
+the connection or privilege query failed. `unsafe_database_role` means the
+query ran and rejected the login. For `embedding_config`, check the provider
+settings. For `embedding_warmup`, verify the local model cache. For
+`listener`, check that the configured address and port are available.
+The service omits credentials, file paths and driver messages from these logs.
 
 ## Rollout
 
@@ -96,14 +117,17 @@ Run the same commands locally from the repository root.
 
 The smoke test creates an isolated Docker network and a disposable
 PostgreSQL 16 database. It applies real Jeb migrations, applies grants twice,
-checks unauthenticated and authenticated requests, verifies that private
-results are filtered, and checks readiness before and after changing
-privileges. The test removes its containers and network on exit.
+checks unauthenticated and authenticated requests, verifies public results
+from both full-text and vector search, and checks readiness after granting
+and revoking schema, sequence, table and column privileges and grant options.
+Pass `17` as the third argument to check the Compose database version and
+the `MAINTAIN` privilege. The test removes its containers and network on exit.
 
 ```bash
 docker build --target jeb -t jeb-check .
 docker build -f Dockerfile.knowledge -t knowledge-check .
-docker run --rm -i --network none --entrypoint node jeb-check --input-type=module < tests/docker/assert-jeb-image.mjs
+bash tests/docker/check-jeb-image.sh jeb-check
 docker run --rm -i --network none --entrypoint node knowledge-check --input-type=module < tests/docker/assert-knowledge-image.mjs
 bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check
+bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check 17
 ```

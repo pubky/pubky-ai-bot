@@ -49,6 +49,8 @@ export type NlqServiceOptions = {
   plannerAbortSignal?: AbortSignal;
   /** Cumulative spend after each completed planner call, in case the caller times out before NLQ returns. */
   onPlannerTokens?: (total: number) => void;
+  /** Prompt estimate for only the in-flight attempt, replaced by completed usage. */
+  onPlannerEstimate?: (pending: number, attempt: 1 | 2) => void;
   /**
    * Executes cypher/chain/feed conversational plans. Injected by the Pubchi
    * service so bot-kit does not depend on the Pubchi package. Without it the
@@ -651,6 +653,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
             tools: { ...scout, ...rest } as ModelPlannerTools,
             screenQuestion: opts.screenQuestion,
             abortSignal: opts.plannerAbortSignal,
+            onPlannerEstimate: opts.onPlannerEstimate,
             onPlannerTokens: opts.onPlannerTokens,
           })
         : undefined;
@@ -725,6 +728,7 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
       return { ...dispatched, ...plannerMeta };
     }
     if (planner?.ok && planner.plan.kind === "template") plannerMeta.planKind = "template";
+    let modelEstimate = 0;
     const model =
       planner?.ok && planner.plan.kind === "template"
         ? {
@@ -747,9 +751,13 @@ export async function queryNlq(req: NlqRequest, opts: NlqServiceOptions): Promis
             tools: { ...scout, ...rest } as ModelPlannerTools,
             screenQuestion: opts.screenQuestion,
             abortSignal: opts.plannerAbortSignal,
+            onPlannerEstimate: (pending) => {
+              modelEstimate = pending;
+              opts.onPlannerEstimate?.(pending, 1);
+            },
           });
     plannerMeta.brainTokens += model.consumedTokens ?? 0;
-    if (model.consumedTokens) opts.onPlannerTokens?.(plannerMeta.brainTokens);
+    if (model.consumedTokens && !modelEstimate) opts.onPlannerTokens?.(plannerMeta.brainTokens);
     if (!model.ok) {
       log.info({ event: "nlq_route", route_source: "none", tool: null }, "nlq route");
       return nlqResult({

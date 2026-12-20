@@ -1,5 +1,5 @@
 import type { Brain } from "../brain/types.js";
-import { generationBreakdown } from "../brain/usage.js";
+import { estimateBrainTokens, generationBreakdown } from "../brain/usage.js";
 import { log } from "../log.js";
 import { getActiveScoutSchema, getActiveScoutSchemaVersion } from "../scout/schema-cache.js";
 import { summarizeScoutSchema } from "../scout/schema-summary.js";
@@ -23,6 +23,7 @@ export type PlannerOptions = {
   screenQuestion?: (value: string) => string;
   abortSignal?: AbortSignal;
   onPlannerTokens?: (total: number) => void;
+  onPlannerEstimate?: (pending: number, attempt: 1 | 2) => void;
 };
 
 export type ConversationalPlannerResult =
@@ -347,19 +348,29 @@ async function generate(
   systemContent: string,
   content: string,
   maxOutputTokens: number,
+  onEstimate: (tokens: number) => void,
 ): Promise<{ text: string; tokens: number; tokens_prompt: number; tokens_completion: number; estimated: boolean }> {
   if (!opts.brain) throw new Error("planner unavailable");
   const messages = [
     { role: "system" as const, content: systemContent },
     { role: "user" as const, content },
   ];
+  opts.abortSignal?.throwIfAborted();
+  let pending = 0;
   const generated = await opts.brain.generate({
     messages,
+    onPossibleSpend: () => {
+      pending += estimateBrainTokens(messages);
+      onEstimate(pending);
+    },
     temperature: 0.6,
     maxOutputTokens,
     abortSignal: opts.abortSignal ?? new AbortController().signal,
     providerOptions: { moonshot: { thinking: { type: "disabled" } } },
   });
+  // A client may ignore cancellation. Never dispatch or repair a late plan.
+  opts.abortSignal?.throwIfAborted();
+  onEstimate(0);
   const usage = generationBreakdown(messages, generated);
   return {
     text: generated.text,
@@ -521,10 +532,15 @@ export async function planConversational(opts: PlannerOptions): Promise<Conversa
   };
   let calls = 0;
   let tokens = 0;
+  let interruptedTokens = 0;
+  const onEstimate = (pending: number) => {
+    interruptedTokens = pending;
+    opts.onPlannerEstimate?.(pending, calls === 0 ? 1 : 2);
+  };
   const outcomes: PlannerOutcome[] = [];
   try {
     const started = performance.now();
-    const first = await generate(opts, systemPrompt, userPrompt, 350);
+    const first = await generate(opts, systemPrompt, userPrompt, 350, onEstimate);
     calls += 1;
     tokens += first.tokens;
     opts.onPlannerTokens?.(tokens);
@@ -631,6 +647,7 @@ export async function planConversational(opts: PlannerOptions): Promise<Conversa
           : []),
       ].join("\n"),
       350,
+      onEstimate,
     );
     calls += 1;
     tokens += repair.tokens;
@@ -692,7 +709,7 @@ export async function planConversational(opts: PlannerOptions): Promise<Conversa
       code: aborted ? "timeout" : "unavailable",
       hint: aborted ? PLANNER_TIMEOUT_COPY : INVALID_PLAN_COPY,
       calls,
-      tokens,
+      tokens: tokens + interruptedTokens,
       failureCode: aborted ? "TIMEOUT" : "BRAIN_UNAVAILABLE",
       outcomes,
     };

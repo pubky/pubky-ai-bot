@@ -34,7 +34,7 @@ import {
   TWO_HOP_BITCOIN_FEED,
   trackingNlq,
 } from "./test-helpers.js";
-import { memoryTokenBudget, memoryTokenBucket } from "./budget.js";
+import { BudgetWriteError, memoryTokenBudget, memoryTokenBucket } from "./budget.js";
 import type { TokenBudget } from "./budget.js";
 import { memoryPreauthLimiter } from "./preauth.js";
 import type { TenantResolver } from "./tenant.js";
@@ -1389,8 +1389,11 @@ describe("budgets", () => {
   });
 
   it("refunds when budget settlement throws without changing a successful response", async () => {
+    const info = vi.spyOn(log, "info");
     const { budget, delegate } = observedBudget();
-    vi.spyOn(budget, "settle").mockRejectedValueOnce(new Error("settle failed"));
+    const warn = vi.spyOn(log, "warn");
+    const refused = Object.assign(new Error("private database address"), { code: "ECONNREFUSED" });
+    vi.spyOn(budget, "settle").mockRejectedValueOnce(new BudgetWriteError("checkout", refused));
     const body = { question: "make a bitcoin feed" };
     const brain = countingBrain(() =>
       JSON.stringify({
@@ -1412,6 +1415,16 @@ describe("budgets", () => {
       baseListenOpts({ budget, brain }),
     );
     expect(out.status).toBe(200);
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "budget_settle_failed", db_phase: "checkout", connection_code: "ECONNREFUSED" }),
+      "pubchi budget settlement failed",
+    );
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("private database address");
+    warn.mockRestore();
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "pubchi_feed", budget_settled: null }),
+      "pubchi feed",
+    );
     expect(delegate.spent.get(`pubchi:${TEST_OWNER}`)).toBe(0);
   });
 
@@ -1494,11 +1507,13 @@ describe("budgets", () => {
   });
 
   it("reserves, resizes, and settles one token for a rejected deterministic ask", async () => {
+    const info = vi.spyOn(log, "info");
     const delegate = memoryTokenBudget({ dailyCeiling: 10_000, perRequestCap: 10_000 });
     let charged = 0;
     const budget: TokenBudget = {
       ...delegate,
       async settle(reservation) {
+        expect(info).not.toHaveBeenCalledWith(expect.objectContaining({ event: "pubchi_budget" }), "pubchi budget");
         charged = reservation.tokens;
         await delegate.settle(reservation);
       },
@@ -1524,6 +1539,10 @@ describe("budgets", () => {
     );
     expect(out.status).toBe(200);
     expect(charged).toBe(1);
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "pubchi_budget", budget_settled: 1 }),
+      "pubchi budget",
+    );
   });
 
   it("BUDGET_EXCEEDED when the daily ceiling is already spent", async () => {

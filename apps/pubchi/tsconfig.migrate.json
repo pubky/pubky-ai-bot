@@ -21,9 +21,6 @@
   "references": [
     {
       "path": "../../packages/bot-kit"
-    },
-    {
-      "path": "../../packages/pubchi-schemas"
     }
   ]
 }

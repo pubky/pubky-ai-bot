@@ -1,3 +1,4 @@
+import { withDeadline } from "./deadline.js";
 import { createHash } from "node:crypto";
 import {
   FeedDraftV2Schema,
@@ -119,6 +120,8 @@ export async function runFeed(opts: {
   tenant: TenantV1;
   body: unknown;
   internalDraft?: FeedDraftV2;
+  /** Absolute performance.now() deadline when nested in ask. */
+  deadline?: number;
   now: number;
   brain: Brain;
   ownerContext?: OwnerContext;
@@ -144,7 +147,7 @@ export async function runFeed(opts: {
   }
 
   const brainStarted = performance.now();
-  const deadline = brainStarted + opts.tenant.budgets.per_request_wall_clock_ms;
+  const deadline = opts.deadline ?? brainStarted + opts.tenant.budgets.per_request_wall_clock_ms;
   const requestLabels = {
     request_hash: createHash("sha256").update(question).digest("hex").slice(0, 16),
     request_len: String(question.length),
@@ -167,18 +170,20 @@ export async function runFeed(opts: {
       { role: "system" as const, content: systemPrompt },
       { role: "user" as const, content },
     ];
+    let possibleAttempts = 0;
     try {
-      const generated = opts.brain.generate({
-        messages,
-        temperature: opts.brain.temperature,
-        abortSignal: AbortSignal.timeout(remaining),
-        maxOutputTokens: Math.min(FEED_MAX_OUTPUT_TOKENS, opts.tenant.budgets.per_request_output_tokens),
-        providerOptions: BRAIN_PROVIDER_OPTIONS,
-      });
-      const timed = await Promise.race([
-        generated,
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("feed_wall_clock")), remaining)),
-      ]);
+      const timed = await withDeadline(remaining, (abortSignal) =>
+        opts.brain.generate({
+          messages,
+          temperature: opts.brain.temperature,
+          onPossibleSpend: () => {
+            possibleAttempts++;
+          },
+          abortSignal,
+          maxOutputTokens: Math.min(FEED_MAX_OUTPUT_TOKENS, opts.tenant.budgets.per_request_output_tokens),
+          providerOptions: BRAIN_PROVIDER_OPTIONS,
+        }),
+      );
       const attempt = generationBreakdown(messages, timed);
       usage = {
         promptTokens: usage.promptTokens + attempt.promptTokens,
@@ -188,7 +193,7 @@ export async function runFeed(opts: {
       consumedTokens += attempt.tokens;
       return { ok: true, text: timed.text };
     } catch {
-      const promptTokens = estimateBrainTokens(messages);
+      const promptTokens = Math.max(1, possibleAttempts) * estimateBrainTokens(messages);
       consumedTokens += promptTokens;
       usage = { ...usage, promptTokens: usage.promptTokens + promptTokens, estimated: true };
       return { ok: false };

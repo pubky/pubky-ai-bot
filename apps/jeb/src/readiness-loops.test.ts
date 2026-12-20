@@ -4,16 +4,19 @@ import { runIngest, type IngestDeps, type IngestStore } from "./engine/ingest.js
 import { SessionTransport, type Transport } from "./engine/publish/homeserver.js";
 import {
   runPublish,
+  PUBLISH_TICK_MS,
   type PublishHooks,
   type PublishStore,
   type PublishClaimRow,
   WRITER_EPOCH_PROBE_MS,
 } from "./engine/publish/publisher.js";
+import { putReplyTags } from "./reply-tags.js";
 import { createReadiness } from "./readiness.js";
 import * as health from "./health.js";
 import * as reasonLoop from "./engine/queue/reason-loop.js";
 import { runReason } from "./reason.js";
 import { Store } from "./db.js";
+import { log } from "./log.js";
 import type { Config } from "./config.js";
 import type { HandledMentionRow } from "./engine/ingest.js";
 import * as reservations from "./visual-token-reservation.js";
@@ -52,6 +55,7 @@ async function startLoop(role: "ingest" | "publish") {
   const hooks: Partial<PublishHooks> = {
     envSwitchOn: () => false,
     tagVocabulary: [],
+    tagMaxAttempts: 3,
     isArtifactTagLabel: () => true,
     incrementAuthFailed: vi.fn<PublishHooks["incrementAuthFailed"]>(),
     scanOutboundText: () => ({ clean: true, hits: [] }),
@@ -226,6 +230,7 @@ it.each(["reply", "artifact"])(
   async (scope) => {
     const { hooks, reauth, store, stop, probe, switches } = await startLoop("publish");
     switches.delete("proactive");
+    const authLog = vi.spyOn(log, "error");
     const artifact = {
       id: 2,
       post_uri: parent,
@@ -241,6 +246,7 @@ it.each(["reply", "artifact"])(
         mention_key: parent,
         reply_uri: reply,
         categories: ["news"],
+        attempts: 1,
       });
       hooks.putReplyTags = vi.fn<PublishHooks["putReplyTags"]>().mockRejectedValue({ data: { statusCode: 401 } });
     } else {
@@ -264,6 +270,7 @@ it.each(["reply", "artifact"])(
       expect(scope === "reply" ? store.markTagRetry : store.markArtifactTagRetry).toHaveBeenCalledOnce();
       expect(await probe(address)).toEqual({ ok: false, roles: { publish: "publisher_auth" } });
       expect(hooks.incrementAuthFailed).toHaveBeenCalledOnce();
+      expect(authLog).toHaveBeenCalledWith({ scope, attempt: 1, retry: false }, "publisher tag authentication failed");
       expect(store.claimPendingArtifactTag).toHaveBeenCalledTimes(scope === "reply" ? 0 : 1);
       await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS - 1);
       expect(reauth).not.toHaveBeenCalled();
@@ -275,6 +282,121 @@ it.each(["reply", "artifact"])(
     }
   },
 );
+
+it.each(["failed renewal", "pause during renewal"])("stops the last tag attempt on %s", async (outcome) => {
+  const { store, hooks, reauth, stop, switches } = await startLoop("publish");
+  switches.delete("proactive");
+  vi.mocked(store.claimPendingTags!).mockResolvedValueOnce({
+    id: 1,
+    mention_key: parent,
+    reply_uri: reply,
+    categories: ["news"],
+    attempts: hooks.tagMaxAttempts!,
+  });
+  hooks.putReplyTags = vi.fn<PublishHooks["putReplyTags"]>().mockRejectedValue({ status: 401 });
+  reauth.mockImplementationOnce(async () => {
+    if (outcome === "failed renewal") throw new Error("sign-in rejected");
+    switches.add("replies");
+  });
+  try {
+    await vi.advanceTimersToNextTimerAsync();
+    expect(reauth).toHaveBeenCalledOnce();
+    expect(hooks.putReplyTags).toHaveBeenCalledOnce();
+    expect(store.markTagRetry).toHaveBeenCalledTimes(outcome === "failed renewal" ? 1 : 0);
+    expect(store.claimPendingArtifactTag).not.toHaveBeenCalled();
+  } finally {
+    await stop();
+  }
+});
+
+it.each([
+  { attempt: 1, afterRenewal: false },
+  { attempt: 3, afterRenewal: false },
+  { attempt: 3, afterRenewal: true },
+])(
+  "defers reply tags when the pause check fails (attempt $attempt, renewed $afterRenewal)",
+  async ({ attempt, afterRenewal }) => {
+    const { store, hooks, transport, reauth, stop, switches } = await startLoop("publish");
+    switches.delete("proactive");
+    const warning = vi.spyOn(log, "warn");
+    const row = { id: 1, mention_key: parent, reply_uri: reply, categories: ["news"], attempts: attempt };
+    const claim = vi.mocked(store.claimPendingTags!).mockClear().mockResolvedValueOnce(row).mockResolvedValueOnce(row);
+    store.markTagsDone = vi.fn<PublishStore["markTagsDone"]>();
+    hooks.putReplyTags = putReplyTags;
+    const put = vi.fn<Transport["putJson"]>().mockResolvedValue(undefined);
+    transport.putJson = put;
+    // Fail only the late gate, after the epoch probe or after a real rejected PUT and renewal.
+    const failNextCheck = () => {
+      store.globalSwitchOn = vi
+        .fn<NonNullable<PublishStore["globalSwitchOn"]>>()
+        .mockRejectedValueOnce(new Error("private switch details"))
+        .mockResolvedValue(false);
+    };
+    if (afterRenewal) {
+      put.mockRejectedValueOnce({ status: 403 });
+      reauth.mockImplementationOnce(async () => failNextCheck());
+    } else {
+      transport.writerEpoch = vi
+        .fn<NonNullable<Transport["writerEpoch"]>>()
+        .mockImplementationOnce(async () => {
+          failNextCheck();
+          return "v0";
+        })
+        .mockResolvedValue("v0");
+    }
+    try {
+      await vi.advanceTimersToNextTimerAsync();
+      expect(put).toHaveBeenCalledTimes(afterRenewal ? 1 : 0);
+      expect(reauth).toHaveBeenCalledTimes(afterRenewal ? 1 : 0);
+      expect(store.markTagRetry).not.toHaveBeenCalled();
+      expect(store.markTagsDone).not.toHaveBeenCalled();
+      expect(store.claimPendingArtifactTag).not.toHaveBeenCalled();
+      expect(warning).toHaveBeenCalledWith({ scope: "reply", attempt }, "deferring tag write after failed pause check");
+      await vi.advanceTimersByTimeAsync(PUBLISH_TICK_MS);
+      expect(claim).toHaveBeenCalledOnce();
+      await vi.advanceTimersToNextTimerAsync();
+      expect(put).toHaveBeenCalledTimes(afterRenewal ? 2 : 1);
+      expect(store.markTagsDone).toHaveBeenCalledOnce();
+      expect(store.markTagRetry).not.toHaveBeenCalled();
+    } finally {
+      await stop();
+    }
+  },
+);
+
+it.each(["epoch probe", "first label"])("stops renewed reply tags if a pause arrives during the %s", async (during) => {
+  const { store, hooks, transport, reauth, stop, switches } = await startLoop("publish");
+  switches.delete("proactive");
+  vi.mocked(store.claimPendingTags!).mockResolvedValueOnce({
+    id: 1,
+    mention_key: parent,
+    reply_uri: reply,
+    categories: ["news", "answer"],
+    attempts: hooks.tagMaxAttempts!,
+  });
+  store.markTagsDone = vi.fn<PublishStore["markTagsDone"]>();
+  hooks.putReplyTags = putReplyTags;
+  transport.writerEpoch = async () => {
+    if (reauth.mock.calls.length && during === "epoch probe") switches.add("replies");
+    return "v0";
+  };
+  transport.putJson = vi
+    .fn<Transport["putJson"]>()
+    .mockRejectedValueOnce({ status: 403 })
+    .mockImplementation(async () => {
+      switches.add("replies");
+    });
+  try {
+    await vi.advanceTimersToNextTimerAsync();
+    expect(reauth).toHaveBeenCalledOnce();
+    expect(transport.putJson).toHaveBeenCalledTimes(during === "epoch probe" ? 1 : 2);
+    expect(store.markTagsDone).not.toHaveBeenCalled();
+    expect(store.markTagRetry).not.toHaveBeenCalled();
+    expect(store.claimPendingArtifactTag).not.toHaveBeenCalled();
+  } finally {
+    await stop();
+  }
+});
 
 it.each(["history", "write verification"])("tracks progress during %s and detects a stalled read", async (step) => {
   const { store, transport, stop, ready } = await startLoop("publish");

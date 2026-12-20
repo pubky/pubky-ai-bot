@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, assert, describe, expect, it, vi } from "vitest";
 import { INTENT_REGEX_TABLES } from "../../../../apps/jeb/src/intent.js";
-import { log } from "../log.js";
-import { loadGoldenScoutGraph } from "../scout/schema-model.js";
-import { resetScoutBreakerForTests } from "../scout/circuit.js";
-import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "../scout/schema-cache.js";
-import { queryNlq } from "./service.js";
-import { planNlq } from "./planner.js";
-import type { Brain } from "../brain/types.js";
+import { log } from "@pubky/bot-kit/log";
+import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
+import { resetScoutBreakerForTests } from "@pubky/bot-kit/scout/circuit";
+import { resetScoutSchemaCacheForTests, setActiveScoutSchemaForTests } from "@pubky/bot-kit/scout/schema-cache";
+import { queryNlq } from "@pubky/bot-kit/nlq/service";
+import { planNlq } from "@pubky/bot-kit/nlq/planner";
+import type { Brain } from "@pubky/bot-kit/brain/types";
 
 const USER = "1111111111111111111111111111111111111111111111111111";
 
@@ -18,6 +18,7 @@ function testBrain(text: string | (() => Promise<string>), calls: BrainCalls, us
       name: "test",
       providerId: "test",
       supportsTools: false,
+      supportsImages: false,
       maxContextTokens: 1000,
       samplingDefaults: { temperature: 0 },
     },

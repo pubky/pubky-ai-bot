@@ -1,5 +1,6 @@
 import { readFile, readdir } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isBuiltin } from "node:module";
+import { dirname, join, relative, resolve, sep, win32 } from "node:path";
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { importSpecs } from "../../../tests/helpers/import-specs.js";
@@ -16,6 +17,7 @@ const schemasSource = join(packagesRoot, "pubchi-schemas", "src");
 const schemasEntry = join(schemasSource, "index.ts");
 const rootSource = resolve("src");
 const pubchiSource = join(appsRoot, "pubchi", "src");
+const contractAdapter = join(appsRoot, "jeb", "src", "contract-adapter.ts");
 const cliEntries = ["@pubky/pubchi/runtime", "@pubky/pubchi/migrate", "@pubky/jeb/runtime"];
 const kitPackage = "@pubky/bot-kit";
 const kitSource = join(packagesRoot, "bot-kit", "src");
@@ -55,15 +57,22 @@ function sourceTarget(base: string): string | undefined {
   return undefined;
 }
 
+function isAbsoluteOrUrl(spec: string): boolean {
+  // win32 also recognizes POSIX absolute paths. Node accepts mixed-case URL schemes.
+  return win32.isAbsolute(spec) || (URL.canParse(spec) && !isBuiltin(spec));
+}
+
 function violatesPackageBoundary(file: string, spec: string): boolean {
   const pubchi = file.startsWith(pubchiSource + sep);
   const app = file.startsWith(rootSource + sep) || file.startsWith(appsRoot + sep);
+  // The contract harness spawns Jeb through the workspace's public runtime.
+  if (file === contractAdapter && spec === "@pubky/jeb/runtime") return false;
   if (cliEntries.includes(spec)) return file !== join(rootSource, "main.ts");
   if ([rootPackage, "jeb"].includes(spec.split("/")[0])) return true;
   if (spec === schemasPackage) return !pubchi;
   // The root barrel would pull local knowledge and embedding code into Pubchi.
   if (kitEntries.has(spec)) return pubchi ? spec === kitPackage : !app;
-  if (spec.startsWith("@pubky/") || spec.startsWith("file:") || isAbsolute(spec)) return true;
+  if (spec.startsWith("@pubky/") || isAbsoluteOrUrl(spec)) return true;
   if (!spec.startsWith(".")) return false;
   if (spec.split(/[/\\]/).some((part) => ["bot-kit", "pubchi-schemas", "pubchi"].includes(part))) return true;
 
@@ -114,12 +123,15 @@ describe("package import boundaries", () => {
     }
   });
 
-  it("limits application dispatch to explicit public exports from the root CLI", () => {
+  it("limits workspace runtime imports to the root CLI and Jeb contract adapter", () => {
     const cli = join(rootSource, "main.ts");
     const imports = importSpecs(cli, readFileSync(cli, "utf8"));
     for (const entry of cliEntries) {
       expect(imports).toContain(entry);
       expect(violatesPackageBoundary(cli, entry)).toBe(false);
+      expect(violatesPackageBoundary(contractAdapter, entry)).toBe(entry !== "@pubky/jeb/runtime");
+      expect(violatesPackageBoundary(join(appsRoot, "jeb", "src", "other.ts"), entry)).toBe(true);
+      expect(violatesPackageBoundary(join(kitSource, "index.ts"), entry)).toBe(true);
       expect(violatesPackageBoundary(join(rootSource, "other.ts"), entry)).toBe(true);
       expect(violatesPackageBoundary(join(pubchiSource, "process.ts"), entry)).toBe(true);
     }
@@ -217,7 +229,7 @@ function resolveImport(spec: string, fromFile: string): string | null {
   const kitEntry = kitEntries.get(spec);
   if (kitEntry) return realpathSync(kitEntry);
   if (spec.startsWith("@pubky/")) throw new Error(`Unknown workspace import ${spec} from ${fromFile}`);
-  if (spec.startsWith("file:") || isAbsolute(spec)) throw new Error(`Cannot resolve ${spec} from ${fromFile}`);
+  if (isAbsoluteOrUrl(spec)) throw new Error(`Cannot resolve ${spec} from ${fromFile}`);
   if (!spec.startsWith(".")) return null;
   const target = sourceTarget(resolve(dirname(fromFile), spec));
   if (!target) throw new Error(`Cannot resolve ${spec} from ${fromFile}`);
@@ -297,6 +309,24 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
     expect(() => importSpecs("computed.ts", "import(name)")).toThrow("Cannot follow computed import in computed.ts");
   });
 
+  it("rejects non-builtin URLs and Windows absolute imports in both checks on every platform", () => {
+    for (const spec of [
+      "FiLE:///tmp/module.js",
+      "DATA:text/javascript,export%20default%201",
+      "https://example.test/remote.js",
+      "custom+scheme:module",
+      "node:unknown",
+      "C:/tmp/module.js",
+      String.raw`C:\tmp\module.js`,
+      String.raw`\\server\share\module.js`,
+    ]) {
+      expect(violatesPackageBoundary(schemasEntry, spec), spec).toBe(true);
+      expect(() => resolveImport(spec, schemasEntry)).toThrow(`Cannot resolve ${spec}`);
+    }
+    expect(violatesPackageBoundary(schemasEntry, "node:path")).toBe(false);
+    expect(resolveImport("node:path", schemasEntry)).toBeNull();
+  });
+
   it("fails closed on unresolved, absolute and file URL imports", () => {
     for (const spec of [
       "./missing-schema.js",
@@ -368,7 +398,7 @@ describe("import boundary: no publisher, no homeserver write, no PUT", () => {
   });
 
   it("keeps publishing, tag writes and session homeservers out of all Pubchi entry points", () => {
-    const entries = ["pubchi-main.ts", "pubchi-migrate.ts", "process.ts", "http.ts", "index.ts"].map((name) => {
+    const entries = ["pubchi-main.ts", "pubchi-migrate.ts", "process.ts", "http.ts"].map((name) => {
       const full = join(pubchiSource, name);
       expect(existsSync(full), full).toBe(true);
       return full;
