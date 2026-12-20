@@ -5,11 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { adminDatabaseUrl, DEFAULT_SUITE_DATABASE_URL } from "../../../tests/helpers/suite-database.js";
+import { adminDatabaseUrl, DEFAULT_SUITE_DATABASE_URL, findPgBinary } from "../../../tests/helpers/suite-database.js";
 import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
 import { Store } from "./db.js";
-
-import { findPgBinary } from "../../../tests/helpers/pg-client.js";
 
 const adminUrl = process.env.DATABASE_URL ?? DEFAULT_SUITE_DATABASE_URL;
 

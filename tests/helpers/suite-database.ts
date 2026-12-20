@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import pg from "pg";
 
 /** Database name reserved for `vitest` / `npm test`. Never a live bot. */
@@ -336,4 +337,20 @@ export async function truncateOwnedTables(url: string): Promise<void> {
   } finally {
     await client.end();
   }
+}
+
+export function findPgBinary(name: "pg_dump" | "pg_restore", major: number): string {
+  const candidates = [`/opt/homebrew/opt/postgresql@${major}/bin/${name}`, `/usr/lib/postgresql/${major}/bin/${name}`];
+  const bin = candidates.find((candidate) => existsSync(candidate)) ?? name;
+  let version: string;
+  try {
+    version = execFileSync(bin, ["--version"], { encoding: "utf8" }).trim();
+  } catch (cause) {
+    throw new Error(`Cannot run ${bin} --version. Install the PostgreSQL ${major} client tools.`, { cause });
+  }
+  const reportedMajor = version.match(/\(PostgreSQL\)\s+(\d+)(?:\.|\s|$)/)?.[1];
+  if (Number(reportedMajor) !== major) {
+    throw new Error(`Expected ${name} for PostgreSQL ${major}, got ${version} from ${bin}.`);
+  }
+  return bin;
 }

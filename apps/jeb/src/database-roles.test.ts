@@ -5,21 +5,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import pg from "pg";
+import { MAX_OPEN_TAGS } from "@pubky/bot-kit/tags/policy";
 import { afterEach, expect, it, vi } from "vitest";
-import { adminDatabaseUrl, rewriteDatabaseName } from "../../../tests/helpers/suite-database.js";
-import { findPgBinary } from "../../../tests/helpers/pg-client.js";
+import { adminDatabaseUrl, findPgBinary, rewriteDatabaseName } from "../../../tests/helpers/suite-database.js";
 import { closeServer } from "./health.js";
 import { startScoutStub } from "./scout/stub.js";
 import { reconcileCollections, retryPendingCollections } from "./collections-maintain.js";
 import { Store } from "./db.js";
 import { approveDraftToPublishRequest } from "./drafts/publish-request.js";
 import { JEB_COLLECTION_RULES } from "./engine/collections/rules.js";
-import { publicBotPk } from "./homeserver.js";
+import { publicBotPk, type Transport } from "./homeserver.js";
 import { migrateJeb } from "./jeb-migrate.js";
-
-import { MAX_OPEN_TAGS } from "@pubky/bot-kit/tags/policy";
 import { applyArtifactTagOne } from "./engine/publish/publisher.js";
-import type { Transport } from "./homeserver.js";
 import { storePublishHooks } from "./publish.js";
 import { enqueueAnsweredArtifactTags } from "./tags-propose.js";
 
