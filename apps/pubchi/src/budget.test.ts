@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, it, vi } from "vitest";
 import pg from "pg";
 import { Keypair } from "@synonymdev/pubky";
-import { memoryTokenBudget, memoryTokenBucket, postgresTokenBudget } from "./budget.js";
+import { memoryTokenBudget, memoryTokenBucket, postgresTokenBudget, signerBudgetKey } from "./budget.js";
 import { ownerBudgetKey } from "./env.js";
 import { TEST_OWNER, testTenant } from "./test-helpers.js";
 
@@ -452,6 +452,63 @@ describe("postgres token budget", () => {
       }
     },
   );
+
+  it.each(["resize", "refund"] as const)("locks the owner before the signer during %s", async (operation) => {
+    const tenant = testTenant({ owner: `order-${operation}-${Date.now()}` });
+    const blocker = await pool.connect();
+    // Make the old unordered UPDATE visit the signer first, regardless of planner statistics.
+    const writer = new pg.Pool({
+      connectionString: pgUrl,
+      max: 1,
+      options: "-c enable_indexscan=off -c enable_bitmapscan=off",
+    });
+    try {
+      const budget = postgresTokenBudget(writer, { dailyCeiling: 30, perRequestCap: 10 });
+      const result = await budget.reserve(tenant, 10, TEST_OWNER);
+      if (!result.ok) throw new Error("reservation failed");
+      const { reservation } = result;
+      const { key, signerKey, utcDay } = reservation;
+      const {
+        rows: [session],
+      } = await writer.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
+      // Move the owner tuple behind the signer and simulate reserve() holding its first lock.
+      await blocker.query("UPDATE pubchi_budget_day SET reserved = reserved WHERE mention_key = $1", [key]);
+      await blocker.query("BEGIN");
+      await blocker.query("SELECT 1 FROM pubchi_budget_day WHERE mention_key = $1 FOR UPDATE", [key]);
+      const pending = operation === "resize" ? budget.resize(reservation, 4) : budget.refund(reservation);
+      try {
+        await vi.waitFor(
+          async () => {
+            const wait = await blocker.query("SELECT pg_backend_pid() = ANY(pg_blocking_pids($1)) AS blocked", [
+              session.pid,
+            ]);
+            expect(wait.rows[0].blocked).toBe(true);
+          },
+          { timeout: 5_000, interval: 10 },
+        );
+        // reserve() must still be able to lock the signer without creating a cycle.
+        const signer = await blocker.query("SELECT 1 FROM pubchi_budget_day WHERE mention_key = $1 FOR UPDATE NOWAIT", [
+          signerKey,
+        ]);
+        expect(signer.rowCount).toBe(1);
+      } finally {
+        await blocker.query("ROLLBACK");
+        await pending;
+      }
+      const { rows } = await writer.query(
+        "SELECT reserved::int AS n FROM pubchi_budget_day WHERE mention_key = ANY($1) AND utc_day = $2",
+        [[key, signerKey], utcDay],
+      );
+      const n = operation === "resize" ? 4 : 0;
+      expect(rows).toEqual([{ n }, { n }]);
+    } finally {
+      blocker.release(true);
+      await writer.end();
+      await pool.query("DELETE FROM pubchi_budget_day WHERE mention_key = ANY($1)", [
+        [ownerBudgetKey(tenant.owner), signerBudgetKey(tenant.owner, TEST_OWNER)],
+      ]);
+    }
+  });
 
   it.each(["resize", "refund"] as const)("rolls back both balances if the signer %s fails", async (operation) => {
     const client = await pool.connect();

@@ -336,10 +336,18 @@ export function postgresTokenBudget(
   async function release(reservation: BudgetReservation, tokens: number) {
     if (tokens <= 0) return;
     const keys = reservation.signerKey ? [reservation.key, reservation.signerKey] : [reservation.key];
-    // A single statement rolls back the owner balance if the signer update fails.
+    // Match reserve()'s owner-then-signer lock order regardless of heap order.
+    // The owner key is a strict prefix of the signer key under C collation.
     await write(
-      `UPDATE pubchi_budget_day SET reserved = GREATEST(0, reserved - $2)
-       WHERE mention_key = ANY($1::text[]) AND utc_day = $3`,
+      `WITH locked AS MATERIALIZED (
+         SELECT mention_key, utc_day FROM pubchi_budget_day
+         WHERE mention_key = ANY($1::text[]) AND utc_day = $3
+         ORDER BY mention_key COLLATE "C" FOR UPDATE
+       )
+       UPDATE pubchi_budget_day AS budget
+       SET reserved = GREATEST(0, budget.reserved - $2)
+       FROM locked
+       WHERE budget.mention_key = locked.mention_key AND budget.utc_day = locked.utc_day`,
       [keys, tokens, reservation.utcDay],
     );
   }
