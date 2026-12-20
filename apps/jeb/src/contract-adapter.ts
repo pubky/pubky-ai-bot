@@ -58,6 +58,7 @@ export default class JebAdapter {
       // The harness owns a single database, regardless of supervisor settings.
       JEB_DB_URL_INGEST: undefined,
       JEB_DB_URL_REASON: undefined,
+      JEB_DB_URL_PUBLISH: undefined,
       JEB_NEXUS_URL: env.nexusUrl,
       JEB_HOMESERVER: env.homeserverPk,
       JEB_SIGNUP_TOKEN: env.signupToken,

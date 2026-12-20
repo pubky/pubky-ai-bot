@@ -216,7 +216,7 @@ export async function runReason(cfg: Config): Promise<() => Promise<void>> {
   const detector = new InjectionDetector();
   const answerAborts = new Map<string, AbortController>();
   const bind = cfg.bind;
-  const canary = new ScoutWriteCanary(cfg, store.pool, () => store.setSwitch("scout", true));
+  const canary = new ScoutWriteCanary(cfg, store.pool, () => store.tripScoutSwitch());
   let canaryTimer: ReturnType<typeof setInterval> | null = null;
   let lastPollAt: number | null = null;
   let paused = false;

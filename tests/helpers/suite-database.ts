@@ -48,7 +48,7 @@ function guardedDatabaseName(key: string, connectionString: string): string {
 // loopback addresses and port forwarding can all reach the same database.
 function botDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
   const names = new Set<string>(JSON.parse(env.JEB_TEST_BOT_DATABASE_NAMES ?? "[]"));
-  for (const key of ["DATABASE_URL", "JEB_DB_URL_REASON", "JEB_DB_URL_INGEST"]) {
+  for (const key of ["DATABASE_URL", "JEB_DB_URL_REASON", "JEB_DB_URL_INGEST", "JEB_DB_URL_PUBLISH"]) {
     const url = env[key]?.trim();
     if (url) names.add(guardedDatabaseName(key, url));
   }
@@ -173,6 +173,8 @@ export function pinSuiteDatabaseEnv(env: NodeJS.ProcessEnv = process.env): strin
   env.DATABASE_URL = url;
   delete env.JEB_DB_URL_REASON;
   delete env.JEB_DB_URL_INGEST;
+  delete env.JEB_DB_URL_PUBLISH;
+  delete env.JEB_SKIP_MIGRATIONS;
   return url;
 }
 

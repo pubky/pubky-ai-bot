@@ -657,9 +657,9 @@ describe("DatabaseMigrator advisory lock", () => {
     }
   }, 30_000);
 
-  it("migrates cleanly both fresh (0 -> 124) and staged upgrade (116 -> 122 -> 124) with zero ID collisions", async () => {
-    const freshDb = `jeb_migfresh124_${Date.now()}`;
-    const upgradeDb = `jeb_migup124_${Date.now()}`;
+  it("migrates cleanly both fresh (0 -> 125) and staged upgrade (116 -> 122 -> 125) with zero ID collisions", async () => {
+    const freshDb = `jeb_migfresh125_${Date.now()}`;
+    const upgradeDb = `jeb_migup125_${Date.now()}`;
     const admin = new pg.Client({ connectionString: adminConnection() });
     await admin.connect();
     try {
@@ -694,7 +694,7 @@ describe("DatabaseMigrator advisory lock", () => {
       const freshHead = await freshStore.pool.query<{ id: number; filename: string }>(
         "SELECT id, filename FROM public.migrations ORDER BY id DESC LIMIT 1",
       );
-      expect(freshHead.rows[0]).toEqual({ id: 124, filename: "124_published_request_id.sql" });
+      expect(freshHead.rows[0]).toEqual({ id: 125, filename: "125_runtime_schema.sql" });
 
       await new DatabaseMigrator(upgradeStore.pool, dir116).runMigrations();
       expect(
@@ -704,7 +704,7 @@ describe("DatabaseMigrator advisory lock", () => {
 
       // Stage C1 pause-drain + global-pause SQL must work cleanly on a legacy
       // schema-116 DB (before 122_publish_holds.sql adds collection_rules.pending_items),
-      // survive the 116 -> 122 -> 124 migration with its snapshot intact, and restore cleanly.
+      // survive the 116 -> 122 -> 125 migration with its snapshot intact, and restore cleanly.
       const opsSqlDir = path.resolve(process.cwd(), "ops/sql");
       await upgradeStore.pool.query(
         "INSERT INTO public.switches (name, on_flag) VALUES ('proactive', TRUE) ON CONFLICT (name) DO UPDATE SET on_flag = TRUE",
@@ -721,6 +721,11 @@ describe("DatabaseMigrator advisory lock", () => {
         (await upgradeStore.pool.query<{ max: number }>("SELECT max(id)::int AS max FROM public.migrations")).rows[0]
           ?.max,
       ).toBe(122);
+      // Earlier reason workers provisioned this table on first use.
+      await upgradeStore.pool.query(`
+        CREATE TABLE debug_state (id INT PRIMARY KEY DEFAULT 1, ancestors JSONB NOT NULL DEFAULT '[]');
+        INSERT INTO debug_state (ancestors) VALUES ('[{"uri":"before-upgrade","createdAt":1}]');
+      `);
       const id = "0035N8NR4ATE0";
       const legacy = `pubky://${"a".repeat(52)}/pub/pubky.app/posts/${id}`;
       const social = legacy.replace("/pub/pubky.app/", "/pub/social/v1/");
@@ -741,7 +746,8 @@ describe("DatabaseMigrator advisory lock", () => {
       const upHead = await upgradeStore.pool.query<{ id: number; filename: string }>(
         "SELECT id, filename FROM public.migrations ORDER BY id DESC LIMIT 1",
       );
-      expect(upHead.rows[0]).toEqual({ id: 124, filename: "124_published_request_id.sql" });
+      expect(upHead.rows[0]).toEqual({ id: 125, filename: "125_runtime_schema.sql" });
+      expect(await upgradeStore.getDebugAncestors()).toEqual([{ uri: "before-upgrade", createdAt: 1 }]);
 
       expect(
         (
@@ -797,7 +803,7 @@ describe("DatabaseMigrator advisory lock", () => {
     }
   }, 30_000);
 
-  it("head-124 pg_dump -Fc + pg_restore --no-acl strips PUBLIC SELECT grants; bootstrap-jeb-grants.sql and DatabaseMigrator both restore least-privilege ingest access", async () => {
+  it("head-125 pg_dump -Fc + pg_restore --no-acl strips PUBLIC SELECT grants; bootstrap-jeb-grants.sql and DatabaseMigrator both restore least-privilege ingest access", async () => {
     const stamp = Date.now();
     const srcDb = `jeb_noacl_src_${stamp}`;
     const dstDb = `jeb_noacl_dst_${stamp}`;
@@ -822,11 +828,11 @@ describe("DatabaseMigrator advisory lock", () => {
     const makeUrl = (name: string) => `postgres://${u.username}${u.password ? `:${u.password}` : ""}@${u.host}/${name}`;
 
     const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "jeb-noacl-test-"));
-    const dumpFile = path.join(tmpDir, "head124.dump");
+    const dumpFile = path.join(tmpDir, "head125.dump");
     const srcStore = new Store(makeUrl(srcDb));
     const dstStore = new Store(makeUrl(dstDb));
     try {
-      // 1. Migrate source DB to head 124 (includes migrations 119 + 123 PUBLIC SELECT grants).
+      // 1. Migrate source DB to head 125 (includes migrations 119 + 123 PUBLIC SELECT grants).
       await new DatabaseMigrator(srcStore.pool).runMigrations();
       await srcStore.pool.query(
         `INSERT INTO public.maintenance_windows (bot_id, nexus_url, started_at_ms, ended_at_ms)
@@ -849,10 +855,10 @@ describe("DatabaseMigrator advisory lock", () => {
         { stdio: "pipe" },
       );
 
-      // Verify restored ledger is already at head 124 and grant typical least-privilege ingest access
+      // Verify restored ledger is already at head 125 and grant typical least-privilege ingest access
       // (WITHOUT explicit grants on maintenance_windows or publisher_history_cutover).
       const head = await dstStore.pool.query<{ max: number }>("SELECT max(id)::int AS max FROM public.migrations");
-      expect(head.rows[0]?.max).toBe(124);
+      expect(head.rows[0]?.max).toBe(125);
       await dstStore.pool.query(`GRANT USAGE ON SCHEMA public TO ${ingestRole}`);
       await dstStore.pool.query(
         `GRANT SELECT, INSERT, UPDATE ON public.cursor_state, public.handled_mentions, public.work_queue TO ${ingestRole}`,
@@ -879,7 +885,7 @@ describe("DatabaseMigrator advisory lock", () => {
         }
       };
 
-      // 3. Prove --no-acl stripped BOTH PUBLIC SELECT grants on the restored head-124 DB.
+      // 3. Prove --no-acl stripped BOTH PUBLIC SELECT grants on the restored head-125 DB.
       await assertRoleSelect(denied);
 
       // 4. Prove ops/sql/bootstrap-jeb-grants.sql restores BOTH grants idempotently.
@@ -890,7 +896,7 @@ describe("DatabaseMigrator advisory lock", () => {
       await dstStore.pool.query(grantsSql);
       await assertRoleSelect(allowed);
 
-      // 5. Revoke again (simulating another head-124 --no-acl restore with 0 pending migrations)
+      // 5. Revoke again (simulating another head-125 --no-acl restore with 0 pending migrations)
       //    and prove DatabaseMigrator.runMigrations() also heals BOTH grants independently of the ledger.
       await dstStore.pool.query("REVOKE SELECT ON public.maintenance_windows FROM PUBLIC");
       await dstStore.pool.query("REVOKE SELECT ON public.publisher_history_cutover FROM PUBLIC");

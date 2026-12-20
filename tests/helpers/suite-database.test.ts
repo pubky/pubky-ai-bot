@@ -117,6 +117,7 @@ describe("knowledge test database URL", () => {
       DATABASE_URL: "postgres://bot:secret@localhost/bot_data",
       JEB_DB_URL_REASON: "postgres://reason:secret@localhost/reason_data",
       JEB_DB_URL_INGEST: "postgres://ingest:secret@localhost/ingest_data",
+      JEB_DB_URL_PUBLISH: "postgres://publish:secret@localhost/publish_data",
       JEB_EVAL_DATABASE_URL: "postgres://localhost/corpus",
       JEB_SUITE_DATABASE_URL: "postgres://localhost/postgres",
       JEB_SUITE_DATABASE_SUFFIX: "worker_1",
@@ -125,7 +126,7 @@ describe("knowledge test database URL", () => {
     pinSuiteDatabaseEnv(env);
     expect(env.DATABASE_URL).toBe("postgres://localhost/jeb_vitest_worker_1");
     expect(JSON.stringify(env)).not.toContain("secret");
-    for (const name of ["bot_data", "reason_data", "ingest_data", "corpus", "jeb_vitest_worker_1"]) {
+    for (const name of ["bot_data", "reason_data", "ingest_data", "publish_data", "corpus", "jeb_vitest_worker_1"]) {
       env.JEB_KNOWLEDGE_TEST_DATABASE_URL = `postgresql://other@127.0.0.1:5432/${name}`;
       expect(() => knowledgeTestDatabaseUrl(env)).toThrow(/separate disposable database/);
     }

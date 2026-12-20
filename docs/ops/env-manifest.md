@@ -56,9 +56,9 @@ before migrating the empty database. Follow the
 | `PUBKY_BOT_SECRET_KEY_FILE` | Alternative mode-`0600` hex key file path (unused when `HEX` is set) | **yes (identity)** | Unset | Omit in container deployments |
 | `PUBKY_BOT_MNEMONIC` | Fallback BIP39 mnemonic (first 32 seed bytes; non-standard). Avoid in production | **yes (identity)** | Unset | Omit |
 | `JEB_BOT_PK` | Public z32 key matching the signing key | no | `9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y` (prod); see staging template | **copy** with key |
-| `DATABASE_URL` | Jeb PostgreSQL URL (`pgvector >= 0.8` + `pg_trgm` required) | **yes** | Secret store | **re-issue** as dedicated non-superuser `jeb_app` role (`ops/sql/bootstrap-jeb.sql`) |
-| `JEB_DB_URL_INGEST`, `JEB_DB_URL_REASON` | Optional per-child least-privilege Postgres URLs (fallback to `DATABASE_URL`) | **yes** | Unset | Optional; omit unless using split Jeb DB roles |
-| `JEB_SKIP_MIGRATIONS` | Set `1` only when Jeb migrations are executed externally before boot | no | Unset (`0`) | Template |
+| `DATABASE_URL` | Jeb PostgreSQL URL (`pgvector >= 0.8` + `pg_trgm` required) | **yes** | Secret store | **re-issue** for the reason login with separate roles, or `jeb_app` with automatic migrations |
+| `JEB_DB_URL_INGEST`, `JEB_DB_URL_REASON`, `JEB_DB_URL_PUBLISH` | Optional per-child least-privilege Postgres URLs (fallback to `DATABASE_URL`) | **yes** | Unset | Optional; omit unless using split Jeb DB roles |
+| `JEB_SKIP_MIGRATIONS` | Set `1` to verify the migration ledger after a separate [migration job](deployment-topology.md#separate-jeb-database-roles) | no | Unset (`0`) | Template |
 | `JEB_HOMESERVER` | Homeserver public key for signup. Existing accounts sign in through their published record | no | `8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty` (prod example) | Verify the staging or production homeserver |
 | `JEB_SIGNUP_TOKEN` | Single-use homeserver signup token for first registration by the publisher | **yes** | Unset | Remove after registration. Omit for existing accounts |
 | `JEB_WRITER_EPOCH` | Social format for Jeb's own writes. Match the account epoch on every writer and the weekly producer. | no | `v0` until the account is migrated, then `v1` | **verify** against the [migration checklist](../../README.md#recover-a-pending-publish-during-migration) |
@@ -148,12 +148,12 @@ before migrating the empty database. Follow the
 
 `assertPubchiProductionConfig` (`apps/pubchi/src/pubchi-production.ts`) and
 `assertPubchiRuntimeDatabaseConfig` (`apps/pubchi/src/pubchi-database.ts`) refuse to start
-if **any** of these 14 names is present (even empty):
+if **any** of these 15 names is present (even empty):
 
 `JEB_SKIP_MIGRATIONS`, `PUBKY_BOT_SECRET_KEY_HEX`, `PUBKY_BOT_SECRET_KEY_FILE`,
 `PUBKY_BOT_MNEMONIC`, `JEB_SIGNUP_TOKEN`, `ADMIN_TOKEN`, `JEB_HOMESERVER`,
 `JEB_GITHUB_TOKEN`, `GITHUB_TOKEN`, `GH_TOKEN`, `JEB_DB_URL_INGEST`,
-`JEB_DB_URL_REASON`, `PUBCHI_RUNTIME_DATABASE_URL`,
+`JEB_DB_URL_REASON`, `JEB_DB_URL_PUBLISH`, `PUBCHI_RUNTIME_DATABASE_URL`,
 `PUBCHI_MIGRATOR_DATABASE_URL`.
 
 ## 3. Pubchi migrator (`Dockerfile.pubchi-migrate`)
@@ -165,10 +165,10 @@ if **any** of these 14 names is present (even empty):
 ### Variables that prevent Pubchi migrator startup
 
 `assertPubchiMigrationConfig` (`apps/pubchi/src/pubchi-database.ts`) refuses to start if
-**any** of these 18 names is present:
+**any** of these 19 names is present:
 
 `PUBCHI_RUNTIME_DATABASE_URL`, `PUBCHI_MIGRATOR_DATABASE_URL`,
-`JEB_DB_URL_INGEST`, `JEB_DB_URL_REASON`, `JEB_SKIP_MIGRATIONS`,
+`JEB_DB_URL_INGEST`, `JEB_DB_URL_REASON`, `JEB_DB_URL_PUBLISH`, `JEB_SKIP_MIGRATIONS`,
 `PUBKY_BOT_SECRET_KEY_HEX`, `PUBKY_BOT_SECRET_KEY_FILE`, `PUBKY_BOT_MNEMONIC`,
 `JEB_SIGNUP_TOKEN`, `ADMIN_TOKEN`, `JEB_HOMESERVER`, `JEB_GITHUB_TOKEN`,
 `GITHUB_TOKEN`, `GH_TOKEN`, `JEB_MODEL_API_KEY`, `JEB_BRAVE_API_KEY`,

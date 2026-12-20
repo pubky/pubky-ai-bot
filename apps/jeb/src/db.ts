@@ -24,6 +24,7 @@ import {
   type Queryable as IngestQueryable,
 } from "./engine/queue/ingest-store.js";
 import {
+  clearSwitchCache,
   killSwitchOn as killSwitchOnSql,
   setSwitch as setSwitchSql,
   switchOn as switchOnSql,
@@ -121,10 +122,8 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   async migrate(botPk = this.operatorBotPk): Promise<void> {
-    if (process.env.JEB_SKIP_MIGRATIONS === "1") return;
     const migrator = new DatabaseMigrator(this.pool);
-    await migrator.runMigrations(botPk, botPk ? (lock) => this.checkPublisherIdentity(lock, botPk) : undefined);
-    await this.pool.query(`ALTER TABLE handled_mentions ADD COLUMN IF NOT EXISTS bot_id TEXT`);
+    await migrator.prepareRuntime(botPk, botPk ? (lock) => this.checkPublisherIdentity(lock, botPk) : undefined);
   }
 
   assertPublisherIdentity(botPk: string): Promise<void> {
@@ -175,6 +174,14 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     // another process. A cached result cannot authorize a write or resume.
     const readOnly = name === "scout" || name === "web" || name === "feed";
     return switchOnSql(this.ingestDb(), name, readOnly ? undefined : { cacheTtlMs: 0 });
+  }
+
+  async tripScoutSwitch(): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO public.scout_switch (name, on_flag) VALUES ('scout', TRUE)
+       ON CONFLICT (name) DO UPDATE SET on_flag = TRUE, updated_at = now()`,
+    );
+    clearSwitchCache();
   }
 
   async setSwitch(name: SwitchName | "global", on: boolean): Promise<void> {
@@ -1207,12 +1214,6 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
   }
 
   async setDebugAncestors(ancestors: Array<{ uri: string; createdAt: number }>): Promise<void> {
-    await this.pool.query(
-      `CREATE TABLE IF NOT EXISTS debug_state (
-         id INT PRIMARY KEY DEFAULT 1,
-         ancestors JSONB NOT NULL DEFAULT '[]'::jsonb
-       )`,
-    );
     await this.pool.query(
       `INSERT INTO debug_state (id, ancestors) VALUES (1, $1::jsonb)
        ON CONFLICT (id) DO UPDATE SET ancestors = EXCLUDED.ancestors`,

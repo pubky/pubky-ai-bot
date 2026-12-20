@@ -50,9 +50,7 @@ export async function runKnowledgeIngest(opts: {
 
   const pool = new pg.Pool({ connectionString: opts.databaseUrl, max: 8 });
   try {
-    if (process.env.JEB_SKIP_MIGRATIONS !== "1") {
-      await new DatabaseMigrator(pool).runMigrations();
-    }
+    await new DatabaseMigrator(pool).prepareRuntime();
     const store = new KnowledgeStore(pool);
     const embedder = embedderFromEnv();
     const metrics = emptyMetrics();

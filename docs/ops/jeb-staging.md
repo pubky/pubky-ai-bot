@@ -63,7 +63,10 @@ is valid. Restore the normal restart policy after registration.
 4. Omit the private Knowledge service host,
    shared Pubchi token and unused admin settings. Jeb still searches its own
    database. Keep scheduled posts off with `JEB_WEEKLY_ENABLED=0`.
-5. For a new database, run the image once with arguments
+5. For [separate database roles](deployment-topology.md#separate-jeb-database-roles),
+   run the migration job first and import the corpus with a dedicated operator
+   URL and `JEB_SKIP_MIGRATIONS=1`. For the default single-URL setup on a
+   new database, run the image once with arguments
    `--role ingest-knowledge --full`, the owner `DATABASE_URL`, public bot
    key and access to the [sources](../../sources.yaml). Leave
    `JEB_SKIP_MIGRATIONS` unset. Omit the signing key and signup token.
@@ -132,9 +135,12 @@ Standalone roles check only their own readiness. Use the three private
 ### Deployment preflight
 
 Run [preflight](../../scripts/ops/preflight-handoff.sh) from a checkout of
-the deployed commit with Bash, curl, jq and psql. Set `JEB_DATABASE_URL` to
-the staging database connection through your secret store. Use the actual
-private addresses if the probes run outside the service network namespace.
+the deployed commit with Bash, curl, jq and psql. Supply `JEB_DATABASE_URL`
+through your secret store. With separate roles, use a dedicated non-superuser
+operator login that can read the staging database tables checked by preflight.
+These include `published` and `collection_rules.pending_items`, which the
+supervisor's reason login cannot read. Use the actual private addresses if
+the probes run outside the service network namespace.
 This example assumes `JEB_PORT=8080` in the same network namespace.
 
 ```bash
@@ -144,7 +150,7 @@ JEB_PUBLISH_HEALTHZ_URL=http://127.0.0.1:8082/healthz \
   scripts/ops/preflight-handoff.sh --jeb-only
 ```
 
-Standalone preflight requires the database check, including schema head 124.
+Standalone preflight requires the database check, including schema head 125.
 Unset all Pubchi and knowledge probe inputs, including model expectations,
 the private host and the token. Optionally pass `JEB_ENV_NAMES_FILE` with
 one variable name per line. During normal operation require

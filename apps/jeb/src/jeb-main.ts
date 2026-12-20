@@ -66,6 +66,11 @@ function argValue(flag: string, argv = process.argv): string | undefined {
 
 const role = parseRole();
 if (role === "pubchi" || role === "pubchi-migrate") throw new Error("Use the dedicated Pubchi entry point");
+if (role === "jeb-migrate") {
+  const { migrateJeb } = await import("./jeb-migrate.js");
+  await migrateJeb();
+  process.exit(0);
+}
 if (role === "publish") {
   assertNoPublisherForbiddenEnv();
 }
@@ -192,7 +197,7 @@ if (role === "nlq") {
   const { switchOnSql } = await import("./db.js");
   const pool = new pg.Pool({ connectionString: cfg.databaseUrl });
   const migrator = new DatabaseMigrator(pool);
-  if (process.env.JEB_SKIP_MIGRATIONS !== "1") await migrator.runMigrations();
+  await migrator.prepareRuntime();
   const nlqBind = parseNlqBind(process.env.JEB_NLQ_BIND);
   const nlqPort = parseNlqPort(process.env.JEB_NLQ_PORT);
   const stopNlq = await runNlqProcess({

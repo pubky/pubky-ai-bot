@@ -238,5 +238,8 @@ export function ingestChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
  * GH_TOKEN, answer-model API keys, Brave keys, and unrelated parent secrets.
  */
 export function publishChildEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return pickEnv(env, PUBLISH_ALLOWLIST);
+  const out = pickEnv(env, PUBLISH_ALLOWLIST);
+  const db = env.JEB_DB_URL_PUBLISH?.trim();
+  if (db) out.DATABASE_URL = db;
+  return out;
 }

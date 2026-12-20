@@ -64,6 +64,7 @@ const schema = z
       "projects",
       "pubchi",
       "pubchi-migrate",
+      "jeb-migrate",
     ]),
     botPk: z.string().optional(),
     bind: z.string().min(1),
@@ -240,6 +241,7 @@ export function parseRole(argv = process.argv): Config["role"] {
       r === "weekly" ||
       r === "projects" ||
       r === "pubchi" ||
+      r === "jeb-migrate" ||
       r === "pubchi-migrate"
     ) {
       return r;
@@ -302,14 +304,15 @@ export function configFromProcessEnv(opts: ConfigOptions): Config {
       ...(process.env.JEB_IMAGE_ALLOWED_HOSTS ?? "").split(",").map((s) => s.trim().toLowerCase()),
     ].filter(Boolean),
   );
-  // Per-role PG users: operators may wire JEB_DB_URL_REASON / JEB_DB_URL_INGEST
-  // to least-privilege roles; each falls back to the shared DATABASE_URL.
+  // Standalone roles follow the supervisor's per-child overrides.
   const roleDbUrl =
     role === "reason" || role === "nlq" || role === "weekly" || role === "projects"
       ? process.env.JEB_DB_URL_REASON
       : role === "ingest" || role === "ingest-knowledge"
         ? process.env.JEB_DB_URL_INGEST
-        : undefined;
+        : role === "publish"
+          ? process.env.JEB_DB_URL_PUBLISH
+          : undefined;
   const cfg = parseSafe({
     writerEpoch,
     nexusUrl,
