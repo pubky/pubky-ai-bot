@@ -116,7 +116,7 @@ jobs:
 
       - name: Verify runtime isolation and offline embeddings
         run: |
-          docker run --rm -i --network none --entrypoint node jeb-check --input-type=module < tests/docker/assert-jeb-image.mjs
+          bash tests/docker/check-jeb-image.sh jeb-check
           docker run --rm -i --network none --entrypoint node knowledge-check --input-type=module < tests/docker/assert-knowledge-image.mjs
 
       - name: Verify Knowledge grants, public retrieval and readiness

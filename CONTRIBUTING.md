@@ -30,7 +30,7 @@ To check the final Linux image, including model assets and the operator entry po
 
 ```bash
 docker build --target jeb -t jeb-check .
-docker run --rm -i --network none --entrypoint node jeb-check --input-type=module < tests/docker/assert-jeb-image.mjs
+bash tests/docker/check-jeb-image.sh jeb-check
 ```
 
 The isolated builds `npm run build:pubchi` and `npm run build:pubchi-migrate`
