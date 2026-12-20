@@ -4,5 +4,6 @@
     "rootDir": ".",
     "noEmit": true
   },
-  "include": ["scripts/ops/**/*.ts", "scripts/c5-collect-targets.ts", "scripts/post.ts", "scripts/profile.ts"]
+  "include": ["scripts/**/*.ts"],
+  "exclude": ["scripts/**/*.test.ts"]
 }

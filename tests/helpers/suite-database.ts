@@ -176,7 +176,7 @@ export function pinSuiteDatabaseEnv(env: NodeJS.ProcessEnv = process.env): strin
   return url;
 }
 
-function postgresUnreachableError(url: string, cause: unknown): Error {
+export function postgresUnreachableError(url: string, cause: unknown): Error {
   const u = new URL(url.replace(/^postgres(ql)?:\/\//, "http://"));
   const role = u.username || "(default role)";
   const hint =
@@ -207,18 +207,6 @@ export async function ensureSuiteDatabase(url: string): Promise<void> {
     throw postgresUnreachableError(url, e);
   } finally {
     await admin.end();
-  }
-}
-
-export async function migrateSuiteDatabase(url: string): Promise<void> {
-  const { Store } = await import("../../apps/jeb/src/db.js");
-  const store = new Store(url);
-  try {
-    await store.migrate();
-  } catch (e) {
-    throw postgresUnreachableError(url, e);
-  } finally {
-    await store.close();
   }
 }
 
