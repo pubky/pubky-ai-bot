@@ -71,14 +71,36 @@ it.each([
   "scout-canary",
   "weekly",
   "projects",
+  "nlq",
   "--recover-legacy-post-ids",
 ])("rejects signing variables in %s before configuration or CLI side effects", async (role) => {
-  setRole(role);
-  if (role === "--recover-legacy-post-ids") process.argv.splice(2, 2, role);
-  // Invalid configuration stops the command safely even if the guard is removed.
-  process.env.JEB_WRITER_EPOCH = "invalid";
-  process.env.PUBKY_BOT_SECRET_KEY_HEX = "forbidden-test-value";
-  await expect(import("./main.js")).rejects.toThrow(/key material must not be present/);
+  for (const name of ["PUBKY_BOT_SECRET_KEY_HEX", "PUBKY_BOT_SECRET_KEY_FILE", "PUBKY_BOT_MNEMONIC"]) {
+    for (const value of ["", "forbidden-test-value"]) {
+      vi.resetModules();
+      setRole(role);
+      if (role === "--recover-legacy-post-ids") process.argv.splice(2, 2, role);
+      process.env.JEB_WRITER_EPOCH = "invalid";
+      process.env[name] = value;
+      await expect(import("./main.js")).rejects.toThrow(/key material must not be present/);
+    }
+  }
+});
+
+it.each([
+  { args: ["--role"], reason: "Missing" },
+  { args: ["--role", "ingest", "--role", "publish"], reason: "Repeated" },
+])("rejects malformed role flags before loading the default publisher", async ({ args, reason }) => {
+  setRole("ingest");
+  process.argv = [...process.argv.slice(0, 2), ...args];
+  await expect(import("./main.js")).rejects.toThrow(reason + " --role");
+});
+
+it.each(["dashboard", "ingest"])("rejects signing variables before running %s", async (script) => {
+  setRole("ingest");
+  process.env.PUBKY_BOT_SECRET_KEY_FILE = "";
+  delete process.env.DATABASE_URL;
+  const start = script === "ingest" ? import("../scripts/ingest.js") : import("../scripts/dashboard.js");
+  await expect(start).rejects.toThrow(/key material must not be present/);
 });
 
 it.each(["all", "publish", "tags"])("still requires a signing key for %s", async (role) => {
