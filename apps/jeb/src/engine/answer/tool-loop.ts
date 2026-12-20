@@ -48,7 +48,7 @@ export type ToolLoopSpec = {
   execute: (args: never) => Promise<unknown>;
 };
 
-type KnowledgeFailure = "knowledge_empty" | "knowledge_unavailable";
+export type KnowledgeFailure = "knowledge_empty" | "knowledge_unavailable";
 export type ToolLoopOutcome = "complete" | "deadline" | "budget" | KnowledgeFailure;
 
 /**
@@ -165,22 +165,23 @@ function composeReserveMs(timeouts: ToolLoopTimeouts, budgets: ToolLoopBudgets):
   return Math.min(timeouts.modelTimeoutMs * 2, Math.max(500, Math.floor(budget * 0.4)));
 }
 
-// Check the screened payload, since screening can remove the last usable passage.
-function knowledgeFailure(value: unknown): KnowledgeFailure | undefined {
+function usableKnowledgeChunk(chunk: unknown): boolean {
+  if (!chunk || typeof chunk !== "object" || !("content" in chunk) || typeof chunk.content !== "string") return false;
+  const text = chunk.content.replace(/\[(?:redacted|removed|filtered)\]|\.\.\.\[truncated\]/gi, "");
+  return /[\p{L}\p{N}]/u.test(text);
+}
+
+// A search with no matches differs from a search whose last passage was lost to screening.
+function knowledgeForModel(value: unknown): { value: unknown; failure?: KnowledgeFailure } {
   if (!value || typeof value !== "object" || "error" in value || !("chunks" in value) || !Array.isArray(value.chunks)) {
-    return "knowledge_unavailable";
+    return { value, failure: "knowledge_unavailable" };
   }
-  if (value.chunks.length === 0)
-    return "truncated" in value && value.truncated ? "knowledge_unavailable" : "knowledge_empty";
-  const usable = value.chunks.some(
-    (chunk: unknown) =>
-      chunk &&
-      typeof chunk === "object" &&
-      "content" in chunk &&
-      typeof chunk.content === "string" &&
-      chunk.content.replace(/\[(?:redacted|removed|filtered)\]|\.\.\.\[truncated\]/gi, "").trim(),
-  );
-  return usable ? undefined : "knowledge_unavailable";
+  if (value.chunks.length === 0) {
+    return { value, failure: "truncated" in value && value.truncated ? "knowledge_unavailable" : "knowledge_empty" };
+  }
+  const chunks = value.chunks.filter(usableKnowledgeChunk);
+  if (!chunks.length) return { value: { error: "knowledge unavailable" }, failure: "knowledge_unavailable" };
+  return { value: { ...value, chunks } };
 }
 
 function hasToolEvidence(result: unknown): boolean {
@@ -188,7 +189,7 @@ function hasToolEvidence(result: unknown): boolean {
   const value = result && typeof result === "object" && "output" in result ? result.output : result;
   if (typeof value === "string") return Boolean(value.trim());
   if (!value || typeof value !== "object" || "error" in value) return false;
-  if ("chunks" in value) return !knowledgeFailure(value);
+  if ("chunks" in value) return Array.isArray(value.chunks) && value.chunks.some(usableKnowledgeChunk);
   return Object.keys(value).length > 0;
 }
 
@@ -306,7 +307,13 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     registered[name] = tool({
       description: spec.description,
       inputSchema,
-      execute: (args) => wrap(name, spec.execute)(args as never),
+      execute: async (args) => {
+        const result = await wrap(name, spec.execute)(args as never);
+        // Optional calls are serialized into the next message by the SDK.
+        return name === opts.knowledgeFirst?.tool || opts.knowledgeTool?.(name)
+          ? knowledgeForModel(result).value
+          : result;
+      },
     });
   }
   const graphNames = new Set(opts.knowledgeFirst?.graphTools ?? []);
@@ -370,9 +377,9 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       firstModelStep = 1;
       const stepMs = Math.min(opts.timeouts.modelTimeoutMs, Math.max(1, remaining() - reserve));
       const toolCallId = "knowledge-first";
-      let value: unknown;
+      let screened: unknown;
       try {
-        value = await runWithStepTimeout(stepMs, input.abortSignal, (signal) =>
+        screened = await runWithStepTimeout(stepMs, input.abortSignal, (signal) =>
           wrap(route.tool, spec.execute, signal)(route.args as never),
         );
       } catch (e) {
@@ -382,7 +389,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       }
       if (input.abortSignal?.aborted) throw abortError();
       trace.push({ toolCalls: [{ name: route.tool, args: route.args }] });
-      const failure = knowledgeFailure(value);
+      const { value, failure } = knowledgeForModel(screened);
       if (failure) {
         trace.push({ knowledge: failure });
         return stoppedWithoutEvidence(failure);

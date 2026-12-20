@@ -856,7 +856,10 @@ export async function reasonOne(
       // before either tagging path. The publisher checks again before signing.
       const reasonScan = scanOutboundText(out.content);
       const tagsEnabled =
-        reasonScan.clean && (!persona || persona.capabilities.enabled.has("tags")) && !(await gates.stageOn("tags"));
+        !out.knowledgeFailure &&
+        reasonScan.clean &&
+        (!persona || persona.capabilities.enabled.has("tags")) &&
+        !(await gates.stageOn("tags"));
       const categories = tagsEnabled
         ? await composeReplyTags({
             cfg,
@@ -886,7 +889,7 @@ export async function reasonOne(
           personaSnapshot,
         ),
         sources: out.sources,
-        model: cfg.cannedReply ? "canned" : cfg.model,
+        model: out.knowledgeFailure ? null : cfg.cannedReply ? "canned" : cfg.model,
         tokens: out.tokens,
         latencyMs: Date.now() - started,
         voiceViolations: finalViolations,

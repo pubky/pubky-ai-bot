@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { createToolLoop, type ToolLoopSpec } from "./engine/answer/tool-loop.js";
+import { createToolLoop, type KnowledgeFailure, type ToolLoopSpec } from "./engine/answer/tool-loop.js";
 import type { Config } from "./config.js";
 import { composeReply, PUBKY_ONLY_ADDENDUM, systemPrompt } from "./compose.js";
 import type { ChainPost } from "./context.js";
@@ -107,6 +107,8 @@ export interface PhaseMs {
 
 export interface AnswerResult {
   intent: Intent;
+  /** A required lookup stopped the turn before answer generation. */
+  knowledgeFailure?: KnowledgeFailure;
   content: string | null;
   sources: string[];
   toolTrace: unknown[];
@@ -123,6 +125,10 @@ const ZERO_PHASE: PhaseMs = { knowledge: 0, tools: 0, model: 0, compose: 0 };
 
 const COMPOSE_FROM_EVIDENCE = "Compose from the evidence gathered so far; say what you could not check.";
 const DETERMINISTIC_COMPOSE = "I couldn't finish the answer. Please try again.";
+const KNOWLEDGE_REPLIES: Record<KnowledgeFailure, string> = {
+  knowledge_empty: "I couldn't find a matching source. Could you rephrase the question?",
+  knowledge_unavailable: "I couldn't check my sources right now. Please try again later.",
+};
 
 function abortError(): Error {
   return Object.assign(new Error("aborted"), { name: "AbortError" });
@@ -609,24 +615,21 @@ export async function answerMention(
     if (result.budgetExhausted) {
       log.warn({ budget_exhausted: true }, "answer budget exhausted; composing from evidence");
     }
-    const knowledgeFallback =
-      result.outcome === "knowledge_empty"
-        ? "I couldn't find a matching source. Could you rephrase the question?"
-        : result.outcome === "knowledge_unavailable"
-          ? "I couldn't check my sources right now. Please try again later."
-          : undefined;
-    const replyText = knowledgeFallback ?? result.text;
+    const knowledgeFailure =
+      result.outcome === "knowledge_empty" || result.outcome === "knowledge_unavailable" ? result.outcome : undefined;
+    const replyText = knowledgeFailure ? KNOWLEDGE_REPLIES[knowledgeFailure] : result.text;
     if (!replyText && !result.hasEvidence) throw new Error("no evidence and no text");
     const composeStarted = Date.now();
     // Keep the original thread for audit, but never cite the question as proof of its answer.
-    const composed = composeReply(replyText, modes, knowledgeFallback ? [] : sources, {
+    const composed = composeReply(replyText, modes, knowledgeFailure ? [] : sources, {
       quotaPrefix,
       longFormFooter: persona?.longFormFooter,
     });
     const composeMs = Date.now() - composeStarted;
-    const modelMs = Math.max(0, genMs - result.knowledgeMs - result.toolsMs);
+    const modelMs = knowledgeFailure ? 0 : Math.max(0, genMs - result.knowledgeMs - result.toolsMs);
     return {
       intent,
+      knowledgeFailure,
       content: composed.content,
       sources,
       toolTrace: [
@@ -647,7 +650,9 @@ export async function answerMention(
       ],
       tokens: result.tokens,
       visualUsageTokens: result.imageCallTokens,
-      violations: composed.violations,
+      violations: knowledgeFailure
+        ? composed.violations.filter((v) => v.rule !== "length_target")
+        : composed.violations,
       phaseMs: { knowledge: result.knowledgeMs, tools: result.toolsMs, model: modelMs, compose: composeMs },
       visualReservation,
       interactionPostUris: explicitInteractionUrisFromAnswer(replyText),

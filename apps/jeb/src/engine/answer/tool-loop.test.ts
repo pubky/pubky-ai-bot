@@ -1,4 +1,4 @@
-import { startFakeOpenAI } from "../../../../../tests/fake-openai.js";
+import { completionJson, startFakeOpenAI } from "../../../../../tests/fake-openai.js";
 import { createOpenAICompatibleBrain } from "@pubky/bot-kit/brain/openai-compatible";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -183,6 +183,7 @@ describe("createToolLoop", () => {
     ["no tool result", []],
     ["SDK-wrapped failure", [{ output: { error: "unavailable" } }]],
     ["SDK-wrapped empty knowledge", [{ output: { chunks: [] } }]],
+    ["SDK-wrapped formatting residue", [{ output: { chunks: [{ content: "> [removed]." }] } }]],
   ])("still tries to compose after %s without claiming evidence", async (_, toolResults) => {
     const loop = createToolLoop({
       model: {
@@ -205,6 +206,54 @@ describe("createToolLoop", () => {
     });
     expect(await loop.run({ prompt: "inspect" })).toMatchObject({ text: "recovered", hasEvidence: false });
   });
+
+  it.each([
+    ["residue only", [], false],
+    ["mixed passages", [{ content: "復元" }], true],
+  ] as const)(
+    "filters optional knowledge before the SDK sends the next request with %s",
+    async (_, valid, hasEvidence) => {
+      const fake = await startFakeOpenAI({
+        handler: (n) => ({
+          json:
+            n === 1
+              ? completionJson("", {
+                  toolCalls: [
+                    {
+                      id: "k1",
+                      type: "function",
+                      function: { name: "search_knowledge", arguments: '{"query":"help"}' },
+                    },
+                  ],
+                })
+              : completionJson("done"),
+        }),
+      });
+      try {
+        const loop = createToolLoop({
+          model: createOpenAICompatibleBrain({ model: "gpt-4o-mini", apiKey: "sk-test", baseUrl: fake.url }),
+          tools: { search_knowledge: knowledgeSpec([]) },
+          screen: () => ({
+            value: { chunks: [{ content: "> [removed].", source_url: "discarded-url" }, ...valid] },
+            flags: [],
+          }),
+          knowledgeTool: (name) => name === "search_knowledge",
+          compose,
+          timeouts: { modelTimeoutMs: 5_000 },
+          budgets: { answerBudgetMs: 30_000, toolMaxSteps: 2 },
+        });
+        const result = await loop.run({ prompt: "help" });
+        expect(result).toMatchObject({ text: "done", hasEvidence });
+        expect(fake.bodies).toHaveLength(2);
+        const expected = hasEvidence ? { chunks: valid } : { error: "knowledge unavailable" };
+        expect(fake.bodies[1].messages).toContainEqual(
+          expect.objectContaining({ role: "tool", content: JSON.stringify(expected) }),
+        );
+      } finally {
+        await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+      }
+    },
+  );
 
   it("distinguishes a reported zero from missing usage", async () => {
     const loop = createToolLoop({
@@ -339,6 +388,7 @@ describe("knowledge-first routing", () => {
       "knowledge_unavailable",
     ],
     ["blank content", { chunks: [null, { content: "  " }] }, "knowledge_unavailable"],
+    ["punctuation only", { chunks: [{ content: "…?! —" }] }, "knowledge_unavailable"],
     ["only a URL", { chunks: [{ source_url: "https://example.org" }] }, "knowledge_unavailable"],
     ["error with chunks", { error: "failure", chunks: [{ content: "ignored" }] }, "knowledge_unavailable"],
   ] as const)("stops before generation and compose for a screened %s result", async (_, value, outcome) => {
@@ -363,6 +413,41 @@ describe("knowledge-first routing", () => {
     expect(result).toMatchObject({ text: "", hasEvidence: false, tokens: 0, budgetExhausted: false, outcome });
     expect(result.toolTrace).toContainEqual({ knowledge: outcome });
     expect(JSON.stringify(result)).not.toMatch(/private failure|budget_exhausted/);
+  });
+
+  it("keeps only usable Unicode passages for forced knowledge and the compose retry", async () => {
+    const requests: string[] = [];
+    const generate: ToolLoopGenerate = async ({ messages }) => {
+      requests.push(JSON.stringify(messages));
+      return textResult(requests.length === 1 ? "" : "done");
+    };
+    const loop = createToolLoop({
+      model: { generate, temperature: 1 },
+      tools: { search_knowledge: knowledgeSpec([]) },
+      screen: () => ({
+        value: {
+          chunks: [
+            { content: "[filtered] [removed].", source_url: "discarded-url" },
+            { content: "復元", source_url: "kept-url" },
+            { content: "١٢٣" },
+          ],
+        },
+        flags: [],
+      }),
+      compose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 1 },
+      knowledgeFirst: route(false, "How does recovery work?"),
+    });
+    const result = await loop.run({ prompt: "How does recovery work?" });
+    expect(result).toMatchObject({ text: "done", hasEvidence: true });
+    expect(requests).toHaveLength(2);
+    for (const request of requests) {
+      expect(request).toContain("復元");
+      expect(request).toContain("kept-url");
+      expect(request).toContain("١٢٣");
+      expect(request).not.toMatch(/\[removed\]|discarded-url/);
+    }
   });
 
   it("calls search_knowledge before a topic-brief and tag-landscape answer", async () => {

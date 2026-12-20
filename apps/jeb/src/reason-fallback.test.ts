@@ -6,6 +6,7 @@ import type { Config } from "./config.js";
 import { Store } from "./db.js";
 import { FALLBACK_KIND } from "./fallback.js";
 import { InjectionDetector } from "./injection-detector.js";
+import type { SearchKnowledgeResult } from "./knowledge/tool.js";
 import { Nexus } from "./nexus.js";
 import {
   queueReapedTimeoutFallback,
@@ -13,7 +14,8 @@ import {
   reapDeadlineFallbacks,
   replacePostIdFromWorkPayload,
 } from "./reason.js";
-import { startFakeOpenAI } from "../../../tests/fake-openai.js";
+import * as tags from "./tags-propose.js";
+import { completionJson, startFakeOpenAI } from "../../../tests/fake-openai.js";
 import type { PostView } from "./types.js";
 
 const USER = "1111111111111111111111111111111111111111111111111111";
@@ -158,19 +160,22 @@ describe("guaranteed fallback reply", () => {
     }
   });
 
-  async function runModelFailure(id: string, status: number, extra: Partial<Config>, searchResult = matchingSource()) {
+  async function runModelReply(id: string, status: number, extra: Partial<Config>, searchResult = matchingSource()) {
     stubSearch(searchResult);
     const uri = post(USER, id);
     const leaf = view(USER, id, `what is pubky ${BOT}`);
     const fake = await startFakeOpenAI({
       handler: () => ({
         status,
-        json: {
-          error: {
-            message: status === 401 ? "bad key" : "overloaded",
-            type: status === 401 ? "invalid_authentication_error" : "engine_overloaded_error",
-          },
-        },
+        json:
+          status === 200
+            ? completionJson("A grounded answer.")
+            : {
+                error: {
+                  message: status === 401 ? "bad key" : "overloaded",
+                  type: status === 401 ? "invalid_authentication_error" : "engine_overloaded_error",
+                },
+              },
       }),
     });
     const { server, url } = await listen((u, res) => {
@@ -199,15 +204,26 @@ describe("guaranteed fallback reply", () => {
         BOT,
         job,
       );
-      const pubs = await store.pool.query<{ content: string }>(
-        `SELECT content FROM publish_requests WHERE mention_key = $1 AND status IN ('queued', 'retry', 'publishing', 'published')`,
+      const pubs = await store.pool.query<{
+        content: string;
+        categories: string[];
+        model: string | null;
+        tokens: number | null;
+        phase_ms: unknown;
+        voice_violations: unknown[];
+        tool_trace: unknown[];
+        quota_notice: string | null;
+      }>(
+        `SELECT p.content, p.categories, e.model, e.tokens, e.phase_ms, e.voice_violations, e.tool_trace, e.quota_notice
+           FROM publish_requests p JOIN evidence e ON e.id = p.evidence_id
+          WHERE p.mention_key = $1 AND p.status IN ('queued', 'retry', 'publishing', 'published')`,
         [uri],
       );
       // The weekly feedback classifier calls the model (without tools) before the answer does.
       return {
         models: fake.bodies.filter((b) => Boolean(b.tools)).map((b) => b.model),
         pubs: pubs.rows.length,
-        content: pubs.rows[0]?.content,
+        reply: pubs.rows[0],
         reason: (await store.get(uri))?.fallback_reason,
       };
     } finally {
@@ -216,38 +232,73 @@ describe("guaranteed fallback reply", () => {
     }
   }
 
-  it("queues only the safe reply when required Knowledge is unavailable", async () => {
-    const out = await runModelFailure(
-      "FALLBACKKNOW1",
-      429,
-      { modelFallback: "kimi-k3" },
-      {
-        error: "knowledge unavailable",
-        reason: "private error",
-      },
+  it.each([
+    ["knowledge_unavailable", { error: "knowledge unavailable", reason: "private error" }, "couldn't check my sources"],
+    ["knowledge_empty", { chunks: [], truncated: false }, "couldn't find a matching source"],
+  ] satisfies Array<[string, SearchKnowledgeResult, string]>)(
+    "queues one fixed reply without proposing or applying tags on %s",
+    async (failure, search, message) => {
+      // Vitest skips modelProposeTags, so observe both tag boundaries directly.
+      const propose = vi.spyOn(tags, "composeReplyTags").mockResolvedValue(["recovery"]);
+      const enqueue = vi.spyOn(tags, "enqueueAnsweredArtifactTags").mockResolvedValue(undefined);
+      const out = await runModelReply(
+        "FALLBACKKNOW1",
+        429,
+        { modelFallback: "kimi-k3", maxTurnsPerUserPerThread: 1 },
+        search,
+      );
+      expect(out.models).toEqual([]);
+      expect(propose).not.toHaveBeenCalled();
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(out.pubs).toBe(1);
+      expect(out.reply?.content).toContain(message);
+      expect(out.reply?.content).toContain("last reply to you in this thread");
+      expect(out.reply?.content).not.toContain("private error");
+      expect(out.reply).toMatchObject({
+        categories: [],
+        model: null,
+        tokens: 0,
+        phase_ms: { model: 0 },
+        voice_violations: [],
+        quota_notice: "user_turn_cap",
+      });
+      expect(out.reply?.tool_trace).toContainEqual({ knowledge: failure });
+      expect(out.reason).toBeNull();
+    },
+  );
+
+  it("keeps model attribution and both tagging paths for a grounded answer", async () => {
+    const propose = vi.spyOn(tags, "composeReplyTags").mockResolvedValue(["recovery"]);
+    const enqueue = vi.spyOn(tags, "enqueueAnsweredArtifactTags").mockResolvedValue(undefined);
+    const out = await runModelReply("FALLBACKKNOW2", 200, {});
+    expect(out.models).toEqual(["gpt-4o-mini"]);
+    expect(out.reply).toMatchObject({ content: "A grounded answer.", model: "gpt-4o-mini", categories: ["recovery"] });
+    expect(out.reply?.voice_violations).toContainEqual(expect.objectContaining({ rule: "length_target" }));
+    expect(propose).toHaveBeenCalledOnce();
+    expect(enqueue).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        targetUri: post(USER, "FALLBACKKNOW2"),
+        labels: ["recovery"],
+      }),
     );
-    expect(out.models).toEqual([]);
-    expect(out.pubs).toBe(1);
-    expect(out.content).toContain("couldn't check my sources");
-    expect(out.content).not.toContain("private error");
-    expect(out.reason).toBeNull();
   });
 
   it("primary and fallback both 429: one primary+fallback pair, then exactly one canned reply", async () => {
-    const out = await runModelFailure("FALLBACK42901", 429, { model: "kimi-k3.1-pro", modelFallback: "kimi-k3" });
+    const out = await runModelReply("FALLBACK42901", 429, { model: "kimi-k3.1-pro", modelFallback: "kimi-k3" });
     expect(out.models).toEqual(["kimi-k3.1-pro", "kimi-k3"]);
     expect(out.pubs).toBe(1);
     expect(out.reason).toBe("model_error");
   });
 
   it("401 with a fallback configured: one request, no fallback, no whole-answer retry", async () => {
-    const out = await runModelFailure("FALLBACK40101", 401, { model: "kimi-k3.1-pro", modelFallback: "kimi-k3" });
+    const out = await runModelReply("FALLBACK40101", 401, { model: "kimi-k3.1-pro", modelFallback: "kimi-k3" });
     expect(out.models).toEqual(["kimi-k3.1-pro"]);
     expect(out.pubs).toBe(1);
   });
 
   it("without a fallback the existing whole-answer retry is unchanged", async () => {
-    const out = await runModelFailure("FALLBACK42902", 429, { model: "kimi-k3.1-pro" });
+    const out = await runModelReply("FALLBACK42902", 429, { model: "kimi-k3.1-pro" });
     expect(out.models).toEqual(["kimi-k3.1-pro", "kimi-k3.1-pro"]);
     expect(out.pubs).toBe(1);
   });
