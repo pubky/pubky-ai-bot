@@ -13,6 +13,11 @@ it("accepts a Docker-only Node update and rejects partial updates and a new majo
     mkdirSync(join(cwd, "scripts"));
     mkdirSync(join(cwd, "tests/docker"), { recursive: true });
     for (const file of [helper, validator, ".nvmrc", "package.json"]) copyFileSync(file, join(cwd, file));
+    const { workspaces } = JSON.parse(readFileSync("package.json", "utf8")) as { workspaces: string[] };
+    for (const dir of workspaces) {
+      mkdirSync(join(cwd, dir), { recursive: true });
+      copyFileSync(join(dir, "package.json"), join(cwd, dir, "package.json"));
+    }
 
     const current = execFileSync("bash", [helper], { encoding: "utf8" }).trim();
     const [major, minor, patch] = current.split(".").map(Number);

@@ -17,7 +17,8 @@ const schemasSource = join(packagesRoot, "pubchi-schemas", "src");
 const schemasEntry = join(schemasSource, "index.ts");
 const rootSource = resolve("src");
 const pubchiSource = join(appsRoot, "pubchi", "src");
-const contractAdapter = join(appsRoot, "jeb", "src", "contract-adapter.ts");
+const jebSource = join(appsRoot, "jeb", "src");
+const contractAdapter = join(jebSource, "contract-adapter.ts");
 const cliEntries = ["@pubky/pubchi/runtime", "@pubky/pubchi/migrate", "@pubky/jeb/runtime"];
 const kitPackage = "@pubky/bot-kit";
 const kitSource = join(packagesRoot, "bot-kit", "src");
@@ -34,6 +35,14 @@ for (const [key, target] of Object.entries(kitManifest.exports)) {
 }
 
 const generatedDirs = new Set(["node_modules", "dist", "dist-contract", "coverage", ".cache", ".prove-emit"]);
+const testFile = /\.(?:test|spec)\.[^.]+$/;
+const sharedTestFiles = new Set([
+  resolve("tests/fake-openai.ts"),
+  resolve("tests/helpers/fresh-database.ts"),
+  resolve("tests/helpers/import-specs.ts"),
+  resolve("tests/helpers/probe-persona.ts"),
+  resolve("tests/helpers/suite-database.ts"),
+]);
 
 async function sourceFiles(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -42,7 +51,7 @@ async function sourceFiles(directory: string): Promise<string[]> {
       const entryPath = join(directory, entry.name);
       if (entry.isDirectory()) return generatedDirs.has(entry.name) ? [] : sourceFiles(entryPath);
       if (!/\.(?:c|m)?(?:j|t)sx?$/.test(entry.name)) return [];
-      if (/\.(?:test|spec)\.[^.]+$|\.d\.[cm]?ts$/.test(entry.name)) return [];
+      if (/\.d\.[cm]?ts$/.test(entry.name)) return [];
       return [entryPath];
     }),
   );
@@ -65,11 +74,15 @@ function isAbsoluteOrUrl(spec: string): boolean {
 function violatesPackageBoundary(file: string, spec: string): boolean {
   const pubchi = file.startsWith(pubchiSource + sep);
   const app = file.startsWith(rootSource + sep) || file.startsWith(appsRoot + sep);
+  const test = testFile.test(file);
+  // The root CLI tests exercise the same public entry points as main.ts.
+  if (test && file.startsWith(rootSource + sep) && cliEntries.includes(spec)) return false;
   // The contract harness spawns Jeb through the workspace's public runtime.
   if (file === contractAdapter && spec === "@pubky/jeb/runtime") return false;
   if (cliEntries.includes(spec)) return file !== join(rootSource, "main.ts");
   if ([rootPackage, "jeb"].includes(spec.split("/")[0])) return true;
   if (spec === schemasPackage) return !pubchi;
+  if (test && kitEntries.has(spec)) return !app && !file.startsWith(kitSource + sep);
   // The root barrel would pull local knowledge and embedding code into Pubchi.
   if (kitEntries.has(spec)) return pubchi ? spec === kitPackage : !app;
   if (spec.startsWith("@pubky/") || isAbsoluteOrUrl(spec)) return true;
@@ -81,11 +94,39 @@ function violatesPackageBoundary(file: string, spec: string): boolean {
   if (!ownSource) return true;
   const target = resolve(dirname(file), spec);
   const realTarget = sourceTarget(target) ?? target;
+  if (test) {
+    if (sharedTestFiles.has(realTarget)) return false;
+    if (ownSource === jebSource && realTarget === resolve("tests/helpers/knowledge-search.ts")) return false;
+    // Only Jeb and the root CLI have tests for the repository's operator scripts.
+    if (ownSource === rootSource || ownSource === jebSource) {
+      if (realTarget.startsWith(resolve("scripts") + sep)) return false;
+    }
+  }
   const withinSource = (path: string) => path === ownSource || path.startsWith(ownSource + sep);
   return !withinSource(target) || !withinSource(realTarget);
 }
 
 describe("package import boundaries", () => {
+  it("allows shared test helpers but keeps cross-app tests in tests/integration", () => {
+    const test = join(pubchiSource, "infrastructure/database/pubchi-migrator.test.ts");
+    expect(violatesPackageBoundary(test, "../../../../../tests/helpers/suite-database.js")).toBe(false);
+    expect(violatesPackageBoundary(test, "../../../../../tests/helpers/fresh-database.ts")).toBe(false);
+    expect(violatesPackageBoundary(test, "../../../../jeb/src/infrastructure/database/migrator.js")).toBe(true);
+    expect(violatesPackageBoundary(test, "@pubky/jeb/runtime")).toBe(true);
+    expect(violatesPackageBoundary(test, "../../../../../tests/integration/migration-manifests.test.js")).toBe(true);
+    expect(
+      violatesPackageBoundary(test.replace(".test.ts", ".ts"), "../../../../../tests/helpers/suite-database.js"),
+    ).toBe(true);
+  });
+
+  it("allows the knowledge search helper only in Jeb tests", () => {
+    const helper = "../../../tests/helpers/knowledge-search.ts";
+    expect(violatesPackageBoundary(join(jebSource, "search.test.ts"), helper)).toBe(false);
+    expect(violatesPackageBoundary(join(jebSource, "search.ts"), helper)).toBe(true);
+    expect(violatesPackageBoundary(join(pubchiSource, "search.test.ts"), helper)).toBe(true);
+    expect(violatesPackageBoundary(join(kitSource, "search.test.ts"), helper)).toBe(true);
+  });
+
   it("rejects paths back into app source at any package depth", () => {
     const file = join(packagesRoot, "bot-kit", "src", "feature.ts");
     const nested = join(pubchiSource, "tools", "search.ts");
@@ -204,7 +245,7 @@ describe("package import boundaries", () => {
     expect(violatesPackageBoundary(schemasEntry, "../../bot-kit/src/security/keys.js")).toBe(true);
   });
 
-  it("keeps package source independent from the app root and unapproved package imports", async () => {
+  it("checks package imports in both production and test sources", async () => {
     const violations: string[] = [];
     expect(sourceRoots).toContain(pubchiSource);
     for (const root of sourceRoots) {

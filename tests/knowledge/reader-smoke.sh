@@ -74,6 +74,7 @@ fi
 
 token=local-only-knowledge-reader-smoke-test
 api=$(docker run -d --network "$network" --network-alias knowledge --read-only --tmpfs /tmp \
+  --health-interval 1s --health-retries 1 \
   -e DATABASE_URL=postgres://knowledge_reader@db/jeb -e PUBCHI_KNOWLEDGE_TOKEN="$token" \
   -e JEB_KNOWLEDGE_PRIVATE_HOST=knowledge "$reader")
 probe() {
@@ -82,11 +83,25 @@ probe() {
     if (r.status !== $1) throw new Error('Expected /readyz $1, got ' + r.status);
   "
 }
-for _ in {1..30}; do
-  if probe 200 2>/dev/null; then break; fi
-  sleep 1
-done
+# Exercise the image's own HEALTHCHECK command, including recovery after privilege drift.
+wait_for_health() {
+  local expected=$1
+  for _ in {1..30}; do
+    if [[ $(docker inspect --format '{{.State.Health.Status}}' "$api") == "$expected" ]]; then return; fi
+    sleep 1
+  done
+  echo "Knowledge container did not become $expected" >&2
+  docker inspect --format '{{json .State.Health}}' "$api" >&2
+  return 1
+}
+wait_for_health healthy
 probe 200
+sql -c 'GRANT UPDATE ON knowledge_chunks TO knowledge_reader'
+probe 503
+wait_for_health unhealthy
+sql -c 'REVOKE UPDATE ON knowledge_chunks FROM knowledge_reader'
+probe 200
+wait_for_health healthy
 docker run --rm -i --network "$network" --entrypoint node -e PUBCHI_KNOWLEDGE_TOKEN="$token" \
   "$jeb" --input-type=module <<'JS'
 import assert from "node:assert/strict";
@@ -123,7 +138,6 @@ check_grant_option 'SELECT (content) ON knowledge_chunks'
 if [[ "$major" == 17 ]]; then
   check_grant 'MAINTAIN ON knowledge_documents' knowledge_reader
 fi
-check_grant 'UPDATE ON knowledge_chunks' knowledge_reader
 check_grant 'USAGE ON SEQUENCE knowledge_chunks_id_seq' knowledge_reader
 check_grant 'SELECT ON SEQUENCE knowledge_documents_id_seq' PUBLIC
 check_grant 'UPDATE ON SEQUENCE other.seq' PUBLIC

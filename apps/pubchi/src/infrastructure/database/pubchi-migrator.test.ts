@@ -4,7 +4,6 @@ import path from "node:path";
 import type pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { withFreshDatabase } from "../../../../../tests/helpers/fresh-database.js";
-import { DatabaseMigrator } from "../../../../jeb/src/infrastructure/database/migrator.js";
 import { PubchiMigrator, type PubchiMigration } from "./pubchi-migrator.js";
 
 type LedgerRow = Pick<PubchiMigration, "version" | "filename" | "checksum">;
@@ -197,13 +196,6 @@ describe("Pubchi migration manifest", () => {
     } finally {
       await rm(migrationsPath, { recursive: true, force: true });
     }
-  });
-
-  it("leaves the normal Jeb migrator on the historical migration directory", async () => {
-    const migrator = new DatabaseMigrator({ query: vi.fn<MigrationQuery>() } as never);
-    const filenames = (await migrator.loadMigrations()).map((migration) => migration.filename);
-    expect(filenames).toContain("020_knowledge.sql");
-    expect(filenames).not.toContain("001_pubchi_foundation.sql");
   });
 
   it("applies the packaged manifest so scout_queries has the 030 columns and indexes", async () => {

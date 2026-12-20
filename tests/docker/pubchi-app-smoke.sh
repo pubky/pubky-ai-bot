@@ -4,7 +4,13 @@
 # Docker keeps the pulled Postgres and testnet images and the pubchi-app-npm BuildKit cache for later runs.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-app_rev=d3b382b1361559aabc631461b5ea5bfded2aa890
+# PR checks use the pinned signer. The independent compatibility workflow supplies an upstream commit.
+app_rev=${PUBCHI_APP_REV:-d3b382b1361559aabc631461b5ea5bfded2aa890}
+if [[ ! $app_rev =~ ^[0-9a-f]{40}$ ]]; then
+  echo 'PUBCHI_APP_REV must be a full commit SHA' >&2
+  exit 1
+fi
+echo "Checking Pubchi with pubky/pubky-app@$app_rev"
 testnet_image=synonymsoft/homeserver-testnet:v0.18.0@sha256:ad78b50665a47bb381a3c3168d7ef9cfd36db5da327b66aa3e59d0338ad25457
 postgres_image=postgres:16@sha256:f9a7b9ebf6f56201f949db745e47bc423c0f0f8294bafe991cc10bf74b029657
 tmp=$(mktemp -d)
