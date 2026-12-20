@@ -252,10 +252,6 @@ retrieval disabled. It includes these services.
   `reason` and `publish` containers wait for the job to succeed. Compose
   defaults to the local owner URL. Supply all three worker URL overrides to
   exercise restricted grants. Only `publish` receives the admin settings.
-  On a fresh volume, first run `docker compose up -d --wait postgres` and
-  `docker compose run --rm jeb-migrate`. Provision the three logins and apply
-  the [worker grants](#separate-jeb-database-roles) to the migrated database.
-  Then set all three worker URLs and start `docker compose up -d ingest reason publish`.
 - One-shot `pubchi-migrate` (waiting for `pubchi-postgres: service_healthy`)
   followed by `pubchi` (waiting for `pubchi-postgres: service_healthy` and
   `pubchi-migrate: service_completed_successfully`), bound on `127.0.0.1:3015`. Compose defaults
@@ -264,6 +260,16 @@ retrieval disabled. It includes these services.
 
 Start and wait for both databases with
 `docker compose up -d --wait postgres pubchi-postgres`.
+
+### Restricted Jeb logins on a fresh volume
+
+Leave `JEB_DB_URL_INGEST`, `JEB_DB_URL_REASON` and `JEB_DB_URL_PUBLISH` unset
+until you have provisioned all three logins.
+
+1. Run `docker compose up -d --wait postgres` and `docker compose run --rm jeb-migrate`.
+2. Provision the logins and apply the [worker grants](#separate-jeb-database-roles)
+   to the migrated database.
+3. Set all three worker URLs and run `docker compose up -d ingest reason publish`.
 
 ### Optional Knowledge profile
 
