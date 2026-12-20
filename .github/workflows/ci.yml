@@ -28,6 +28,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Check workflow and shell scripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          archive="$RUNNER_TEMP/actionlint.tar.gz"
+          gh release download v1.7.12 --repo rhysd/actionlint --pattern actionlint_1.7.12_linux_amd64.tar.gz --output "$archive"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $archive" | sha256sum -c -
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint"
+          git ls-files -z '*.sh' | xargs -0 shellcheck
       - name: Read the Node version from Dockerfile
         run: bash scripts/node-version.sh > "$RUNNER_TEMP/node-version"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -35,6 +45,7 @@ jobs:
           node-version-file: ${{ runner.temp }}/node-version
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - run: npm run content:check
       - run: npm run typecheck:standalone
       - name: Check workspace dependencies and standalone schema consumer
         run: npm run check:workspaces
@@ -48,7 +59,6 @@ jobs:
             BASE_SHA=origin/main
           fi
           npm run quality:changed -- "$BASE_SHA"
-      - run: npm run content:check
 
   verify:
     # Ubuntu 24.04 includes the PostgreSQL 16 clients for the restore test.
@@ -75,6 +85,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Read the Node version from Dockerfile
         run: bash scripts/node-version.sh > "$RUNNER_TEMP/node-version"
@@ -88,9 +100,6 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Build
-        run: npm run build
-
       - name: Create test databases
         run: >-
           node -e "import('pg').then(async ({ default: pg }) => {
@@ -100,6 +109,12 @@ jobs:
             await c.query('CREATE DATABASE jeb_restart_test');
             await c.end();
           })"
+
+      - name: Load Vitest on a clean checkout
+        run: npx vitest run scripts/build-targets.test.ts
+
+      - name: Build
+        run: npm run build
 
       - name: Verify Jeb publisher recovery after a process restart
         env:
@@ -124,9 +139,11 @@ jobs:
 
   pubchi-smoke:
     name: Pubchi migration and App-signed request
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Run the packaged service on a disposable testnet
         run: bash tests/docker/pubchi-app-smoke.sh
