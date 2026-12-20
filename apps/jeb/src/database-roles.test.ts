@@ -219,6 +219,7 @@ async function verifyPublisherCollections(writer: Store, setup: pg.Client, bot: 
   expect(await writer.listCollectionItemUris("pubky-explained")).toEqual([uri]);
 }
 
+// Allow for cold CI runners running real migration, restore and worker processes.
 it("runs the keyless job as owner and completes a queue cycle with three restricted logins", async () => {
   const id = `jeb_roles_${randomBytes(6).toString("hex")}`;
   const [owner, ingest, reason, publish] = ["owner", "ingest", "reason", "publish"].map((suffix) => `${id}_${suffix}`);
@@ -359,13 +360,36 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
       for (const role of ["ingest", "reason", "publish"]) {
         expect(ready).toContain(`PASS  jeb ${role} runtime login and grants`);
       }
+      // The shell and the connection checks are exercised above and below.
+      // For each ACL variant run just the production SQL as all three real
+      // logins, without repeating the operator's full handoff preflight.
+      const verifyWorkerGrants = async (expected: "ok" | "privilege_excessive") => {
+        const results = await Promise.all(
+          Object.entries({ ingest, reason, publish }).map(async ([role, login]) => {
+            const { stdout } = await promisify(execFile)(
+              "psql",
+              ["-XwAtq", "-v", "ON_ERROR_STOP=1", "-v", `worker=${role}`, "-f", "ops/sql/preflight-jeb-runtime.sql"],
+              {
+                env: {
+                  PATH: process.env.PATH,
+                  PGHOST: connection.hostname,
+                  PGPORT: connection.port || "5432",
+                  PGDATABASE: id,
+                  PGUSER: login,
+                  PGPASSWORD: password,
+                },
+                timeout: 10_000,
+              },
+            );
+            return [role, stdout.trim()];
+          }),
+        );
+        expect(Object.fromEntries(results)).toEqual({ ingest: expected, reason: expected, publish: expected });
+      };
       // PUBLIC must not duplicate even a read granted directly to every login.
       for (const read of ["SELECT ON public.switches", "SELECT (id, filename) ON public.migrations"]) {
         await setup.query(`GRANT ${read} TO PUBLIC`);
-        const duplicate = preflight(split, 1);
-        for (const role of ["ingest", "reason", "publish"]) {
-          expect(duplicate).toContain(`FAIL  jeb ${role} runtime login (privilege_excessive)`);
-        }
+        await verifyWorkerGrants("privilege_excessive");
         await setup.query(`REVOKE ${read} FROM PUBLIC`);
       }
       // Each login has a different grant outside the worker policy.
@@ -376,16 +400,13 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
         GRANT SELECT ON extra.switches TO ${reason};
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ${publish};
       `);
-      const excessive = preflight(split, 1);
-      for (const role of ["ingest", "reason", "publish"]) {
-        expect(excessive).toContain(`FAIL  jeb ${role} runtime login (privilege_excessive)`);
-      }
+      await verifyWorkerGrants("privilege_excessive");
       await setup.query(`
         DROP TABLE extra.switches;
         DROP SCHEMA extra;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM ${publish};
       `);
-      preflight(split, 0);
+      await verifyWorkerGrants("ok");
       await setup.query("GRANT UPDATE ON public.switches TO PUBLIC");
       expect(() => grant()).toThrow(/PUBLIC grants/);
       await setup.query("REVOKE UPDATE ON public.switches FROM PUBLIC");
@@ -558,4 +579,4 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
     for (const role of roles) await admin.query(`DROP ROLE ${role}`);
     await admin.end();
   }
-}, 30_000);
+}, 60_000);
