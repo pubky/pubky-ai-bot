@@ -61,6 +61,8 @@
     "drafts": "tsx src/main.ts --role drafts",
     "prepubchi": "npm run build:workspaces",
     "pubchi": "npm run start --workspace @pubky/pubchi --",
+    "prejeb-migrate": "npm run build:jeb",
+    "jeb-migrate": "node apps/jeb/dist/jeb-main.js --role jeb-migrate",
     "prepubchi-migrate": "npm run build:workspaces",
     "pubchi-migrate": "npm run migrate --workspace @pubky/pubchi --",
     "precost-bounds": "npm run build:shared",

@@ -43,15 +43,31 @@ export class DatabaseMigrator {
     return [...(await this.appliedFilenames()).keys()];
   }
 
-  /** Read-only readiness check for roles that must never execute DDL. */
-  async allMigrationsApplied(): Promise<boolean> {
+  private async existingLedger(): Promise<Map<number, string>> {
     const table = await this.pool.query<{ table_name: string | null }>(
       "SELECT to_regclass('public.migrations')::text AS table_name",
     );
-    if (!table.rows[0]?.table_name) return false;
-    const applied = await this.appliedFilenames();
+    return table.rows[0]?.table_name ? this.appliedFilenames() : new Map();
+  }
+
+  /** Read-only readiness check for roles that must never execute DDL. */
+  async allMigrationsApplied(): Promise<boolean> {
+    const applied = await this.existingLedger();
+    if (!applied.size) return false;
     const all = await this.loadMigrations();
-    return all.every(({ id, filename }) => applied.get(id) === filename);
+    return applied.size === all.length && all.every(({ id, filename }) => applied.get(id) === filename);
+  }
+
+  /** Existing single-URL deployments migrate on boot. Supervised workers and
+   * externally migrated deployments can only verify the packaged ledger. */
+  async prepareRuntime(botPk?: string, checkPublisher?: (lock: pg.PoolClient) => Promise<void>): Promise<void> {
+    if (process.env.JEB_SKIP_MIGRATIONS !== "1") {
+      await this.runMigrations(botPk, checkPublisher);
+    } else if (!(await this.allMigrationsApplied())) {
+      throw new Error(
+        "Jeb migration ledger does not match this release. Check DATABASE_URL and run --role jeb-migrate.",
+      );
+    }
   }
 
   async loadMigrations(): Promise<Migration[]> {
@@ -136,17 +152,19 @@ export class DatabaseMigrator {
         "Legacy mentions schema detected. Use a separate Jeb database and preserve the original database.",
       );
     }
-    await this.createMigrationsTable();
-    const applied = await this.appliedFilenames();
+    // Reject a newer or divergent ledger before any DDL, legacy cleanup or
+    // grant repair. Every recorded ID and filename must belong to this release.
+    const applied = await this.existingLedger();
     const all = await this.loadMigrations();
-    // Branches may independently allocate the same ID. Never accept the
-    // other branch's schema just because its ledger has the expected ID.
-    for (const { id, filename } of all) {
-      const recorded = applied.get(id);
-      if (recorded !== undefined && recorded !== filename) {
+    const expected = new Map(all.map(({ id, filename }) => [id, filename]));
+    for (const [id, recorded] of applied) {
+      const filename = expected.get(id);
+      if (filename === undefined) throw new Error(`Unknown Jeb migration ${id} in the database ledger`);
+      if (recorded !== filename) {
         throw new Error(`Jeb migration ${id} was applied as ${recorded}, expected ${filename}`);
       }
     }
+    await this.createMigrationsTable();
     const cols = await this.pool.query<{ column_name: string }>(
       `SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'cursor_state'`,
     );
@@ -206,7 +224,7 @@ export class DatabaseMigrator {
         client.release();
       }
     }
-    await this.ensurePublicReadGrants();
+    await this.ensureRestorePrivileges();
   }
 
   /**
@@ -214,9 +232,10 @@ export class DatabaseMigrator {
    * 123 independently of the migration ledger. Restoring a head-123 archive
    * with `pg_restore --no-acl` preserves ledger rows while stripping table
    * ACLs; running this idempotently ensures least-privilege ingest/reason roles
-   * retain read access without re-running DDL.
+   * retain read access. The same restore also reopens EXECUTE to PUBLIC on
+   * the worker functions, even when there are no pending migrations.
    */
-  private async ensurePublicReadGrants(): Promise<void> {
+  private async ensureRestorePrivileges(): Promise<void> {
     await this.pool.query(`
       DO $$
       DECLARE
@@ -228,6 +247,13 @@ export class DatabaseMigrator {
             EXECUTE format('GRANT SELECT ON public.%I TO PUBLIC', tbl);
           END IF;
         END LOOP;
+        -- A restore without ACLs also resets function privileges to PUBLIC EXECUTE.
+        IF to_regprocedure('public.trip_scout_switch()') IS NOT NULL THEN
+          REVOKE EXECUTE ON FUNCTION public.trip_scout_switch() FROM PUBLIC;
+        END IF;
+        IF to_regprocedure('public.enqueue_interaction_tag(text,text,text)') IS NOT NULL THEN
+          REVOKE EXECUTE ON FUNCTION public.enqueue_interaction_tag(text,text,text) FROM PUBLIC;
+        END IF;
       END $$;
     `);
   }

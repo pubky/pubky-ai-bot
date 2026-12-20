@@ -167,6 +167,24 @@ describe("per-role database URLs in child env", () => {
     expect(out.JEB_DB_URL_INGEST).toBeUndefined();
   });
 
+  it("passes only the intended connection to each supervised worker", () => {
+    const env = {
+      ...fullEnv,
+      JEB_DB_URL_INGEST: "postgres://ingest@db/jeb",
+      JEB_DB_URL_REASON: "postgres://reason@db/jeb",
+      JEB_DB_URL_PUBLISH: "postgres://publish@db/jeb",
+    };
+    for (const [role, child] of Object.entries({
+      ingest: ingestChildEnv(env),
+      reason: reasonChildEnv(env),
+      publish: publishChildEnv(env),
+    })) {
+      expect(child.DATABASE_URL).toBe(`postgres://${role}@db/jeb`);
+      expect(Object.values(child).filter((value) => value?.startsWith("postgres://"))).toEqual([child.DATABASE_URL]);
+    }
+    expect(publishChildEnv({ ...fullEnv, JEB_DB_URL_PUBLISH: " " }).DATABASE_URL).toBe(fullEnv.DATABASE_URL);
+  });
+
   it("falls back to DATABASE_URL when the per-role var is unset", () => {
     expect(reasonChildEnv(fullEnv).DATABASE_URL).toBe("postgres://localhost/db");
     expect(ingestChildEnv(fullEnv).DATABASE_URL).toBe("postgres://localhost/db");
@@ -194,7 +212,7 @@ describe("per-role database URLs in child env", () => {
  *   JEB_SELF_TAGS, JEB_ADMIN_PORT, JEB_TESTNET, JEB_MAX_PUBLISH_ATTEMPTS,
  *   JEB_PUBLISH_STALE_MS.
  * - Parent-side credential-bearing inputs: JEB_DB_URL_REASON /
- *   JEB_DB_URL_INGEST replace DATABASE_URL in the child env and are never
+ *   JEB_DB_URL_INGEST / JEB_DB_URL_PUBLISH replace DATABASE_URL in the child env and are never
  *   forwarded verbatim.
  */
 const CONFIG_ENV_EXCLUSIONS: readonly string[] = [
@@ -206,6 +224,7 @@ const CONFIG_ENV_EXCLUSIONS: readonly string[] = [
   "JEB_MAX_PUBLISH_ATTEMPTS",
   "JEB_PUBLISH_STALE_MS",
   "JEB_DB_URL_REASON",
+  "JEB_DB_URL_PUBLISH",
   "JEB_DB_URL_INGEST",
 ];
 
@@ -300,6 +319,24 @@ describe("allowlist coverage drift guard", () => {
     const main = readFileSync(new URL("./jeb-main.ts", import.meta.url), "utf8");
     expect(main).toMatch(/spawnRole\("publish",\s*publishChildEnv\(process\.env\)\)/);
     expect(main).not.toMatch(/spawnRole\("publish",\s*\{\s*\.\.\.process\.env\s*\}\)/);
+  });
+
+  it("runs a keyless Compose migration job before workers check the ledger", () => {
+    const { services } = yaml.parse(readFileSync(new URL("../../../docker-compose.yml", import.meta.url), "utf8")) as {
+      services: Record<
+        string,
+        { command: string[]; environment: Record<string, unknown>; depends_on: Record<string, unknown> }
+      >;
+    };
+    const job = services["jeb-migrate"];
+    expect(job.command).toEqual(["--role", "jeb-migrate"]);
+    expect(Object.keys(job.environment).sort()).toEqual(["DATABASE_URL", "JEB_BOT_PK"]);
+    for (const role of ["ingest", "reason", "publish"]) {
+      const service = services[role];
+      expect(service.depends_on["jeb-migrate"]).toEqual({ condition: "service_completed_successfully" });
+      expect(service.environment.DATABASE_URL).toContain(`JEB_DB_URL_${role.toUpperCase()}`);
+      expect(service.environment.JEB_SKIP_MIGRATIONS).toBe("1");
+    }
   });
 
   it("isolates the optional Knowledge reader and its credentials from Jeb in Compose", () => {

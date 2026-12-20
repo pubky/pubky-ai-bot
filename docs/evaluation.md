@@ -24,7 +24,7 @@ export JEB_BOT_PK=9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y
 export JEB_SUITE_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_vitest
 export JEB_KNOWLEDGE_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_knowledge_unit
 export JEB_EVAL_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_eval
-unset JEB_SKIP_MIGRATIONS JEB_DB_URL_INGEST JEB_DB_URL_REASON DATABASE_URL
+unset JEB_SKIP_MIGRATIONS JEB_DB_URL_INGEST JEB_DB_URL_REASON JEB_DB_URL_PUBLISH DATABASE_URL
 
 createdb -h 127.0.0.1 -U postgres jeb_knowledge_unit
 createdb -h 127.0.0.1 -U postgres jeb_eval

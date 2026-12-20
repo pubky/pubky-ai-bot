@@ -63,7 +63,13 @@ is valid. Restore the normal restart policy after registration.
 4. Omit the private Knowledge service host,
    shared Pubchi token and unused admin settings. Jeb still searches its own
    database. Keep scheduled posts off with `JEB_WEEKLY_ENABLED=0`.
-5. For a new database, run the image once with arguments
+5. For [separate database roles](deployment-topology.md#separate-jeb-database-roles),
+   run the migration job first. After a `--no-acl` restore reapply
+   `ops/sql/bootstrap-jeb-grants.sql`. Apply `ops/sql/bootstrap-jeb-runtime.sql`
+   as owner for all three staging logins. Import the corpus with a dedicated
+   operator URL and `JEB_SKIP_MIGRATIONS=1`. Run the [database preflight](#deployment-preflight)
+   before starting the supervisor. For the default single-URL setup on a
+   new database, run the image once with arguments
    `--role ingest-knowledge --full`, the owner `DATABASE_URL`, public bot
    key and access to the [sources](../../sources.yaml). Leave
    `JEB_SKIP_MIGRATIONS` unset. Omit the signing key and signup token.
@@ -132,9 +138,25 @@ Standalone roles check only their own readiness. Use the three private
 ### Deployment preflight
 
 Run [preflight](../../scripts/ops/preflight-handoff.sh) from a checkout of
-the deployed commit with Bash, curl, jq and psql. Set `JEB_DATABASE_URL` to
-the staging database connection through your secret store. Use the actual
-private addresses if the probes run outside the service network namespace.
+the deployed commit with Bash, curl, jq and psql. Supply `JEB_DATABASE_URL`
+through your secret store. With separate roles, use a dedicated non-superuser
+operator login that can read the staging database tables checked by preflight.
+These include `published` and `collection_rules.pending_items`, which the
+supervisor's reason login cannot read.
+
+For separate roles, also inject the service's actual `JEB_DB_URL_INGEST`,
+`JEB_DB_URL_REASON` and `JEB_DB_URL_PUBLISH` into preflight. Set all three
+or leave all three unset for single-login installations. Run
+`scripts/ops/preflight-handoff.sh --jeb-only --db-only` before startup.
+Require a pass for each worker login. Preflight connects to the same database
+using each worker login. It checks that the session can write, that the worker
+can resolve its tables by name and that the table, column, sequence and function
+grants in the public schema match the [worker policy](../../ops/sql/preflight-jeb-runtime.sql).
+Reapply missing grants as owner and investigate unexpected privileges before
+proceeding. Keep the operator URL out of the service.
+
+For the full check retain the same database inputs. Use the actual private addresses if
+the probes run outside the service network namespace.
 This example assumes `JEB_PORT=8080` in the same network namespace.
 
 ```bash
@@ -144,7 +166,7 @@ JEB_PUBLISH_HEALTHZ_URL=http://127.0.0.1:8082/healthz \
   scripts/ops/preflight-handoff.sh --jeb-only
 ```
 
-Standalone preflight requires the database check, including schema head 124.
+Standalone preflight requires the database check, including schema head 127.
 Unset all Pubchi and knowledge probe inputs, including model expectations,
 the private host and the token. Optionally pass `JEB_ENV_NAMES_FILE` with
 one variable name per line. During normal operation require

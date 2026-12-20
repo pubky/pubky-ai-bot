@@ -137,6 +137,17 @@ function articleText(content: string): { title: string; body: string } {
   return { title: Array.from(line).slice(0, 100).join(""), body: content };
 }
 
+function isReplyArticle(content: string): boolean {
+  return Array.from(content).length > 2000;
+}
+
+/** Ignore metadata which the v1 article writer never puts in the public reply. */
+export function visibleReplyText(content: string, epoch: string | null): string {
+  if (epoch !== "v1" || !isReplyArticle(content)) return content;
+  const { title, body } = articleText(content);
+  return `${title}\n${body}`;
+}
+
 export function buildV1NewPost(owner: string, input: PostWrite) {
   if (input.type === "collection") {
     const c = input.collection;
@@ -150,7 +161,7 @@ export function buildV1NewPost(owner: string, input: PostWrite) {
   }
   const parent = input.type === "reply" ? input.parent : null;
   const attachments = input.type === "standalone" ? input.attachments?.map((uri) => ({ uri })) : undefined;
-  const article = input.type === "reply" ? Array.from(input.content).length > 2000 : input.kind === "long";
+  const article = input.type === "reply" ? isReplyArticle(input.content) : input.kind === "long";
   if (article) return buildPost(owner, { kind: "article", ...articleText(input.content), parent, attachments });
   return buildPost(owner, { kind: "note", content: input.content, parent, attachments });
 }

@@ -1,7 +1,7 @@
 import { JEB_PUBKY } from "./weekly/types.js";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Store } from "./db.js";
 import {
   applyArtifactTagOne,
@@ -23,6 +23,8 @@ import { personaSnapshotTrace, personaWorkSnapshot } from "./personas/runtime.js
 import { applyTags, ARTIFACT_TAG_VOCAB, TAG_MAX_ATTEMPTS } from "./reply-tags.js";
 import { collectionItemLimit } from "./post.js";
 import type { Config } from "./config.js";
+import type { Nexus } from "./nexus.js";
+import { parsePostUri, postIdentityKey } from "./types.js";
 import type { Transport } from "./homeserver.js";
 import { log } from "./log.js";
 import { timestampMsFromPostId } from "@pubky/bot-kit/crockford";
@@ -817,6 +819,7 @@ describe("publisher skips mentions no longer processing (F-12)", () => {
     expect(st.rows[0]?.status).toBe("published");
     const mention = await store.get(key);
     expect(mention?.status).toBe("skipped");
+    expect(await store.botRepliedTo(key)).toBe(false);
   });
 
   it("mention marked failed after queueing → request closed without PUT", async () => {
@@ -838,6 +841,7 @@ describe("publisher skips mentions no longer processing (F-12)", () => {
     expect(t.puts).toBe(0);
     const mention = await store.get(failedKey);
     expect(mention?.status).toBe("failed");
+    expect(await store.botRepliedTo(failedKey)).toBe(false);
   });
 
   it("publishes when the mention is still processing (F-12 does not skip)", async () => {
@@ -2399,144 +2403,206 @@ describe("standalone posts, collections, and artifact tags", () => {
     expect(after.rows[0]?.last_error).toContain("approved_by");
   });
 
-  it("retries jeb-answered artifact tags when the bot has not replied yet", async () => {
-    await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
-    await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [foreign]);
-    await enqueuePostTag(store, { postUri: foreign, label: "homeserver", approvedBy: "jeb-answered" });
-    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
-    expect(pending).not.toBeNull();
-    const t = new FakeTransport();
-    await applyArtifactTagOne(store, t, cfg, pending!);
-    expect(t.puts).toBe(0);
-    const after = await store.pool.query<{ status: string; last_error: string | null; attempts: number }>(
-      "SELECT status, last_error, attempts FROM artifact_tags WHERE id = $1",
-      [pending!.id],
-    );
-    expect(after.rows[0]?.status).toBe("retry");
-    expect(after.rows[0]?.last_error).toMatch(/waiting for published reply/);
-    expect(after.rows[0]?.attempts).toBe(0);
-  });
+  describe("automatic artifact tags", () => {
+    const author = "a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko";
+    const id = "00363DRJZP1EG";
+    const sourceKey = `pubky://${author}/pub/pubky.app/posts/${id}`;
+    const sourceV1 = `pubky://${author}/pub/social/v1/posts/${id}`;
+    const replyUri = `pubky://${JEB_PUBKY}/pub/pubky.app/posts/00363DRJZP1EM`;
+    let home: TagAwareTransport;
 
-  it("still tags a reply published 60s after unanswered deferrals", async () => {
-    await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
-    await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [foreign]);
-    await enqueuePostTag(store, { postUri: foreign, label: "homeserver", approvedBy: "jeb-answered" });
-    const t = new FakeTransport();
-    for (let i = 0; i < 3; i++) {
-      await store.pool.query(`UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1`, [foreign]);
-      const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
-      expect(pending).not.toBeNull();
-      await applyArtifactTagOne(store, t, cfg, pending!);
+    async function clearAutomaticTags() {
+      await store.pool.query("DELETE FROM artifact_tags WHERE post_key = $1", [foreign]);
+      await store.pool.query("DELETE FROM publish_requests WHERE mention_key IN ($1, $2)", [foreign, sourceKey]);
+      await store.pool.query("DELETE FROM handled_mentions WHERE mention_key IN ($1, $2)", [foreign, sourceKey]);
     }
-    expect(t.puts).toBe(0);
-    const mid = await store.pool.query<{ attempts: number; status: string }>(
-      `SELECT attempts, status FROM artifact_tags WHERE post_uri = $1 AND label = 'homeserver'`,
-      [foreign],
-    );
-    expect(mid.rows[0]?.status).toBe("retry");
-    expect(mid.rows[0]?.attempts).toBe(0);
-    await store.pool.query(
-      `UPDATE artifact_tags SET created_at = now() - interval '60 seconds', next_attempt_at = now()
-       WHERE post_uri = $1 AND label = 'homeserver'`,
-      [foreign],
-    );
-    await store.pool.query(
-      `INSERT INTO handled_mentions (mention_key, status, reply_uri, author)
-       VALUES ($1, 'published', $2, $3)
-       ON CONFLICT (mention_key) DO UPDATE SET status = 'published', reply_uri = EXCLUDED.reply_uri`,
-      [
-        foreign,
-        "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000061",
-        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      ],
-    );
-    const later = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
-    expect(later).not.toBeNull();
-    await applyArtifactTagOne(store, t, cfg, later!);
-    expect(t.puts).toBe(1);
-  });
 
-  it("fails an unanswered artifact tag after the 10-minute deadline", async () => {
-    await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
-    await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [foreign]);
-    await enqueuePostTag(store, { postUri: foreign, label: "homeserver", approvedBy: "jeb-answered" });
-    await store.pool.query(
-      `UPDATE artifact_tags SET created_at = now() - interval '11 minutes', next_attempt_at = now()
-       WHERE post_uri = $1 AND label = 'homeserver'`,
-      [foreign],
-    );
-    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
-    expect(pending).not.toBeNull();
-    const t = new FakeTransport();
-    await applyArtifactTagOne(store, t, cfg, pending!);
-    expect(t.puts).toBe(0);
-    const after = await store.pool.query<{ status: string; last_error: string | null }>(
-      "SELECT status, last_error FROM artifact_tags WHERE id = $1",
-      [pending!.id],
-    );
-    expect(after.rows[0]?.status).toBe("failed");
-    expect(after.rows[0]?.last_error).toMatch(/timed out/);
-  });
+    beforeAll(clearAutomaticTags);
+    afterEach(clearAutomaticTags);
+    beforeEach(() => {
+      home = new TagAwareTransport();
+      home.botPk = JEB_PUBKY;
+    });
 
-  it("allows jeb-answered artifact tags after Jeb published a reply", async () => {
-    await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
-    await store.pool.query(
-      `INSERT INTO handled_mentions (mention_key, status, reply_uri, author)
-       VALUES ($1, 'published', $2, $3)
-       ON CONFLICT (mention_key) DO UPDATE SET status = 'published', reply_uri = EXCLUDED.reply_uri`,
-      [
-        foreign,
-        "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000001",
-        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-      ],
-    );
-    await enqueuePostTag(store, { postUri: foreign, label: "homeserver", approvedBy: "jeb-answered" });
-    const pending = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
-    expect(pending).not.toBeNull();
-    const t = new FakeTransport();
-    await applyArtifactTagOne(store, t, cfg, pending!);
-    expect(t.puts).toBe(1);
-  });
+    async function publishReply(parentUri: string, content = "A reply.") {
+      const mentionKey = postIdentityKey(parentUri);
+      expect(await store.claim(mentionKey, parsePostUri(parentUri).author, JEB_PUBKY, parentUri)).toBe("claimed");
+      await store.insertPublishRequest({ mentionKey, parentUri, content, evidenceId: null });
+      const row = await store.claimPublish(JEB_PUBKY, 5);
+      expect(row?.mention_key).toBe(mentionKey);
+      await publishOne(store, home, cfg, row!);
+      expect((await store.get(mentionKey))?.status).toBe("published");
+      return row!.id;
+    }
 
-  it.each(["pubky.app", "social/v1"])(
-    "allows an interacted parent tag only after the %s source mention is published",
-    async (path) => {
-      const author = "a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko";
-      const sourceMention = `pubky://${author}/pub/${path}/posts/00363DRJZP1EC`;
-      const mentionKey = `pubky://${author}/pub/pubky.app/posts/00363DRJZP1EC`;
-      await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
-      await store.pool.query("DELETE FROM handled_mentions WHERE mention_key = $1", [mentionKey]);
-      await enqueuePostTag(store, {
-        postUri: foreign,
-        label: "frying-pan",
-        approvedBy: interactionArtifactApprover(sourceMention),
+    function sourceReader(uri: string, replied?: string) {
+      const post = vi.fn<Nexus["post"]>().mockResolvedValue({
+        details: { uri, author, id, kind: "short", indexed_at: 0, content: "Explain the parent photo." },
+        relationships: { replied },
       });
-      const first = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
-      expect(first).not.toBeNull();
-      const t = new FakeTransport();
-      await applyArtifactTagOne(store, t, cfg, first!);
-      expect(t.puts).toBe(0);
+      return { post };
+    }
 
+    async function enqueueAutoTag(sourceUri?: string) {
+      const approvedBy = sourceUri ? interactionArtifactApprover(sourceUri) : "jeb-answered";
+      const label = sourceUri ? "frying-pan" : "homeserver";
+      expect((await enqueuePostTag(store, { postUri: foreign, label, approvedBy })).inserted).toBe(true);
+    }
+
+    async function applyNextTag(reader?: Pick<Nexus, "post">) {
+      const row = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
+      expect(row?.post_uri).toBe(foreign);
+      await applyArtifactTagOne(store, home, cfg, row!, reader);
+      const after = await store.pool.query("SELECT status, last_error, attempts FROM artifact_tags WHERE id = $1", [
+        row!.id,
+      ]);
+      return after.rows[0];
+    }
+
+    it("retries jeb-answered artifact tags when the bot has not replied yet", async () => {
+      await enqueueAutoTag();
+      expect(await applyNextTag()).toMatchObject({
+        status: "retry",
+        last_error: expect.stringMatching(/waiting for published reply/),
+        attempts: 0,
+      });
+      expect(home.tagPuts).toHaveLength(0);
+    });
+
+    it("still tags a reply published 60s after unanswered deferrals", async () => {
+      await enqueueAutoTag();
+      for (let i = 0; i < 3; i++) {
+        await store.pool.query("UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1", [foreign]);
+        expect(await applyNextTag()).toMatchObject({ status: "retry", attempts: 0 });
+      }
+      expect(home.tagPuts).toHaveLength(0);
       await store.pool.query(
-        `INSERT INTO handled_mentions (mention_key, status, reply_uri, author)
-       VALUES ($1, 'published', $2, $3)
-       ON CONFLICT (mention_key) DO UPDATE SET status = 'published', reply_uri = EXCLUDED.reply_uri`,
-        [
-          mentionKey,
-          "pubky://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/pub/pubky.app/posts/REPLY00000002",
-          author,
-        ],
-      );
-      await store.pool.query(
-        "UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1 AND label = 'frying-pan'",
+        `UPDATE artifact_tags SET created_at = now() - interval '60 seconds', next_attempt_at = now()
+         WHERE post_uri = $1`,
         [foreign],
       );
-      const second = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
-      expect(second).not.toBeNull();
-      await applyArtifactTagOne(store, t, cfg, second!);
-      expect(t.puts).toBe(1);
-    },
-  );
+      await publishReply(foreign);
+      expect(await applyNextTag()).toMatchObject({ status: "published" });
+      expect(home.tagPuts).toHaveLength(1);
+    });
+
+    it("fails an unanswered artifact tag after the 10-minute deadline", async () => {
+      await enqueueAutoTag();
+      await store.pool.query(
+        `UPDATE artifact_tags SET created_at = now() - interval '11 minutes', next_attempt_at = now()
+         WHERE post_uri = $1`,
+        [foreign],
+      );
+      expect(await applyNextTag()).toMatchObject({ status: "failed", last_error: expect.stringMatching(/timed out/) });
+      expect(home.tagPuts).toHaveLength(0);
+    });
+
+    it("rejects a handled mention even after closing a queued request without publishing a reply", async () => {
+      await store.claim(foreign, parsePostUri(foreign).author, JEB_PUBKY, foreign);
+      await store.mark(foreign, "published", { replyUri });
+      expect(await store.botRepliedTo(foreign)).toBe(false);
+      await enqueueAutoTag();
+      expect(await applyNextTag()).toMatchObject({ status: "retry", attempts: 0 });
+      expect(home.tagPuts).toHaveLength(0);
+
+      await store.insertPublishRequest({
+        mentionKey: foreign,
+        parentUri: foreign,
+        content: "Draft",
+        evidenceId: null,
+        categories: ["answer"],
+      });
+      const row = await store.claimPublish(JEB_PUBKY, 5);
+      expect(row?.mention_key).toBe(foreign);
+      await publishOne(store, home, cfg, row!);
+      expect(home.posts).toHaveLength(0);
+      expect(await store.botRepliedTo(foreign)).toBe(false);
+      expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS)).toBeNull();
+      await store.pool.query("UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1", [foreign]);
+      expect(await applyNextTag()).toMatchObject({ status: "retry", attempts: 0 });
+      expect(home.tagPuts).toHaveLength(0);
+    });
+
+    it.each(["another bot", "a standalone post", "a different parent"])(
+      "does not authorize a tag from a publication for %s",
+      async (kind) => {
+        const requestId = await publishReply(foreign);
+        if (kind === "another bot") home.botPk = author;
+        if (kind === "a standalone post") {
+          await store.pool.query("UPDATE publish_requests SET standalone = true WHERE id = $1", [requestId]);
+        }
+        if (kind === "a different parent") {
+          await store.pool.query("UPDATE publish_requests SET parent_uri = $2 WHERE id = $1", [requestId, sourceKey]);
+        }
+        await enqueueAutoTag();
+        expect(await applyNextTag()).toMatchObject({ status: "retry", attempts: 0 });
+        expect(home.tagPuts).toHaveLength(0);
+      },
+    );
+
+    it("allows jeb-answered artifact tags after Jeb published a reply without reading Nexus", async () => {
+      await publishReply(foreign);
+      await enqueueAutoTag();
+      const reader = { post: vi.fn<Nexus["post"]>() };
+      expect(await applyNextTag(reader)).toMatchObject({ status: "published" });
+      expect(reader.post).not.toHaveBeenCalled();
+      expect(home.tagPuts).toHaveLength(1);
+    });
+
+    it.each([sourceKey, sourceV1])("checks the parent of %s only after publishing the reply", async (source) => {
+      const reader = sourceReader(source, foreign);
+      await enqueueAutoTag(source);
+      expect(await applyNextTag(reader)).toMatchObject({ status: "retry", attempts: 0 });
+      expect(reader.post).not.toHaveBeenCalled();
+      expect(home.tagPuts).toHaveLength(0);
+
+      await publishReply(source);
+      await store.pool.query("UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1", [foreign]);
+      expect(await applyNextTag(reader)).toMatchObject({ status: "published" });
+      expect(reader.post.mock.calls[0]?.[0]).toBe(source);
+      expect(home.tagPuts).toHaveLength(1);
+      expect(home.tagPuts[0]?.json).toMatchObject({ uri: foreign, label: "frying-pan" });
+    });
+
+    it("does not tag an unrelated post even when Jeb replied to the source", async () => {
+      await publishReply(sourceV1);
+      await enqueueAutoTag(sourceKey);
+      const reader = sourceReader(sourceV1, foreign.replace("00TG", "00TH"));
+      expect((await applyNextTag(reader)).status).toBe("failed");
+      expect(reader.post.mock.calls[0]?.[0]).toBe(sourceV1);
+      expect(home.tagPuts).toHaveLength(0);
+    });
+
+    it("defers a transient source lookup failure without spending a send attempt", async () => {
+      await publishReply(sourceV1);
+      await enqueueAutoTag(sourceKey);
+      const reader = sourceReader(sourceV1, foreign);
+      reader.post.mockRejectedValueOnce(new Error("Nexus timeout"));
+      expect(await applyNextTag(reader)).toMatchObject({ status: "retry", attempts: 0 });
+      expect(home.tagPuts).toHaveLength(0);
+      await store.pool.query("UPDATE artifact_tags SET next_attempt_at = now() WHERE post_uri = $1", [foreign]);
+      expect((await applyNextTag(reader)).status).toBe("published");
+      expect(home.tagPuts).toHaveLength(1);
+    });
+
+    it("does not treat sources appended to an answer as explicit citations", async () => {
+      await publishReply(sourceKey, `An answer.\n\nSources: ${foreign}`);
+      await enqueueAutoTag(sourceKey);
+      expect((await applyNextTag(sourceReader(sourceKey))).status).toBe("failed");
+      expect(home.tagPuts).toHaveLength(0);
+    });
+
+    it.each(["confirmed", "scrubbed", "unconfirmed"])("uses only confirmed reply citations (%s)", async (kind) => {
+      const requestId = await publishReply(sourceKey, `See ${foreign}`);
+      if (kind === "scrubbed") await store.markPublishScrubbed(requestId);
+      if (kind === "unconfirmed") {
+        await store.pool.query("UPDATE publish_requests SET write_target = NULL WHERE id = $1", [requestId]);
+      }
+      await enqueueAutoTag(sourceKey);
+      expect((await applyNextTag(sourceReader(sourceKey))).status).toBe(kind === "confirmed" ? "published" : "failed");
+      expect(home.tagPuts).toHaveLength(kind === "confirmed" ? 1 : 0);
+    });
+  });
 
   it("keeps the same bounded artifact-tag set across requeues with disjoint labels", async () => {
     await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);

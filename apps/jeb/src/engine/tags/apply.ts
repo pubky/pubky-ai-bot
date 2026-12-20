@@ -14,7 +14,7 @@ import {
 import { StoppingError } from "@pubky/bot-kit/shutdown";
 import { parsePostUri, postIdentityKey } from "@pubky/bot-kit/types";
 import { filterOpenTags, isValidOpenTagLabel, rejectOpenTagReason } from "@pubky/bot-kit/tags/policy";
-import { AUTO_ARTIFACT_APPROVER } from "./approval.js";
+import { AUTO_ARTIFACT_APPROVER, isAutoArtifactApprover } from "./approval.js";
 import type { TagStore } from "./tag-store.js";
 
 export type ApplyTagsMode = "self" | "artifact";
@@ -166,8 +166,9 @@ export async function deleteArtifactTag(
  *   transport is present and the replies switch is off. No operator approval.
  * - `artifact`: operator `approvedBy` required unless Jeb already replied to
  *   the target (`botRepliedTo`); then `approved_by` is the auto sentinel.
- *   Enqueue via `enqueuePostTag`; PUT via `putArtifactTag` when a transport is
- *   present and replies+proactive are off. This inline path never claims the
+ *   Automatic approvals always wait for verification in the publisher.
+ *   Only operator-approved rows may use an inline transport when replies
+ *   and proactive writes are enabled. This inline path never claims the
  *   row. After a successful PUT, the row stays `queued` until the publisher
  *   claims it and finalizes it in `applyArtifactTagOne`.
  */
@@ -201,10 +202,9 @@ export async function applyTags(input: ApplyTagsInput, deps: ApplyTagsDeps): Pro
   }
 
   assertOpenLabels(input.labels, input.personTokens);
-  const answered = deps.store.botRepliedTo ? await deps.store.botRepliedTo(input.targetUri) : false;
   let approvedBy = (input.approvedBy ?? "").trim();
   if (!approvedBy) {
-    if (answered) approvedBy = AUTO_ARTIFACT_APPROVER;
+    if (await deps.store.botRepliedTo?.(input.targetUri)) approvedBy = AUTO_ARTIFACT_APPROVER;
     else throw new Error("approvedBy is required");
   }
 
@@ -221,8 +221,9 @@ export async function applyTags(input: ApplyTagsInput, deps: ApplyTagsDeps): Pro
     if (queued.inserted) inserted = true;
   }
 
+  // Only the publisher can verify a worker's interaction against a confirmed reply.
   const transport = deps.transport;
-  if (!transport) {
+  if (!transport || isAutoArtifactApprover(approvedBy)) {
     return { uris: [], inserted };
   }
 
@@ -248,6 +249,8 @@ export async function applyTags(input: ApplyTagsInput, deps: ApplyTagsDeps): Pro
         uris.push(tag.tag_uri);
         return;
       }
+      // An operator enqueue can collide with an existing automatic request.
+      if (!tag.approved_by || isAutoArtifactApprover(tag.approved_by)) return;
       const checkGates = async () => {
         if ((await repliesBlocked(tag, cfg, envSwitchOn)) || (await proactiveBlocked(tag, cfg, envSwitchOn))) {
           throw new TagsBlockedError("artifact tag writes paused");

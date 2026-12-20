@@ -5,6 +5,6 @@ const name = databaseName(url);
 if (name !== suiteDatabaseName()) {
   throw new Error(`test worker DATABASE_URL names ${name}, expected ${suiteDatabaseName()}`);
 }
-if (process.env.JEB_DB_URL_REASON || process.env.JEB_DB_URL_INGEST) {
-  throw new Error("test worker must not keep JEB_DB_URL_REASON / JEB_DB_URL_INGEST (they can point a role at a live database)");
+if (process.env.JEB_DB_URL_REASON || process.env.JEB_DB_URL_INGEST || process.env.JEB_DB_URL_PUBLISH) {
+  throw new Error("test worker must not keep per-role database URLs (they can point a role at a live database)");
 }

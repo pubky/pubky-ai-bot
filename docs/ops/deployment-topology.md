@@ -78,7 +78,7 @@ different servers. Use a distinct non-superuser login for each workload.
 
 | Database | Extensions required | Schema ledger | Roles | Bootstrap SQL |
 |---|---|---|---|---|
-| Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (44 files in `apps/jeb/src/infrastructure/database/migrations/`, head `124_published_request_id.sql`) | `jeb_app` (non-superuser owner of `jeb`; optional `JEB_DB_URL_INGEST` / `JEB_DB_URL_REASON` for split read/write roles) | `ops/sql/bootstrap-jeb.sql` |
+| Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (47 files in `apps/jeb/src/infrastructure/database/migrations/`, head `127_interaction_tags.sql`) | `jeb_app` (non-superuser owner) and optional [separate worker logins](#separate-jeb-database-roles) | `ops/sql/bootstrap-jeb.sql` |
 | Pubchi (`pubchi`) | none (`plpgsql` only) | `public.pubchi_migrations` (2 files in `apps/pubchi/src/infrastructure/database/pubchi-migrations/`, head version `2`) | `pubchi_migrator` (non-superuser owner, used only by `node dist/pubchi-migrate.js`) and `pubchi_runtime` (least-privilege DML only, no DDL, no `CREATE` on `public`) | `ops/sql/bootstrap-pubchi-init.sql`, then `node dist/pubchi-migrate.js`, then `ops/sql/bootstrap-pubchi-grants.sql` |
 
 Jeb uses the `001_jeb_foundation.sql` migration history. Preserve any original
@@ -93,6 +93,75 @@ owner's `DATABASE_URL`. After applying the runtime grants, start `npm run pubchi
 with the restricted runtime connection. The two Docker images supply their
 own commands. The runtime verifies migration versions,
 filenames, checksums and required tables before listening.
+
+### Separate Jeb database roles
+
+Single-URL installations still migrate at startup. To separate schema ownership
+from the three workers, stop the writers, take a backup and use the following
+steps on the same Jeb database.
+
+1. Use the existing schema owner for migrations. For a new database, run
+   [bootstrap-jeb.sql](../../ops/sql/bootstrap-jeb.sql) first. Use a dedicated
+   job with only the owner's `DATABASE_URL` and the actual public `JEB_BOT_PK`.
+   Run `node dist/main.js --role jeb-migrate` or pass `--role jeb-migrate` to
+   the Jeb image. Wait for exit 0. Migration 125 preserves existing debug
+   data and moves the last worker schema changes into the migration ledger.
+   Migration 126 replaces the writable Scout view and adds a restricted
+   function for interaction tags. Migration 127 validates post addresses and
+   reserves one of four target slots for the source mention. Keep workers
+   offline until grants are reapplied.
+2. As a database administrator, create three dedicated logins without
+   memberships or existing privileges. Assign passwords through your secret
+   manager. Use the database restrictions from the bootstrap script, including
+   revoking `TEMP` on the database and `CREATE` on the public schema from
+   `PUBLIC`. As the owner, run the following after migrations and repeat it
+   after a restore that omits grants. The script rebuilds the three logins'
+   direct privileges in the public schema. It rejects unsafe logins and
+   unexpected grants. Use dedicated logins and check any reported drift
+   before restarting. Run `bootstrap-jeb-grants.sql` even for single-login
+   restores to remove default public access to the worker functions.
+
+   ```sh
+   psql -X "$DATABASE_URL" -v ingest_role=jeb_ingest -v reason_role=jeb_reason \
+     -v publish_role=jeb_publish -f ops/sql/bootstrap-jeb-runtime.sql
+   ```
+
+3. In the service, set `JEB_SKIP_MIGRATIONS=1`. Give the supervisor the reason
+   login as `DATABASE_URL` for identity and corpus checks. Set
+   `JEB_DB_URL_INGEST`, `JEB_DB_URL_REASON` and `JEB_DB_URL_PUBLISH` to the
+   three worker URLs. Each child receives just its own URL as `DATABASE_URL`.
+   A missing or blank override falls back to the supervisor URL. Standalone
+   workers need only their own `DATABASE_URL` and the same skip setting.
+   Each process verifies the migration IDs and filenames before starting.
+   Existing restricted logins need `SELECT (id, filename)` on `public.migrations`.
+
+The [worker grants](../../ops/sql/bootstrap-jeb-runtime.sql) cover ingest,
+reason (including the weekly scheduler) and publish (including loopback admin).
+Reason can enqueue standalone articles with approval fields. Treat it as a trusted
+producer even when weekly scheduling is disabled. Both the supervised and
+standalone Scout canaries use the reason login. They can pause Scout through
+`public.trip_scout_switch()`. Resuming Scout requires an operator action.
+Reason can request interaction tags through `public.enqueue_interaction_tag`
+without writing to the tag table or setting an operator approval. The publisher
+checks its own reply confirmation and verifies any additional target against
+the source post in Nexus and the published answer. Allow the publisher to
+read from the configured Nexus endpoint. See [tag rules](../publishing.md).
+
+Before upgrading to migration 127, pause new work and drain pending reply
+and interaction tags. Historical replies have no publisher confirmation.
+Outstanding self-tags on those replies will be skipped and automatic
+interaction tags will time out. Do not backfill confirmations from
+`handled_mentions`. Reapply the worker grants before restarting the services.
+
+Use a separate operator `DATABASE_URL` scoped to each job for corpus imports,
+project editing, tag approval, requeue, maintenance, `--role weekly run --force`
+and `--recover-legacy-post-ids`. A forced run deletes a skipped slot from
+`weekly_posts`. Legacy recovery also needs access to `weekly_legacy_recoveries`.
+Omit all three worker URL overrides from operator jobs and set
+`JEB_SKIP_MIGRATIONS=1` after migration. For [deployment preflight](jeb-staging.md#deployment-preflight)
+supply the operator URL as `JEB_DATABASE_URL` in the preflight process only.
+Include the three worker overrides in that process to verify their logins
+and privileges before starting or resuming workers.
 
 ### Knowledge reader on the Jeb database
 
@@ -141,7 +210,8 @@ verifies as `current_user`):
   so extension comments owned by the server admin do not cause restore errors
   and any real restore error halts immediately. Run the Jeb migrations with
   the original public key and reapply `ops/sql/bootstrap-jeb-grants.sql`
-  before starting a single publisher.
+  before starting a single publisher. For separate roles reapply
+  `ops/sql/bootstrap-jeb-runtime.sql` and verify the three worker logins.
 - **Knowledge.** The corpus travels with the Jeb backup. Reapply
   `ops/sql/bootstrap-knowledge-grants.sql` after migrations on the restored
   Jeb database before starting the reader. Use the same embedding model as
@@ -188,9 +258,14 @@ retrieval disabled. It includes these services.
 - `pubchi-postgres` (`postgres:17-alpine`) for Pubchi, bound on
   `127.0.0.1:5433`, with the same non-root restrictions and TCP `pg_isready`
   healthcheck.
-- Separate `ingest`, `reason`, and `publish` Jeb containers (waiting for
-  `postgres: service_healthy`, with `ADMIN_TOKEN` and `JEB_ADMIN_PORT` wired
-  exclusively to `publish`).
+- A keyless `jeb-migrate` job waits for healthy `postgres`. The `ingest`,
+  `reason` and `publish` containers wait for the job to succeed. Compose
+  defaults to the local owner URL. Supply all three worker URL overrides to
+  exercise restricted grants. Only `publish` receives the admin settings.
+  On a fresh volume, first run `docker compose up -d --wait postgres` and
+  `docker compose run --rm jeb-migrate`. Provision the three logins and apply
+  the [worker grants](#separate-jeb-database-roles) to the migrated database.
+  Then set all three worker URLs and start `docker compose up -d ingest reason publish`.
 - One-shot `pubchi-migrate` (waiting for `pubchi-postgres: service_healthy`)
   followed by `pubchi` (waiting for `pubchi-postgres: service_healthy` and
   `pubchi-migrate: service_completed_successfully`), bound on `127.0.0.1:3015`. Compose defaults

@@ -5,25 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { adminDatabaseUrl, DEFAULT_SUITE_DATABASE_URL } from "../../../tests/helpers/suite-database.js";
+import { adminDatabaseUrl, DEFAULT_SUITE_DATABASE_URL, findPgBinary } from "../../../tests/helpers/suite-database.js";
 import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
 import { Store } from "./db.js";
-
-function findPgBinary(name: "pg_dump" | "pg_restore", major: number): string {
-  const candidates = [`/opt/homebrew/opt/postgresql@${major}/bin/${name}`, `/usr/lib/postgresql/${major}/bin/${name}`];
-  const bin = candidates.find((candidate) => fs.existsSync(candidate)) ?? name;
-  let version: string;
-  try {
-    version = execFileSync(bin, ["--version"], { encoding: "utf8" }).trim();
-  } catch (cause) {
-    throw new Error(`Cannot run ${bin} --version. Install the PostgreSQL ${major} client tools.`, { cause });
-  }
-  const reportedMajor = version.match(/\(PostgreSQL\)\s+(\d+)(?:\.|\s|$)/)?.[1];
-  if (Number(reportedMajor) !== major) {
-    throw new Error(`Expected ${name} for PostgreSQL ${major}, got ${version} from ${bin}.`);
-  }
-  return bin;
-}
 
 const adminUrl = process.env.DATABASE_URL ?? DEFAULT_SUITE_DATABASE_URL;
 
@@ -657,9 +641,9 @@ describe("DatabaseMigrator advisory lock", () => {
     }
   }, 30_000);
 
-  it("migrates cleanly both fresh (0 -> 124) and staged upgrade (116 -> 122 -> 124) with zero ID collisions", async () => {
-    const freshDb = `jeb_migfresh124_${Date.now()}`;
-    const upgradeDb = `jeb_migup124_${Date.now()}`;
+  it("migrates cleanly both fresh (0 -> 127) and staged upgrade (116 -> 122 -> 127) with zero ID collisions", async () => {
+    const freshDb = `jeb_migfresh127_${Date.now()}`;
+    const upgradeDb = `jeb_migup127_${Date.now()}`;
     const admin = new pg.Client({ connectionString: adminConnection() });
     await admin.connect();
     try {
@@ -694,7 +678,7 @@ describe("DatabaseMigrator advisory lock", () => {
       const freshHead = await freshStore.pool.query<{ id: number; filename: string }>(
         "SELECT id, filename FROM public.migrations ORDER BY id DESC LIMIT 1",
       );
-      expect(freshHead.rows[0]).toEqual({ id: 124, filename: "124_published_request_id.sql" });
+      expect(freshHead.rows[0]).toEqual({ id: 127, filename: "127_interaction_tags.sql" });
 
       await new DatabaseMigrator(upgradeStore.pool, dir116).runMigrations();
       expect(
@@ -704,7 +688,7 @@ describe("DatabaseMigrator advisory lock", () => {
 
       // Stage C1 pause-drain + global-pause SQL must work cleanly on a legacy
       // schema-116 DB (before 122_publish_holds.sql adds collection_rules.pending_items),
-      // survive the 116 -> 122 -> 124 migration with its snapshot intact, and restore cleanly.
+      // survive the 116 -> 122 -> 127 migration with its snapshot intact, and restore cleanly.
       const opsSqlDir = path.resolve(process.cwd(), "ops/sql");
       await upgradeStore.pool.query(
         "INSERT INTO public.switches (name, on_flag) VALUES ('proactive', TRUE) ON CONFLICT (name) DO UPDATE SET on_flag = TRUE",
@@ -721,6 +705,11 @@ describe("DatabaseMigrator advisory lock", () => {
         (await upgradeStore.pool.query<{ max: number }>("SELECT max(id)::int AS max FROM public.migrations")).rows[0]
           ?.max,
       ).toBe(122);
+      // Earlier reason workers provisioned this table on first use.
+      await upgradeStore.pool.query(`
+        CREATE TABLE debug_state (id INT PRIMARY KEY DEFAULT 1, ancestors JSONB NOT NULL DEFAULT '[]');
+        INSERT INTO debug_state (ancestors) VALUES ('[{"uri":"before-upgrade","createdAt":1}]');
+      `);
       const id = "0035N8NR4ATE0";
       const legacy = `pubky://${"a".repeat(52)}/pub/pubky.app/posts/${id}`;
       const social = legacy.replace("/pub/pubky.app/", "/pub/social/v1/");
@@ -741,7 +730,8 @@ describe("DatabaseMigrator advisory lock", () => {
       const upHead = await upgradeStore.pool.query<{ id: number; filename: string }>(
         "SELECT id, filename FROM public.migrations ORDER BY id DESC LIMIT 1",
       );
-      expect(upHead.rows[0]).toEqual({ id: 124, filename: "124_published_request_id.sql" });
+      expect(upHead.rows[0]).toEqual({ id: 127, filename: "127_interaction_tags.sql" });
+      expect(await upgradeStore.getDebugAncestors()).toEqual([{ uri: "before-upgrade", createdAt: 1 }]);
 
       expect(
         (
@@ -797,7 +787,66 @@ describe("DatabaseMigrator advisory lock", () => {
     }
   }, 30_000);
 
-  it("head-124 pg_dump -Fc + pg_restore --no-acl strips PUBLIC SELECT grants; bootstrap-jeb-grants.sql and DatabaseMigrator both restore least-privilege ingest access", async () => {
+  it("counts pre-127 interaction targets across aliases and limits concurrent additions", async () => {
+    const name = dbName + "_interaction";
+    const admin = new pg.Client({ connectionString: adminConnection() });
+    await admin.connect();
+    try {
+      await admin.query(`CREATE DATABASE ${name}`);
+      created.push(name);
+    } finally {
+      await admin.end();
+    }
+    const migrations = fileURLToPath(new URL("./infrastructure/database/migrations", import.meta.url));
+    const legacy = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-pre-interaction-cap-"));
+    fixtureDirectories.push(legacy);
+    for (const file of fs.readdirSync(migrations)) {
+      if (file.endsWith(".sql") && parseInt(file, 10) < 127) {
+        fs.copyFileSync(path.join(migrations, file), path.join(legacy, file));
+      }
+    }
+    const pool = new pg.Pool({ connectionString: new URL("/" + name, adminConnection()).href });
+    const social = "pubky://a5c5o4eocnk98c7u4fcayrduwgbu5kqy7qphcfs7trxqbcxcngko/pub/social/v1/posts/00363DRJZP1EC";
+    const source = social.replace("/social/v1/", "/pubky.app/");
+    const post = (n: number) => source.replace("00363DRJZP1EC", String(n).padStart(13, "0"));
+    const sql = "SELECT public.enqueue_interaction_tag($1, $2, $3) AS inserted";
+    const enqueue = async (target: string, mention: string, label = "news") =>
+      (await pool.query<{ inserted: boolean }>(sql, [target, label, mention])).rows[0]?.inserted;
+    try {
+      await new DatabaseMigrator(pool, legacy).runMigrations();
+      expect(await enqueue(post(2), social)).toBe(true);
+      await pool.query("UPDATE artifact_tags SET status = 'published'");
+      await new DatabaseMigrator(pool).runMigrations();
+
+      for (const invalid of ["", "  ", "\t\n\u00a0\ufeff", " " + social, source + "?q=1", social.slice(0, -1) + "D"]) {
+        expect(await enqueue(source, invalid)).toBe(false);
+        expect(await enqueue(invalid, source)).toBe(false);
+      }
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
+        expect((await client.query(sql, [source, "news", source])).rows[0].inserted).toBe(false);
+      } finally {
+        await client.query("ROLLBACK");
+        client.release();
+      }
+
+      // One prior target leaves two other posts and the mention itself.
+      const attempts = await Promise.all(
+        [3, 4, 5, 6, 7, 8].map((n) => enqueue(post(n), n % 2 ? social : `\u00a0${source}\t`)),
+      );
+      expect(attempts.filter(Boolean)).toHaveLength(2);
+      expect(await enqueue(source, social)).toBe(true);
+      expect(await enqueue(post(9), source)).toBe(false);
+      const alias = post(2).replace("/pubky.app/", "/social/v1/");
+      expect(await enqueue(alias, source)).toBe(false);
+      expect(await enqueue(alias, source, "homeserver")).toBe(true);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("head-127 pg_dump -Fc + pg_restore --no-acl strips PUBLIC SELECT grants; bootstrap-jeb-grants.sql and DatabaseMigrator both restore least-privilege ingest access", async () => {
     const stamp = Date.now();
     const srcDb = `jeb_noacl_src_${stamp}`;
     const dstDb = `jeb_noacl_dst_${stamp}`;
@@ -822,11 +871,11 @@ describe("DatabaseMigrator advisory lock", () => {
     const makeUrl = (name: string) => `postgres://${u.username}${u.password ? `:${u.password}` : ""}@${u.host}/${name}`;
 
     const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "jeb-noacl-test-"));
-    const dumpFile = path.join(tmpDir, "head124.dump");
+    const dumpFile = path.join(tmpDir, "head127.dump");
     const srcStore = new Store(makeUrl(srcDb));
     const dstStore = new Store(makeUrl(dstDb));
     try {
-      // 1. Migrate source DB to head 124 (includes migrations 119 + 123 PUBLIC SELECT grants).
+      // 1. Migrate source DB to head 127 (includes migrations 119 + 123 PUBLIC SELECT grants).
       await new DatabaseMigrator(srcStore.pool).runMigrations();
       await srcStore.pool.query(
         `INSERT INTO public.maintenance_windows (bot_id, nexus_url, started_at_ms, ended_at_ms)
@@ -849,10 +898,10 @@ describe("DatabaseMigrator advisory lock", () => {
         { stdio: "pipe" },
       );
 
-      // Verify restored ledger is already at head 124 and grant typical least-privilege ingest access
+      // Verify restored ledger is already at head 127 and grant typical least-privilege ingest access
       // (WITHOUT explicit grants on maintenance_windows or publisher_history_cutover).
       const head = await dstStore.pool.query<{ max: number }>("SELECT max(id)::int AS max FROM public.migrations");
-      expect(head.rows[0]?.max).toBe(124);
+      expect(head.rows[0]?.max).toBe(127);
       await dstStore.pool.query(`GRANT USAGE ON SCHEMA public TO ${ingestRole}`);
       await dstStore.pool.query(
         `GRANT SELECT, INSERT, UPDATE ON public.cursor_state, public.handled_mentions, public.work_queue TO ${ingestRole}`,
@@ -879,8 +928,16 @@ describe("DatabaseMigrator advisory lock", () => {
         }
       };
 
-      // 3. Prove --no-acl stripped BOTH PUBLIC SELECT grants on the restored head-124 DB.
+      // 3. Prove --no-acl stripped BOTH PUBLIC SELECT grants on the restored head-127 DB.
       await assertRoleSelect(denied);
+      const publicCanExecute = async () =>
+        (
+          await dstStore.pool.query(
+            "SELECT has_function_privilege('public', 'public.trip_scout_switch()', 'EXECUTE') AS scout, " +
+              "has_function_privilege('public', 'public.enqueue_interaction_tag(text,text,text)', 'EXECUTE') AS tag",
+          )
+        ).rows[0];
+      expect(await publicCanExecute()).toEqual({ scout: true, tag: true });
 
       // 4. Prove ops/sql/bootstrap-jeb-grants.sql restores BOTH grants idempotently.
       const grantsSql = await fs.promises.readFile(
@@ -889,14 +946,19 @@ describe("DatabaseMigrator advisory lock", () => {
       );
       await dstStore.pool.query(grantsSql);
       await assertRoleSelect(allowed);
+      expect(await publicCanExecute()).toEqual({ scout: false, tag: false });
 
-      // 5. Revoke again (simulating another head-124 --no-acl restore with 0 pending migrations)
+      await dstStore.pool.query(
+        "GRANT EXECUTE ON FUNCTION public.trip_scout_switch(), public.enqueue_interaction_tag(text,text,text) TO PUBLIC",
+      );
+      // 5. Revoke again (simulating another head-127 --no-acl restore with 0 pending migrations)
       //    and prove DatabaseMigrator.runMigrations() also heals BOTH grants independently of the ledger.
       await dstStore.pool.query("REVOKE SELECT ON public.maintenance_windows FROM PUBLIC");
       await dstStore.pool.query("REVOKE SELECT ON public.publisher_history_cutover FROM PUBLIC");
       await assertRoleSelect(denied);
       await new DatabaseMigrator(dstStore.pool).runMigrations();
       await assertRoleSelect(allowed);
+      expect(await publicCanExecute()).toEqual({ scout: false, tag: false });
     } finally {
       if (previousBotPk === undefined) delete process.env.JEB_BOT_PK;
       else process.env.JEB_BOT_PK = previousBotPk;

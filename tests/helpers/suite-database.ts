@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import pg from "pg";
 
 /** Database name reserved for `vitest` / `npm test`. Never a live bot. */
@@ -48,7 +49,7 @@ function guardedDatabaseName(key: string, connectionString: string): string {
 // loopback addresses and port forwarding can all reach the same database.
 function botDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
   const names = new Set<string>(JSON.parse(env.JEB_TEST_BOT_DATABASE_NAMES ?? "[]"));
-  for (const key of ["DATABASE_URL", "JEB_DB_URL_REASON", "JEB_DB_URL_INGEST"]) {
+  for (const key of ["DATABASE_URL", "JEB_DB_URL_REASON", "JEB_DB_URL_INGEST", "JEB_DB_URL_PUBLISH"]) {
     const url = env[key]?.trim();
     if (url) names.add(guardedDatabaseName(key, url));
   }
@@ -173,6 +174,8 @@ export function pinSuiteDatabaseEnv(env: NodeJS.ProcessEnv = process.env): strin
   env.DATABASE_URL = url;
   delete env.JEB_DB_URL_REASON;
   delete env.JEB_DB_URL_INGEST;
+  delete env.JEB_DB_URL_PUBLISH;
+  delete env.JEB_SKIP_MIGRATIONS;
   return url;
 }
 
@@ -334,4 +337,20 @@ export async function truncateOwnedTables(url: string): Promise<void> {
   } finally {
     await client.end();
   }
+}
+
+export function findPgBinary(name: "pg_dump" | "pg_restore", major: number): string {
+  const candidates = [`/opt/homebrew/opt/postgresql@${major}/bin/${name}`, `/usr/lib/postgresql/${major}/bin/${name}`];
+  const bin = candidates.find((candidate) => existsSync(candidate)) ?? name;
+  let version: string;
+  try {
+    version = execFileSync(bin, ["--version"], { encoding: "utf8" }).trim();
+  } catch (cause) {
+    throw new Error(`Cannot run ${bin} --version. Install the PostgreSQL ${major} client tools.`, { cause });
+  }
+  const reportedMajor = version.match(/\(PostgreSQL\)\s+(\d+)(?:\.|\s|$)/)?.[1];
+  if (Number(reportedMajor) !== major) {
+    throw new Error(`Expected ${name} for PostgreSQL ${major}, got ${version} from ${bin}.`);
+  }
+  return bin;
 }

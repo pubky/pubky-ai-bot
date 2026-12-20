@@ -3,6 +3,7 @@ import type { MentionStatus, Queryable } from "../queue/ingest-store.js";
 import type { SwitchName } from "@pubky/bot-kit/policy/switches";
 import { postIdentityKey } from "@pubky/bot-kit/types";
 import { MAX_OPEN_TAGS } from "@pubky/bot-kit/tags/policy";
+import { AUTO_INTERACTION_APPROVER_PREFIX } from "../tags/approval.js";
 
 export type { Queryable, MentionStatus };
 
@@ -99,6 +100,7 @@ export type PendingArtifactTagRow = {
 };
 
 export type ArtifactTagRow = {
+  approved_by?: string;
   post_uri: string;
   source_uris: string[];
   id: number;
@@ -539,7 +541,7 @@ export async function markPublishDone(
   // Standalone requests may have no mention, so report whether the queue UPDATE won.
   const done = await db.query(
     `WITH completed AS (
-       UPDATE publish_requests SET status = 'published', updated_at = now()
+       UPDATE publish_requests SET status = 'published', confirmed_reply_uri = $3, updated_at = now()
        WHERE id = $1 AND attempts = $2 AND status = 'publishing'
          AND ($4::bigint IS NULL OR claim_token = $4) RETURNING mention_key
      ), acknowledged AS (
@@ -655,12 +657,11 @@ export async function claimPendingTags(
   maxAttempts: number,
 ): Promise<PendingTagRow | null> {
   const r = await db.query(
-    `SELECT p.id, p.mention_key, COALESCE(a.uri, h.reply_uri) AS reply_uri, p.categories, p.tag_attempts + 1 AS attempts
+    `SELECT p.id, p.mention_key, CASE WHEN p.standalone THEN a.uri ELSE p.confirmed_reply_uri END AS reply_uri, p.categories, p.tag_attempts + 1 AS attempts
        FROM publish_requests p
-       LEFT JOIN handled_mentions h ON h.mention_key = p.mention_key
        LEFT JOIN published a ON p.standalone AND a.publish_request_id = p.id
        WHERE p.target_bot_pk = $2 AND p.status = 'published' AND p.tag_uris IS NULL AND p.tag_attempts < $1
-         AND p.categories <> '[]'::jsonb AND COALESCE(a.uri, h.reply_uri) IS NOT NULL
+         AND p.categories <> '[]'::jsonb AND CASE WHEN p.standalone THEN a.uri ELSE p.confirmed_reply_uri END IS NOT NULL
        ORDER BY p.id LIMIT 1`,
     [maxAttempts, botPk],
   );
@@ -728,12 +729,21 @@ export async function insertArtifactTag(
   db: Queryable,
   row: { postUri: string; label: string; approvedBy: string },
 ): Promise<boolean> {
-  const r = await db.query("SELECT approve_artifact_tag($1, $2, $3, $4) AS inserted", [
-    row.postUri.trim(),
-    row.label,
-    row.approvedBy,
-    MAX_OPEN_TAGS,
-  ]);
+  const target = row.postUri.trim();
+  // The restricted reason worker may supply only the source mention. Postgres
+  // constructs the approval marker and enforces the same per-post cap.
+  const r = row.approvedBy.startsWith(AUTO_INTERACTION_APPROVER_PREFIX)
+    ? await db.query("SELECT public.enqueue_interaction_tag($1, $2, $3) AS inserted", [
+        target,
+        row.label,
+        row.approvedBy.slice(AUTO_INTERACTION_APPROVER_PREFIX.length),
+      ])
+    : await db.query("SELECT public.approve_artifact_tag($1, $2, $3, $4) AS inserted", [
+        target,
+        row.label,
+        row.approvedBy,
+        MAX_OPEN_TAGS,
+      ]);
   return r.rows[0]?.inserted === true;
 }
 
@@ -875,10 +885,10 @@ export async function getArtifactTag(
   // Scope both the approval and the historical URI spellings used for DELETE.
   const r = await db.query(
     `WITH owned AS (
-       SELECT id, post_uri, status, tag_uri FROM artifact_tags
+       SELECT id, post_uri, status, tag_uri, approved_by FROM artifact_tags
        WHERE post_key = $1 AND label = $2 AND target_bot_pk = COALESCE($3, public.persona_default_bot_pk())
      )
-     SELECT id, post_uri, status, tag_uri, ARRAY(SELECT DISTINCT post_uri FROM owned) AS source_uris
+     SELECT id, post_uri, status, tag_uri, approved_by, ARRAY(SELECT DISTINCT post_uri FROM owned) AS source_uris
        FROM owned WHERE status <> 'superseded'
        ORDER BY (status IN ('queued','retry','publishing','published','revoking')) DESC, id DESC LIMIT 1`,
     [postIdentityKey(postUri), label, botPk ?? null],
@@ -890,6 +900,7 @@ export async function getArtifactTag(
     status: String(row.status),
     post_uri: String(row.post_uri),
     source_uris: row.source_uris as string[],
+    approved_by: typeof row.approved_by === "string" ? row.approved_by : "",
     tag_uri: typeof row.tag_uri === "string" ? row.tag_uri : null,
   };
 }

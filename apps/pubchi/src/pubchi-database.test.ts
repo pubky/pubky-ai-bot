@@ -44,7 +44,7 @@ describe("Pubchi database role split", () => {
         JEB_GITHUB_TOKEN: "present",
       }),
     ).toThrow("JEB_GITHUB_TOKEN");
-    for (const name of ["JEB_SKIP_MIGRATIONS", "JEB_DB_URL_INGEST", "JEB_DB_URL_REASON"]) {
+    for (const name of ["JEB_SKIP_MIGRATIONS", "JEB_DB_URL_INGEST", "JEB_DB_URL_REASON", "JEB_DB_URL_PUBLISH"]) {
       expect(() =>
         assertPubchiMigrationConfig({
           DATABASE_URL: "postgres://migrator@db/pubchi",
@@ -73,6 +73,12 @@ describe("Pubchi database role split", () => {
         JEB_DB_URL_REASON: "postgres://reason@db/jeb",
       }),
     ).toThrow("JEB_DB_URL_REASON");
+    expect(() =>
+      assertPubchiRuntimeDatabaseConfig({
+        DATABASE_URL: "postgres://runtime@db/pubchi",
+        JEB_DB_URL_PUBLISH: "postgres://publish@db/jeb",
+      }),
+    ).toThrow("JEB_DB_URL_PUBLISH");
   });
 
   it("reports missing migration state without executing DDL", async () => {

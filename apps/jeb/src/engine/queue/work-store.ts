@@ -136,22 +136,23 @@ export async function markMention(
   extra?: MarkExtra,
 ): Promise<void> {
   await db.query(
-    `UPDATE handled_mentions SET status = $2, reply_uri = COALESCE($3, reply_uri),
-       root_uri = COALESCE($4, root_uri),
-       skip_reason = COALESCE($5, skip_reason),
-       fallback_reason = COALESCE($6, fallback_reason),
-       notice_suppressed = COALESCE($7, notice_suppressed),
-       quota_notice = COALESCE($8, quota_notice),
+    `UPDATE handled_mentions SET status = $2,
+       root_uri = COALESCE($3, root_uri),
+       skip_reason = COALESCE($4, skip_reason),
+       fallback_reason = COALESCE($5, fallback_reason),
+       notice_suppressed = COALESCE($6, notice_suppressed),
+       quota_notice = COALESCE($7, quota_notice),
+       ${extra?.replyUri == null ? "" : "reply_uri = $8,"}
        updated_at = now() WHERE mention_key = $1`,
     [
       mentionKey,
       status,
-      extra?.replyUri ?? null,
       extra?.rootUri ?? null,
       extra?.skipReason ?? null,
       extra?.fallbackReason ?? null,
       extra?.noticeSuppressed ?? null,
       extra?.quotaNotice ?? null,
+      ...(extra?.replyUri == null ? [] : [extra.replyUri]),
     ],
   );
 }

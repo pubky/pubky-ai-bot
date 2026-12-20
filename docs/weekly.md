@@ -93,7 +93,10 @@ Model spend is recorded as `phase=weekly` against the global daily budget, with 
 
 Use a built checkout, the Jeb database (`JEB_DB_URL_REASON` or `DATABASE_URL`),
 `JEB_BOT_PK` and the same writer epoch and endpoints as the running service.
-The weekly role needs no signing key.
+The weekly role needs no signing key. With [separate database roles](ops/deployment-topology.md#separate-jeb-database-roles),
+use a dedicated operator `DATABASE_URL` for `--force`, legacy recovery and
+project edits. Unset the worker URL overrides, including `JEB_DB_URL_REASON`,
+and set `JEB_SKIP_MIGRATIONS=1` after migration.
 
 ```
 npm start -- --role weekly run feedback|updates [--week YYYY-Www] [--dry-run]

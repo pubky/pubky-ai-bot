@@ -45,6 +45,7 @@ describe("JebAdapter.start", () => {
       vi.stubEnv("JEB_BOT_PK", parentPk);
       vi.stubEnv("JEB_DB_URL_REASON", "postgres://example.invalid/real_reason");
       vi.stubEnv("JEB_DB_URL_INGEST", "postgres://example.invalid/real_ingest");
+      vi.stubEnv("JEB_DB_URL_PUBLISH", "postgres://example.invalid/real_publish");
       const name = `jeb_vitest_contract_${process.pid}_${Date.now()}`;
       const pgUrl = rewriteDatabaseName(process.env.DATABASE_URL!, name);
       const admin = new pg.Client({ connectionString: adminDatabaseUrl(pgUrl) });

@@ -1,4 +1,4 @@
--- Idempotent post-restore read grants for the Jeb database.
+-- Idempotent post-restore grants for the Jeb database.
 --
 -- Restoring a head-119+ or head-123+ dump with `pg_restore --no-acl` preserves
 -- public.migrations ledger rows while stripping table ACLs. Run this as the
@@ -22,6 +22,13 @@ BEGIN
       EXECUTE format('GRANT SELECT ON public.%I TO PUBLIC', tbl);
     END IF;
   END LOOP;
+  -- A restore without ACLs also resets function privileges to PUBLIC EXECUTE.
+  IF to_regprocedure('public.trip_scout_switch()') IS NOT NULL THEN
+    REVOKE EXECUTE ON FUNCTION public.trip_scout_switch() FROM PUBLIC;
+  END IF;
+  IF to_regprocedure('public.enqueue_interaction_tag(text,text,text)') IS NOT NULL THEN
+    REVOKE EXECUTE ON FUNCTION public.enqueue_interaction_tag(text,text,text) FROM PUBLIC;
+  END IF;
 END $$;
 
 SELECT

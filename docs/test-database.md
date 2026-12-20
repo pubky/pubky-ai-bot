@@ -1,6 +1,6 @@
 # Test database
 
-`npm test` / `vitest` use a dedicated Postgres database whose base name is **`jeb_vitest`**. By default, the suite appends a six-character stable hash of the worktree root, for example `jeb_vitest_a1b2c3`, so parallel worktrees do not share rows or connections. Vitest rewrites the suite database name and clears `JEB_DB_URL_REASON` and `JEB_DB_URL_INGEST`. The original server and credentials still apply. Use a disposable test server and keep live database URLs out of the test environment.
+`npm test` / `vitest` use a dedicated Postgres database whose base name is **`jeb_vitest`**. By default, the suite appends a six-character stable hash of the worktree root, for example `jeb_vitest_a1b2c3`, so parallel worktrees do not share rows or connections. Vitest rewrites the suite database name and clears `JEB_DB_URL_REASON`, `JEB_DB_URL_INGEST`, `JEB_DB_URL_PUBLISH` and `JEB_SKIP_MIGRATIONS`. The original server and credentials still apply. Use a disposable test server and keep live database URLs out of the test environment.
 
 With no database URL configured, tests connect to `127.0.0.1:5432` using the default PostgreSQL client role. Set `JEB_SUITE_DATABASE_URL` to override the host and credentials for the suite, or use `DATABASE_URL` as a fallback. Set `JEB_SUITE_DATABASE_SUFFIX` to an explicit suffix matching `[a-z0-9_]{1,16}` when a stable custom name is needed. Set it to the empty string to retain the legacy shared `jeb_vitest` name; this is the CI-compatible path unless CI opts into per-worktree names.
 

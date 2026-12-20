@@ -66,6 +66,11 @@ function argValue(flag: string, argv = process.argv): string | undefined {
 
 const role = parseRole();
 if (role === "pubchi" || role === "pubchi-migrate") throw new Error("Use the dedicated Pubchi entry point");
+if (role === "jeb-migrate") {
+  const { migrateJeb } = await import("./jeb-migrate.js");
+  await migrateJeb();
+  process.exit(0);
+}
 if (role === "publish") {
   assertNoPublisherForbiddenEnv();
 }
@@ -152,10 +157,10 @@ if (role === "tags") {
 if (role === "scout-canary") {
   const { runScoutCanaryOnce } = await import("./scout/canary.js");
   const store = new Store(cfg.databaseUrl);
-  await store.migrate();
   let code = 1;
   try {
-    const result = await runScoutCanaryOnce(cfg, store.pool, () => store.setSwitch("scout", true));
+    await store.migrate();
+    const result = await runScoutCanaryOnce(cfg, store.pool, () => store.tripScoutSwitch());
     console.log(JSON.stringify(result, null, 2));
     code = result.outcome === "fail" ? 1 : result.outcome === "unknown" ? 2 : 0;
   } finally {
@@ -192,7 +197,7 @@ if (role === "nlq") {
   const { switchOnSql } = await import("./db.js");
   const pool = new pg.Pool({ connectionString: cfg.databaseUrl });
   const migrator = new DatabaseMigrator(pool);
-  if (process.env.JEB_SKIP_MIGRATIONS !== "1") await migrator.runMigrations();
+  await migrator.prepareRuntime();
   const nlqBind = parseNlqBind(process.env.JEB_NLQ_BIND);
   const nlqPort = parseNlqPort(process.env.JEB_NLQ_PORT);
   const stopNlq = await runNlqProcess({

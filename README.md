@@ -67,6 +67,11 @@ receives the signing key. If a child exits unexpectedly, the parent stops
 the other two and exits with an error so the service manager can restart Jeb.
 Run only one publisher for each identity.
 
+To keep the database owner credential out of the service, run
+`npm run jeb-migrate` with only the owner's `DATABASE_URL` and the public
+`JEB_BOT_PK`. Apply the [worker grants](docs/ops/deployment-topology.md#separate-jeb-database-roles)
+and start Jeb with runtime credentials and `JEB_SKIP_MIGRATIONS=1`.
+
 Jeb polls Nexus every three seconds by default. Populate a fresh knowledge
 corpus before enabling replies. Run `node dist/main.js --role ingest-knowledge --full`
 in a separate environment without a signing key.
@@ -111,7 +116,7 @@ Jeb accepts mentions and replies from both social epochs. `JEB_WRITER_EPOCH` sel
 
 ### Recover a pending publish during migration
 
-Take a pre-upgrade database snapshot and stop the previous writers before applying migrations 117–124. Migration 122 rebuilds both active request indexes and moves earlier holds out of the retry queue. Allow time for the index locks. Migration 123 records maintenance windows. Before 124, [check for duplicate publication request IDs](docs/ops/infra-handoff.md#step-c3-database-migrations-and-grants). An old worker holding a claim can still write by ID. Keep only one publisher for this identity. A migration ID recorded under a different filename requires a schema review. Never resolve a conflict by editing the ledger alone.
+Take a pre-upgrade database snapshot and stop the previous writers before applying migrations 117–127. Migration 122 rebuilds both active request indexes and moves earlier holds out of the retry queue. Allow time for the index locks. Migration 123 records maintenance windows. Before 124, [check for duplicate publication request IDs](docs/ops/infra-handoff.md#step-c3-database-migrations-and-grants). An old worker holding a claim can still write by ID. Keep only one publisher for this identity. Migration 126 replaces the writable Scout view and restricts interaction tag requests. Migration 127 limits those requests to the mention and three other posts per interaction. Reapply [worker grants](docs/ops/deployment-topology.md#separate-jeb-database-roles) before restarting separate roles. A migration ID recorded under a different filename requires a schema review. Never resolve a conflict by editing the ledger alone.
 
 Inspect any pending requests on the publisher database.
 
@@ -328,7 +333,8 @@ builds. Run `npm run test:docker` to check the pins and build settings.
 
 `docker-compose.yml` runs a local reference stack (non-root, `read_only` +
 `cap_drop: [ALL]`, `pgvector/pgvector:pg17` for Jeb on `127.0.0.1:5432`,
-dedicated `postgres:17-alpine` for Pubchi on `127.0.0.1:5433`, separate
+dedicated `postgres:17-alpine` for Pubchi on `127.0.0.1:5433`, a keyless
+`jeb-migrate` job followed by separate
 `ingest`/`reason`/`publish` containers with key material and optional loopback
 admin on `publish` only, plus `pubchi-migrate` and `pubchi`). The optional
 [`knowledge` profile](docs/ops/knowledge.md#local-compose) enables a separate reader.

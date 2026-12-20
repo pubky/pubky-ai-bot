@@ -1,4 +1,8 @@
 import type { Config } from "./config.js";
+import { visibleReplyText } from "./engine/publish/post-write.js";
+import { Nexus } from "./nexus.js";
+import { explicitInteractionUrisFromAnswer, interactionTargetUris } from "./interaction-targets.js";
+import { samePost } from "./types.js";
 import { Store } from "./db.js";
 import { closeServer, listenAdmin, listenHealth } from "./health.js";
 import { metrics } from "./metrics.js";
@@ -55,10 +59,37 @@ function publishHooks(): PublishHooks {
   };
 }
 
-export function storePublishHooks(store: Store): PublishHooks {
+type SourceReader = Pick<Nexus, "post">;
+
+function interactionVerifier(
+  getStore: () => Store | null,
+  nexus?: SourceReader,
+): NonNullable<PublishHooks["verifyInteraction"]> {
+  return async (source, target, botPk) => {
+    const reply = await getStore()?.publishedReplyForTag(source, botPk);
+    if (!reply) return "pending";
+    if (samePost(reply.parentUri, target)) return "allowed";
+    if (!nexus) return "pending";
+
+    // Never take a worker's word for the quote/parent relationship. Use the
+    // address the publisher answered and exclude composeReply's source footer.
+    let mention;
+    try {
+      mention = await nexus.post(reply.parentUri, { strict: true });
+    } catch {
+      return "pending";
+    }
+    if (!mention || !samePost(reply.parentUri, mention.details.uri)) return "unrelated";
+    const body = visibleReplyText(reply.content, reply.epoch).split(/\n\s*Sources:\s*/i, 1)[0] ?? "";
+    const targets = interactionTargetUris({ mention, explicitAnswerUris: explicitInteractionUrisFromAnswer(body) });
+    return targets.some((uri) => samePost(uri, target)) ? "allowed" : "unrelated";
+  };
+}
+
+export function storePublishHooks(store: Store, nexus?: SourceReader): PublishHooks {
   return {
     ...publishHooks(),
-    botRepliedTo: (uri) => store.botRepliedTo(uri),
+    verifyInteraction: interactionVerifier(() => store, nexus),
     openTagPersonTokens: async () => {
       const tokens = new Set<string>([JEB_PUBKY]);
       try {
@@ -148,9 +179,11 @@ export async function applyArtifactTagOne(
     approved_by?: string | null;
     attempts?: number;
     created_at?: Date;
+    claim_token?: number;
   },
+  nexus?: SourceReader,
 ): Promise<void> {
-  return engineApplyArtifactTagOne(store, transport, cfg, row, storePublishHooks(store));
+  return engineApplyArtifactTagOne(store, transport, cfg, row, storePublishHooks(store, nexus));
 }
 
 export async function publishOne(
@@ -163,7 +196,11 @@ export async function publishOne(
   return enginePublishOne(store, transport, cfg, row, hooks ?? storePublishHooks(store));
 }
 
-export function createRunPublishHooks(getStore: () => Store | null, persona?: RuntimePersona): PublishHooks {
+export function createRunPublishHooks(
+  getStore: () => Store | null,
+  persona?: RuntimePersona,
+  nexus?: SourceReader,
+): PublishHooks {
   return {
     ...publishHooks(),
     ...(persona
@@ -176,11 +213,7 @@ export function createRunPublishHooks(getStore: () => Store | null, persona?: Ru
           },
         }
       : {}),
-    botRepliedTo: async (postUri) => {
-      const store = getStore();
-      if (!store) return false;
-      return store.botRepliedTo(postUri);
-    },
+    verifyInteraction: interactionVerifier(getStore, nexus),
     onStandalonePublished: async (info) => {
       const store = getStore();
       if (!store) return;
@@ -219,7 +252,7 @@ export function createRunPublishHooks(getStore: () => Store | null, persona?: Ru
 export async function runPublish(cfg: Config, opts?: { transport?: Transport }): Promise<() => Promise<void>> {
   let loopStore: Store | null = null;
   const persona = loadRuntimePersona(cfg);
-  const hooks = createRunPublishHooks(() => loopStore, persona);
+  const hooks = createRunPublishHooks(() => loopStore, persona, new Nexus(cfg.nexusUrl, cfg.nexusTimeoutMs));
   const stop = await engineRunPublish(cfg, {
     createStore: (url) => new Store(url),
     listenHealth: listenHealth.bind(null, "publish"),

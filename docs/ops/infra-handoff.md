@@ -87,7 +87,7 @@ reader on the restored target database for the target deployment.
 - [Deployment topology](deployment-topology.md) covers services, private ports, images, database roles, local Compose upgrades and network dependencies.
 - [Environment reference](env-manifest.md) covers Jeb, Knowledge, Pubchi and its migrator.
 - The [Knowledge template](../../ops/env/knowledge.env.example) accompanies the [reader setup instructions](knowledge.md). Other [environment templates](../../ops/env/) cover Jeb and Pubchi (`jeb.prod.env.example`, `pubchi.prod.env.example`, `jeb.staging.env.example`, `pubchi.staging.env.example`, `pubchi-migrate.env.example`).
-- [Database scripts](../../ops/sql/) include PostgreSQL bootstrap SQL (`bootstrap-jeb.sql`, `bootstrap-jeb-grants.sql`, `bootstrap-knowledge-grants.sql`, `bootstrap-pubchi-init.sql`, `bootstrap-pubchi-grants.sql`) and maintenance-window SQL (`maintenance-pause-drain.sql`, `maintenance-global-pause.sql`, `maintenance-restore-switches.sql`).
+- [Database scripts](../../ops/sql/) include PostgreSQL bootstrap SQL (`bootstrap-jeb.sql`, `bootstrap-jeb-grants.sql`, `bootstrap-jeb-runtime.sql`, `bootstrap-knowledge-grants.sql`, `bootstrap-pubchi-init.sql`, `bootstrap-pubchi-grants.sql`) and maintenance-window SQL (`maintenance-pause-drain.sql`, `maintenance-global-pause.sql`, `maintenance-restore-switches.sql`).
 - [secret-reissue-checklist.md](secret-reissue-checklist.md): per-credential ownership, action, and behavioural verification.
 - `scripts/ops/preflight-handoff.sh`: read-only health (all three Jeb `/healthz` processes plus `publisher_auth: "ok"`, with no silent skips), ledger, extension, least-privilege grant, env-name, and private knowledge endpoint checks (never prints raw `psql`/`libpq` stderr; maps errors to safe categories).
 - `scripts/ops/pubchi-probe.ts`: signed end-to-end acceptance probe enforcing [§7](#7-acceptance-proofs) semantic assertions (fail-closed `inconclusive` verdict when `c6-draft` routing evidence is missing or ambiguous).
@@ -111,9 +111,9 @@ when overriding its default command.
 | A2 | Provision staging PostgreSQL 16+; run `ops/sql/bootstrap-jeb.sql` (non-superuser `jeb_app`, `vector >= 0.8`, `pg_trgm`) and `ops/sql/bootstrap-pubchi-init.sql` (`pubchi_migrator` + `pubchi_runtime`) | `SpontaneousOverthrow` |
 | A3 | Choose the [staging identity](secret-reissue-checklist.md#staging-identity). For a new account, prepare its keypair, registration token and fresh database. To transfer an existing account, stop the old Jeb instance and all writers, prevent restarts and restore its matching database **before starting the replacement**. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
 | A4 | Configure the [staging templates](../../ops/env/). Set the matching `JEB_BOT_PK`, homeserver, writer epoch and Nexus URL. Give Knowledge its own private DNS name. Set the matching retrieval URL on Pubchi and share the staging bearer only between Knowledge and Pubchi. Set the Pubchi API audience and allowed browser origins separately. | `SpontaneousOverthrow`, `BitcoinErrorLog` |
-| A5 | Prepare the Jeb database with no signing key. On an empty database run `node dist/main.js --role ingest-knowledge --full` with the owner `DATABASE_URL`, public `JEB_BOT_PK` and migrations enabled. Check refusals and record nonzero document and chunk counts. On a restored database follow steps 1 and 2 of [C3](#step-c3-database-migrations-and-grants) with staging values and check the existing corpus first. | `SpontaneousOverthrow` |
+| A5 | Prepare the Jeb database with no signing key. For a new database follow [staging preparation](jeb-staging.md#prepare-the-service), including the migration job and worker grants for separate roles. Check refusals and record nonzero document and chunk counts. On a restored database follow steps 1 and 2 of [C3](#step-c3-database-migrations-and-grants) with staging values and check the existing corpus first. | `SpontaneousOverthrow` |
 | A5a | After Jeb migrations, apply the [reader grants](../../ops/sql/bootstrap-knowledge-grants.sql) as an administrator for a dedicated staging login. Start Knowledge with its own `DATABASE_URL`. Probe readiness and retrieval from the private network before enabling Pubchi’s client. | `SpontaneousOverthrow` |
-| A6 | If transferring Pubchi state, close old intake, drain, stop the old runtime and restore its dedicated backup. Run `pubchi-migrate` once with only the migrator’s `DATABASE_URL`. Confirm exit 0 and ledger head 2, then apply `ops/sql/bootstrap-pubchi-grants.sql`. Check both databases with `scripts/ops/preflight-handoff.sh --db-only`. | `SpontaneousOverthrow` |
+| A6 | If transferring Pubchi state, close old intake, drain, stop the old runtime and restore its dedicated backup. Run `pubchi-migrate` once with only the migrator’s `DATABASE_URL`. Confirm exit 0 and ledger head 2, then apply `ops/sql/bootstrap-pubchi-grants.sql`. Check both databases with `scripts/ops/preflight-handoff.sh --db-only` using the [staging logins](#7-acceptance-proofs), including all three worker URLs for separate roles. | `SpontaneousOverthrow` |
 | A7 | Start one staging Jeb with `--role all`. For first registration, supply `JEB_SIGNUP_TOKEN` at startup, then remove it, [verify the profile](jeb-staging.md#prepare-the-service) and check sign-in after restart. Start Pubchi with `PUBCHI_KNOWLEDGE_ENABLED=1`. Run [§7](#7-acceptance-proofs), including the paused-reply restart, private retrieval and signed probes. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
 | A8 | For App integration, point a preview at the staging Pubchi origin and verify one signed ask and one C5 tag suggestion from the browser. | `infin1t3` |
 
@@ -163,7 +163,7 @@ resumes). See [Maintenance pause semantics and cursor verification](#maintenance
 |---|---|---|
 | C1 | **Snapshot switches, stop intake, drain queues, then pause legacy Jeb and close legacy Pubchi intake:** (a) Run `ops/sql/maintenance-pause-drain.sql` (or `npx tsx scripts/ops/maintenance-window.ts snapshot-and-drain`) on the legacy Jeb database to snapshot exact pre-cutover `switches` + `kill_switch` into `public.maintenance_switch_snapshot`, pause only new mention intake and new weekly scheduling (`consumption`, `weekly_schedule`) while keeping `weekly`/`generation`/`replies` running so already-queued weekly posts and replies drain, record `window_start_ms` derived from the snapshot's persisted `captured_at`, and wait until `work_queue`, `publish_requests`, `held_publishes`, `artifact_tags`, and `pending_collection_updates` all reach `0`. If a queue is already blocked by a prior operator pause (for example `proactive`, `weekly`, or `collections` was enabled before cutover), inspect those rows before pausing globally: either lift that specific operator switch briefly to drain them (re-enabling it afterward), or explicitly supersede/cancel them after operator sign-off. (b) Once all active queues, holds, and pending collection updates are `0`, run `ops/sql/maintenance-global-pause.sql` (or `maintenance-window.ts global-pause`) to assert full global pause. (c) **Close legacy Pubchi public intake** (block external ingress / return 503) and wait for all in-flight Pubchi requests to finish so `pubchi_nonces` and `pubchi_budget_day` stop changing and both deployments cannot accept the same signed request against separate nonce stores. | `BitcoinErrorLog` |
 | C2 | Stop legacy Jeb, any corpus import jobs and legacy Pubchi. Prevent automatic restarts and [detach signing access](secret-reissue-checklist.md#transfer-publisher-access) from every legacy job. Verify both databases have no active writers before the snapshot. Stop any separate legacy Knowledge service to release reader connections. Confirm all Stage B rehearsal services remain stopped. | `BitcoinErrorLog` |
-| C3 | **Final snapshots, clean restore with `--exit-on-error`, post-restore grants, schema upgrade, and DB preflight:** Export final `pg_dump -Fc` archives of both stopped legacy databases. Confirm target production databases (`jeb`, `pubchi`) are clean/empty (re-bootstrap via `ops/sql/bootstrap-jeb.sql` and `ops/sql/bootstrap-pubchi-init.sql` if needed). Restore Jeb with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=jeb_app` and Pubchi with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=pubchi_migrator`. Compare row counts before migrations and confirm `public.maintenance_switch_snapshot` carried over. Apply the [C3 migration and grant steps](#step-c3-database-migrations-and-grants). Then run `JEB_DATABASE_URL="$TARGET_JEB_DATABASE_URL" PUBCHI_RUNTIME_DATABASE_URL="$TARGET_PUBCHI_RUNTIME_DATABASE_URL" PUBCHI_MIGRATOR_DATABASE_URL="$TARGET_PUBCHI_MIGRATOR_DATABASE_URL" scripts/ops/preflight-handoff.sh --db-only` and verify `migrations` head `124`, `PUBLIC SELECT` grants on `maintenance_windows` and `publisher_history_cutover`, `held_publishes=0`, and `pending_collection_updates=0`. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
+| C3 | **Final snapshots, clean restore with `--exit-on-error`, post-restore grants, schema upgrade, and DB preflight:** Export final `pg_dump -Fc` archives of both stopped legacy databases. Confirm target production databases (`jeb`, `pubchi`) are clean/empty (re-bootstrap via `ops/sql/bootstrap-jeb.sql` and `ops/sql/bootstrap-pubchi-init.sql` if needed). Restore Jeb with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=jeb_app` and Pubchi with `pg_restore --no-owner --no-acl --no-comments --exit-on-error --role=pubchi_migrator`. Compare row counts before migrations and confirm `public.maintenance_switch_snapshot` carried over. Apply the [C3 migration and grant steps](#step-c3-database-migrations-and-grants). For split Jeb roles, run `JEB_DATABASE_URL="${TARGET_JEB_DATABASE_URL:?}" JEB_DB_URL_INGEST="${TARGET_JEB_DB_URL_INGEST:?}" JEB_DB_URL_REASON="${TARGET_JEB_DB_URL_REASON:?}" JEB_DB_URL_PUBLISH="${TARGET_JEB_DB_URL_PUBLISH:?}" PUBCHI_RUNTIME_DATABASE_URL="${TARGET_PUBCHI_RUNTIME_DATABASE_URL:?}" PUBCHI_MIGRATOR_DATABASE_URL="${TARGET_PUBCHI_MIGRATOR_DATABASE_URL:?}" scripts/ops/preflight-handoff.sh --db-only` and require a pass for each worker. For a single Jeb login, run the same command with all three `JEB_DB_URL_*` overrides omitted and unset. Verify `migrations` head `127`, `PUBLIC SELECT` grants on `maintenance_windows` and `publisher_history_cutover`, `held_publishes=0`, and `pending_collection_updates=0`. | `BitcoinErrorLog`, `SpontaneousOverthrow` |
 | C4 | Confirm legacy Jeb is stopped and cannot access the signing key. Grant only the target publisher deployment access to the same key and remove the rehearsal `JEB_SWITCH_GLOBAL=1` and `JEB_DISABLED=1` overrides. Run the [C4 verification and restore](#step-c4-verify-the-cursor-and-restore-switches). Only after both commands succeed, start one target Jeb and check all three private health endpoints against [§7](#7-acceptance-proofs). | `BitcoinErrorLog` enters the key and `SpontaneousOverthrow` starts Jeb |
 | C5 | After the [Knowledge checks in C3](#step-c3-database-migrations-and-grants), start target Pubchi with the target private HTTP URL and matching bearer. Run full preflight and the signed probes against the new origin as described in [§7](#7-acceptance-proofs). | `BitcoinErrorLog` |
 | C6 | Switch the App configuration (`PUBKY_RUNTIME_PUBCHI_API_URL` and any frontend deployment env) to the new Pubchi origin and redeploy. | `infin1t3`, `BitcoinErrorLog` |
@@ -182,7 +182,23 @@ psql "$LEGACY_JEB_DATABASE_URL" -v ON_ERROR_STOP=1 -f ops/sql/maintenance-pause-
 
 Continue only after success and once `active_work`, `active_publish`,
 `held_publishes`, `active_artifact_tags` and `pending_collection_updates`
-are all zero. Then assert the global pause and stop if the check fails.
+are all zero. Before upgrading from a schema older than 127, check outstanding
+self-tags on published replies separately on the legacy Jeb database.
+
+```sql
+SELECT count(*) AS pending_reply_tags
+FROM public.publish_requests p
+JOIN public.handled_mentions h USING (mention_key)
+WHERE p.status = 'published' AND NOT p.standalone AND h.reply_uri IS NOT NULL
+  AND p.tag_uris IS NULL AND p.tag_attempts < 3 AND p.categories <> '[]'::jsonb;
+```
+
+Let the legacy publisher finish these tags before pausing. If self-tags are
+disabled, record any deliberately skipped tags. Migration 127 leaves historical
+replies unconfirmed, so the new publisher will skip their pending self-tags.
+Never copy legacy mention records into the publisher confirmation column.
+
+Then assert the global pause and stop if the check fails.
 
 ```bash
 psql "$LEGACY_JEB_DATABASE_URL" -v ON_ERROR_STOP=1 -f ops/sql/maintenance-global-pause.sql
@@ -211,19 +227,28 @@ links the request to its v1 address. If an ID refers to distinct posts, stop
 and reconcile it against the publish history before continuing. The unique
 index rejects unresolved duplicates and the migration rolls back.
 
-1. In the Jeb image, use the Jeb owner URL and the actual public key for the
-   restored identity. Leave `JEB_SKIP_MIGRATIONS` unset. The `optouts` role runs
-   Jeb migrations before it reads user preferences. Discard its
-   output to keep those preferences out of the handoff logs.
+1. Run a one-shot job from the target Jeb image. Pass only the owner
+   `DATABASE_URL` and the public `JEB_BOT_PK` of the restored database.
+   Leave `JEB_SKIP_MIGRATIONS` unset and keep the signing key out of the
+   job. Migration 125 moves the remaining runtime DDL into the ledger.
+   Migration 126 restricts interaction tag requests and Scout switch access.
+   Migration 127 limits each interaction to the mention and three other posts.
 
    ```bash
    DATABASE_URL="$TARGET_JEB_DATABASE_URL" JEB_BOT_PK="$JEB_BOT_PK" \
-     node dist/main.js --role optouts >/dev/null
+     node dist/main.js --role jeb-migrate
    ```
 
 2. Apply `ops/sql/bootstrap-jeb-grants.sql` on the Jeb database. Restoring
    without ACLs strips the public read grants from `publisher_history_cutover`
    and `maintenance_windows` even if the ledger already records migration 123.
+   When using [separate database roles](deployment-topology.md#separate-jeb-database-roles),
+   reapply `ops/sql/bootstrap-jeb-runtime.sql` as owner after the upgrade.
+   Inject the **target** `JEB_DB_URL_INGEST`, `JEB_DB_URL_REASON` and
+   `JEB_DB_URL_PUBLISH` into the C3 preflight process. Require a pass for
+   each worker before C4. Use distinct rehearsal logins in B2. Keep owner
+   credentials out of worker environments and enable `JEB_SKIP_MIGRATIONS=1`
+   for those workers.
 3. For private retrieval, use a dedicated reader login for the target
    environment. Apply `ops/sql/bootstrap-knowledge-grants.sql` as an
    administrator in the restored Jeb database. Follow the
@@ -278,7 +303,7 @@ the original `switches` and `kill_switch` flags before starting Jeb.
 ### Rollback (any time inside the 7-day window)
 
 Here "legacy" identifies the old host. Run a build compatible with the restored
-database (schema head `124`) and Jeb's current writer epoch there. A
+database (schema head `127`) and Jeb's current writer epoch there. A
 pre-Social-v1 binary requires the pre-upgrade snapshot, stopped writers, and a
 still-v0 account. Once the account migrates to v1, use only v1-capable builds.
 See the [Jeb rollback guidance](../../README.md) before starting.
@@ -312,9 +337,36 @@ partial table copies.
    (or connect directly as those owning roles), re-apply post-restore read
    grants on the legacy Jeb database (`psql "$LEGACY_JEB_DATABASE_URL" -v ON_ERROR_STOP=1 -f ops/sql/bootstrap-jeb-grants.sql`)
    and least-privilege grants on the legacy Pubchi database
-   (`ops/sql/bootstrap-pubchi-grants.sql`), and verify table row counts and DB
-   preflight passing the three Jeb and Pubchi role URLs explicitly
-   (`JEB_DATABASE_URL="$LEGACY_JEB_DATABASE_URL" PUBCHI_RUNTIME_DATABASE_URL="$LEGACY_PUBCHI_RUNTIME_DATABASE_URL" PUBCHI_MIGRATOR_DATABASE_URL="$LEGACY_PUBCHI_MIGRATOR_DATABASE_URL" scripts/ops/preflight-handoff.sh --db-only`).
+   (`ops/sql/bootstrap-pubchi-grants.sql`). Compare table row counts.
+
+   **If the legacy deployment uses separate Jeb roles**, the restore also
+   removed worker grants. Check the [database restrictions](deployment-topology.md#separate-jeb-database-roles)
+   and reapply `ops/sql/bootstrap-jeb-runtime.sql` as the legacy owner with
+   the actual legacy login names. Use the legacy worker URLs for preflight,
+   clearing any target overrides. For a single-login deployment leave all
+   three worker overrides unset and skip this block.
+
+   ```bash
+   psql -X "${LEGACY_JEB_DATABASE_URL:?}" -v ON_ERROR_STOP=1 \
+     -v ingest_role="${LEGACY_INGEST_ROLE:?}" -v reason_role="${LEGACY_REASON_ROLE:?}" \
+     -v publish_role="${LEGACY_PUBLISH_ROLE:?}" -f ops/sql/bootstrap-jeb-runtime.sql || exit "$?"
+   export JEB_DB_URL_INGEST="${LEGACY_JEB_DB_URL_INGEST:?}"
+   export JEB_DB_URL_REASON="${LEGACY_JEB_DB_URL_REASON:?}"
+   export JEB_DB_URL_PUBLISH="${LEGACY_JEB_DB_URL_PUBLISH:?}"
+   ```
+
+   Run the following in the same dedicated Bash script for either deployment.
+   Keep writers stopped until preflight passes, including a pass for each
+   configured worker. Do not carry these overrides into maintenance jobs.
+
+   ```bash
+   JEB_DATABASE_URL="${LEGACY_JEB_DATABASE_URL:?}" \
+   PUBCHI_RUNTIME_DATABASE_URL="${LEGACY_PUBCHI_RUNTIME_DATABASE_URL:?}" \
+   PUBCHI_MIGRATOR_DATABASE_URL="${LEGACY_PUBCHI_MIGRATOR_DATABASE_URL:?}" \
+     scripts/ops/preflight-handoff.sh --db-only || exit "$?"
+   unset JEB_DB_URL_INGEST JEB_DB_URL_REASON JEB_DB_URL_PUBLISH
+   ```
+
    For private retrieval, reapply the [reader grants](../../ops/sql/bootstrap-knowledge-grants.sql)
    on the restored Jeb database with the legacy environment’s reader login.
    Start Knowledge with the restored reader login, check `/readyz` and probe
@@ -394,7 +446,11 @@ for standalone Jeb.
 
 Run [preflight](../../scripts/ops/preflight-handoff.sh) with Bash, curl, jq
 and psql. For `--db-only`, supply `JEB_DATABASE_URL`, `PUBCHI_RUNTIME_DATABASE_URL`
-and `PUBCHI_MIGRATOR_DATABASE_URL` in the operator shell. For service checks
+and `PUBCHI_MIGRATOR_DATABASE_URL` in the operator shell. For separate Jeb
+roles, also supply the actual `JEB_DB_URL_INGEST`, `JEB_DB_URL_REASON` and
+`JEB_DB_URL_PUBLISH` for this environment for both database and service
+checks. Require three [worker login and grant checks](jeb-staging.md#deployment-preflight)
+to pass before resuming. For service checks
 add `JEB_HEALTHZ_URL`, `JEB_REASON_HEALTHZ_URL`, `JEB_PUBLISH_HEALTHZ_URL`
 and `PUBCHI_HEALTHZ_URL`.
 

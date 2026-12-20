@@ -11,6 +11,7 @@ afterEach(() => {
     "DATABASE_URL",
     "JEB_DB_URL_REASON",
     "JEB_DB_URL_INGEST",
+    "JEB_DB_URL_PUBLISH",
     "JEB_SCRUB_DISABLED_RULES",
     "JEB_BRAIN",
     "JEB_BRAIN_SUPPORTS_IMAGES",
@@ -48,6 +49,7 @@ it.each([
 function withDbEnv(extra: Record<string, string>): void {
   delete process.env.JEB_DB_URL_REASON;
   delete process.env.JEB_DB_URL_INGEST;
+  delete process.env.JEB_DB_URL_PUBLISH;
   delete process.env.JEB_BRAIN;
   delete process.env.JEB_BRAIN_EGRESS_DANGEROUS;
   delete process.env.JEB_MODEL_BASE_URL;
@@ -72,9 +74,9 @@ describe("model fallback config (JEB_MODEL_FALLBACK / JEB_MODEL_FALLBACK_AFTER_M
 });
 
 describe("per-role database URLs (JEB_DB_URL_REASON / JEB_DB_URL_INGEST)", () => {
-  it("reason role prefers JEB_DB_URL_REASON", () => {
+  it.each(["reason", "scout-canary"] as const)("%s prefers JEB_DB_URL_REASON", (role) => {
     withDbEnv({ JEB_DB_URL_REASON: "postgres://jeb_reason@127.0.0.1:5432/jeb" });
-    const cfg = configFromProcessEnv({ requireSecret: false, role: "reason" });
+    const cfg = configFromProcessEnv({ requireSecret: false, role });
     expect(cfg.databaseUrl).toBe("postgres://jeb_reason@127.0.0.1:5432/jeb");
   });
 
@@ -90,7 +92,25 @@ describe("per-role database URLs (JEB_DB_URL_REASON / JEB_DB_URL_INGEST)", () =>
     expect(cfg.databaseUrl).toBe("postgres://jeb_ingest@127.0.0.1:5432/jeb");
   });
 
-  it("publish role ignores the per-role URLs", () => {
+  it("ingest-knowledge uses the operator URL even with a restricted ingest override", () => {
+    withDbEnv({ JEB_DB_URL_INGEST: "postgres://jeb_ingest@127.0.0.1:5432/jeb" });
+    const cfg = configFromProcessEnv({ requireSecret: false, role: "ingest-knowledge" });
+    expect(cfg.databaseUrl).toBe("postgres://shared@127.0.0.1:5432/jeb");
+  });
+
+  it("publish alone prefers its dedicated URL", () => {
+    withDbEnv({ JEB_DB_URL_PUBLISH: " postgres://publish@localhost/jeb " });
+    expect(configFromProcessEnv({ requireSecret: false, role: "publish" }).databaseUrl).toBe(
+      "postgres://publish@localhost/jeb",
+    );
+    for (const role of ["ingest", "reason", "all"] as const) {
+      expect(configFromProcessEnv({ requireSecret: false, role }).databaseUrl).toBe(
+        "postgres://shared@127.0.0.1:5432/jeb",
+      );
+    }
+  });
+
+  it("publish role ignores ingest and reason URLs", () => {
     withDbEnv({
       JEB_DB_URL_REASON: "postgres://jeb_reason@127.0.0.1:5432/jeb",
       JEB_DB_URL_INGEST: "postgres://jeb_ingest@127.0.0.1:5432/jeb",
