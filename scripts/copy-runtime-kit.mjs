@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { build } from "esbuild";
 import kit from "../packages/bot-kit/package.json" with { type: "json" };
@@ -26,8 +26,10 @@ const files = Object.keys(metafile.inputs).filter((path) => path.startsWith(dist
 if (!files.length) throw new Error(`${role} did not resolve the compiled Bot Kit workspace`);
 // The golden schema is read from disk, outside the JavaScript import graph.
 if (role === "pubchi") files.push(dist + "scout/schema.golden.json");
+const output = `dist-${role}-kit`;
+rmSync(output, { recursive: true, force: true });
 for (const source of files) {
-  const target = join(`dist-${role}-kit`, relative(dist, source));
+  const target = join(output, relative(dist, source));
   mkdirSync(dirname(target), { recursive: true });
   copyFileSync(source, target);
 }

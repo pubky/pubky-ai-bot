@@ -8,7 +8,6 @@ COPY apps/pubchi/package.json ./apps/pubchi/package.json
 COPY packages/bot-kit/package.json ./packages/bot-kit/package.json
 COPY packages/pubchi-schemas/package.json ./packages/pubchi-schemas/package.json
 RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
-COPY packages/pubchi-schemas ./packages/pubchi-schemas
 COPY packages/bot-kit ./packages/bot-kit
 COPY apps/pubchi ./apps/pubchi
 COPY scripts/copy-build-assets.mjs ./scripts/copy-build-assets.mjs

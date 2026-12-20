@@ -13,6 +13,8 @@ node_modules
 jspm_packages/
 dist
 dist-contract/
+dist-pubchi-kit/
+dist-knowledge-kit/
 dist-migrate/
 .prove-emit/
 *.tsbuildinfo

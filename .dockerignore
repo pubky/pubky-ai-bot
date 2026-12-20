@@ -2,12 +2,14 @@
 .git
 **/.idea
 **/dist
+**/dist-contract
+**/.cache
 **/dist-migrate
 **/*.tsbuildinfo
 packages/pubchi-schemas/src/*.js
 packages/bot-kit/src/**/*.js
-.env
-.env.*
+**/.env
+**/.env.*
 !.env.example
 **/.DS_Store
 **/._*

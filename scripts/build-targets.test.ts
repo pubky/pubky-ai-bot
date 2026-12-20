@@ -15,16 +15,21 @@ it("reads the pinned Node version with FROM options and CRLF, rejecting noncanon
   const script = join(root, "scripts/node-version.sh");
   copyFileSync("scripts/node-version.sh", script);
   writeFileSync(join(root, ".nvmrc"), " 26 \r\n");
+  writeFileSync(join(root, "package.json"), JSON.stringify({ engines: { node: "^26.15.1" } }));
   const read = (version: string) => {
     writeFileSync(
       join(root, "Dockerfile"),
-      `FROM --platform=linux/amd64 node:${version}-bookworm-slim@sha256:${"0".repeat(64)} AS build\n`,
+      `FROM --platform=linux/amd64 node:${version}-bookworm-slim@sha256:${"0".repeat(64)}\r\n`,
     );
     return execFileSync("bash", [script], { encoding: "utf8", stdio: "pipe" }).trim();
   };
-  expect(read("26.0.0")).toBe("26.0.0");
+  expect(() => read("26.15.0")).toThrow(/engines.node/);
+  expect(() => read("26.14.9")).toThrow(/engines.node/);
+  expect(read("26.16.0")).toBe("26.16.0");
+  expect(read("26.15.1")).toBe("26.15.1");
+  expect(() => execFileSync("bash", [script, "--image", "extra"], { stdio: "pipe" })).toThrow(/Usage/);
   expect(execFileSync("bash", [script, "--image"], { encoding: "utf8" }).trim()).toBe(
-    `node:26.0.0-bookworm-slim@sha256:${"0".repeat(64)}`,
+    `node:26.15.1-bookworm-slim@sha256:${"0".repeat(64)}`,
   );
   for (const version of ["026.0.0", "26.01.1", "26.0.00", "27.0.0"])
     expect(() => read(version)).toThrow(/Expected a pinned Node|does not match the major/);
