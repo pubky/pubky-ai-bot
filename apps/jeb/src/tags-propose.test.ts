@@ -7,6 +7,7 @@ import {
 } from "./tags-propose.js";
 import type { PostView } from "./types.js";
 import { composeReply } from "./compose.js";
+import { visibleReplyText } from "./engine/publish/post-write.js";
 import { parseModes } from "./modes.js";
 
 const AUTHOR = "a".repeat(52);
@@ -46,6 +47,26 @@ describe("reply tag scope", () => {
       mentionUri,
       normalized,
     ]);
+  });
+
+  it("requires an explicit post link on the configured App origin", () => {
+    const link = `https://pubky.app/post/${OTHER}/0000000000002`;
+    expect(explicitInteractionUrisFromAnswer(`See (${link}?ref=post#reply).`)).toEqual([parentUri]);
+    for (const invalid of [
+      link.replace("pubky.app", "example.org"),
+      link + "8",
+      link + "/edit",
+      link + ".json",
+      link + "/other",
+    ]) {
+      expect(explicitInteractionUrisFromAnswer(invalid)).toEqual([]);
+    }
+  });
+
+  it("ignores metadata omitted from published v1 articles", () => {
+    const content = JSON.stringify({ title: "Review", body: "x".repeat(2001) + " " + parentUri, metadata: quotedUri });
+    expect(explicitInteractionUrisFromAnswer(visibleReplyText(content, "v1"))).toEqual([parentUri]);
+    expect(visibleReplyText(content, "v0")).toBe(content);
   });
 
   it("builds the proposal only from the new pan mention and its answer", () => {

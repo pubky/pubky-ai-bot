@@ -1,65 +1,19 @@
 import type { Config } from "./config.js";
 import type { Store } from "./db.js";
 import type { Nexus } from "./nexus.js";
-import { parsePostUri, samePost, type PostView } from "./types.js";
 import { completeReply } from "./model.js";
 import { filterOpenTags, interactionArtifactApprover, proposeOpenTags } from "./engine/tags/index.js";
 import { applyTags, deriveCategories } from "./reply-tags.js";
 import { SCOUT_TOOLS } from "./intent.js";
 import { envSwitchOn } from "./switches.js";
-import { CITED_POST_URI } from "./links.js";
 import { log } from "./log.js";
 
 const REPLY_ONLY = new Set(["answer", "declined", "summary"]);
-export const MAX_INTERACTION_TARGETS = 4;
-
-function canonicalPostUri(author: string, postId: string): string {
-  return `pubky://${author}/pub/pubky.app/posts/${postId.toUpperCase()}`;
-}
-
-export function explicitInteractionUrisFromAnswer(answerContent: string): string[] {
-  const cited = new Set<string>();
-  for (const [, author, root, postId] of answerContent.matchAll(CITED_POST_URI)) {
-    cited.add(`pubky://${author}/pub/${root}/posts/${postId.toUpperCase()}`);
-  }
-  for (const match of answerContent.matchAll(/https?:\/\/[^\s)]+\/post\/([a-z0-9]{52})\/([A-Z0-9]{13})/gi)) {
-    cited.add(canonicalPostUri(match[1]!, match[2]!));
-  }
-  return [...cited];
-}
-
-export function interactionTargetUris(opts: { mention: PostView; explicitAnswerUris?: readonly string[] }): string[] {
-  const out: string[] = [];
-  const add = (uri: string | null | undefined) => {
-    if (!uri || out.some((other) => samePost(other, uri)) || out.length >= MAX_INTERACTION_TARGETS) return;
-    try {
-      parsePostUri(uri);
-    } catch {
-      return;
-    }
-    out.push(uri);
-  };
-
-  add(opts.mention.details.uri);
-  add(opts.mention.relationships?.reposted);
-
-  const parentUri = opts.mention.relationships?.replied;
-  const hasOwnAttachments = (opts.mention.details.attachments?.length ?? 0) > 0;
-  const explicitlyNamesParent = /\b(?:parent|original|above)\s+(?:post|reply|photo|image|picture)\b/i.test(
-    opts.mention.details.content,
-  );
-  const refersToParentObject =
-    !hasOwnAttachments &&
-    (/\b(?:this|that|the)\s+(?:post|reply|quote|photo|image|picture)\b/i.test(opts.mention.details.content) ||
-      /\b(?:translate|summarize|explain|describe)\s+(?:this|that|it|the\s+(?:post|reply|quote))\b/i.test(
-        opts.mention.details.content,
-      ));
-  if (parentUri && (explicitlyNamesParent || refersToParentObject)) add(parentUri);
-
-  for (const uri of opts.explicitAnswerUris ?? []) add(uri);
-
-  return out;
-}
+export {
+  MAX_INTERACTION_TARGETS,
+  explicitInteractionUrisFromAnswer,
+  interactionTargetUris,
+} from "./interaction-targets.js";
 
 export async function nexusTagCandidates(nexus: Nexus, seeds: readonly string[]): Promise<string[]> {
   const seen = new Set<string>();
@@ -165,7 +119,7 @@ export async function composeReplyTags(opts: {
   return open.length > 0 ? open : fallback;
 }
 
-/** Artifact tags on the post Jeb just answered. Auto-approver sentinel; publisher re-checks botRepliedTo. */
+/** Artifact tags on the post Jeb just answered. The publisher independently verifies the reply and the target. */
 export async function enqueueAnsweredArtifactTags(
   store: Store,
   opts: {

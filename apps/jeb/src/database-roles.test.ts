@@ -8,6 +8,7 @@ import pg from "pg";
 import { MAX_OPEN_TAGS } from "@pubky/bot-kit/tags/policy";
 import { afterEach, expect, it, vi } from "vitest";
 import { adminDatabaseUrl, findPgBinary, rewriteDatabaseName } from "../../../tests/helpers/suite-database.js";
+import type { Nexus } from "./nexus.js";
 import { closeServer } from "./health.js";
 import { startScoutStub } from "./scout/stub.js";
 import { reconcileCollections, retryPendingCollections } from "./collections-maintain.js";
@@ -124,13 +125,59 @@ async function verifyInteractionTags(inbox: Store, worker: Store, writer: Store,
     await expect(enqueueAnsweredArtifactTags(other, tag)).rejects.toMatchObject({ code: "42501" });
   }
 
+  // A real reply is not authority to sign tags on unrelated posts.
+  const unrelated = key.slice(0, -1) + "G";
+  await enqueueAnsweredArtifactTags(worker, { ...tag, targetUri: unrelated });
+  const replay = await writer.claimPendingArtifactTag(bot, 3);
+  expect(replay?.post_uri).toBe(unrelated);
+  const post = vi.fn<Nexus["post"]>().mockResolvedValue({
+    details: {
+      uri: key,
+      content: "No references",
+      author: key.split("/")[2]!,
+      id: key.slice(-13),
+      kind: "short",
+      indexed_at: 0,
+    },
+  });
+  await applyArtifactTagOne(writer, transport, { disabledEnv: false }, replay!, storePublishHooks(writer, { post }));
+  expect(post).toHaveBeenCalledWith(key, { strict: true });
+  expect(await writer.getArtifactTag(unrelated, "homeserver")).toMatchObject({ status: "failed" });
+  expect(transport.putJson).toHaveBeenCalledTimes(1);
+
+  // A weekly worker can insert an already-handled record. That record is
+  // deliberately insufficient, even when the URI looks like Jeb's reply.
+  const forged = key.slice(0, -1) + "J";
+  const fakeReply = `pubky://${bot}/pub/pubky.app/posts/00363DRJZP1EM`;
+  await worker.pool.query(
+    "INSERT INTO handled_mentions (mention_key,status,author,bot_id,reply_uri) VALUES ($1,'published','alice',$2,$3)",
+    [forged, bot, fakeReply],
+  );
+  await enqueueAnsweredArtifactTags(worker, { ...tag, targetUri: forged, sourceMentionUri: forged });
+  const pending = await writer.claimPendingArtifactTag(bot, 3);
+  expect(pending?.post_uri).toBe(forged);
+  await applyArtifactTagOne(writer, transport, { disabledEnv: false }, pending!, storePublishHooks(writer));
+  expect(await writer.getArtifactTag(forged, "homeserver")).toMatchObject({ status: "retry" });
+  expect(transport.putJson).toHaveBeenCalledTimes(1);
+  await expect(worker.pool.query("UPDATE handled_mentions SET reply_uri = $1", [fakeReply])).rejects.toMatchObject({
+    code: "42501",
+  });
+  await expect(
+    worker.pool.query("UPDATE publish_requests SET confirmed_reply_uri = $1", [fakeReply]),
+  ).rejects.toMatchObject({ code: "42501" });
+  await expect(
+    worker.pool.query("INSERT INTO publish_requests (confirmed_reply_uri) VALUES ($1)", [fakeReply]),
+  ).rejects.toMatchObject({ code: "42501" });
+
   // Concurrent approvals for either spelling share the same per-post limit.
   await Promise.all(
     ["one", "two", "three", "four", "five", "six"].map((label, i) =>
       enqueueAnsweredArtifactTags(worker, { ...tag, targetUri: i % 2 ? key : source, labels: [label] }),
     ),
   );
-  expect(await writer.listArtifactTags()).toHaveLength(MAX_OPEN_TAGS);
+  expect((await writer.listArtifactTags()).filter((t) => [key, source].includes(t.post_uri))).toHaveLength(
+    MAX_OPEN_TAGS,
+  );
 }
 
 async function verifyPublisherCollections(writer: Store, setup: pg.Client, bot: string) {
@@ -287,7 +334,11 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
       const {
         rows: [{ major }],
       } = await setup.query<{ major: number }>("SELECT current_setting('server_version_num')::int / 10000 AS major");
-      await verifyRestore(admin, id, owner, url, ingest, reason, publish, major, grant);
+      await verifyRestore(admin, id, owner, url, ingest, reason, publish, major, (publisher, db) => {
+        grant(publisher, db);
+        // The same logins also have grants in the restored database.
+        preflight(split, 0);
+      });
 
       // Re-provision logins with stale privileges, including grants at column level.
       await setup.query(`
@@ -308,6 +359,33 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
       for (const role of ["ingest", "reason", "publish"]) {
         expect(ready).toContain(`PASS  jeb ${role} runtime login and grants`);
       }
+      // PUBLIC must not duplicate even a read granted directly to every login.
+      for (const read of ["SELECT ON public.switches", "SELECT (id, filename) ON public.migrations"]) {
+        await setup.query(`GRANT ${read} TO PUBLIC`);
+        const duplicate = preflight(split, 1);
+        for (const role of ["ingest", "reason", "publish"]) {
+          expect(duplicate).toContain(`FAIL  jeb ${role} runtime login (privilege_excessive)`);
+        }
+        await setup.query(`REVOKE ${read} FROM PUBLIC`);
+      }
+      // Each login has a different grant outside the worker policy.
+      await setup.query(`
+        CREATE SCHEMA extra;
+        CREATE TABLE extra.switches (id int);
+        GRANT USAGE, CREATE ON SCHEMA extra TO ${ingest};
+        GRANT SELECT ON extra.switches TO ${reason};
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO ${publish};
+      `);
+      const excessive = preflight(split, 1);
+      for (const role of ["ingest", "reason", "publish"]) {
+        expect(excessive).toContain(`FAIL  jeb ${role} runtime login (privilege_excessive)`);
+      }
+      await setup.query(`
+        DROP TABLE extra.switches;
+        DROP SCHEMA extra;
+        ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM ${publish};
+      `);
+      preflight(split, 0);
       await setup.query("GRANT UPDATE ON public.switches TO PUBLIC");
       expect(() => grant()).toThrow(/PUBLIC grants/);
       await setup.query("REVOKE UPDATE ON public.switches FROM PUBLIC");
@@ -431,7 +509,7 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
         await writer.markPublishDone(row!.id, {
           attempt: row!.attempts,
           claimToken: row!.claim_token,
-          replyUri: "test-reply",
+          replyUri: `pubky://${bot}/pub/pubky.app/posts/00363DRJZP1EG`,
         }),
       ).toBe(true);
       await writer.mergeEvidencePhaseMs(evidenceId, { publish: 1 });

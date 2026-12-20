@@ -338,10 +338,22 @@ describe("durable post identity", () => {
       serve(post);
       expect(await queueReapedTimeoutFallback(store, legacy, nexus)).toBe(false);
       await processSource(Response.json({ ...post, relationships: { mentioned: [bot] } }));
-      const rows = await store.pool.query("SELECT parent_uri FROM publish_requests WHERE mention_key = $1", [legacy]);
-      expect(rows.rows).toEqual([{ parent_uri: social }]);
-      await store.mark(legacy, "published", { replyUri: `pubky://${bot}/pub/pubky.app/posts/00363DRJZP1ED` });
+      expect(await store.botRepliedTo(social)).toBe(false);
+      const rows = await store.pool.query(
+        `UPDATE publish_requests SET status = 'publishing', attempts = attempts + 1
+         WHERE mention_key = $1 AND status = 'queued' RETURNING id, attempts, parent_uri`,
+        [legacy],
+      );
+      expect(rows.rows).toMatchObject([{ parent_uri: social }]);
+      const [reply] = rows.rows;
+      expect(
+        await store.markPublishDone(reply.id, {
+          attempt: reply.attempts,
+          replyUri: `pubky://${bot}/pub/pubky.app/posts/00363DRJZP1ED`,
+        }),
+      ).toBe(true);
       expect(await store.botRepliedTo(social)).toBe(true);
+      expect(await store.botRepliedTo(legacy)).toBe(true);
       await ingestOne(store, bot, {
         timestamp: indexedAt,
         body: { type: "mention", post_uri: legacy, mentioned_by: author },

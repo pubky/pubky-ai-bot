@@ -78,7 +78,7 @@ different servers. Use a distinct non-superuser login for each workload.
 
 | Database | Extensions required | Schema ledger | Roles | Bootstrap SQL |
 |---|---|---|---|---|
-| Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (46 files in `apps/jeb/src/infrastructure/database/migrations/`, head `126_worker_functions.sql`) | `jeb_app` (non-superuser owner) and optional [separate worker logins](#separate-jeb-database-roles) | `ops/sql/bootstrap-jeb.sql` |
+| Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (47 files in `apps/jeb/src/infrastructure/database/migrations/`, head `127_interaction_tags.sql`) | `jeb_app` (non-superuser owner) and optional [separate worker logins](#separate-jeb-database-roles) | `ops/sql/bootstrap-jeb.sql` |
 | Pubchi (`pubchi`) | none (`plpgsql` only) | `public.pubchi_migrations` (2 files in `apps/pubchi/src/infrastructure/database/pubchi-migrations/`, head version `2`) | `pubchi_migrator` (non-superuser owner, used only by `node dist/pubchi-migrate.js`) and `pubchi_runtime` (least-privilege DML only, no DDL, no `CREATE` on `public`) | `ops/sql/bootstrap-pubchi-init.sql`, then `node dist/pubchi-migrate.js`, then `ops/sql/bootstrap-pubchi-grants.sql` |
 
 Jeb uses the `001_jeb_foundation.sql` migration history. Preserve any original
@@ -107,7 +107,9 @@ steps on the same Jeb database.
    the Jeb image. Wait for exit 0. Migration 125 preserves existing debug
    data and moves the last worker schema changes into the migration ledger.
    Migration 126 replaces the writable Scout view and adds a restricted
-   function for interaction tags. Keep workers offline until grants are reapplied.
+   function for interaction tags. Migration 127 validates post addresses and
+   reserves one of four target slots for the source mention. Keep workers
+   offline until grants are reapplied.
 2. As a database administrator, create three dedicated logins without
    memberships or existing privileges. Assign passwords through your secret
    manager. Use the database restrictions from the bootstrap script, including
@@ -141,7 +143,15 @@ standalone Scout canaries use the reason login. They can pause Scout through
 `public.trip_scout_switch()`. Resuming Scout requires an operator action.
 Reason can request interaction tags through `public.enqueue_interaction_tag`
 without writing to the tag table or setting an operator approval. The publisher
-checks for a published reply before delivering an interaction tag.
+checks its own reply confirmation and verifies any additional target against
+the source post in Nexus and the published answer. Allow the publisher to
+read from the configured Nexus endpoint. See [tag rules](../publishing.md).
+
+Before upgrading to migration 127, pause new work and drain pending reply
+and interaction tags. Historical replies have no publisher confirmation.
+Outstanding self-tags on those replies will be skipped and automatic
+interaction tags will time out. Do not backfill confirmations from
+`handled_mentions`. Reapply the worker grants before restarting the services.
 
 Use a separate operator `DATABASE_URL` scoped to each job for corpus imports,
 project editing, tag approval, requeue, maintenance, `--role weekly run --force`

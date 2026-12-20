@@ -110,7 +110,10 @@ GRANT USAGE ON SEQUENCE public.work_queue_id_seq TO :"ingest_role";
 -- in weekly admission needs UPDATE on at least one publication column.
 GRANT SELECT, INSERT, UPDATE ON public.work_queue, public.user_optouts, public.evidence,
   public.debug_state, public.web_queries, public.weekly_posts, public.feedback_items TO :"reason_role";
-GRANT INSERT, UPDATE ON public.handled_mentions TO :"reason_role";
+-- Weekly admission inserts its own record. Workers never rewrite a reply URI.
+GRANT INSERT (mention_key, status, author, bot_id, reply_uri),
+  UPDATE (status, root_uri, skip_reason, fallback_reason, notice_suppressed, quota_notice, updated_at)
+  ON public.handled_mentions TO :"reason_role";
 GRANT SELECT, INSERT (mention_key, parent_uri, content, evidence_id, fail_first_attempt,
   categories, replace_post_id, standalone, post_kind, attachments, collection_id, approved_by)
   ON public.publish_requests TO :"reason_role", :"publish_role";
@@ -136,7 +139,7 @@ GRANT UPDATE (disabled) ON public.kill_switch TO :"publish_role";
 -- Publication, reconciliation, collection updates and draft approval.
 GRANT UPDATE (status, attempts, reserving_claims, claim_token, claim_send_started, updated_at,
   write_target, recovery_action, last_error, next_attempt_at, scrubbed, categories,
-  fail_first_attempt, tag_uris, tag_attempts) ON public.publish_requests TO :"publish_role";
+  fail_first_attempt, tag_uris, tag_attempts, confirmed_reply_uri) ON public.publish_requests TO :"publish_role";
 GRANT SELECT, INSERT, UPDATE ON public.published TO :"publish_role";
 GRANT USAGE ON SEQUENCE public.publish_requests_id_seq TO :"reason_role", :"publish_role";
 GRANT UPDATE (status, reply_uri, updated_at) ON public.handled_mentions TO :"publish_role";

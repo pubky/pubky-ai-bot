@@ -67,7 +67,14 @@ class FakeTagStore implements TagStore {
   async getArtifactTag(postUri: string, label: string): Promise<ArtifactTagRow | null> {
     const row = [...this.queued].reverse().find((q) => q.postUri === postUri && q.label === label);
     if (!row) return null;
-    return { id: row.id, post_uri: row.postUri, source_uris: [row.postUri], status: row.status, tag_uri: row.tag_uri };
+    return {
+      id: row.id,
+      approved_by: row.approvedBy,
+      post_uri: row.postUri,
+      source_uris: [row.postUri],
+      status: row.status,
+      tag_uri: row.tag_uri,
+    };
   }
   async withArtifactTag<T>(
     postUri: string,
@@ -179,6 +186,24 @@ describe("applyTags capability gates", () => {
     const out = await applyTags({ targetUri: FOREIGN_URI, labels: ["homeserver"], mode: "artifact" }, { store });
     expect(out.inserted).toBe(true);
     expect(store.queued[0]?.approvedBy).toBe("jeb-answered");
+  });
+
+  it("queues automatic approvals for publisher verification even with an inline transport", async () => {
+    const store = new FakeTagStore();
+    const transport = new TagFakeTransport();
+    const input = {
+      targetUri: FOREIGN_URI,
+      labels: ["homeserver"],
+      mode: "artifact" as const,
+      approvedBy: `jeb-interaction:${SELF_URI}`,
+    };
+    const out = await applyTags(input, { store, transport });
+    expect(out).toEqual({ inserted: true, uris: [] });
+    expect(await applyTags({ ...input, approvedBy: "operator" }, { store, transport })).toEqual({
+      inserted: false,
+      uris: [],
+    });
+    expect(transport.tagPuts).toHaveLength(0);
   });
 
   it("self mode persist via markSelfTagsDone", async () => {

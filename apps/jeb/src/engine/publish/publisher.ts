@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Server } from "node:http";
 import { isValidTagLabel } from "../tags/suggest.js";
-import { parsePostUri, postIdentityKey } from "@pubky/bot-kit/types";
+import { parsePostUri } from "@pubky/bot-kit/types";
 import { assertSigningKeyMatchesBotPk, existingReply, openTransport, type Transport } from "./homeserver.js";
 import { getWriterEpoch, WriterEpochUnavailable, type WriterEpoch } from "./writer-epoch.js";
 import {
@@ -95,7 +95,11 @@ export type PublishHooks = {
   tagVocabulary: readonly string[];
   /** Best effort after commit. Durable state belongs in markPublishDone. */
   onStandalonePublished?: (info: StandalonePublication) => Promise<void>;
-  botRepliedTo?: (postUri: string) => Promise<boolean>;
+  verifyInteraction?: (
+    sourceUri: string,
+    targetUri: string,
+    botPk: string,
+  ) => Promise<"allowed" | "pending" | "unrelated">;
   /** Extra person/pubky tokens for open-tag denylist at the signing boundary. */
   openTagPersonTokens?: () => Promise<readonly string[]> | readonly string[];
   /** True when `weekly_posts.mention_key` matches this standalone row. */
@@ -461,24 +465,36 @@ export async function applyArtifactTagOne(
     );
     return;
   }
-  const autoSourceMention = autoArtifactSourceMention(approvedBy, row.post_uri);
-  const answered =
-    hooks.botRepliedTo && autoSourceMention ? await hooks.botRepliedTo(postIdentityKey(autoSourceMention)) : false;
-  if (!answered && isAutoArtifactApprover(approvedBy)) {
-    const createdAt = row.created_at instanceof Date ? row.created_at : new Date();
-    if (Date.now() - createdAt.getTime() >= ARTIFACT_TAG_UNANSWERED_DEADLINE_MS) {
-      await store.markArtifactTagFailed(row.id, "artifact tag waiting for published reply timed out", row.claim_token);
-      log.info({ uri: row.post_uri }, "artifact tag failed: unanswered past deadline");
+  if (isAutoArtifactApprover(approvedBy)) {
+    const source = autoArtifactSourceMention(approvedBy, row.post_uri);
+    const proof =
+      source && hooks.verifyInteraction
+        ? await hooks.verifyInteraction(source, row.post_uri, transport.botPk)
+        : "unrelated";
+    if (proof !== "allowed" && proof !== "pending") {
+      await store.markArtifactTagFailed(row.id, "artifact tag outside verified interaction", row.claim_token);
       return;
     }
-    await store.markArtifactTagDeferUnanswered(
-      row.id,
-      "artifact tag waiting for published reply",
-      row.attempts,
-      row.claim_token,
-    );
-    log.info({ uri: row.post_uri }, "artifact tag deferred: target not yet answered");
-    return;
+    if (proof === "pending") {
+      const createdAt = row.created_at instanceof Date ? row.created_at : new Date();
+      if (Date.now() - createdAt.getTime() >= ARTIFACT_TAG_UNANSWERED_DEADLINE_MS) {
+        await store.markArtifactTagFailed(
+          row.id,
+          "artifact tag waiting for published reply timed out",
+          row.claim_token,
+        );
+        log.info({ uri: row.post_uri }, "artifact tag failed: unanswered past deadline");
+        return;
+      }
+      await store.markArtifactTagDeferUnanswered(
+        row.id,
+        "artifact tag waiting for published reply",
+        row.attempts,
+        row.claim_token,
+      );
+      log.info({ uri: row.post_uri }, "artifact tag deferred: target not yet answered");
+      return;
+    }
   }
   if (!hooks.isArtifactTagLabel(row.label)) {
     await store.markArtifactTagFailed(row.id, "invalid tag label", row.claim_token);

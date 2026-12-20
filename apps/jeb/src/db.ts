@@ -2,7 +2,7 @@ import pg from "pg";
 import { recordPublishedStandalone } from "./collections-maintain.js";
 import { WEEKLY_APPROVED_BY } from "./weekly/types.js";
 import { markWeeklyPublished, markWeeklyRecoveryPublished } from "./weekly/store.js";
-import { postIdentityKey } from "./types.js";
+import { postIdentityKey, samePost, tryParsePostUri } from "./types.js";
 import { DatabaseMigrator } from "./infrastructure/database/migrator.js";
 import type { PersonaWorkSnapshot } from "./personas/runtime.js";
 import type { SwitchName } from "./switches.js";
@@ -1424,15 +1424,42 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     return r.rows;
   }
 
-  async botRepliedTo(postUri: string): Promise<boolean> {
-    const r = await this.pool.query<{ ok: boolean }>(
-      `SELECT EXISTS (
-         SELECT 1 FROM handled_mentions
-         WHERE mention_key = $1 AND status = 'published' AND reply_uri IS NOT NULL
-       ) AS ok`,
-      [postIdentityKey(postUri)],
+  /** A worker can write handled_mentions. Only the publisher can confirm an actual reply. */
+  async publishedReplyForTag(
+    sourceUri: string,
+    botPk?: string,
+  ): Promise<{ parentUri: string; content: string; epoch: string | null } | null> {
+    if (!tryParsePostUri(sourceUri)) return null;
+    const { rows } = await this.pool.query<{
+      parent_uri: string;
+      content: string;
+      confirmed_reply_uri: string;
+      target_bot_pk: string;
+      epoch: string | null;
+    }>(
+      `SELECT parent_uri, confirmed_reply_uri, target_bot_pk, write_target->>'epoch' AS epoch,
+              CASE WHEN write_target IS NOT NULL AND scrubbed IS FALSE THEN content ELSE '' END AS content
+       FROM publish_requests
+       WHERE mention_key = $1 AND status = 'published' AND NOT standalone
+         AND confirmed_reply_uri IS NOT NULL
+         AND target_bot_pk = COALESCE($2::text, public.persona_default_bot_pk())
+       LIMIT 1`,
+      [postIdentityKey(sourceUri), botPk ?? null],
     );
-    return r.rows[0]?.ok === true;
+    const row = rows[0];
+    if (
+      !row?.parent_uri ||
+      !samePost(row.parent_uri, sourceUri) ||
+      tryParsePostUri(row.confirmed_reply_uri)?.author !== row.target_bot_pk
+    )
+      return null;
+    // History recovery confirms the reply, but not the queued text. Only a
+    // reserved write with the original content can authorize citations.
+    return { parentUri: row.parent_uri, content: row.content, epoch: row.epoch };
+  }
+
+  async botRepliedTo(postUri: string): Promise<boolean> {
+    return (await this.publishedReplyForTag(postUri)) !== null;
   }
 
   async seedCollectionRules(

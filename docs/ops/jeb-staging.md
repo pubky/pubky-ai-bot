@@ -166,7 +166,7 @@ JEB_PUBLISH_HEALTHZ_URL=http://127.0.0.1:8082/healthz \
   scripts/ops/preflight-handoff.sh --jeb-only
 ```
 
-Standalone preflight requires the database check, including schema head 126.
+Standalone preflight requires the database check, including schema head 127.
 Unset all Pubchi and knowledge probe inputs, including model expectations,
 the private host and the token. Optionally pass `JEB_ENV_NAMES_FILE` with
 one variable name per line. During normal operation require

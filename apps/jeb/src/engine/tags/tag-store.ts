@@ -102,15 +102,14 @@ export async function recordTagEvent(db: Queryable, event: TagEvent): Promise<vo
 /**
  * Same write as publisher `tagOne` → `markTagsDone`: set
  * `publish_requests.tag_uris` for the published request whose
- * `handled_mentions.reply_uri` is `replyUri`.
+ * `confirmed_reply_uri` is `replyUri`.
  */
 export async function markSelfTagsDone(db: Queryable, replyUri: string, tagUris: string[]): Promise<void> {
   await db.query(
     `UPDATE publish_requests SET tag_uris = $2::jsonb, updated_at = now()
        WHERE id = (
          SELECT p.id FROM publish_requests p
-         JOIN handled_mentions h ON h.mention_key = p.mention_key
-         WHERE h.reply_uri = $1 AND p.status = 'published'
+         WHERE p.confirmed_reply_uri = $1 AND p.status = 'published'
          ORDER BY p.id DESC LIMIT 1
        )`,
     [replyUri, JSON.stringify(tagUris)],

@@ -109,10 +109,17 @@ derive only from that target post and Jeb's answer.
 Those artifact rows use `approved_by=jeb-answered` for
 legacy mention-only rows, or `jeb-interaction:<source-mention-uri>` for an
 answer interaction. A blank `approved_by` is failed at the publisher and
-never PUT. The publisher accepts either auto form only after
-`handled_mentions` shows that the source mention has a published Jeb reply.
-Operator approval is still required for artifact tags on posts Jeb did not
-interact with.
+never PUT. Only the publisher can record `publish_requests.confirmed_reply_uri`.
+The reply must belong to the signing bot and answer the source mention.
+Closing a skipped request or updating `handled_mentions` grants no approval.
+
+The publisher can tag the answered mention directly. For other targets it reads
+the source from Nexus and checks the relationships and explicit citations in
+the published answer. Generated source lists and unconfirmed draft text do
+not count. A lookup error defers the tag without spending a send attempt, up
+to the ten-minute deadline. An unrelated target requires operator approval.
+The automatic limit is four posts per interaction including the mention, and
+five labels per post across both URI spellings.
 
 `JEB_SELF_TAGS=0` pauses self-tag publication only. The fleet `proactive`
 switch pauses artifact tag PUTs. Fleet `replies` and the persona's `tags`

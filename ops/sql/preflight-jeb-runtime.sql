@@ -42,7 +42,8 @@ policy(worker, objects, privileges, columns) AS (VALUES
   ('ingest', 'work_queue_id_seq', 'USAGE', NULL),
 
   ('reason', 'work_queue user_optouts evidence debug_state web_queries weekly_posts feedback_items', 'SELECT INSERT UPDATE', NULL),
-  ('reason', 'handled_mentions', 'INSERT UPDATE', NULL),
+  ('reason', 'handled_mentions', 'INSERT', 'mention_key status author bot_id reply_uri'),
+  ('reason', 'handled_mentions', 'UPDATE', 'status root_uri skip_reason fallback_reason notice_suppressed quota_notice updated_at'),
   ('reason', 'publish_requests', 'UPDATE', 'updated_at'),
   ('reason', 'rate_limit_events operator_flags tracked_projects', 'SELECT INSERT', NULL),
   ('reason', 'routing_audit scout_canary', 'INSERT', NULL),
@@ -61,7 +62,7 @@ policy(worker, objects, privileges, columns) AS (VALUES
   ('publish', 'switches', 'UPDATE', 'on_flag updated_at'),
   ('publish', 'kill_switch', 'UPDATE', 'disabled'),
   ('publish', 'publish_requests', 'UPDATE',
-    'status attempts reserving_claims claim_token claim_send_started updated_at write_target recovery_action last_error next_attempt_at scrubbed categories fail_first_attempt tag_uris tag_attempts'),
+    'status attempts reserving_claims claim_token claim_send_started updated_at write_target recovery_action last_error next_attempt_at scrubbed categories fail_first_attempt tag_uris tag_attempts confirmed_reply_uri'),
   ('publish', 'published', 'SELECT INSERT UPDATE', NULL),
   ('publish', 'handled_mentions', 'UPDATE', 'status reply_uri updated_at'),
   ('publish', 'evidence artifact_tags feedback_items collection_rules tracked_projects', 'SELECT', NULL),
@@ -85,7 +86,7 @@ objects AS (
   SELECT oid, relname::text, relacl FROM pg_class WHERE relnamespace = 'public'::regnamespace
 ),
 actual AS (
-  SELECT relname, a.privilege_type, col, a.is_grantable
+  SELECT relname, a.privilege_type, col, a.grantee, a.is_grantable
   FROM (
     SELECT relname, NULL::text AS col, relacl AS acl FROM objects
     UNION ALL
@@ -93,9 +94,11 @@ actual AS (
     WHERE NOT attisdropped
   ) grants
   CROSS JOIN aclexplode(acl) a
+  -- The operator checks the two PUBLIC reads separately. Every other
+  -- PUBLIC grant is excessive even if the login has the same direct grant.
   WHERE a.grantee = (SELECT oid FROM login)
     OR (a.grantee = 0 AND NOT (
-      :'worker' <> 'ingest' AND relname IN ('maintenance_windows', 'publisher_history_cutover')
+      relname IN ('maintenance_windows', 'publisher_history_cutover')
       AND privilege_type = 'SELECT' AND col IS NULL
     ))
 ),
@@ -117,6 +120,19 @@ routine_grants AS (
   CROSS JOIN aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a
   WHERE p.pronamespace = 'public'::regnamespace
     AND (a.grantee = (SELECT oid FROM login) OR (a.grantee = 0 AND p.prosecdef))
+),
+-- Catch direct grants outside the objects audited above, including other
+-- schemas and ALTER DEFAULT PRIVILEGES. pg_shdepend spans the cluster.
+-- Database privileges themselves are checked in login.
+other_grants AS (
+  SELECT FROM pg_shdepend d
+  WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = (SELECT oid FROM login)
+    AND d.deptype = 'a' AND d.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
+    AND NOT (
+      (d.classid = 'pg_namespace'::regclass AND d.objid = 'public'::regnamespace)
+      OR (d.classid = 'pg_class'::regclass AND d.objid IN (SELECT oid FROM objects))
+      OR (d.classid = 'pg_proc'::regclass AND d.objid IN (SELECT oid FROM routine_grants))
+    )
 )
 SELECT CASE
   WHEN NOT EXISTS (SELECT FROM login)
@@ -124,10 +140,11 @@ SELECT CASE
       SELECT FROM expected JOIN objects ON objects.relname = expected.obj
       WHERE NOT (objects.oid = ANY(:'worker_visible'::oid[]))
     ) THEN 'unsafe_login'
-  WHEN EXISTS (TABLE expected EXCEPT SELECT relname, privilege_type, col FROM actual)
+  WHEN EXISTS (TABLE expected EXCEPT SELECT relname, privilege_type, col FROM actual WHERE grantee <> 0)
     OR EXISTS (TABLE expected_routines EXCEPT SELECT oid, prosecdef FROM routine_grants WHERE grantee <> 0)
     THEN 'privilege_missing'
-  WHEN EXISTS (SELECT FROM actual WHERE is_grantable)
+  WHEN EXISTS (SELECT FROM other_grants)
+    OR EXISTS (SELECT FROM actual WHERE is_grantable OR grantee = 0)
     OR EXISTS (SELECT FROM routine_grants WHERE is_grantable OR grantee = 0)
     OR EXISTS (SELECT oid, prosecdef FROM routine_grants EXCEPT TABLE expected_routines)
     OR EXISTS (SELECT relname, privilege_type, col FROM actual EXCEPT TABLE expected) THEN 'privilege_excessive'
