@@ -1,4 +1,4 @@
-import type pg from "pg";
+import pg from "pg";
 import { randomUUID } from "node:crypto";
 import type { TenantV1 } from "@pubky/pubchi-schemas";
 import { ownerBudgetKey } from "./env.js";
@@ -259,10 +259,47 @@ export function postgresTokenBudget(
   pool: Pick<pg.Pool, "query"> & Partial<Pick<pg.Pool, "connect">>,
   opts: { dailyCeiling: number; perRequestCap: number; signerDailyCeiling?: number },
 ): TokenBudget {
-  const resized = new Set<string>();
-  const resizedReservations = new Map<string, BudgetReservation>();
-  const terminalReservations = new Map<string, BudgetReservation>();
-  const utcDay = () => new Date().toISOString().slice(0, 10);
+  // HTTP owns the reservation until finalization. Only the issuing budget
+  // accepts its original or resized handle. Keep terminal state for as long as
+  // either is reachable, without a fixed-size replay window or retained IDs.
+  type State = {
+    p: Promise<unknown>;
+    current: BudgetReservation;
+    phase: "reserved" | "resized" | "terminal" | "uncertain";
+  };
+  const issued = new WeakMap<BudgetReservation, State>();
+  function issue(reservation: BudgetReservation): BudgetReservation {
+    issued.set(reservation, { p: Promise.resolve(), current: reservation, phase: "reserved" });
+    return Object.freeze(reservation);
+  }
+  function serialized<T>(reservation: BudgetReservation, fn: (state: State) => Promise<T>): Promise<T> {
+    const state = issued.get(reservation);
+    if (!state) return Promise.reject(new Error("Unknown Pubchi budget reservation"));
+    return withLock(state, async () => {
+      if (state.phase === "uncertain") throw new Error("Pubchi budget write has unknown outcome");
+      try {
+        return await fn(state);
+      } catch (error) {
+        // A lost acknowledgement can follow a committed UPDATE or INSERT.
+        // Releasing the same tokens again could erase another request's spend.
+        // Retry only explicit statement failures or confirmed transaction rollbacks.
+        const code = error instanceof pg.DatabaseError ? error.code : undefined;
+        const rolledBack = code?.startsWith("23") || code === "40001" || code === "40P01" || code === "57014";
+        if (!rolledBack) state.phase = "uncertain";
+        throw error;
+      }
+    });
+  }
+  async function release(reservation: BudgetReservation, tokens: number) {
+    if (tokens <= 0) return;
+    const keys = reservation.signerKey ? [reservation.key, reservation.signerKey] : [reservation.key];
+    // A single statement rolls back the owner balance if the signer update fails.
+    await pool.query(
+      `UPDATE pubchi_budget_day SET reserved = GREATEST(0, reserved - $2)
+       WHERE mention_key = ANY($1::text[]) AND utc_day = $3`,
+      [keys, tokens, reservation.utcDay],
+    );
+  }
   return {
     async check(tenant) {
       const key = ownerBudgetKey(tenant.owner);
@@ -284,14 +321,14 @@ export function postgresTokenBudget(
         const day = await pool.query<{ utc_day: string }>(`SELECT ${UTC_DAY_SQL}::text AS utc_day`);
         return {
           ok: true,
-          reservation: {
+          reservation: issue({
             id: randomUUID(),
             key,
             signerKey,
             tokens: 0,
             owner: tenant.owner,
             utcDay: day.rows[0].utc_day,
-          },
+          }),
         };
       }
       const client = signerKey && pool.connect ? await pool.connect() : undefined;
@@ -339,14 +376,14 @@ export function postgresTokenBudget(
         if (client) await client.query("COMMIT");
         return {
           ok: true,
-          reservation: {
+          reservation: issue({
             id: randomUUID(),
             key,
             signerKey,
             tokens: add,
             owner: tenant.owner,
             utcDay: r.rows[0].utc_day,
-          },
+          }),
         };
       } catch (error) {
         if (client) {
@@ -357,96 +394,40 @@ export function postgresTokenBudget(
         client?.release();
       }
     },
-    async settle(reservation) {
-      const today = utcDay();
-      pruneTerminalReservations(terminalReservations, today);
-      if (terminalReservations.has(reservation.id)) return;
-      let settled = false;
-      try {
-        if (reservation.tokens > 0) {
+    settle(reservation) {
+      return serialized(reservation, async (state) => {
+        if (state.phase === "terminal") return;
+        const { current } = state;
+        if (current.tokens > 0) {
           await pool.query(
             `INSERT INTO token_usage (mention_key, public_key, phase, provider, model, input_tokens, output_tokens, total_tokens, created_at)
              VALUES ($1, $2, 'pubchi', 'pubchi', 'pubchi', NULL, NULL, $3, $4::timestamptz)`,
-            [reservation.key, reservation.owner, reservation.tokens, `${reservation.utcDay}T00:00:00.000Z`],
+            [current.key, current.owner, current.tokens, `${current.utcDay}T00:00:00.000Z`],
           );
         }
-        rememberTerminalReservation(terminalReservations, reservation);
-        settled = true;
-      } finally {
-        if (settled) {
-          resized.delete(reservation.id);
-          resizedReservations.delete(reservation.id);
-        }
-      }
+        state.phase = "terminal";
+      });
     },
-    async resize(reservation, tokens) {
-      const today = utcDay();
-      pruneTerminalReservations(terminalReservations, today);
-      const terminal = terminalReservations.get(reservation.id);
-      if (terminal) return terminal;
-      const previous = resizedReservations.get(reservation.id);
-      if (previous) return previous;
-      const next = Math.max(0, Math.min(reservation.tokens, Math.floor(tokens)));
-      const delta = reservation.tokens - next;
-      if (delta > 0) {
-        await pool.query(
-          `UPDATE pubchi_budget_day SET reserved = GREATEST(0, reserved - $2)
-           WHERE mention_key = $1 AND utc_day = $3`,
-          [reservation.key, delta, reservation.utcDay],
-        );
-        if (reservation.signerKey) {
-          await pool.query(
-            `UPDATE pubchi_budget_day SET reserved = GREATEST(0, reserved - $2)
-             WHERE mention_key = $1 AND utc_day = $3`,
-            [reservation.signerKey, delta, reservation.utcDay],
-          );
-        }
-      }
-      resized.add(reservation.id);
-      const resizedReservation = { ...reservation, tokens: next };
-      resizedReservations.set(reservation.id, resizedReservation);
-      return resizedReservation;
+    resize(reservation, tokens) {
+      return serialized(reservation, async (state) => {
+        if (state.phase !== "reserved") return state.current;
+        const next = Math.max(0, Math.min(reservation.tokens, Math.floor(tokens)));
+        await release(reservation, reservation.tokens - next);
+        state.current = Object.freeze({ ...reservation, tokens: next });
+        state.phase = "resized";
+        issued.set(state.current, state);
+        return state.current;
+      });
     },
-    async refund(reservation) {
-      const today = utcDay();
-      pruneTerminalReservations(terminalReservations, today);
-      if (terminalReservations.has(reservation.id)) return;
-      const resizedReservation = resizedReservations.get(reservation.id);
-      if (resizedReservation) {
-        resizedReservations.delete(reservation.id);
-        resized.delete(reservation.id);
-        if (resizedReservation.tokens > 0) {
-          await pool.query(
-            `UPDATE pubchi_budget_day SET reserved = GREATEST(0, reserved - $2)
-             WHERE mention_key = $1 AND utc_day = $3`,
-            [resizedReservation.key, resizedReservation.tokens, resizedReservation.utcDay],
-          );
-          if (resizedReservation.signerKey) {
-            await pool.query(
-              `UPDATE pubchi_budget_day SET reserved = GREATEST(0, reserved - $2)
-               WHERE mention_key = $1 AND utc_day = $3`,
-              [resizedReservation.signerKey, resizedReservation.tokens, resizedReservation.utcDay],
-            );
-          }
-        }
-        rememberTerminalReservation(terminalReservations, { ...resizedReservation, tokens: 0 });
-        return;
-      }
-      if (reservation.tokens > 0) {
-        await pool.query(
-          `UPDATE pubchi_budget_day SET reserved = GREATEST(0, reserved - $2)
-           WHERE mention_key = $1 AND utc_day = $3`,
-          [reservation.key, reservation.tokens, reservation.utcDay],
-        );
-        if (reservation.signerKey) {
-          await pool.query(
-            `UPDATE pubchi_budget_day SET reserved = GREATEST(0, reserved - $2)
-             WHERE mention_key = $1 AND utc_day = $3`,
-            [reservation.signerKey, reservation.tokens, reservation.utcDay],
-          );
-        }
-      }
-      rememberTerminalReservation(terminalReservations, { ...reservation, tokens: 0 });
+    refund(reservation) {
+      return serialized(reservation, async (state) => {
+        if (state.phase === "terminal") return;
+        const { current } = state;
+        await release(current, current.tokens);
+        state.phase = "terminal";
+        state.current = Object.freeze({ ...current, tokens: 0 });
+        issued.set(state.current, state);
+      });
     },
     async charge(tenant, tokens) {
       const reserved = await this.reserve(tenant, tokens);
