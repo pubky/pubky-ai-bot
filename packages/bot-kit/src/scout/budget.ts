@@ -122,51 +122,56 @@ export function memoryComposedQueryBudget(
   };
 }
 
-export function postgresComposedQueryBudget(
-  pool: Pick<pg.Pool, "query"> & Partial<Pick<pg.Pool, "connect">>,
-  opts: ComposedBudgetOptions,
-): ComposedQueryBudget {
+export type ScoutBudgetPool = Pick<pg.Pool, "query"> & Partial<Pick<pg.Pool, "connect">>;
+
+/** Serialize reservations that share a ceiling on one checked-out connection. */
+export async function withScoutBudgetLock(
+  pool: ScoutBudgetPool,
+  tool: string,
+  scope: string,
+  reserve: (client: pg.PoolClient) => Promise<boolean>,
+): Promise<boolean> {
+  if (!pool.connect) return false;
+  const client = await pool.connect();
+  let discard = false;
+  try {
+    // The count must see the preceding holder's commit, even after a lock wait.
+    await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [tool, scope]);
+    const allowed = await reserve(client);
+    await client.query("COMMIT");
+    return allowed;
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      discard = true;
+    }
+    throw error;
+  } finally {
+    client.release(discard);
+  }
+}
+
+export function postgresComposedQueryBudget(pool: ScoutBudgetPool, opts: ComposedBudgetOptions): ComposedQueryBudget {
   const { ownerDailyCap, globalDailyCap } = opts;
   return {
     async allow(owner) {
       const key = opts.ownerKey(owner);
-      const client = pool.connect ? await pool.connect() : undefined;
-      const db = client ?? pool;
-      try {
-        if (client) await client.query("BEGIN");
-        if (client) {
-          await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [COMPOSED_TOOL, key]);
-        }
-        const ownerResult = await db.query<{ n: string }>(
-          `SELECT count(*)::text AS n FROM scout_queries
-           WHERE tool = $1 AND mention_key = $2 AND created_at >= ${UTC_DAY_START_SQL}
-             AND (ok = TRUE OR error_code = 'BUDGET_RESERVED')`,
-          [COMPOSED_TOOL, key],
-        );
-        const globalResult = await db.query<{ n: string }>(
-          `SELECT count(*)::text AS n FROM scout_queries
+      // Every owner competes for the same global slots.
+      return withScoutBudgetLock(pool, COMPOSED_TOOL, "global", async (client) => {
+        const reserved = await client.query(
+          `INSERT INTO scout_queries
+             (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
+           SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
+           FROM scout_queries
            WHERE tool = $1 AND created_at >= ${UTC_DAY_START_SQL}
-             AND (ok = TRUE OR error_code = 'BUDGET_RESERVED')`,
-          [COMPOSED_TOOL],
+             AND (ok = TRUE OR error_code = 'BUDGET_RESERVED')
+           HAVING count(*) FILTER (WHERE mention_key = $3) < $4 AND count(*) < $5`,
+          [COMPOSED_TOOL, "budget-reservation", key, ownerDailyCap, globalDailyCap],
         );
-        const allowed =
-          Number(ownerResult.rows[0]?.n ?? 0) < ownerDailyCap && Number(globalResult.rows[0]?.n ?? 0) < globalDailyCap;
-        if (allowed) {
-          await db.query(
-            `INSERT INTO scout_queries
-              (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
-             VALUES ($1, $2, $3, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $4)`,
-            [COMPOSED_TOOL, "budget-reservation", "budget-reservation", key],
-          );
-        }
-        if (client) await client.query("COMMIT");
-        return allowed;
-      } catch (error) {
-        if (client) await client.query("ROLLBACK");
-        throw error;
-      } finally {
-        client?.release();
-      }
+        return reserved.rowCount === 1;
+      });
     },
   };
 }

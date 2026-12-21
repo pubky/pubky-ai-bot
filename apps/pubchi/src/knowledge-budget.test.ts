@@ -1,5 +1,10 @@
-import { describe, expect, it } from "vitest";
+import pg from "pg";
+import { describe, expect, it, vi } from "vitest";
 import { memoryPubchiKnowledgeBudget, postgresPubchiKnowledgeBudget } from "./knowledge-budget.js";
+
+function unexpectedPoolQuery(): never {
+  throw new Error("expected a transaction");
+}
 
 describe("Pubchi knowledge retrieval budget", () => {
   it("caps one owner at forty daily retrievals without affecting another owner", async () => {
@@ -9,17 +14,28 @@ describe("Pubchi knowledge retrieval budget", () => {
     expect(await budget.allow("owner-b")).toBe(true);
   });
 
-  it("uses the owner-keyed scout counter in Postgres", async () => {
-    const calls: Array<{ sql: string; values?: unknown[] }> = [];
-    const budget = postgresPubchiKnowledgeBudget({
-      query: async (sql, values) => {
-        calls.push({ sql, values });
-        return { rows: calls.length === 1 ? [{ n: "39" }] : [] };
-      },
-    });
+  it("denies retrieval when the pool cannot open a transaction", async () => {
+    const budget = postgresPubchiKnowledgeBudget({ query: unexpectedPoolQuery });
+    expect(await budget.allow("owner-a")).toBe(false);
+  });
+
+  it("locks the owner's knowledge counter on the connection that reserves the slot", async () => {
+    const query = vi.fn<(sql: string, values?: unknown[]) => Promise<{ rowCount: number | null }>>(async (sql) => ({
+      rowCount: sql.includes("INSERT") ? 1 : null,
+    }));
+    const release = vi.fn<pg.PoolClient["release"]>();
+    const client = Object.assign(new pg.Client(), { query, release });
+    const budget = postgresPubchiKnowledgeBudget({ query: unexpectedPoolQuery, connect: async () => client });
     expect(await budget.allow("owner-a")).toBe(true);
-    expect(calls).toHaveLength(2);
-    expect(calls[0]?.values?.[0]).toBe("knowledge_search");
-    expect(calls[1]?.values?.[0]).toBe("knowledge_search");
+    expect(query.mock.calls).toEqual([
+      [expect.stringContaining("BEGIN")],
+      [expect.stringContaining("pg_advisory_xact_lock"), ["knowledge_search", "pubchi:owner-a"]],
+      [
+        expect.stringContaining("INSERT INTO scout_queries"),
+        ["knowledge_search", "budget-reservation", "pubchi:owner-a", 40],
+      ],
+      ["COMMIT"],
+    ]);
+    expect(release).toHaveBeenCalledOnce();
   });
 });

@@ -1,0 +1,117 @@
+# Standalone local Pubchi. See docs/pubchi-docker.md.
+services:
+  pubchi-postgres:
+    image: postgres:17-alpine
+    user: postgres
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/postgresql:mode=1777
+    volumes:
+      - pubchi_pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: pubchi_migrator
+      POSTGRES_DB: pubchi
+      POSTGRES_PASSWORD: ${PUBCHI_POSTGRES_PASSWORD:?set PUBCHI_POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:${PUBCHI_POSTGRES_PORT:-5433}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U pubchi_migrator -d pubchi"]
+      start_period: 10s
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  pubchi-migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile.pubchi-migrate
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    depends_on:
+      pubchi-postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://pubchi_migrator:${PUBCHI_POSTGRES_PASSWORD}@pubchi-postgres:5432/pubchi
+
+  pubchi-grants:
+    image: postgres:17-alpine
+    user: postgres
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    depends_on:
+      pubchi-migrate:
+        condition: service_completed_successfully
+    volumes:
+      - ./ops/sql/compose-pubchi.sql:/sql/compose-pubchi.sql:ro
+      - ./ops/sql/bootstrap-pubchi-grants.sql:/sql/bootstrap-pubchi-grants.sql:ro
+    environment:
+      PGHOST: pubchi-postgres
+      PGUSER: pubchi_migrator
+      PGDATABASE: pubchi
+      PGPASSWORD: ${PUBCHI_POSTGRES_PASSWORD:?set PUBCHI_POSTGRES_PASSWORD}
+      PUBCHI_RUNTIME_PASSWORD: ${PUBCHI_RUNTIME_PASSWORD:?set PUBCHI_RUNTIME_PASSWORD}
+    command: ["psql", "-X", "-w", "-1", "-f", "/sql/compose-pubchi.sql"]
+
+  pubchi:
+    build:
+      context: .
+      dockerfile: Dockerfile.pubchi
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    depends_on:
+      pubchi-postgres:
+        condition: service_healthy
+      pubchi-grants:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:3015:3015"
+    environment:
+      DATABASE_URL: postgres://pubchi_runtime:${PUBCHI_RUNTIME_PASSWORD:?set PUBCHI_RUNTIME_PASSWORD}@pubchi-postgres:5432/pubchi
+      JEB_BRAIN: ${JEB_BRAIN:-moonshot}
+      JEB_MODEL: ${JEB_MODEL:-kimi-k3.1-pro}
+      JEB_MODEL_API_KEY: ${JEB_MODEL_API_KEY:-}
+      JEB_MODEL_BASE_URL: ${JEB_MODEL_BASE_URL:-}
+      JEB_NEXUS_URL: ${JEB_NEXUS_URL:-https://nexus.staging.pubky.app}
+      JEB_SCOUT_URL: ${JEB_SCOUT_URL:-https://nexus-scout.pubky.app}
+      JEB_SCOUT_RAW_ENABLED: ${JEB_SCOUT_RAW_ENABLED:-1}
+      PUBCHI_PORT: "3015"
+      PUBCHI_BIND: "0.0.0.0"
+      PUBCHI_BIND_DANGEROUS: "1"
+      PUBCHI_TRUST_PROXY: "0"
+      PUBCHI_ALLOW_LOOPBACK_AUDIENCE: "1"
+      PUBCHI_AUDIENCE_ORIGINS: ${PUBCHI_AUDIENCE_ORIGINS:-http://127.0.0.1:3015}
+      PUBCHI_ALLOWED_ORIGINS: ${PUBCHI_ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:3001}
+      PUBCHI_V1_SUNSET: ${PUBCHI_V1_SUNSET:-2026-10-09T00:00:00Z}
+      PUBCHI_DELEGATION_CAP_AT: ${PUBCHI_DELEGATION_CAP_AT:-2026-09-09T18:00:00Z}
+      PUBCHI_KNOWLEDGE_ENABLED: ${PUBCHI_KNOWLEDGE_ENABLED:-0}
+      PUBCHI_KNOWLEDGE_URL: "http://knowledge:8091/internal/knowledge/retrieve"
+      PUBCHI_KNOWLEDGE_TOKEN: ${PUBCHI_KNOWLEDGE_TOKEN:-}
+      PUBCHI_BASIS_V2: "1"
+      PUBCHI_FEED_PROPOSAL_V2: "1"
+      PUBCHI_PLANNER_ENABLED: "1"
+      PUBCHI_PLANNER_COHORT_PERCENT: "100"
+      PUBCHI_COMPOSED_CYPHER_ENABLED: "1"
+      PUBCHI_COMPOSED_CYPHER_COHORT_PERCENT: "100"
+      PUBCHI_WEB_ENABLED: ${PUBCHI_WEB_ENABLED:-0}
+      PUBCHI_WEB_PROVIDER: ${PUBCHI_WEB_PROVIDER:-off}
+
+volumes:
+  pubchi_pgdata:

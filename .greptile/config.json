@@ -37,7 +37,7 @@
     {
       "id": "database-isolation",
       "rule": "Keep Jeb and Pubchi databases, grants and migration history separate. Knowledge uses a dedicated read-only login on Jeb’s database and must never run migrations or receive signing credentials.",
-      "scope": ["apps/knowledge/src/**", "apps/jeb/src/infrastructure/database/**", "apps/pubchi/src/infrastructure/database/**", "apps/pubchi/src/pubchi-database.ts", "ops/sql/**", "docker-compose.yml"],
+      "scope": ["apps/knowledge/src/**", "apps/jeb/src/infrastructure/database/**", "apps/pubchi/src/infrastructure/database/**", "apps/pubchi/src/pubchi-database.ts", "ops/sql/**", "docker-compose.yml", "compose.*.yml"],
       "severity": "high"
     }
   ]

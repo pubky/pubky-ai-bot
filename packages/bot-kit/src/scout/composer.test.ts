@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { loadGoldenScoutGraph } from "./schema-model.js";
 import { COMPOSER_HINTS, ComposerErrorCode, composeCypher, revalidateResolvedParams } from "./composer.js";
-import { memoryComposedQueryBudget, ScoutCallBudgetError, ScoutCallMeter } from "./budget.js";
+import {
+  memoryComposedQueryBudget,
+  postgresComposedQueryBudget,
+  ScoutCallBudgetError,
+  ScoutCallMeter,
+} from "./budget.js";
 
 const owner = "a".repeat(52);
 const schema = loadGoldenScoutGraph();
@@ -220,6 +225,18 @@ describe("composeCypher", () => {
 });
 
 describe("composer budgets", () => {
+  it("denies a composed query when the pool cannot open a transaction", async () => {
+    const budget = postgresComposedQueryBudget(
+      {
+        query: () => {
+          throw new Error("expected a transaction");
+        },
+      },
+      { ownerKey: String, ownerDailyCap: 1, globalDailyCap: 1 },
+    );
+    expect(await budget.allow(owner)).toBe(false);
+  });
+
   it("caps owner queries at 60 and calls at 10/20000ms", async () => {
     const budget = memoryComposedQueryBudget({ ownerKey: String, ownerDailyCap: 60, globalDailyCap: 2000 });
     for (let i = 0; i < 60; i += 1) expect(await budget.allow(owner)).toBe(true);

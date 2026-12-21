@@ -1,0 +1,162 @@
+# Jeb and the optional private Knowledge reader.
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    user: postgres
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+      - /run/postgresql:mode=1777
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    environment:
+      POSTGRES_USER: jeb
+      POSTGRES_DB: jeb
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U jeb -d jeb"]
+      start_period: 10s
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  jeb-migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command: ["--role", "jeb-migrate"]
+    restart: "no"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://jeb:${POSTGRES_PASSWORD}@postgres:5432/jeb
+      JEB_BOT_PK: ${JEB_BOT_PK:?set JEB_BOT_PK}
+
+  ingest:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    command: ["--role", "ingest"]
+    depends_on:
+      jeb-migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: ${JEB_DB_URL_INGEST:-postgres://jeb:${POSTGRES_PASSWORD}@postgres:5432/jeb}
+      JEB_SKIP_MIGRATIONS: "1"
+      JEB_NEXUS_URL: ${JEB_NEXUS_URL:-https://nexus.staging.pubky.app}
+      JEB_WRITER_EPOCH: ${JEB_WRITER_EPOCH:-v0}
+      JEB_BOT_PK: ${JEB_BOT_PK:?set JEB_BOT_PK}
+      JEB_POLL_MS: ${JEB_POLL_MS:-3000}
+      JEB_MAX_POLL_AGE_MS: "${JEB_MAX_POLL_AGE_MS-30000}"
+      JEB_BIND: ${JEB_BIND:-127.0.0.1}
+      JEB_PORT: ${JEB_PORT:-8080}
+
+  reason:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    command: ["--role", "reason"]
+    depends_on:
+      jeb-migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: ${JEB_DB_URL_REASON:-postgres://jeb:${POSTGRES_PASSWORD}@postgres:5432/jeb}
+      JEB_SKIP_MIGRATIONS: "1"
+      JEB_NEXUS_URL: ${JEB_NEXUS_URL:-https://nexus.staging.pubky.app}
+      JEB_WRITER_EPOCH: ${JEB_WRITER_EPOCH:-v0}
+      JEB_SCOUT_URL: ${JEB_SCOUT_URL:-https://nexus-scout.pubky.app}
+      JEB_BOT_PK: ${JEB_BOT_PK:?set JEB_BOT_PK}
+      JEB_BRAIN: ${JEB_BRAIN:-moonshot}
+      JEB_MODEL: ${JEB_MODEL:-kimi-k3.1-pro}
+      JEB_MODEL_API_KEY: ${JEB_MODEL_API_KEY:-}
+      JEB_MODEL_BASE_URL: ${JEB_MODEL_BASE_URL:-https://api.moonshot.ai/v1}
+      JEB_MODEL_FALLBACK: ${JEB_MODEL_FALLBACK:-kimi-k3}
+      JEB_CANNED_REPLY: ${JEB_CANNED_REPLY:-}
+      JEB_BIND: ${JEB_BIND:-127.0.0.1}
+      JEB_PORT: ${JEB_PORT:-8080}
+      JEB_REASON_CONCURRENCY: ${JEB_REASON_CONCURRENCY:-2}
+      JEB_NEXUS_TIMEOUT_MS: ${JEB_NEXUS_TIMEOUT_MS:-10000}
+
+  publish:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    command: ["--role", "publish"]
+    depends_on:
+      jeb-migrate:
+        condition: service_completed_successfully
+    environment:
+      # JEB_GITHUB_TOKEN is intentionally excluded: scoped to the drafts CLI only.
+      DATABASE_URL: ${JEB_DB_URL_PUBLISH:-postgres://jeb:${POSTGRES_PASSWORD}@postgres:5432/jeb}
+      JEB_SKIP_MIGRATIONS: "1"
+      JEB_NEXUS_URL: ${JEB_NEXUS_URL:-https://nexus.staging.pubky.app}
+      JEB_WRITER_EPOCH: ${JEB_WRITER_EPOCH:-v0}
+      JEB_HOMESERVER: ${JEB_HOMESERVER:-}
+      JEB_SIGNUP_TOKEN: ${JEB_SIGNUP_TOKEN:-}
+      JEB_TESTNET: ${JEB_TESTNET:-0}
+      JEB_BOT_PK: ${JEB_BOT_PK:?set JEB_BOT_PK}
+      JEB_BIND: ${JEB_BIND:-127.0.0.1}
+      JEB_PORT: ${JEB_PORT:-8080}
+      JEB_ADMIN_PORT: ${JEB_ADMIN_PORT:-}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      PUBKY_BOT_SECRET_KEY_HEX: ${PUBKY_BOT_SECRET_KEY_HEX:?set PUBKY_BOT_SECRET_KEY_HEX}
+
+  # Optional. Provision a reader after Jeb migrations. See docs/ops/knowledge.md.
+  knowledge:
+    profiles: [knowledge]
+    build:
+      context: .
+      dockerfile: Dockerfile.knowledge
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: ${KNOWLEDGE_DATABASE_URL:-}
+      JEB_KNOWLEDGE_BIND: 0.0.0.0
+      JEB_KNOWLEDGE_PORT: "8091"
+      JEB_KNOWLEDGE_PRIVATE_HOST: knowledge
+      PUBCHI_KNOWLEDGE_TOKEN: ${PUBCHI_KNOWLEDGE_TOKEN:-}
+
+volumes:
+  pgdata:

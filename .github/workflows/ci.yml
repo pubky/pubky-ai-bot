@@ -157,3 +157,5 @@ jobs:
           persist-credentials: false
       - name: Run the packaged service on a disposable testnet
         run: bash tests/docker/pubchi-app-smoke.sh
+      - name: Verify standalone Pubchi startup with the restricted database login
+        run: bash tests/docker/pubchi-compose.sh

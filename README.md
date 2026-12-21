@@ -332,21 +332,23 @@ All four Dockerfiles use Debian Bookworm slim and
 set `ONNXRUNTIME_NODE_INSTALL_CUDA=skip` during `npm ci` for `linux/amd64`
 builds. Run `npm run test:docker` to check the pins and build settings.
 
-`docker-compose.yml` runs a local reference stack (non-root, `read_only` +
+Start [Pubchi alone](docs/pubchi-docker.md#local-pubchi-without-jeb) with
+`docker compose --env-file .env.local -f compose.pubchi.yml up -d --build pubchi`. Use `-f compose.jeb.yml`
+for Jeb alone. The default `docker-compose.yml` includes both stacks (non-root, `read_only` +
 `cap_drop: [ALL]`, `pgvector/pgvector:pg17` for Jeb on `127.0.0.1:5432`,
 dedicated `postgres:17-alpine` for Pubchi on `127.0.0.1:5433`, a keyless
 `jeb-migrate` job followed by separate
 `ingest`/`reason`/`publish` containers with key material and optional loopback
-admin on `publish` only, plus `pubchi-migrate` and `pubchi`). The optional
+admin on `publish` only, plus `pubchi-migrate`, `pubchi-grants` and `pubchi`). The optional
 [`knowledge` profile](docs/ops/knowledge.md#local-compose) enables a separate reader.
-Compose does not bind-mount source or `.env`.
+Only the local grant job mounts the two read-only SQL files. No service mounts `.env`.
 
 Build the Jeb image with `docker build --target jeb -t jeb .`. Build the dedicated Pubchi runtime and migrator using [their Dockerfiles](docs/pubchi-docker.md).
 
 Check the Compose configuration with these local placeholders.
 
 ```bash
-POSTGRES_PASSWORD=x PUBCHI_POSTGRES_PASSWORD=x JEB_BOT_PK=x \
+POSTGRES_PASSWORD=x PUBCHI_POSTGRES_PASSWORD=x PUBCHI_RUNTIME_PASSWORD=y JEB_BOT_PK=x \
   PUBKY_BOT_SECRET_KEY_HEX=0000000000000000000000000000000000000000000000000000000000000000 \
   PUBCHI_KNOWLEDGE_TOKEN=0123456789abcdef0123456789abcdef JEB_MODEL_API_KEY=x \
   docker compose config -q

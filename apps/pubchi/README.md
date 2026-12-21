@@ -1,5 +1,7 @@
 # `@pubky/pubchi`
 
+[Start Pubchi locally without Jeb](../../docs/pubchi-docker.md#local-pubchi-without-jeb) using the dedicated Compose stack.
+
 Pubchi verifies App-signed requests against public homeserver state. It can
 answer questions, suggest tags and return drafts and feed proposals. The App
 decides what to publish or save. The gateway holds no Pubky signing key or

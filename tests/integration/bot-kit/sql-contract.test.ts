@@ -1,5 +1,5 @@
 import type pg from "pg";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { setSwitch, switchOn } from "@pubky/bot-kit/queue/switch-store";
 import { ScoutClient } from "@pubky/bot-kit/scout/client";
 import {
@@ -15,6 +15,7 @@ import type { PersonaLedgerIdentity } from "@pubky/bot-kit/policy/persona-ledger
 import { DatabaseMigrator } from "../../../apps/jeb/src/infrastructure/database/migrator.js";
 import { PubchiMigrator } from "../../../apps/pubchi/src/infrastructure/database/pubchi-migrator.js";
 import { C5_SCOUT_BUDGET, COMPOSED_QUERY_BUDGET } from "../../../apps/pubchi/src/env.js";
+import { postgresPubchiKnowledgeBudget } from "../../../apps/pubchi/src/knowledge-budget.js";
 import { withFreshDatabase } from "../../helpers/fresh-database.js";
 
 const limits = {
@@ -59,7 +60,105 @@ async function checkSharedSql(pool: pg.Pool) {
   expect(await checkNlqDailyBudget(pool, 1, call.mentionKey)).toEqual({ blocked: true, reason: "nlq_daily_ceiling" });
 }
 
+// Hold writes but allow reads. Without serialization both callers will have
+// counted the last slot by the time they block on INSERT. With serialization
+// the second caller waits on the advisory lock before it can count.
+async function raceLastSlot(
+  pool: pg.Pool,
+  budget: { allow(owner: string): Promise<boolean> },
+  owners: [string, string],
+) {
+  const gate = await pool.connect();
+  let attempts;
+  try {
+    await gate.query("BEGIN");
+    await gate.query("LOCK TABLE scout_queries IN SHARE MODE");
+    attempts = Promise.allSettled(owners.map((owner) => budget.allow(owner)));
+    await vi.waitFor(
+      async () => {
+        const waiting = await gate.query(
+          `SELECT pid FROM pg_locks WHERE NOT granted
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+           AND (locktype = 'advisory' OR relation = 'scout_queries'::regclass)`,
+        );
+        expect(waiting.rowCount).toBe(owners.length);
+      },
+      { timeout: 5_000, interval: 10 },
+    );
+  } finally {
+    try {
+      await gate.query("ROLLBACK");
+    } finally {
+      gate.release();
+    }
+  }
+  expect(await attempts).toEqual(
+    expect.arrayContaining([
+      { status: "fulfilled", value: true },
+      { status: "fulfilled", value: false },
+    ]),
+  );
+}
+
 describe("Bot Kit SQL on independent application migrations", () => {
+  it("admits one concurrent retrieval for the last knowledge slot of an owner", async () => {
+    await withFreshDatabase(async (pool) => {
+      await new PubchiMigrator(pool).runMigrations();
+      const budget = postgresPubchiKnowledgeBudget(pool, { ownerDailyCap: 2 });
+      expect(await budget.allow("alice")).toBe(true);
+      await raceLastSlot(pool, budget, ["alice", "alice"]);
+      expect(await budget.allow("bob")).toBe(true);
+      const ledger = await pool.query(
+        `SELECT mention_key FROM scout_queries WHERE tool = 'knowledge_search' AND error_code = 'BUDGET_RESERVED'
+         ORDER BY mention_key`,
+      );
+      expect(ledger.rows).toEqual([
+        { mention_key: "pubchi:alice" },
+        { mention_key: "pubchi:alice" },
+        { mention_key: "pubchi:bob" },
+      ]);
+    });
+  });
+
+  it("admits one concurrent owner for the last global composed query slot", async () => {
+    await withFreshDatabase(async (pool) => {
+      await new PubchiMigrator(pool).runMigrations();
+      const budget = postgresComposedQueryBudget(pool, { ...COMPOSED_QUERY_BUDGET, globalDailyCap: 2 });
+      expect(await budget.allow("seed")).toBe(true);
+      await raceLastSlot(pool, budget, ["alice", "bob"]);
+      const ledger = await pool.query(
+        `SELECT mention_key FROM scout_queries WHERE tool = 'composed_cypher' AND error_code = 'BUDGET_RESERVED'
+         ORDER BY id`,
+      );
+      expect(ledger.rows).toEqual([
+        { mention_key: "pubchi:seed" },
+        { mention_key: expect.stringMatching(/^pubchi:(alice|bob)$/) },
+      ]);
+    });
+  });
+
+  it("releases the transaction and leaves the slot available after a reservation fails", async () => {
+    await withFreshDatabase(async (pool) => {
+      await new PubchiMigrator(pool).runMigrations();
+      const budgets = [
+        postgresPubchiKnowledgeBudget(pool, { ownerDailyCap: 1 }),
+        postgresComposedQueryBudget(pool, { ...COMPOSED_QUERY_BUDGET, globalDailyCap: 1 }),
+      ];
+      await pool.query(
+        "ALTER TABLE scout_queries ADD CONSTRAINT fail_reservation CHECK (error_code <> 'BUDGET_RESERVED')",
+      );
+      for (const budget of budgets) {
+        await expect(budget.allow("alice")).rejects.toMatchObject({ constraint: "fail_reservation" });
+        expect(pool.idleCount).toBe(pool.totalCount);
+      }
+      await pool.query("ALTER TABLE scout_queries DROP CONSTRAINT fail_reservation");
+      for (const budget of budgets) {
+        expect(await budget.allow("alice")).toBe(true);
+        expect(await budget.allow("alice")).toBe(false);
+      }
+    });
+  });
+
   it("uses the base Scout ledger and deployed owner keys on Pubchi", async () => {
     await withFreshDatabase(async (pool) => {
       await new PubchiMigrator(pool).runMigrations();

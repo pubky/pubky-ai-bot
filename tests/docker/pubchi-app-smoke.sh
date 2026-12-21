@@ -125,12 +125,9 @@ docker network create --internal "$net" >/dev/null
 docker run -d --name "$db" --network "$net" -e POSTGRES_HOST_AUTH_METHOD=trust "$postgres_image" >/dev/null
 sql() { docker exec -i "$db" psql -X -v ON_ERROR_STOP=1 "$@"; }
 wait_for "Postgres to accept connections" docker exec "$db" pg_isready -h 127.0.0.1 -U postgres
-sql -U postgres <<'SQL'
-CREATE USER pubchi_migrator;
-CREATE USER pubchi_runtime;
-CREATE DATABASE pubchi OWNER pubchi_migrator;
-CREATE DATABASE homeserver;
-SQL
+# The isolated test database uses trust authentication. Leave both login passwords unset.
+sql -U postgres -v migrator_password= -v runtime_password= < ops/sql/bootstrap-pubchi-init.sql
+sql -U postgres -c 'CREATE DATABASE homeserver'
 public_tables=$(sql -U postgres -d pubchi -qAtc "SELECT count(*) FROM pg_tables WHERE schemaname = 'public'")
 expect_equal "Table count before migration" 0 "$public_tables"
 run_migration() {
@@ -150,12 +147,16 @@ if ! cmp "$tmp/first" "$tmp/second"; then
   exit 1
 fi
 echo "Pubchi migrated a fresh database; rerun preserved $ledger_rows ledger rows."
+sql -U pubchi_migrator -d pubchi < ops/sql/bootstrap-pubchi-grants.sql
+runtime_url="postgres://pubchi_runtime@${db}/pubchi"
+docker run --rm -i --network "$net" -e "DATABASE_URL=$runtime_url" --entrypoint node "$runtime" \
+  --input-type=module < tests/docker/pubchi-runtime-grants.mjs
+# Inspect the charge as the table owner because the runtime has insert-only access.
+charge=$(sql -U pubchi_migrator -d pubchi -qAtc "SELECT total_tokens FROM token_usage WHERE public_key = 'runtime-probe'")
+expect_equal "Runtime token charge" 1 "$charge"
+
+# Disable external Scout calls for the signed request after exercising the real reservation path.
 sql -U pubchi_migrator -d pubchi <<'SQL'
-GRANT USAGE ON SCHEMA public TO pubchi_runtime;
-GRANT SELECT ON pubchi_migrations, kill_switch, switches TO pubchi_runtime;
-GRANT SELECT, INSERT, UPDATE, DELETE ON pubchi_nonces, pubchi_budget_day, token_usage TO pubchi_runtime;
-GRANT SELECT, INSERT ON scout_queries TO pubchi_runtime;
-GRANT USAGE, SELECT ON SEQUENCE token_usage_id_seq, scout_queries_id_seq TO pubchi_runtime;
 INSERT INTO switches(name,on_flag) VALUES ('scout', true) ON CONFLICT(name) DO UPDATE SET on_flag=true;
 SQL
 
@@ -168,7 +169,7 @@ bot_pk=$(docker run --rm -i --network "container:$testnet" --entrypoint node "$c
 docker run --rm -i --network "container:$testnet" --entrypoint node "$runtime" --input-type=module - "$bot_pk" < tests/docker/pubchi-reader.mjs
 # The SDK's testnet relay uses localhost. All three processes share the same isolated network namespace.
 docker run -d --name "$api" --network "container:$testnet" \
-  -e "DATABASE_URL=postgres://pubchi_runtime@${db}/pubchi" -e JEB_TESTNET=1 -e JEB_BRAIN=ollama \
+  -e "DATABASE_URL=$runtime_url" -e JEB_TESTNET=1 -e JEB_BRAIN=ollama \
   -e JEB_NEXUS_URL=https://nexus.test.invalid -e JEB_SCOUT_URL=https://scout.test.invalid \
   -e PUBCHI_ALLOWED_ORIGINS=https://app.test -e PUBCHI_AUDIENCE_ORIGINS=https://pubchi.test \
   -e PUBCHI_REQUIRE_DEVICE_SIGNER=1 -e PUBCHI_PORT=3015 "$runtime" >/dev/null
