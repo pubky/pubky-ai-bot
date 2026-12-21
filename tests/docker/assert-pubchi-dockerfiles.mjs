@@ -685,7 +685,7 @@ function negativeKnowledgeChecks(validReader) {
   }
 }
 
-// The reader has a root-only delete, a workspace delete and no command after prune.
+// The reader has a root-only delete, a workspace delete and no package manager after prune.
 function negativePruneChecks(validReader) {
   const check = (text, pattern) => throws(() => assertDedicatedDockerfile(text, "knowledge", "negative"), pattern);
   const rootDelete = "npm pkg delete scripts dependencies devDependencies";

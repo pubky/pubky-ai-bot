@@ -14,7 +14,7 @@ cleanup() {
   local status=$?
   set +e
   if (( status != 0 )); then
-    for service in "$testnet" "$nexus" "$app"; do
+    for service in "$db" "$testnet" "$nexus" "$app"; do
       docker container inspect --format '{{.Name}}: {{.State.Status}} (exit {{.State.ExitCode}})' "$service" >&2 2>/dev/null || continue
       docker logs --tail 40 "$service" >&2
     done

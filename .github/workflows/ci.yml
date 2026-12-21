@@ -111,7 +111,7 @@ jobs:
             const c = new pg.Client('postgres://postgres:postgres@127.0.0.1:5432/postgres');
             await c.connect();
             await c.query('CREATE DATABASE jeb_knowledge_unit');
-            await c.query('CREATE DATABASE jeb_restart_test');
+            await c.query('CREATE DATABASE jeb_restart_test_ci');
             await c.end();
           })"
 
@@ -123,8 +123,14 @@ jobs:
 
       - name: Verify Jeb publisher recovery after a process restart
         env:
-          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_restart_test
-        run: npm run test:jeb-restart
+          DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_restart_test_ci
+        run: |
+          if DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/jeb node tests/docker/jeb-publisher-restart.mjs 2>"$RUNNER_TEMP/wrong-database.log"; then
+            echo "The restart test accepted a database named jeb." >&2
+            exit 1
+          fi
+          grep -q "provide a fresh jeb_restart_test database" "$RUNNER_TEMP/wrong-database.log"
+          npm run test:jeb-restart
 
       - name: Unit and integration tests
         env:

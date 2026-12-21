@@ -233,7 +233,8 @@ index rejects unresolved duplicates and the migration rolls back.
    job. Migration 125 moves the remaining runtime DDL into the ledger.
    Migration 126 restricts interaction tag requests and Scout switch access.
    Migration 127 limits each interaction to the mention and three other posts.
-   Migration 128 only replaces that function to validate tag labels.
+   Migration 128 replaces that function to validate tag labels and to store
+   legacy post addresses without padding. It changes no existing data.
 
    ```bash
    DATABASE_URL="$TARGET_JEB_DATABASE_URL" JEB_BOT_PK="$JEB_BOT_PK" \
