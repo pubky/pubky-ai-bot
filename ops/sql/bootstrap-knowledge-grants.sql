@@ -64,6 +64,21 @@ BEGIN
     OR has_database_privilege(reader_id, db_id, 'CREATE') THEN
     RAISE EXCEPTION 'knowledge_role grants missing or excessive';
   END IF;
+
+  -- The ACL check above sees direct grants only. Reject corpus writes that the
+  -- login would inherit from PUBLIC, as the reader does at startup.
+  IF EXISTS (
+    SELECT FROM unnest(corpus) AS t
+    WHERE has_table_privilege(reader_id, t, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+  ) THEN
+    RAISE EXCEPTION 'knowledge_role can write the corpus through PUBLIC';
+  END IF;
+  -- PostgreSQL 16 rejects the name MAINTAIN, so only a newer server evaluates it.
+  IF current_setting('server_version_num')::int >= 170000 THEN
+    IF EXISTS (SELECT FROM unnest(corpus) AS t WHERE has_table_privilege(reader_id, t, 'MAINTAIN')) THEN
+      RAISE EXCEPTION 'knowledge_role can maintain the corpus through PUBLIC';
+    END IF;
+  END IF;
 END $$;
 
 COMMIT;

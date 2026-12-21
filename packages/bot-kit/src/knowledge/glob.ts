@@ -1,3 +1,24 @@
+/** File types that never hold indexable text. */
+export const BINARY_EXTENSIONS = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".svg",
+  ".ico",
+  ".pdf",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".eot",
+  ".wasm",
+  ".zip",
+  ".gz",
+  ".mp4",
+  ".bin",
+]);
+
 export function globToRegExp(pattern: string): RegExp {
   const norm = pattern.replaceAll("\\", "/");
   let re = "^";

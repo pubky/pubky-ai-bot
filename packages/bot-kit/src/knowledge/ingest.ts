@@ -9,7 +9,7 @@ import { log } from "../log.js";
 import { chunkFile, documentIndexHashInput, documentTitle } from "./chunker.js";
 import { assertDimension, type Embedder } from "./embed.js";
 import { evaluateGate as defaultEvaluateGate, logRefusal, type EvaluateGate } from "./gate.js";
-import { selectedByGlobs } from "./glob.js";
+import { BINARY_EXTENSIONS, selectedByGlobs } from "./glob.js";
 import { readResponseBodyCapped } from "./bounded-body.js";
 import { crawlHttpSite } from "./http-site.js";
 import { loadCollectionDocuments } from "./pubky-collection.js";
@@ -182,26 +182,6 @@ export async function cloneGitSource(entry: SourceEntry, env?: GitEnvironment): 
   }
 }
 
-const SKIP_EXT = new Set([
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".webp",
-  ".svg",
-  ".ico",
-  ".pdf",
-  ".woff",
-  ".woff2",
-  ".ttf",
-  ".eot",
-  ".wasm",
-  ".zip",
-  ".gz",
-  ".mp4",
-  ".bin",
-]);
-
 export async function listSourceFiles(entry: SourceEntry): Promise<Array<{ path: string; rel: string }>> {
   if (entry.kind === "http") {
     return [{ path: entry.location, rel: entry.location }];
@@ -211,7 +191,7 @@ export async function listSourceFiles(entry: SourceEntry): Promise<Array<{ path:
   for (const full of files) {
     const rel = path.relative(entry.location, full);
     if (selectedByGlobs(rel, entry.include, entry.exclude)) {
-      if (SKIP_EXT.has(path.extname(full).toLowerCase())) continue;
+      if (BINARY_EXTENSIONS.has(path.extname(full).toLowerCase())) continue;
       picked.push({ path: full, rel });
     }
   }
@@ -323,7 +303,8 @@ export async function ingestSource(
     return;
   }
   if (entry.kind === "http-site") {
-    const pages = await crawlHttpSite(entry);
+    const unavailable: string[] = [];
+    const pages = await crawlHttpSite(entry, { onUnavailable: (path) => unavailable.push(path) });
     await ingestPreparedDocs(
       store,
       entry,
@@ -336,6 +317,9 @@ export async function ingestSource(
         sourceUrl: p.url,
         extraMeta: {},
       })),
+      unavailable,
+      // A page that failed may be the only link to others, so the missing set is unknown.
+      unavailable.length === 0,
     );
     return;
   }
@@ -368,13 +352,16 @@ async function ingestPreparedDocs(
   opts: IngestOptions,
   docs: PreparedDoc[],
   unavailable: readonly string[] = [],
+  pruneMissing = true,
 ): Promise<void> {
   assertDimension(null, embedder.dim, embedder.modelId);
   const injectionDetector = new InjectionDetector();
   const evaluate = opts.gate ?? defaultEvaluateGate;
   await store.upsertSource(catalog, embedder.modelId, embedder.dim);
   opts.metrics.sources += 1;
+  opts.metrics.unavailable += unavailable.length;
   const kept = [...unavailable];
+  const refused: string[] = [];
   for (const doc of docs) {
     const pathGate = evaluate(doc.rel, null, catalog.confidentiality);
     if (!pathGate.ok && pathGate.rule) {
@@ -382,6 +369,7 @@ async function ingestPreparedDocs(
       opts.metrics.refusedByRule[pathGate.rule] = (opts.metrics.refusedByRule[pathGate.rule] ?? 0) + 1;
       logRefusal(doc.rel, pathGate.rule);
       await store.recordRefusal(catalog.id, doc.rel, pathGate.rule);
+      refused.push(doc.rel);
       continue;
     }
     const contentGate = evaluate(doc.rel, doc.text, catalog.confidentiality);
@@ -390,12 +378,19 @@ async function ingestPreparedDocs(
       opts.metrics.refusedByRule[contentGate.rule] = (opts.metrics.refusedByRule[contentGate.rule] ?? 0) + 1;
       logRefusal(doc.rel, contentGate.rule);
       await store.recordRefusal(catalog.id, doc.rel, contentGate.rule);
+      refused.push(doc.rel);
       continue;
     }
-    const hash = contentHash(documentIndexHashInput(doc.rel, doc.text));
+    const hash = contentHash(documentIndexHashInput(doc.rel, doc.text, embedder.modelId));
     kept.push(doc.rel);
     const existing = await store.getDocumentHash(catalog.id, doc.rel);
     if (!opts.full && existing === hash) {
+      await store.refreshDocument({
+        sourceId: catalog.id,
+        path: doc.rel,
+        sourceUrl: doc.sourceUrl,
+        version: doc.version,
+      });
       opts.metrics.skippedUnchanged += 1;
       continue;
     }
@@ -439,7 +434,24 @@ async function ingestPreparedDocs(
     opts.metrics.documents += 1;
     opts.metrics.chunks += chunks.length;
   }
-  opts.metrics.deleted += await store.deleteMissingDocuments(catalog.id, kept);
+  if (!pruneMissing) {
+    // Documents that were not read keep their copy, unless the gate now refuses their path.
+    const read = new Set(docs.map((doc) => doc.rel));
+    for (const path of await store.listDocumentPaths(catalog.id)) {
+      if (read.has(path)) continue;
+      const pathGate = evaluate(path, null, catalog.confidentiality);
+      if (pathGate.ok || !pathGate.rule) continue;
+      opts.metrics.refused += 1;
+      opts.metrics.refusedByRule[pathGate.rule] = (opts.metrics.refusedByRule[pathGate.rule] ?? 0) + 1;
+      logRefusal(path, pathGate.rule);
+      await store.recordRefusal(catalog.id, path, pathGate.rule);
+      refused.push(path);
+    }
+  }
+  // Refused content always leaves the index, even when the rest of the source is kept.
+  opts.metrics.deleted += pruneMissing
+    ? await store.deleteMissingDocuments(catalog.id, kept)
+    : await store.deleteDocuments(catalog.id, refused);
 }
 
 async function ingestResolvedSource(
@@ -456,6 +468,13 @@ async function ingestResolvedSource(
   await store.upsertSource(catalog, embedder.modelId, embedder.dim);
   opts.metrics.sources += 1;
   const files = await listSourceFiles(filesRoot);
+  if (files.length === 0) {
+    // An empty listing more often means a wrong glob or an unreadable tree than
+    // an emptied source. A source is retired in the manifest.
+    log.warn({ source: catalog.id }, "knowledge source matched no files, keeping its index");
+    opts.metrics.unavailable += 1;
+    return;
+  }
   const resolvedGitSha = gitSha ?? (filesRoot.kind === "http" ? null : await gitHead(filesRoot.location, opts.gitEnv));
   const kept: string[] = [];
   for (const file of files) {
@@ -472,7 +491,8 @@ async function ingestResolvedSource(
     try {
       ({ text, version } = await readSourceFile(filesRoot, file.path, { gitSha: resolvedGitSha }));
     } catch (e) {
-      logRefusal(file.path, "confidentiality-excluded");
+      const reason = e instanceof Error ? e.message : String(e);
+      log.warn({ source: catalog.id, path: file.path, reason }, "knowledge source read failed");
       throw e;
     }
     if (resolvedGitSha) version = resolvedGitSha;
@@ -484,10 +504,16 @@ async function ingestResolvedSource(
       await store.recordRefusal(catalog.id, file.path, contentGate.rule);
       continue;
     }
-    const hash = contentHash(documentIndexHashInput(file.rel, text));
+    const hash = contentHash(documentIndexHashInput(file.rel, text, embedder.modelId));
     kept.push(file.rel);
     const existing = await store.getDocumentHash(catalog.id, file.rel);
     if (!opts.full && existing === hash) {
+      await store.refreshDocument({
+        sourceId: catalog.id,
+        path: file.rel,
+        sourceUrl: citeUrl(catalog, file.rel),
+        version,
+      });
       opts.metrics.skippedUnchanged += 1;
       continue;
     }
@@ -542,6 +568,7 @@ export function emptyMetrics(): IngestMetrics {
     skippedMissingLocal: 0,
     refused: 0,
     deleted: 0,
+    unavailable: 0,
     refusedByRule: {},
   };
 }

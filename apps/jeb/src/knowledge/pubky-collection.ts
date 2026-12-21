@@ -10,5 +10,12 @@ export function collectionOptions() {
 }
 
 export function loadCollectionDocuments(...[entry, opts]: Parameters<typeof load>) {
-  return load(entry, { ...collectionOptions(), ...opts });
+  const defaults = collectionOptions();
+  // A spread would let an explicit `undefined` replace an environment setting.
+  return load(entry, {
+    ...opts,
+    maxItems: opts?.maxItems ?? defaults.maxItems,
+    appUrl: opts?.appUrl ?? defaults.appUrl,
+    nexusUrl: opts?.nexusUrl ?? defaults.nexusUrl,
+  });
 }

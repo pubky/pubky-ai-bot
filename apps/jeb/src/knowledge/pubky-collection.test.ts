@@ -92,6 +92,33 @@ describe("Social v1 collection ingest", () => {
     expect(requests).toHaveLength(3);
   });
 
+  it("keeps environment settings when a caller passes undefined options", async () => {
+    vi.stubEnv("JEB_APP_URL", "https://app.test");
+    vi.stubEnv("JEB_COLLECTION_MAX_ITEMS", "1");
+    vi.stubEnv("JEB_NEXUS_URL", "https://nexus.test");
+    const pages = new Map([
+      [collectionId, migratedPost("collection", collectionId, { items: [legacy(articleId), legacy(otherId)] })],
+      [articleId, migratedPost("long", articleId, { title: "First", body: "Stored article." })],
+      [otherId, migratedPost("long", otherId, { title: "Second", body: "Past the cap." })],
+    ]);
+    const hosts: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: URL) => {
+        hosts.push(url.host);
+        const page = pages.get(url.pathname.split("/").at(-1)!);
+        return page ? Response.json(page) : new Response(null, { status: 404 });
+      }),
+    );
+    const docs = await loadCollectionDocuments(entry(1234, { location: legacy(collectionId), nexus: undefined }), {
+      maxItems: undefined,
+      appUrl: undefined,
+      nexusUrl: undefined,
+    });
+    expect(docs.map((d) => d.sourceUrl)).toEqual([`https://app.test/post/${AUTHOR}/${articleId}`]);
+    expect(new Set(hosts)).toEqual(new Set(["nexus.test"]));
+  });
+
   it("rejects a substituted collection and skips members whose response identifies another post", async () => {
     const collection = migratedPost("collection", collectionId, { items: [{ uri: social(articleId) }] });
     const mismatch = migratedPost("long", otherId, "unrelated");

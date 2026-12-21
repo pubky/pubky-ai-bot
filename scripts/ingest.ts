@@ -24,3 +24,7 @@ if (!result.ok) {
   process.exit(1);
 }
 console.log(JSON.stringify(result.report, null, 2));
+if (result.exitCode !== 0) {
+  console.error(`ingest incomplete: ${result.report.ingest.unavailable} unavailable, indexed copies kept`);
+}
+process.exitCode = result.exitCode;

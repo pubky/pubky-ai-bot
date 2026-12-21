@@ -40,6 +40,14 @@ export async function assertReadOnly(pool: pg.Pool): Promise<void> {
                 'knowledge_sources', 'knowledge_documents', 'knowledge_chunks',
                 'publisher_history_cutover', 'maintenance_windows')))
         END
+      )
+      -- A SECURITY DEFINER function runs with its owner's privileges, so EXECUTE
+      -- on one is a write path. Other functions, including the pgvector and
+      -- pg_trgm operators that search needs, run with the reader's privileges.
+      AND NOT EXISTS (
+        SELECT FROM pg_proc AS p JOIN user_schemas AS s ON s.oid = p.pronamespace
+        WHERE (p.prosecdef AND has_function_privilege(p.oid, 'EXECUTE'))
+          OR has_function_privilege(p.oid, 'EXECUTE WITH GRANT OPTION')
       ) AS safe
     FROM pg_roles AS r WHERE rolname = current_user
   `);

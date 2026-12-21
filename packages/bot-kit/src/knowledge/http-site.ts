@@ -1,5 +1,6 @@
-import { readResponseBodyCapped } from "./bounded-body.js";
-import { globToRegExp } from "./glob.js";
+import { log } from "../log.js";
+import { BodyTooLargeError, readResponseBodyCapped } from "./bounded-body.js";
+import { BINARY_EXTENSIONS, globToRegExp } from "./glob.js";
 import { extractHref, htmlToText } from "./html.js";
 import { parseRobotsTxt, pathAllowedByRobots, type RobotsRules } from "./robots.js";
 import type { SourceEntry } from "./types.js";
@@ -30,6 +31,27 @@ function sameHost(a: URL, b: URL): boolean {
   return a.host === b.host && (a.protocol === "http:" || a.protocol === "https:") && a.protocol === b.protocol;
 }
 
+class HttpStatusError extends Error {
+  constructor(
+    readonly status: number,
+    url: URL,
+  ) {
+    super(`http ${status} ${url.href}`);
+  }
+}
+
+class CrossHostRedirectError extends Error {}
+
+/**
+ * True when the server gave a final answer that a retry would repeat: the page
+ * is gone, lives on another host or is over the byte cap. Any other failure
+ * (5xx, 403, 429, timeout, network error) may clear on a later run.
+ */
+function isFinalAnswer(error: unknown): boolean {
+  if (error instanceof HttpStatusError) return error.status === 404 || error.status === 410;
+  return error instanceof CrossHostRedirectError || error instanceof BodyTooLargeError;
+}
+
 async function fetchBounded(
   url: URL,
   origin: URL,
@@ -46,13 +68,15 @@ async function fetchBounded(
     const loc = res.headers.get("location");
     if (!loc) throw new Error(`http-site redirect without location ${url.href}`);
     const next = new URL(loc, url);
-    if (!sameHost(next, origin)) throw new Error(`http-site cross-host redirect refused ${next.href}`);
+    if (!sameHost(next, origin)) {
+      throw new CrossHostRedirectError(`http-site cross-host redirect refused ${next.href}`);
+    }
     return fetchBounded(next, origin, opts, hop + 1);
   }
-  if (!res.ok) throw new Error(`http ${res.status} ${url.href}`);
+  if (!res.ok) throw new HttpStatusError(res.status, url);
   const contentType = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
   const buf = await readResponseBodyCapped(res, opts.maxBytes);
-  const text = buf.toString("utf8").replace(/\u0000/g, "");
+  const text = buf.toString("utf8").replaceAll("\0", "");
   return {
     url,
     text,
@@ -62,19 +86,15 @@ async function fetchBounded(
   };
 }
 
+/** RFC 9309: a 4xx answer allows everything. An unreachable robots.txt allows nothing, so it throws. */
 async function loadRobots(origin: URL, timeoutMs: number): Promise<RobotsRules> {
   try {
     const robotsUrl = new URL("/robots.txt", origin);
-    const res = await fetch(robotsUrl, {
-      headers: { "user-agent": HTTP_SITE_UA },
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) return { disallow: [], allow: [] };
-    const buf = await readResponseBodyCapped(res, HTTP_SITE_ROBOTS_MAX_BYTES);
-    return parseRobotsTxt(buf.toString("utf8"), HTTP_SITE_UA);
-  } catch {
-    return { disallow: [], allow: [] };
+    const res = await fetchBounded(robotsUrl, origin, { timeoutMs, maxBytes: HTTP_SITE_ROBOTS_MAX_BYTES });
+    return parseRobotsTxt(res.text, HTTP_SITE_UA);
+  } catch (e) {
+    if (e instanceof HttpStatusError && e.status >= 400 && e.status < 500) return { disallow: [], allow: [] };
+    throw e;
   }
 }
 
@@ -82,9 +102,15 @@ function canonicalPath(u: URL): string {
   return u.pathname === "" ? "/" : u.pathname;
 }
 
+/**
+ * Returns the pages that were read. `onUnavailable` receives every path whose
+ * state is unknown after this crawl. Such a page may also be the only link to
+ * others, so a caller must not treat pages missing from the result as removed
+ * unless `onUnavailable` was never called.
+ */
 export async function crawlHttpSite(
   entry: SourceEntry,
-  opts?: { timeoutMs?: number; maxBytes?: number },
+  opts?: { timeoutMs?: number; maxBytes?: number; onUnavailable?: (path: string) => void },
 ): Promise<SitePage[]> {
   const timeoutMs = opts?.timeoutMs ?? HTTP_SITE_TIMEOUT_MS;
   const maxBytes = opts?.maxBytes ?? HTTP_SITE_MAX_BYTES;
@@ -94,7 +120,19 @@ export async function crawlHttpSite(
   if (origin.protocol !== "http:" && origin.protocol !== "https:") {
     throw new Error(`http-site invalid location ${entry.location}`);
   }
-  const robots = await loadRobots(origin, timeoutMs);
+  let unknown = 0;
+  const unavailable = (url: URL, reason: string) => {
+    unknown += 1;
+    log.warn({ source: entry.id, url: url.href, reason }, "site page unavailable");
+    opts?.onUnavailable?.(canonicalPath(url));
+  };
+  let robots: RobotsRules;
+  try {
+    robots = await loadRobots(origin, timeoutMs);
+  } catch (e) {
+    unavailable(new URL("/robots.txt", origin), e instanceof Error ? e.message : String(e));
+    return [];
+  }
   const queue: URL[] = [origin];
   const seen = new Set<string>();
   const pages: SitePage[] = [];
@@ -106,13 +144,18 @@ export async function crawlHttpSite(
     const path = canonicalPath(next);
     if (!allowPath(path, allow)) continue;
     if (!pathAllowedByRobots(path, robots)) continue;
+    // A linked asset is never a page, so its failure says nothing about the site's pages.
+    if (BINARY_EXTENSIONS.has(path.slice(path.lastIndexOf(".")).toLowerCase())) continue;
     const key = `${next.origin}${path}${next.search}`;
     if (seen.has(key)) continue;
     seen.add(key);
     let fetched;
     try {
       fetched = await fetchBounded(next, origin, { timeoutMs, maxBytes });
-    } catch {
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      if (isFinalAnswer(e)) log.info({ source: entry.id, url: next.href, reason }, "skipping site page");
+      else unavailable(next, reason);
       continue;
     }
     const ct = fetched.contentType;
@@ -135,5 +178,7 @@ export async function crawlHttpSite(
       if (!seen.has(k)) queue.push(href);
     }
   }
+  // Every other page is found through the start page, and a source is retired in the manifest.
+  if (pages.length === 0 && unknown === 0) unavailable(origin, "start page returned no document");
   return pages;
 }

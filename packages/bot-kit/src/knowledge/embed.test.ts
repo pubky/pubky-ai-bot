@@ -129,3 +129,55 @@ it.each([
     rmSync(cacheDir, { recursive: true, force: true });
   }
 });
+
+describe("openai-compatible embeddings", () => {
+  const vector = (seed: number) => Array.from({ length: 384 }, () => seed);
+  const item = (index: number | undefined, seed: number) => ({ index, embedding: vector(seed) });
+
+  async function embedWith(reply: (inputs: string[]) => unknown, texts: string[]) {
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      const { input } = JSON.parse(init?.body as string) as { input: string[] };
+      return Response.json({ data: reply(input) });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const { openaiCompatibleEmbedder } = await import("./embed.js");
+    const embedder = openaiCompatibleEmbedder({ model: "m", apiKey: "k", baseUrl: "https://embed.test/v1" });
+    try {
+      return { vectors: await embedder.embed(texts), fetcher };
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  }
+
+  it("places each vector by its response index, not by its position", async () => {
+    const { vectors, fetcher } = await embedWith(() => [item(2, 2), item(0, 0), item(1, 1)], ["a", "b", "c"]);
+    expect(vectors.map((v) => v[0])).toEqual([0, 1, 2]);
+    expect(fetcher.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  it("falls back to position when no item carries an index", async () => {
+    const { vectors } = await embedWith(() => [item(undefined, 7), item(undefined, 8)], ["a", "b"]);
+    expect(vectors.map((v) => v[0])).toEqual([7, 8]);
+  });
+
+  it.each([
+    ["a missing vector", () => [item(0, 0)], /embedding count mismatch/],
+    ["an extra vector", () => [item(0, 0), item(1, 1), item(2, 2)], /embedding count mismatch/],
+    ["a repeated index", () => [item(0, 0), item(0, 1)], /embedding index/],
+    ["an index out of range", () => [item(0, 0), item(2, 1)], /embedding index/],
+    ["a missing index", () => [item(0, 0), item(undefined, 1)], /embedding index/],
+    ["a fractional index", () => [item(0, 0), item(0.5, 1)], /embedding index/],
+  ])("rejects a response with %s", async (_name, reply, error) => {
+    await expect(embedWith(reply, ["a", "b"])).rejects.toThrow(error);
+  });
+
+  it("splits a large document into bounded requests and keeps the order", async () => {
+    const texts = Array.from({ length: 130 }, (_, i) => String(i));
+    const { vectors, fetcher } = await embedWith(
+      (inputs) => inputs.map((text, index) => item(index, Number(text))).reverse(),
+      texts,
+    );
+    expect(fetcher.mock.calls.length).toBeGreaterThan(1);
+    expect(vectors.map((v) => v[0])).toEqual(texts.map(Number));
+  });
+});

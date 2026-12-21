@@ -9,6 +9,7 @@ import { DatabaseMigrator } from "../../apps/jeb/src/infrastructure/database/mig
 import { chunkCode, chunkMarkdown, documentIndexHashInput } from "../../apps/jeb/src/knowledge/chunker.js";
 import { assertDimension, localEmbedder } from "../../apps/jeb/src/knowledge/embed.js";
 import { evaluateGate } from "../../apps/jeb/src/knowledge/gate.js";
+import { crawlHttpSite } from "../../apps/jeb/src/knowledge/http-site.js";
 import {
   citeUrl,
   cloneGitSource,
@@ -19,9 +20,11 @@ import {
 } from "../../apps/jeb/src/knowledge/ingest.js";
 import { parseManifest } from "../../apps/jeb/src/knowledge/manifest.js";
 import { retrieveKnowledge } from "../../apps/jeb/src/knowledge/retrieve.js";
+import { INGEST_INCOMPLETE_EXIT_CODE, runKnowledgeIngest } from "../../apps/jeb/src/knowledge/run-ingest.js";
 import { KnowledgeStore } from "../../apps/jeb/src/knowledge/store.js";
 import { searchKnowledgeParameters } from "../../apps/jeb/src/tools.js";
 import { selectedByGlobs } from "@pubky/bot-kit/knowledge/glob";
+import { ingestSource as kitIngestSource } from "@pubky/bot-kit/knowledge/ingest";
 import type { SourceEntry } from "../../apps/jeb/src/knowledge/types.js";
 import { knowledgeTestDatabaseUrl } from "../helpers/suite-database.js";
 
@@ -163,6 +166,13 @@ describe("chunker", () => {
     expect(chunks.length).toBeGreaterThanOrEqual(2);
     expect(chunks.some((c) => c.content.includes("Current"))).toBe(true);
     expect(chunks.some((c) => c.content.includes("History"))).toBe(true);
+  });
+
+  it("keeps stored hashes valid for the local model and separates other models", () => {
+    const legacy = "index-v2-title\na.md\nbody";
+    expect(documentIndexHashInput("a.md", "body")).toBe(legacy);
+    expect(documentIndexHashInput("a.md", "body", "Xenova/bge-small-en-v1.5")).toBe(legacy);
+    expect(documentIndexHashInput("a.md", "body", "other-model")).not.toBe(legacy);
   });
 
   it("splits code by top-level item", () => {
@@ -314,13 +324,17 @@ describe("postgres knowledge", () => {
         expect(retry).toMatchObject({ documents: 1, chunks: 101, skippedUnchanged: 0 });
         const after = await snapshot();
         expect(after.map((row) => row.ordinal)).toEqual(Array.from({ length: 101 }, (_, i) => i));
-        expect(after[0].content_hash).toBe(contentHash(documentIndexHashInput("article.md", replacement)));
+        expect(after[0].content_hash).toBe(contentHash(documentIndexHashInput("article.md", replacement, "test")));
         expect(after[0].source_url).toBe("https://example.test/updated/article.md");
 
         fs.writeFileSync(file, "");
         await ingestSource(store, source, stub, { full: false, metrics: emptyMetrics() });
         expect(await snapshot()).toMatchObject([
-          { id: after[0].id, content_hash: contentHash(documentIndexHashInput("article.md", "")), chunk_id: null },
+          {
+            id: after[0].id,
+            content_hash: contentHash(documentIndexHashInput("article.md", "", "test")),
+            chunk_id: null,
+          },
         ]);
       } finally {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -328,6 +342,156 @@ describe("postgres knowledge", () => {
       }
     },
   );
+
+  it("rejects extra embeddings before saving the document hash", async () => {
+    const source = { ...fixtureSource("extra-embedding", "canonical", fixtures), include: ["sample.ts"] };
+    const extra = {
+      modelId: "test",
+      dim: 384,
+      embed: async (texts: string[]) => [...texts, "extra"].map(() => Array<number>(384).fill(0)),
+    };
+    try {
+      await expect(ingestSource(store, source, extra, { full: false, metrics: emptyMetrics() })).rejects.toThrow(
+        /embedding count mismatch/,
+      );
+      expect(await store.getDocumentHash(source.id, "sample.ts")).toBeNull();
+    } finally {
+      await store.deleteSource(source.id);
+    }
+  });
+
+  it.each<[string, RegExp[], boolean]>([
+    ["BEGIN", [/^BEGIN/], false],
+    ["DELETE", [/^DELETE FROM knowledge_chunks/], false],
+    ["COMMIT", [/^COMMIT/], false],
+    ["DELETE and then ROLLBACK", [/^DELETE FROM knowledge_chunks/, /^ROLLBACK/], true],
+  ])("keeps the committed document when %s fails, then retries", async (_name, failOn, discarded) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-txn-"));
+    const file = path.join(dir, "article.md");
+    const source = fixtureSource("txn-failure", "canonical", dir);
+    const stub = {
+      modelId: "test",
+      dim: 384,
+      embed: async (texts: string[]) => texts.map(() => Array<number>(384).fill(0)),
+    };
+    const released: unknown[] = [];
+    const statements: string[] = [];
+    // Fail chosen statements on a real connection so the database decides what survives.
+    const faulty = new KnowledgeStore({
+      query: pool.query.bind(pool),
+      connect: async () => {
+        const client = await pool.connect();
+        return {
+          query: (text: string, values?: unknown[]) => {
+            statements.push(text.trim().split(/\s+/)[0]);
+            if (failOn.some((re) => re.test(text.trim()))) return Promise.reject(new Error(`injected ${text.trim()}`));
+            return client.query(text, values);
+          },
+          release: (destroy?: boolean) => {
+            released.push(destroy);
+            client.release(destroy);
+          },
+        };
+      },
+    } as unknown as pg.Pool);
+    const snapshot = async () =>
+      (
+        await pool.query(
+          `SELECT d.content_hash, c.ordinal, c.content FROM knowledge_documents d
+           LEFT JOIN knowledge_chunks c ON c.document_id = d.id WHERE d.source_id = $1 ORDER BY c.ordinal`,
+          [source.id],
+        )
+      ).rows;
+    try {
+      fs.writeFileSync(file, "# Last good version\n");
+      await ingestSource(store, source, stub, { full: true, metrics: emptyMetrics() });
+      const before = await snapshot();
+      expect(before).toHaveLength(1);
+
+      fs.writeFileSync(file, "# Replacement\n\n## Second section\n");
+      const failed = emptyMetrics();
+      // The first injected error surfaces, not a later rollback error.
+      await expect(ingestSource(faulty, source, stub, { full: false, metrics: failed })).rejects.toThrow(
+        `injected ${failOn[0].source.slice(1)}`,
+      );
+      expect(statements.at(-1)).toBe("ROLLBACK");
+      expect(released).toEqual([discarded]);
+      expect(failed).toMatchObject({ documents: 0, chunks: 0 });
+      expect(await snapshot()).toEqual(before);
+
+      const retry = emptyMetrics();
+      await ingestSource(store, source, stub, { full: false, metrics: retry });
+      expect(retry).toMatchObject({ documents: 1, chunks: 2, skippedUnchanged: 0 });
+      expect((await snapshot()).map((row) => row.ordinal)).toEqual([0, 1]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      await store.deleteSource(source.id);
+    }
+  });
+
+  it("refreshes the citation of an unchanged document without embedding it again", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-cite-"));
+    fs.writeFileSync(path.join(dir, "a.md"), "# Title\n\nBody.\n");
+    const source = fixtureSource("cite-refresh", "canonical", dir);
+    let embedded = 0;
+    const stub = {
+      modelId: "test",
+      dim: 384,
+      embed: async (texts: string[]) => {
+        embedded += texts.length;
+        return texts.map(() => Array<number>(384).fill(0));
+      },
+    };
+    const row = async () =>
+      (
+        await pool.query(
+          `SELECT d.source_url, d.ingested_at, array_agg(c.id ORDER BY c.id) AS chunks FROM knowledge_documents d
+           JOIN knowledge_chunks c ON c.document_id = d.id WHERE d.source_id = $1 GROUP BY d.id`,
+          [source.id],
+        )
+      ).rows[0];
+    try {
+      await ingestSource(store, source, stub, { full: false, metrics: emptyMetrics() });
+      const before = await row();
+      expect(before.source_url).toBe("https://example.test/kb/a.md");
+
+      source.cite_base = "https://example.test/moved";
+      const metrics = emptyMetrics();
+      await ingestSource(store, source, stub, { full: false, metrics });
+      expect(metrics).toMatchObject({ documents: 0, skippedUnchanged: 1 });
+      expect(embedded).toBe(before.chunks.length);
+      // Nothing was read again, so the document does not count as newly ingested.
+      expect(await row()).toEqual({ ...before, source_url: "https://example.test/moved/a.md" });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      await store.deleteSource(source.id);
+    }
+  });
+
+  it("embeds an unchanged document again when the embedding model changes", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-model-"));
+    fs.writeFileSync(path.join(dir, "a.md"), "# Title\n\nBody.\n");
+    const source = fixtureSource("model-change", "canonical", dir);
+    const model = (modelId: string) => ({
+      modelId,
+      dim: 384,
+      embed: async (texts: string[]) => texts.map(() => Array<number>(384).fill(0)),
+    });
+    const run = async (modelId: string) => {
+      const metrics = emptyMetrics();
+      await ingestSource(store, source, model(modelId), { full: false, metrics });
+      return metrics;
+    };
+    try {
+      expect(await run("model-a")).toMatchObject({ documents: 1 });
+      expect(await run("model-a")).toMatchObject({ documents: 0, skippedUnchanged: 1 });
+      expect(await run("model-b")).toMatchObject({ documents: 1, skippedUnchanged: 0 });
+      expect(await run("model-b")).toMatchObject({ documents: 0, skippedUnchanged: 1 });
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      await store.deleteSource(source.id);
+    }
+  });
 
   it("skips unchanged hashes on re-ingest", async () => {
     const dir = path.join(fixtures, "hashdir");
@@ -762,6 +926,425 @@ describe("http-site crawl (local stub)", () => {
       expect(blob).not.toMatch(/should not ingest/);
     } finally {
       await new Promise<void>((r) => server.close(() => r()));
+    }
+  }, 180_000);
+
+  type Reply = {
+    status?: number;
+    type?: string;
+    body?: string;
+    location?: string;
+    etag?: string;
+    hang?: boolean;
+    reset?: boolean;
+  };
+
+  const html = (title: string, links: string[] = []) =>
+    `<html><h1>${title}</h1><p>${title} body text for crawler tests.</p>${links.map((l) => `<a href="${l}">link</a>`).join("")}</html>`;
+
+  // Routes stay mutable so one test can change what the site answers between runs.
+  async function serveSite(routes: Record<string, Reply | string>) {
+    const { createServer } = await import("node:http");
+    const requests: string[] = [];
+    const server = createServer((req, res) => {
+      const { pathname } = new URL(req.url ?? "/", "http://127.0.0.1");
+      requests.push(pathname);
+      const route = routes[pathname];
+      const reply = typeof route === "string" ? { body: route } : route;
+      if (!reply) {
+        res.writeHead(404).end();
+        return;
+      }
+      if (reply.reset) {
+        req.socket.destroy();
+        return;
+      }
+      if (reply.hang) return;
+      res.writeHead(reply.status ?? 200, {
+        "content-type": reply.type ?? "text/html",
+        ...(reply.location ? { location: reply.location } : {}),
+        ...(reply.etag ? { etag: reply.etag } : {}),
+      });
+      res.end(reply.body ?? "");
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const { port } = server.address() as import("node:net").AddressInfo;
+    return {
+      origin: `http://127.0.0.1:${port}`,
+      requests,
+      close: () => {
+        server.closeAllConnections();
+        return new Promise<void>((r) => server.close(() => r()));
+      },
+    };
+  }
+
+  const siteSource = (id: string, origin: string): SourceEntry => ({
+    id,
+    product: "pubky",
+    component: "website",
+    kind: "http-site",
+    location: `${origin}/`,
+    include: [],
+    exclude: [],
+    status: "canonical",
+    audience: "user",
+    confidentiality: "public",
+    owner: "test",
+  });
+
+  const stub = {
+    modelId: "test",
+    dim: 384,
+    embed: async (texts: string[]) => texts.map(() => Array<number>(384).fill(0)),
+  };
+
+  const indexedPaths = async (id: string) =>
+    (
+      await pool.query<{ path: string }>("SELECT path FROM knowledge_documents WHERE source_id = $1 ORDER BY path", [
+        id,
+      ])
+    ).rows.map((r) => r.path);
+
+  const crawlSite = async (src: SourceEntry) => {
+    const metrics = emptyMetrics();
+    await ingestSource(store, src, stub, { full: false, metrics });
+    return metrics;
+  };
+
+  it.each<[string, string, Reply]>([
+    ["a subpage answers 503", "/a", { status: 503 }],
+    ["a subpage answers 429", "/a", { status: 429 }],
+    ["a subpage answers 403", "/a", { status: 403 }],
+    ["a subpage drops the connection", "/a", { reset: true }],
+    ["a subpage redirects without a location", "/a", { status: 302 }],
+    ["the start page answers 503", "/", { status: 503 }],
+    ["the start page answers 404", "/", { status: 404 }],
+    ["the start page drops the connection", "/", { reset: true }],
+    ["the start page redirects to another host", "/", { status: 301, location: "http://other.invalid/" }],
+    ["the start page is not HTML", "/", { type: "application/json", body: "{}" }],
+    ["robots.txt answers 503", "/robots.txt", { status: 503 }],
+    ["robots.txt drops the connection", "/robots.txt", { reset: true }],
+  ])("keeps every indexed page when %s", async (_name, path, failure) => {
+    const routes: Record<string, Reply | string> = {
+      "/": html("Home", ["/a"]),
+      "/a": html("Section", ["/a/b"]),
+      "/a/b": html("Leaf"),
+    };
+    const site = await serveSite(routes);
+    const src = siteSource("http-site-unavailable", site.origin);
+    try {
+      expect(await crawlSite(src)).toMatchObject({ documents: 3, deleted: 0, unavailable: 0 });
+      routes[path] = failure;
+      // The failed page also hides the pages that are linked only from it.
+      const failed = await crawlSite(src);
+      expect(failed.deleted).toBe(0);
+      expect(failed.unavailable).toBeGreaterThanOrEqual(1);
+      expect(await indexedPaths(src.id)).toEqual(["/", "/a", "/a/b"]);
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it.each<[string, Reply | undefined]>([
+    ["answers 404", undefined],
+    ["answers 410", { status: 410 }],
+    ["redirects to another host", { status: 302, location: "http://other.invalid/moved" }],
+    ["is no longer HTML", { type: "application/pdf", body: "%PDF" }],
+    ["has no text", { body: "<html><script>render()</script></html>" }],
+    ["exceeds the byte cap", { body: html("x".repeat(2 * 1024 * 1024)) }],
+  ])("removes a page that %s after a complete crawl", async (_name, gone) => {
+    const routes: Record<string, Reply | string | undefined> = {
+      "/": html("Home", ["/a", "/b"]),
+      "/a": html("Section"),
+      "/b": html("Other"),
+    };
+    const site = await serveSite(routes as Record<string, Reply | string>);
+    const src = siteSource("http-site-gone", site.origin);
+    try {
+      expect(await crawlSite(src)).toMatchObject({ documents: 3, deleted: 0 });
+      routes["/a"] = gone;
+      expect(await crawlSite(src)).toMatchObject({ deleted: 1, unavailable: 0, skippedUnchanged: 2 });
+      expect(await indexedPaths(src.id)).toEqual(["/", "/b"]);
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it("removes a page that is no longer linked after a complete crawl", async () => {
+    const routes: Record<string, Reply | string> = { "/": html("Home", ["/a"]), "/a": html("Section") };
+    const site = await serveSite(routes);
+    const src = siteSource("http-site-unlinked", site.origin);
+    try {
+      await crawlSite(src);
+      routes["/"] = html("Home");
+      expect(await crawlSite(src)).toMatchObject({ deleted: 1, unavailable: 0 });
+      expect(await indexedPaths(src.id)).toEqual(["/"]);
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it("still removes a newly refused page while another page is unavailable", async () => {
+    const routes: Record<string, Reply | string> = {
+      "/": html("Home", ["/a", "/b"]),
+      "/a": html("Section"),
+      "/b": html("Other"),
+    };
+    const site = await serveSite(routes);
+    const src = siteSource("http-site-refused", site.origin);
+    try {
+      await crawlSite(src);
+      routes["/a"] = { status: 503 };
+      routes["/b"] = html("Synonym 2026 Budget");
+      const metrics = await crawlSite(src);
+      expect(metrics).toMatchObject({ deleted: 1, unavailable: 1, refusedByRule: { "budget-marker": 1 } });
+      expect(await indexedPaths(src.id)).toEqual(["/", "/a"]);
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it("removes an indexed page whose path is now refused, even when it could not be read", async () => {
+    const routes: Record<string, Reply | string> = {
+      "/": html("Home", ["/a"]),
+      "/a": html("Section", ["/a/roadmap"]),
+      "/a/roadmap": html("Leaf"),
+    };
+    const site = await serveSite(routes);
+    const src = siteSource("http-site-path-gate", site.origin);
+    try {
+      await crawlSite(src);
+      routes["/a"] = { status: 503 };
+      // The refused page is reachable only through the page that failed.
+      const metrics = emptyMetrics();
+      await kitIngestSource(store, src, stub, {
+        full: false,
+        metrics,
+        gate: (path) => (path.endsWith("/roadmap") ? { ok: false, rule: "filename-plan" } : { ok: true }),
+      });
+      expect(metrics).toMatchObject({ deleted: 1, unavailable: 1, refusedByRule: { "filename-plan": 1 } });
+      expect(await indexedPaths(src.id)).toEqual(["/", "/a"]);
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it("keeps committed pages when a later page fails to embed, then retries the rest", async () => {
+    const site = await serveSite({ "/": html("Home", ["/a"]), "/a": html("Section") });
+    const src = siteSource("http-site-retry", site.origin);
+    let calls = 0;
+    const failsSecond = {
+      ...stub,
+      embed: async (texts: string[]) => {
+        calls += 1;
+        if (calls === 2) throw new Error("embedding provider down");
+        return stub.embed(texts);
+      },
+    };
+    try {
+      const failed = emptyMetrics();
+      await expect(ingestSource(store, src, failsSecond, { full: false, metrics: failed })).rejects.toThrow(
+        "embedding provider down",
+      );
+      expect(failed).toMatchObject({ documents: 1, deleted: 0 });
+      expect(await indexedPaths(src.id)).toEqual(["/"]);
+
+      expect(await crawlSite(src)).toMatchObject({ documents: 1, skippedUnchanged: 1, deleted: 0 });
+      expect(await indexedPaths(src.id)).toEqual(["/", "/a"]);
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it("refreshes the version of an unchanged page", async () => {
+    const routes: Record<string, Reply | string> = { "/": { body: html("Home"), etag: '"v1"' } };
+    const site = await serveSite(routes);
+    const src = siteSource("http-site-version", site.origin);
+    const version = async () =>
+      (await pool.query("SELECT version FROM knowledge_documents WHERE source_id = $1", [src.id])).rows[0].version;
+    try {
+      await crawlSite(src);
+      expect(await version()).toBe('"v1"');
+      routes["/"] = { body: html("Home"), etag: '"v2"' };
+      expect(await crawlSite(src)).toMatchObject({ documents: 0, skippedUnchanged: 1 });
+      expect(await version()).toBe('"v2"');
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it("reports a timed out page as unavailable", async () => {
+    const site = await serveSite({ "/": html("Home", ["/slow"]), "/slow": { hang: true } });
+    try {
+      const unavailable: string[] = [];
+      const pages = await crawlHttpSite(siteSource("http-site-timeout", site.origin), {
+        timeoutMs: 200,
+        onUnavailable: (path) => unavailable.push(path),
+      });
+      expect(pages.map((p) => p.path)).toEqual(["/"]);
+      expect(unavailable).toEqual(["/slow"]);
+    } finally {
+      await site.close();
+    }
+  });
+
+  it("does not fetch linked assets, so a broken download cannot mark the crawl incomplete", async () => {
+    const site = await serveSite({ "/": html("Home", ["/files/brand.ZIP", "/a"]), "/a": html("Section") });
+    try {
+      const unavailable: string[] = [];
+      const pages = await crawlHttpSite(siteSource("http-site-assets", site.origin), {
+        onUnavailable: (path) => unavailable.push(path),
+      });
+      expect(pages.map((p) => p.path)).toEqual(["/", "/a"]);
+      expect(unavailable).toEqual([]);
+      expect(site.requests).toEqual(["/robots.txt", "/", "/a"]);
+    } finally {
+      await site.close();
+    }
+  });
+
+  it("follows a same-host robots.txt redirect and treats a missing robots.txt as allow-all", async () => {
+    const routes: Record<string, Reply | string> = {
+      "/robots.txt": { status: 308, location: "/api/robots" },
+      "/api/robots": { type: "text/plain", body: "User-agent: *\nDisallow: /secret\n" },
+      "/": html("Home", ["/secret"]),
+      "/secret": html("Secret"),
+    };
+    const site = await serveSite(routes);
+    try {
+      const unavailable: string[] = [];
+      const crawl = () =>
+        crawlHttpSite(siteSource("http-site-robots", site.origin), { onUnavailable: (p) => unavailable.push(p) });
+      expect((await crawl()).map((p) => p.path)).toEqual(["/"]);
+      delete routes["/robots.txt"];
+      expect((await crawl()).map((p) => p.path)).toEqual(["/", "/secret"]);
+      expect(unavailable).toEqual([]);
+    } finally {
+      await site.close();
+    }
+  });
+});
+
+describe("sources that resolve to nothing", () => {
+  const pool = new pg.Pool({ connectionString: url, max: 4 });
+  const store = new KnowledgeStore(pool);
+  const stub = {
+    modelId: "test",
+    dim: 384,
+    embed: async (texts: string[]) => texts.map(() => Array<number>(384).fill(0)),
+  };
+
+  beforeAll(async () => {
+    await new DatabaseMigrator(pool).runMigrations();
+  }, 180_000);
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it("keeps the index of a local source whose globs match no file", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-empty-"));
+    fs.writeFileSync(path.join(dir, "a.md"), "# Title\n\nBody.\n");
+    const source: SourceEntry = {
+      id: "empty-listing",
+      product: "pubky",
+      component: "test",
+      kind: "local",
+      location: dir,
+      include: ["*.md"],
+      exclude: [],
+      status: "canonical",
+      audience: "developer",
+      confidentiality: "public",
+      owner: "test",
+    };
+    try {
+      await ingestSource(store, source, stub, { full: false, metrics: emptyMetrics() });
+      const metrics = emptyMetrics();
+      await ingestSource(store, { ...source, include: ["docs/**"] }, stub, { full: false, metrics });
+      expect(metrics).toMatchObject({ deleted: 0, unavailable: 1 });
+      expect(await store.getDocumentHash(source.id, "a.md")).toBeTruthy();
+
+      // A file that is gone from a listing that still has files is a real removal.
+      fs.writeFileSync(path.join(dir, "b.md"), "# Other\n\nBody.\n");
+      fs.rmSync(path.join(dir, "a.md"));
+      const removed = emptyMetrics();
+      await ingestSource(store, source, stub, { full: false, metrics: removed });
+      expect(removed).toMatchObject({ documents: 1, deleted: 1, unavailable: 0 });
+      expect(await store.getDocumentHash(source.id, "a.md")).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      await store.deleteSource(source.id);
+    }
+  });
+});
+
+describe("ingest run report", () => {
+  const pool = new pg.Pool({ connectionString: url, max: 4 });
+  const store = new KnowledgeStore(pool);
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it("counts removed sources, reports unreadable sources in the exit status and refuses an empty manifest", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-run-"));
+    const docs = path.join(dir, "docs");
+    fs.mkdirSync(docs);
+    fs.writeFileSync(path.join(docs, "a.md"), "# Title\n\nBody.\n");
+    const manifestPath = path.join(dir, "sources.yaml");
+    const writeManifest = (include: string) =>
+      fs.writeFileSync(
+        manifestPath,
+        `sources:\n  - id: run-report\n    product: pubky\n    component: test\n    kind: local\n    location: ${docs}\n    include: ["${include}"]\n    exclude: []\n    status: canonical\n    audience: developer\n    confidentiality: public\n    owner: test\n`,
+      );
+    const run = (full: boolean) => runKnowledgeIngest({ databaseUrl: url, full, manifestPath });
+    try {
+      writeManifest("*.md");
+      // Clear what earlier tests left behind, then add one source that the manifest does not list.
+      await run(true);
+      const stub = { modelId: "test", dim: 384, embed: async (texts: string[]) => texts.map(() => Array(384).fill(0)) };
+      const stale: SourceEntry = {
+        id: "run-stale",
+        product: "pubky",
+        component: "test",
+        kind: "local",
+        location: docs,
+        include: ["*.md"],
+        exclude: [],
+        status: "canonical",
+        audience: "developer",
+        confidentiality: "public",
+        owner: "test",
+      };
+      await ingestSource(store, stale, stub, { full: true, metrics: emptyMetrics() });
+
+      const complete = await run(true);
+      expect(complete).toMatchObject({ ok: true, exitCode: 0, report: { ingest: { deleted: 1, unavailable: 0 } } });
+      expect(await store.getDocumentHash(stale.id, "a.md")).toBeNull();
+
+      writeManifest("missing/**");
+      const incomplete = await run(false);
+      expect(incomplete).toMatchObject({
+        ok: true,
+        exitCode: INGEST_INCOMPLETE_EXIT_CODE,
+        report: { ingest: { deleted: 0, unavailable: 1 }, db: { documents: 1 } },
+      });
+
+      fs.writeFileSync(manifestPath, "sources: []\n");
+      expect(await run(true)).toMatchObject({ ok: false, error: expect.stringMatching(/lists no sources/) });
+      expect(await store.getDocumentHash("run-report", "a.md")).toBeTruthy();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      await store.deleteSource("run-report");
     }
   }, 180_000);
 });

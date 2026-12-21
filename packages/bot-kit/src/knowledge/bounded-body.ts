@@ -1,3 +1,9 @@
+export class BodyTooLargeError extends Error {
+  constructor(maxBytes: number) {
+    super(`http source too large (> ${maxBytes} bytes)`);
+  }
+}
+
 /** Read a fetch Response body with a hard byte cap, before buffering the whole payload. */
 
 export async function readResponseBodyCapped(res: Response, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
@@ -7,16 +13,18 @@ export async function readResponseBodyCapped(res: Response, maxBytes: number, si
     const n = Number(cl);
     if (Number.isFinite(n) && n > maxBytes) {
       if (res.body) await res.body.cancel().catch(() => undefined);
-      throw new Error(`http source too large (> ${maxBytes} bytes)`);
+      throw new BodyTooLargeError(maxBytes);
     }
   }
   if (!res.body) {
     const buf = Buffer.from(await res.arrayBuffer());
-    if (buf.byteLength > maxBytes) throw new Error(`http source too large (> ${maxBytes} bytes)`);
+    if (buf.byteLength > maxBytes) throw new BodyTooLargeError(maxBytes);
     return buf;
   }
   const reader = res.body.getReader();
-  const cancel = () => { void reader.cancel().catch(() => undefined); };
+  const cancel = () => {
+    void reader.cancel().catch(() => undefined);
+  };
   signal?.addEventListener("abort", cancel, { once: true });
   const chunks: Uint8Array[] = [];
   let total = 0;
@@ -29,7 +37,7 @@ export async function readResponseBodyCapped(res: Response, maxBytes: number, si
       total += value.byteLength;
       if (total > maxBytes) {
         await reader.cancel().catch(() => undefined);
-        throw new Error(`http source too large (> ${maxBytes} bytes)`);
+        throw new BodyTooLargeError(maxBytes);
       }
       chunks.push(value);
     }

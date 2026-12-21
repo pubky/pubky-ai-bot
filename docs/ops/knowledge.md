@@ -30,6 +30,15 @@ privileges and no table or column privileges beyond the reads listed above.
 The reader cannot hold grant options for database, schema, table or
 column access. On PostgreSQL 17 and later the checks also reject table
 `MAINTAIN` privileges.
+The reader must not be able to execute a `SECURITY DEFINER` function in a
+user schema, because such a function runs with its owner's privileges. It
+must hold no grant option on any function there. Other functions stay
+executable through `PUBLIC`. Search needs that for the pgvector and pg_trgm
+operators.
+The grant script verifies its own direct grants. It also fails if the login
+would inherit a write privilege, or `MAINTAIN` on PostgreSQL 17 and later, on
+a corpus table from `PUBLIC`. It leaves `PUBLIC` grants as they are, so revoke
+the reported privilege and run the script again.
 The checks allow PostgreSQL's default database `TEMP` privilege. Revoke it
 from `PUBLIC` separately if your database policy requires that restriction.
 
@@ -120,9 +129,11 @@ creates an isolated Docker network and a disposable database. It applies
 real Jeb migrations, applies grants twice,
 checks unauthenticated and authenticated requests, verifies public results
 from both full-text and vector search, and checks readiness after granting
-and revoking schema, sequence, table and column privileges and grant options.
+and revoking schema, sequence, table, column and function privileges and
+grant options. It also checks that the grant script rejects a corpus write
+privilege granted to `PUBLIC`.
 Pass `17` as the third argument to check the Compose database version and
-the `MAINTAIN` privilege. The test removes its containers and network on exit.
+the `MAINTAIN` privilege, granted directly and through `PUBLIC`. The test removes its containers and network on exit.
 
 ```bash
 docker build --target jeb -t jeb-check .

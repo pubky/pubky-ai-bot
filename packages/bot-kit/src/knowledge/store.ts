@@ -167,6 +167,24 @@ export class KnowledgeStore {
     return r.rows[0]?.content_hash ?? null;
   }
 
+  /**
+   * Citation and version can change while path and text stay the same. Nothing
+   * was embedded again, so `ingested_at` and the chunks stay as they are.
+   */
+  async refreshDocument(row: {
+    sourceId: string;
+    path: string;
+    sourceUrl: string | null;
+    version: string | null;
+  }): Promise<void> {
+    await this.pool.query(
+      `UPDATE knowledge_documents SET source_url = $3, version = $4
+       WHERE source_id = $1 AND path = $2
+         AND (source_url, version) IS DISTINCT FROM ($3::text, $4::text)`,
+      [row.sourceId, row.path, row.sourceUrl, row.version],
+    );
+  }
+
   /** A matching hash lets incremental ingest skip the document, so commit it with every chunk. */
   async replaceDocument(
     row: {
@@ -255,6 +273,21 @@ export class KnowledgeStore {
        WHERE source_id = $1 AND NOT (path = ANY($2::text[]))`,
       [sourceId, keepPaths],
     );
+    return r.rowCount ?? 0;
+  }
+
+  async listDocumentPaths(sourceId: string): Promise<string[]> {
+    const r = await this.pool.query<{ path: string }>("SELECT path FROM knowledge_documents WHERE source_id = $1", [
+      sourceId,
+    ]);
+    return r.rows.map((row) => row.path);
+  }
+
+  async deleteDocuments(sourceId: string, paths: string[]): Promise<number> {
+    const r = await this.pool.query("DELETE FROM knowledge_documents WHERE source_id = $1 AND path = ANY($2::text[])", [
+      sourceId,
+      paths,
+    ]);
     return r.rowCount ?? 0;
   }
 
