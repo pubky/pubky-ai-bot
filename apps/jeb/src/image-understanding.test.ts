@@ -304,7 +304,7 @@ describe("bounded image download and decoding", () => {
       }),
     ).rejects.toThrow(/pixel count/);
 
-    const malformed: Array<[string, string, Uint8Array]> = [
+    const malformed: Array<[string, string, Uint8Array<ArrayBuffer>]> = [
       ["png", "image/png", Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
       ["jpeg", "image/jpeg", Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 2, 0xff, 0xd9])],
       ["gif", "image/gif", Uint8Array.from(Buffer.from("GIF89a\0\0\0\0"))],

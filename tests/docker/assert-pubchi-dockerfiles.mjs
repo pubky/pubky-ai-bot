@@ -40,28 +40,102 @@ const allowedDependencies = {
   "pubchi-migrate": [...common, "@pubky/pubchi"],
 };
 
+const dependencyFields = ["dependencies", "optionalDependencies", "peerDependencies"];
+// A package manager as a command word: first, after a shell operator or quote, or by path.
+const PACKAGE_MANAGER_RE = /(?:^|[\s;&|(`"'])(?:[^\s;&|(`"']*\/)?(?:npm|npx|yarn|pnpm|bun|corepack)(?=$|[\s;&|)`"'])/;
+
+// Words of one shell command. Quotes group, and a backslash escapes outside single quotes.
+function shellWords(command) {
+  const words = [];
+  let word = null;
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const c = command[i];
+    if (quote ? c === quote : c === "'" || c === '"') {
+      quote = quote ? "" : c;
+      word ??= "";
+    } else if (c === "\\" && quote !== "'" && i + 1 < command.length) {
+      word = (word ?? "") + command[++i];
+    } else if (!quote && /\s/.test(c)) {
+      if (word !== null) words.push(word);
+      word = null;
+    } else {
+      word = (word ?? "") + c;
+    }
+  }
+  assert(!quote, `Unterminated quote in ${command}`);
+  if (word !== null) words.push(word);
+  return words;
+}
+
+// npm 11 deletes field.name and field[name]. It leaves field["name"] in place, and a
+// second dot addresses a nested path, so neither may count as a removed dependency.
+function pkgKey(key) {
+  const match = /^([A-Za-z]+)(?:\.([^.[\]"'=;|&]+)|\[([^[\]"'=;|&]+)\])?$/.exec(key);
+  assert(match, `unsupported npm pkg key ${key}`);
+  return { field: match[1], name: match[2] ?? match[3] };
+}
+
+// Returns null for other commands. Rejects any npm pkg spelling whose manifests cannot be attributed.
+function parseNpmPkg(command, workspaces, label) {
+  if (!/\bnpm\b[\s\S]*\bpkg\b/.test(command)) return null;
+  const [npm, pkgCommand, action, ...args] = shellWords(command);
+  assert(
+    npm === "npm" && pkgCommand === "pkg" && ["delete", "set", "get"].includes(action),
+    `${label}: unsupported npm pkg command ${command}`,
+  );
+  const dirs = new Set();
+  const keys = [];
+  let root = false;
+  let everyWorkspace = false;
+  for (let i = 0; i < args.length; i++) {
+    const [, option, inline] = /^(-w|--workspace)(?:=(.*))?$/.exec(args[i]) ?? [];
+    if (option) {
+      const value = (inline ?? args[++i] ?? "").replace(/^\.\//, "").replace(/\/+$/, "");
+      const matches = pkg.workspaces.filter(
+        (dir) => workspacePackages.get(dir).name === value || dir === value || dir.startsWith(value + "/"),
+      );
+      assert(matches.length, `${label}: unknown workspace ${value} in ${command}`);
+      for (const dir of matches) dirs.add(dir);
+    } else if (args[i] === "-ws" || args[i] === "--workspaces") everyWorkspace = true;
+    else if (args[i] === "-iwr" || args[i] === "--include-workspace-root") root = true;
+    else if (args[i].startsWith("-")) {
+      assert(args[i] === "--json", `${label}: unsupported npm pkg option ${args[i]}`);
+    } else keys.push(args[i]);
+  }
+  if (everyWorkspace) for (const dir of workspaces) dirs.add(dir);
+  if (root || !dirs.size) dirs.add(".");
+  // A set may use a deeper path. Only its top-level field matters here.
+  const setField = (key) => ({ field: /^[A-Za-z]+(?=[.[=])/.exec(key)?.[0] ?? pkgKey(key).field });
+  return { action, dirs, keys: keys.map(action === "delete" ? pkgKey : setField) };
+}
+
 function assertPrunedDependencies(commands, role, workspaces, label) {
   const configure = commands.indexOf(`npm pkg set --json 'workspaces=${JSON.stringify(workspaces)}'`);
   const prune = commands.indexOf("npm prune --omit=dev --offline");
   assert(configure >= 0 && configure < prune, `${label}: must select only ${workspaces} before offline prune`);
-  const deletions = commands
-    .slice(configure + 1, prune)
-    .filter((command) => command.startsWith("npm pkg delete "))
-    .map((command) => command.split(/\s+/));
-  for (const dir of [".", ...workspaces]) {
+  // A later install can restore what prune removed, even with unchanged manifests.
+  for (const command of commands.slice(prune + 1)) {
+    assert(!PACKAGE_MANAGER_RE.test(command), `${label}: must not run a package manager after prune: ${command}`);
+  }
+  const removed = new Map([".", ...workspaces].map((dir) => [dir, new Set()]));
+  commands.forEach((command, index) => {
+    const parsed = parseNpmPkg(command, workspaces, label);
+    if (parsed?.action === "set" && index !== configure) {
+      const changed = parsed.keys.find(({ field }) => field === "workspaces" || dependencyFields.includes(field));
+      assert(!changed, `${label}: npm pkg set must not change ${changed?.field}`);
+    }
+    if (parsed?.action !== "delete" || index < configure || index > prune) return;
+    for (const dir of parsed.dirs) {
+      for (const { field, name } of parsed.keys) removed.get(dir)?.add(name === undefined ? field : `${field} ${name}`);
+    }
+  });
+  for (const [dir, keys] of removed) {
     const manifest = dir === "." ? pkg : workspacePackages.get(dir);
-    const removed = new Set(
-      deletions
-        .filter((args) => {
-          if (dir === ".") return !args.includes("--workspace") || args.includes("--include-workspace-root");
-          return args.some((arg, index) => arg === "--workspace" && args[index + 1] === manifest.name);
-        })
-        .flat(),
-    );
-    for (const field of ["dependencies", "optionalDependencies", "peerDependencies"]) {
-      if (removed.has(field)) continue;
+    for (const field of dependencyFields) {
+      if (keys.has(field)) continue;
       for (const name of Object.keys(manifest[field] ?? {})) {
-        if (removed.has(`${field}.${name}`)) continue;
+        if (keys.has(`${field} ${name}`)) continue;
         assert(allowedDependencies[role].includes(name), `${label}: review or prune ${name} from ${dir}/package.json`);
       }
     }
@@ -165,6 +239,14 @@ function copySources(inst) {
   return parts.slice(0, -1);
 }
 
+// Shell commands in file order. Later stages follow the build stage, so they count as after its prune.
+function runCommands(stages) {
+  return stages
+    .flatMap((stage) => stage.instructions)
+    .filter((i) => i.op === "RUN")
+    .flatMap((i) => i.rest.split(/\s*&&\s*/));
+}
+
 function lastOf(instructions, op) {
   return [...instructions].reverse().find((i) => i.op === op);
 }
@@ -263,13 +345,12 @@ function assertJebDockerfile(text, label) {
 
   const runtimeUser = stageUser.get("runtime");
   assert(isNonRootUser(runtimeUser), `${label}: runtime USER must be nonroot, got ${JSON.stringify(runtimeUser)}`);
-  // Both ways to build Pubchi must use the same isolated inputs, prune step and entry point.
-  // Rename only the dedicated image's build stage so a COPY from Jeb's build still fails.
-  const target = stages.filter((stage) => ["pubchi-build", "pubchi"].includes(stage.from.alias));
-  const expected = splitStages(parseDockerfile(runtime.replaceAll("--from=build ", "--from=pubchi-build ")));
-  expected[0].from.alias = "pubchi-build";
-  expected[1].from.alias = "pubchi";
-  deepStrictEqual(target, expected, `${label}: --target pubchi must match Dockerfile.pubchi`);
+  // Every stage feeds the Jeb image. Another target here would ship without these checks.
+  deepStrictEqual(
+    stages.map((stage) => stage.from.alias),
+    ["compiled", "build", "runtime", "jeb"],
+    `${label}: unexpected build stages`,
+  );
   const finalStage = stages[stages.length - 1];
   const finalUser =
     lastOf(finalStage.instructions, "USER")?.rest ?? stageUser.get(finalStage.from.image.toLowerCase()) ?? null;
@@ -294,8 +375,7 @@ function assertJebDockerfile(text, label) {
     build?.instructions.some((i) => i.op === "RUN" && i.rest.includes("npm run build:drill")),
     `${label}: missing Jeb drill`,
   );
-  const commands = build.instructions.filter((i) => i.op === "RUN").flatMap((i) => i.rest.split(/\s*&&\s*/));
-  assertPrunedDependencies(commands, "jeb", jebWorkspaces, label);
+  assertPrunedDependencies(runCommands(stages.slice(stages.indexOf(build))), "jeb", jebWorkspaces, label);
   assert(
     !finalStage.instructions.some((i) => i.op === "COPY" || i.op === "ADD"),
     `${label}: unexpected final Jeb files`,
@@ -342,17 +422,29 @@ function assertDedicatedDockerfile(text, expectedRole, label) {
   assertSkipsOnnxCuda(instructions, label);
   const script = `npm run build:${expectedRole}`;
   assertBuildAssets(build.instructions, label, script, workspaces);
-  const commands = build.instructions.filter((i) => i.op === "RUN").flatMap((i) => i.rest.split(/\s*&&\s*/));
+  const commands = runCommands(stages);
   const prune = commands.findIndex((command) => /^npm prune --omit=dev(?: --offline)?$/.test(command));
   assert(prune > commands.indexOf(script), `${label}: must prune dev dependencies after ${script}`);
   if (knowledge) {
     const stage = commands.indexOf("node scripts/copy-runtime-kit.mjs knowledge");
-    const warmup = commands.findIndex((command) => command.includes("await warmLocalEmbeddings()"));
+    // Kit no longer reads the environment. Without this runtime the build warms Kit's defaults.
+    const warmup = commands.findIndex(
+      (command) =>
+        command.includes('import { embeddingRuntime } from "./apps/knowledge/dist/embedding.js"') &&
+        command.includes("await warmLocalEmbeddings(embeddingRuntime(process.env))"),
+    );
     assert(
       stage > commands.indexOf(script) && stage < warmup && warmup < prune,
-      `${label}: stage the reader Kit and prewarm the model before pruning`,
+      `${label}: stage the reader Kit and prewarm the model from the build environment before pruning`,
     );
     const runtime = finalStage.instructions;
+    for (const name of ["JEB_MODEL_CACHE", "JEB_EMBED_DTYPE"]) {
+      const setting = (stage) => stage.findLast((i) => i.op === "ENV" && i.rest.startsWith(name + "="))?.rest;
+      assert(
+        setting(build.instructions) && setting(build.instructions) === setting(runtime),
+        `${label}: build and runtime must set the same ${name}`,
+      );
+    }
     assert(
       runtime.some((i) => i.op === "ENV" && i.rest === "JEB_MODEL_LOCAL_ONLY=1"),
       `${label}: require local embeddings`,
@@ -572,7 +664,17 @@ function negativeKnowledgeChecks(validReader) {
   const check = (text, pattern) => throws(() => assertDedicatedDockerfile(text, "knowledge", "negative"), pattern);
   check(validReader.replace("USER knowledge", "USER root"), /nonroot/);
   check(validReader.replace("apps/knowledge/dist/main.js", "dist/main.js"), /ENTRYPOINT must start/);
-  check(validReader.replace("await warmLocalEmbeddings()", ""), /prewarm the model/);
+  const warmup = "await warmLocalEmbeddings(embeddingRuntime(process.env))";
+  check(validReader.replace(warmup, ""), /prewarm the model/);
+  check(validReader.replace(warmup, "await warmLocalEmbeddings()"), /prewarm the model/);
+  check(validReader.replace("./apps/knowledge/dist/embedding.js", "./embedding.js"), /prewarm the model/);
+  // The first match is the build stage. The runtime stage keeps the original value.
+  check(validReader.replace("JEB_EMBED_DTYPE=q8", "JEB_EMBED_DTYPE=fp16"), /the same JEB_EMBED_DTYPE/);
+  check(
+    validReader.replace("JEB_MODEL_CACHE=/app/.cache/jeb-models", "JEB_MODEL_CACHE=/tmp"),
+    /the same JEB_MODEL_CACHE/,
+  );
+  check(validReader.replace("ENV JEB_EMBED_DTYPE=q8\n", ""), /the same JEB_EMBED_DTYPE/);
   check(validReader.replace("JEB_MODEL_LOCAL_ONLY=1", "JEB_MODEL_LOCAL_ONLY=0"), /require local embeddings/);
   check(validReader.replace("/readyz", "/"), /expected \/readyz/);
   check(validReader.replace("dependencies.ai ", ""), /review or prune ai from packages\/bot-kit/);
@@ -581,6 +683,74 @@ function negativeKnowledgeChecks(validReader) {
     check(validReader.replace("WORKDIR /app", `WORKDIR /app\nCOPY ${path} ./`), /unexpected build COPY/);
     check(validReader + `\nCOPY ${path} ./`, /unexpected runtime COPY/);
   }
+}
+
+// The reader has a root-only delete, a workspace delete and no command after prune.
+function negativePruneChecks(validReader) {
+  const check = (text, pattern) => throws(() => assertDedicatedDockerfile(text, "knowledge", "negative"), pattern);
+  const rootDelete = "npm pkg delete scripts dependencies devDependencies";
+  const rootSurvivor = /review or prune \S+ from \.\/package\.json/;
+  for (const selector of [
+    "-w @pubky/knowledge",
+    "--workspace=@pubky/knowledge",
+    "-w=apps/knowledge",
+    "--workspaces",
+    "-ws",
+  ]) {
+    check(
+      validReader.replace(rootDelete, `npm pkg delete ${selector} scripts dependencies devDependencies`),
+      rootSurvivor,
+    );
+  }
+  assertDedicatedDockerfile(
+    validReader.replace(rootDelete, "npm pkg delete -ws -iwr scripts dependencies devDependencies"),
+    "knowledge",
+    "all workspaces and the root",
+  );
+  // npm accepts a shell-quoted path and an unquoted bracket. It ignores a quoted bracket and splits a dotted name.
+  for (const key of ["'dependencies.ai'", '"dependencies.ai"', "dependencies[ai]", "'dependencies[ai]'"]) {
+    assertDedicatedDockerfile(validReader.replace("dependencies.ai ", key + " "), "knowledge", key);
+  }
+  check(validReader.replace("dependencies.ai ", `'dependencies["ai"]' `), /unsupported npm pkg key/);
+  check(validReader.replace("dependencies.ai ", "dependencies.ai.sdk "), /unsupported npm pkg key/);
+  deepStrictEqual(pkgKey("dependencies[lodash.merge]"), { field: "dependencies", name: "lodash.merge" });
+  deepStrictEqual(pkgKey("dependencies.@ai-sdk/openai"), { field: "dependencies", name: "@ai-sdk/openai" });
+  deepStrictEqual(pkgKey("devDependencies"), { field: "devDependencies", name: undefined });
+  check(validReader.replace("--workspace @pubky/bot-kit", "--workspace @pubky/unknown"), /unknown workspace/);
+  check(validReader.replace("--workspace @pubky/bot-kit", "--prefix packages/bot-kit"), /unsupported npm pkg option/);
+  check(validReader.replace(rootDelete, "npm --workspaces pkg delete dependencies"), /unsupported npm pkg command/);
+  check(validReader.replace(rootDelete, `true; ${rootDelete}`), /unsupported npm pkg command/);
+
+  const prune = "npm prune --omit=dev --offline";
+  for (const set of [
+    "npm pkg set dependencies.left-pad=1.3.0",
+    "npm pkg set --workspace @pubky/knowledge 'optionalDependencies[left-pad]=1.3.0'",
+    `npm pkg set --json 'peerDependencies={"left-pad":"1.3.0"}'`,
+    `npm pkg set --json 'workspaces=["apps/knowledge","packages/bot-kit","apps/jeb"]'`,
+  ]) {
+    check(validReader.replace(prune, `${set} && ${prune}`), /npm pkg set must not change/);
+    check(
+      validReader.replace("npm run build:knowledge", `${set} && npm run build:knowledge`),
+      /npm pkg set must not change/,
+    );
+  }
+  for (const install of [
+    "npm install left-pad",
+    "ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci --omit=dev",
+    "npx --yes left-pad",
+    "rm -rf node_modules/.cache; npm i left-pad",
+    'sh -c "npm install left-pad"',
+    '["npm", "install", "left-pad"]',
+    "npm pkg set dependencies.left-pad=1.3.0",
+  ]) {
+    check(validReader.replace(prune, `${prune} && ${install}`), /package manager after prune/);
+    check(validReader.replace("\n\nFROM ", `\nRUN ${install}\n\nFROM `), /package manager after prune/);
+  }
+  check(
+    validReader.replace("USER knowledge", "RUN npm install left-pad\nUSER knowledge"),
+    /package manager after prune/,
+  );
+  assertDedicatedDockerfile(validReader.replace(prune, `${prune} && rm -rf /root/.npm`), "knowledge", "cache cleanup");
 }
 
 function negativeJebBaseParityFails(validJeb) {
@@ -600,13 +770,18 @@ function negativeJebBaseParityFails(validJeb) {
     () => assertJebDockerfile(validJeb + "\nCOPY apps/pubchi ./apps/pubchi", "negative"),
     /unexpected final Jeb files/,
   );
-  for (const [from, to] of [
-    ["dist/pubchi-main.js", "dist/main.js"],
-    ["--from=pubchi-build ", "--from=build "],
-    ["npm run build:pubchi", "npm run build"],
-  ]) {
-    throws(() => assertJebDockerfile(validJeb.replace(from, to), "negative"), /--target pubchi must match/);
-  }
+  throws(
+    () => assertJebDockerfile(validJeb.replace("USER jeb", "RUN npm install left-pad\nUSER jeb"), "negative"),
+    /package manager after prune/,
+  );
+  throws(
+    () =>
+      assertJebDockerfile(
+        validJeb.replace("FROM runtime AS jeb", "FROM runtime AS pubchi\nFROM runtime AS jeb"),
+        "negative",
+      ),
+    /unexpected build stages/,
+  );
   throws(
     () => assertJebDockerfile(validJeb.replace(NODE_IMAGE, "node:latest"), "negative-jeb-latest"),
     "negative test: Jeb Dockerfile with node:latest must be rejected",
@@ -751,7 +926,8 @@ USER good`).map((item) => item.op),
 throws(() => parseDockerfile("RUN <<EOF\nUSER good"), /Unterminated/);
 negativeDedicatedChecks(runtime, migrator);
 negativeKnowledgeChecks(reader);
+negativePruneChecks(reader);
 negativeJebBaseParityFails(jeb);
 negativeDedicatedRootUserFails(runtime);
 
-console.log("ok: pinned Jeb, knowledge reader, isolated Pubchi runtime (both targets) and Pubchi migrator");
+console.log("ok: pinned Jeb, knowledge reader, isolated Pubchi runtime and Pubchi migrator");

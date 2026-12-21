@@ -35,7 +35,12 @@ To check the final Linux image, including model assets and the operator entry po
 ```bash
 docker build --target jeb -t jeb-check .
 bash tests/docker/check-jeb-image.sh jeb-check
+bash tests/docker/jeb-boot-smoke.sh jeb-check
 ```
+
+The second script starts the image with its default `--role all` command on an internal Docker
+network. It uses a disposable database, the pinned homeserver testnet and a Nexus stand-in,
+waits for ingest, reason and publish to report ready, then checks a clean exit on SIGTERM.
 
 The isolated builds `npm run build:pubchi` and `npm run build:pubchi-migrate`
 compile from the [runtime](apps/pubchi/src/pubchi-main.ts) and [migrator](apps/pubchi/src/pubchi-migrate.ts)
@@ -58,8 +63,10 @@ to check files changed since the merge base with `HEAD`. On creation or a force 
 uses `origin/main` as its base. Keep unrelated formatting out of your PR.
 Run `npm run content:check` after editing the announcement.
 
-The standalone typecheck covers the build and operations scripts. The full `npm run typecheck` also needs
-`../jeb-contract/types.d.ts`.
+The standalone typecheck covers the build, the operations scripts and the test files of Pubchi, Knowledge,
+Jeb and `tests/integration`. Jeb test files listed under `exclude` in
+[`apps/jeb/tsconfig.test.json`](apps/jeb/tsconfig.test.json) are not checked yet. The full
+`npm run typecheck` also compiles the contract adapter and needs `../jeb-contract/types.d.ts`.
 
 The Husky hook runs `npm run precommit` to fix and format staged TypeScript and JavaScript files and run the
 standalone typecheck. Automatic setup skips linked worktrees to preserve shared Git settings.

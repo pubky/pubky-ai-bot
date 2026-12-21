@@ -4,6 +4,8 @@
  * Must not be used as a production boot path — the runtime image copies the cache.
  */
 import { mkdirSync } from "node:fs";
+// Applies JEB_LOG_LEVEL to Kit's logger.
+import "../apps/jeb/src/log.js";
 import { localEmbedder, modelCacheDir, warmLocalEmbeddings } from "../apps/jeb/src/knowledge/embed.js";
 
 process.env.JEB_MODEL_LOCAL_ONLY = "0";

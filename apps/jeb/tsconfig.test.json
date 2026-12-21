@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "noEmit": true,
+    "incremental": false
+  },
+  "include": ["src/**/*.test.ts"],
+  "exclude": [
+    "src/contract-adapter.test.ts",
+    "src/audit-hardening.test.ts",
+    "src/engine/publish/enqueue-post-id.test.ts",
+    "src/engine/publish/unique-post-id.test.ts",
+    "src/maintenance-window.test.ts"
+  ]
+}

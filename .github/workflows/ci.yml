@@ -42,7 +42,7 @@ jobs:
           tar -xJf "$archive" -C "$RUNNER_TEMP" --strip-components=1 shellcheck-v0.12.0/shellcheck
           export PATH="$RUNNER_TEMP:$PATH"
           "$RUNNER_TEMP/actionlint"
-          git ls-files -z '*.sh' | xargs -0 shellcheck
+          git ls-files -z -- '*.sh' | xargs -0 -r shellcheck --
       - name: Read the Node version from Dockerfile
         run: bash scripts/node-version.sh > "$RUNNER_TEMP/node-version"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -140,6 +140,12 @@ jobs:
         run: |
           bash tests/docker/check-jeb-image.sh jeb-check
           docker run --rm -i --network none --entrypoint node knowledge-check --input-type=module < tests/docker/assert-knowledge-image.mjs
+
+      - name: Verify the Knowledge build warms the model cache and dtype set in its Dockerfile
+        run: bash tests/docker/check-knowledge-settings.sh knowledge-settings-check
+
+      - name: Start the Jeb image with its default command on an isolated network
+        run: bash tests/docker/jeb-boot-smoke.sh jeb-check
 
       - name: Verify Knowledge grants, public retrieval and readiness on PostgreSQL 16
         run: bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check 16
