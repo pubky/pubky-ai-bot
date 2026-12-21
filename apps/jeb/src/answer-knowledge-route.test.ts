@@ -279,6 +279,7 @@ describe("answer path knowledge routing", () => {
       expect(query).toContain("backup greyed out");
       expect(query).toContain("Pubky Ring");
       expect(query).toContain("recovery phrase");
+      expect(fake.bodies.length).toBeGreaterThan(0);
       const names = toolNames(fake.bodies[0] ?? {});
       for (const graphTool of GRAPH_TAG_TOOLS) expect(names).not.toContain(graphTool);
     } finally {

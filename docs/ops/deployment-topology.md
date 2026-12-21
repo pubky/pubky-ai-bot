@@ -121,7 +121,10 @@ steps on the same Jeb database.
    direct privileges in the public schema. It rejects unsafe logins and
    unexpected grants. That includes `PUBLIC` access to any other schema,
    `PUBLIC` default privileges, and worker privileges on tablespaces or
-   server parameters. Use dedicated logins and check any reported drift
+   server parameters. An extension or provider schema that `PUBLIC` can use
+   also stops the script: revoke it with
+   `REVOKE ALL ON SCHEMA <name> FROM PUBLIC` or move the extension, then
+   run the script again. Use dedicated logins and check any reported drift
    before restarting. Run `bootstrap-jeb-grants.sql` even for single-login
    restores to remove default public access to the worker functions.
 
@@ -227,7 +230,8 @@ verifies as `current_user`):
   `node dist/main.js --role ingest-knowledge --full` with the staging owner
   `DATABASE_URL`, migrations enabled and no signing key. When using the image
   entrypoint, pass only `--role ingest-knowledge --full`. Check the report for
-  refusals and nonzero document and chunk counts.
+  refusals and nonzero document and chunk counts. Exit status 2 means some
+  content could not be read (`ingest.unavailable`). Run it again.
 - **Existing Jeb identity.** Stop all writers and prevent automatic restarts
   before taking the final `pg_dump -Fc` of its matching Jeb database.
   Restore into a clean non-superuser-owned database with

@@ -73,7 +73,9 @@ is valid. Restore the normal restart policy after registration.
    `--role ingest-knowledge --full`, the owner `DATABASE_URL`, public bot
    key and access to the [sources](../../sources.yaml). Leave
    `JEB_SKIP_MIGRATIONS` unset. Omit the signing key and signup token.
-   Inspect the report for indexed documents, chunks and refusals.
+   Inspect the report for indexed documents, chunks and refusals. Exit
+   status 2 means some content could not be read and kept its indexed
+   copy. Run the command again before starting Jeb.
 6. Start one service with the default command, the same database,
    `JEB_MODEL_API_KEY` and the [staging signing key](../../README.md#jeb-signing-key).
    Supply secrets through the deployment environment. Keep probes private.
