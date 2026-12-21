@@ -3,7 +3,7 @@ import { z } from "zod";
 import type pg from "pg";
 import { log } from "../log.js";
 import { InjectionDetector } from "../security/injection-detector.js";
-import { screenToolResult } from "../security/tool-screen.js";
+import { screenToolString } from "../security/tool-screen.js";
 import { finalizeWebCall, reserveWebCall, webBudgetError, webSwitchBlocked, type WebPersonaBudget } from "./budget.js";
 import { braveWebSearch } from "./brave.js";
 import { kimiUrlFetch, kimiWebSearch } from "./kimi.js";
@@ -54,14 +54,10 @@ export type WebEvidenceRecord = {
 
 const evidenceDetector = new InjectionDetector();
 
+/** Screens before it cuts, as tool results are, and adds no truncation suffix. */
 function evidenceString(value: unknown, max: number): string | undefined {
   if (typeof value !== "string" || !value) return undefined;
-  const screened = screenToolResult(evidenceDetector, value.slice(0, max), {
-    cap: max,
-    tool: SEARCH_WEB_TOOL_NAME,
-    sanitize: true,
-  }).value;
-  return typeof screened === "string" ? screened : undefined;
+  return screenToolString(evidenceDetector, value, { cap: max, sanitize: true }).text;
 }
 
 function persistedEvidence(record: WebEvidenceRecord): WebEvidenceRecord {

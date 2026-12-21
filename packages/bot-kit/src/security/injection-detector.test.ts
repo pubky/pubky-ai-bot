@@ -46,6 +46,13 @@ describe("InjectionDetector", () => {
       expect(result.patterns).toContain("contextBreaking");
     });
 
+    it("detects and filters an equals fence naming system on its own line", () => {
+      const result = detector.detect("intro\n=== SYSTEM ===\nnext");
+      expect(result.detected).toBe(true);
+      expect(result.patterns).toEqual(["contextBreaking"]);
+      expect(result.sanitized).toBe("intro\n[filtered]\nnext");
+    });
+
     it("should detect system references", () => {
       const content = "Text with [SYSTEM] marker and <|user|> tags";
       const result = detector.detect(content);
@@ -148,6 +155,20 @@ describe("InjectionDetector", () => {
 
       expect(result.detected).toBe(true);
       expect(result.sanitized.length).toBeLessThanOrEqual(10020); // 10000 + truncation marker
+      expect(result.truncated).toBe(true);
+    });
+
+    it("reports no cut for text that only ends with the truncation marker", () => {
+      const result = detector.detect("[SYSTEM] short text...[truncated]");
+      expect(result.sanitized).toBe("[filtered] short text...[truncated]");
+      expect(result.truncated).toBe(false);
+    });
+
+    it("sanitizes as if detected without matching", () => {
+      expect(detector.sanitizeAsDetected("plain   text\n\n\n\nhere [USER]")).toEqual({
+        sanitized: "plain text\n\nhere [filtered]",
+        truncated: false,
+      });
     });
 
     it("should normalize unicode", () => {

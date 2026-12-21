@@ -1,3 +1,4 @@
+import { normalizeForScan } from "../text-normalize.js";
 import { InjectionDetector } from "./injection-detector.js";
 import { redactSecrets } from "./secret-scrub.js";
 
@@ -48,31 +49,11 @@ export function screenToolResult(
 
   const walk = (v: unknown, path: string): unknown => {
     if (typeof v === "string") {
-      const truncated = v.length > cap;
-      // Screen first, cut after. A cut made first can leave the head of a token
-      // on the kept side, where no rule matches it any more.
-      let s = truncated ? v.slice(0, cap + TOOL_RESULT_SCREEN_LOOKAHEAD) : v;
-      const windowCut = s.length < v.length;
-      const d = detector.detect(s, undefined, { sanitize: opts?.sanitize ?? true });
-      const patterns = [...d.patterns];
-      if (d.detected) s = d.sanitized;
-      const redacted = redactSecrets(s);
-      if (redacted.hits.length) {
-        s = redacted.text;
-        patterns.push(...redacted.hits.map((h) => `secret:${h.rule}`));
+      const r = screenToolString(detector, v, { cap, sanitize: opts?.sanitize });
+      if (r.patterns.length || r.truncated) {
+        flags.push({ tool, path, patterns: r.patterns, truncated: r.truncated });
       }
-      if (truncated) {
-        // The window, and the detector's own cap on what it sanitizes, can each
-        // split a token. Its head is then within the last lookahead characters.
-        const body = s.endsWith(TRUNCATED_SUFFIX) ? s.slice(0, -TRUNCATED_SUFFIX.length) : s;
-        const splitTail = windowCut || body.length < s.length;
-        const keep = splitTail ? Math.min(cap, body.length - TOOL_RESULT_SCREEN_LOOKAHEAD) : cap;
-        s = `${body.slice(0, Math.max(0, keep))}${TRUNCATED_SUFFIX}`;
-      }
-      if (patterns.length || truncated) {
-        flags.push({ tool, path, patterns, truncated });
-      }
-      return s;
+      return r.truncated ? `${r.text}${TRUNCATED_SUFFIX}` : r.text;
     }
     if (Array.isArray(v)) return v.map((x, i) => walk(x, `${path}[${i}]`));
     if (v && typeof v === "object") {
@@ -86,6 +67,113 @@ export function screenToolResult(
   };
 
   return capSerializedSize(walk(value, ""), flags, TOOL_RESULT_TOTAL_CAP);
+}
+
+/**
+ * Screens one untrusted string as `screenToolResult` does, without the
+ * truncation suffix. A string that would be longer than `cap` comes back as at
+ * most `cap` characters with `truncated` set.
+ *
+ * Screening comes first and the cut after, since a cut made first can leave
+ * the head of a token where no rule matches it. See `cutScreened`.
+ */
+export function screenToolString(
+  detector: InjectionDetector,
+  value: string,
+  opts?: { cap?: number; sanitize?: boolean },
+): { text: string; patterns: string[]; truncated: boolean } {
+  const cap = opts?.cap ?? TOOL_RESULT_STRING_CAP;
+  const sanitize = opts?.sanitize ?? true;
+  if (value.length <= cap) {
+    const r = screenString(detector, value, sanitize);
+    // Sanitizing can lengthen a text (`[USER]` becomes `[filtered]`).
+    if (r.text.length <= cap) return { text: r.text, patterns: r.patterns, truncated: false };
+  }
+  return cutScreened(detector, value, cap, sanitize);
+}
+
+/**
+ * Cuts a screened string to `cap` without splitting a token across the cut.
+ * Two texts are screened the same way: a window that runs
+ * `TOOL_RESULT_SCREEN_LOOKAHEAD` characters past the cap, so a token across the
+ * cap is seen whole, and the first `cap` characters alone. The kept text is
+ * their common prefix, screened once more because the cut can complete a match
+ * that needs a boundary after it. Both texts are normalized for scanning first
+ * and the detector does not apply its own length cut, so they differ only
+ * where screening treated them differently.
+ */
+function cutScreened(
+  detector: InjectionDetector,
+  raw: string,
+  cap: number,
+  sanitize: boolean,
+): { text: string; patterns: string[]; truncated: boolean } {
+  const value = normalizeForScan(raw);
+  const window = screenString(detector, value.slice(0, cap + TOOL_RESULT_SCREEN_LOOKAHEAD), sanitize, undefined, true);
+  const head = screenString(detector, value.slice(0, cap), sanitize, window.detected, true);
+  const a = window.text;
+  const b = head.text;
+  const max = Math.min(cap, a.length, b.length);
+  let keep = 0;
+  while (keep < max && a.charCodeAt(keep) === b.charCodeAt(keep)) keep += 1;
+  let kept = screenString(detector, a.slice(0, keep), sanitize, window.detected, true);
+  // Sanitizing the kept text can lengthen it (a boundary marker that the cut
+  // completed becomes `[filtered]`); keep less until it fits.
+  while (kept.text.length > cap && keep > 0) {
+    keep = Math.max(0, keep - (kept.text.length - cap));
+    kept = screenString(detector, a.slice(0, keep), sanitize, window.detected, true);
+  }
+  return {
+    text: kept.text,
+    patterns: [...new Set([...window.patterns, ...head.patterns, ...kept.patterns])],
+    // Text past the window is dropped even when sanitizing shortened the window to fit.
+    truncated: keep < a.length || value.length > cap + TOOL_RESULT_SCREEN_LOOKAHEAD,
+  };
+}
+
+interface ScreenedString {
+  text: string;
+  patterns: string[];
+  detected: boolean;
+}
+
+/**
+ * Redacts secrets, sanitizes detected injections, then redacts again. The
+ * second pass catches a secret that only takes shape once the detector folds
+ * confusable letters. The detector's own length cut is lifted: callers cut the
+ * screened text themselves. `detected`, when given, replaces the detector's own
+ * decision, so a text cut from a screened one is rewritten the same way.
+ * `normalized` keeps the scrubber's normalization even when it finds nothing,
+ * so two texts screened for comparison are normalized alike.
+ */
+function screenString(
+  detector: InjectionDetector,
+  value: string,
+  sanitize: boolean,
+  detected?: boolean,
+  normalized = false,
+): ScreenedString {
+  let text = value;
+  const secrets = new Set<string>();
+  const redact = () => {
+    const r = redactSecrets(text);
+    if (normalized) text = r.text;
+    if (!r.hits.length) return;
+    text = r.text;
+    for (const h of r.hits) secrets.add(`secret:${h.rule}`);
+  };
+  redact();
+  let patterns: string[] = [];
+  if (detected === undefined) {
+    const d = detector.detect(text, undefined, { sanitize, maxChars: Infinity });
+    patterns = d.patterns;
+    detected = d.detected;
+    if (d.detected) text = d.sanitized;
+  } else if (detected) {
+    text = detector.sanitizeAsDetected(text, { sanitize, maxChars: Infinity }).sanitized;
+  }
+  if (detected) redact();
+  return { text, patterns: [...patterns, ...secrets], detected };
 }
 
 function truncateArraysStructurally(value: unknown, cap: number): unknown {

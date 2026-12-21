@@ -4,7 +4,8 @@ import { expect, it } from "vitest";
 import { registerScrubEnvironment, scanForSecrets } from "./security/secret-scrub.js";
 import { scoutSwitchBlocked } from "./scout/budget.js";
 
-// Every spelling that reaches the process environment from inside the package.
+// Direct, optional-chained, bracket and globalThis reads of the process environment, plus a named
+// `env` import from `process`. Aliases, destructuring and default or namespace imports are not caught.
 const ENVIRONMENT_READS = [
   /\bprocess\s*(?:\?\s*\.|\.)\s*env\b/,
   /\bprocess\s*(?:\?\s*\.)?\s*\[\s*["'`]env["'`]\s*\]/,

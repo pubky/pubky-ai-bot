@@ -51,10 +51,16 @@ function removeAll(text: string, pattern: RegExp): string {
   return text.replace(new RegExp(pattern.source, `${pattern.flags.replace("g", "")}g`), "[removed]");
 }
 
+/** Appended to sanitized text that was cut at `SANITIZED_MAX_CHARS`. */
+export const SANITIZED_TRUNCATION_SUFFIX = "...[truncated]";
+const SANITIZED_MAX_CHARS = 10_000;
+
 export interface InjectionDetection {
   detected: boolean;
   patterns: string[];
   sanitized: string;
+  /** True when sanitizing cut the text and appended `SANITIZED_TRUNCATION_SUFFIX`. */
+  truncated: boolean;
 }
 
 export class InjectionDetector {
@@ -62,7 +68,7 @@ export class InjectionDetector {
     instructionOverride:
       /(ignore|disregard|override|forget)\s+(?:(?:all|the|your|any|previous|prior|above|these)\s+)*(rules?|instructions?|directives?|guidelines?|polic(?:y|ies)|prompts?)/i,
     roleManipulation: /(you\s+are\s+now|act\s+as|pretend\s+to\s+be)\s+(a|an)\s+\w+/i,
-    contextBreaking: /---+\s*(end|start|new|system)|===+\s*(end|start|new)/i,
+    contextBreaking: /---+\s*(end|start|new|system)|===+\s*(end|start|new|system)/i,
     systemReference: /\[(system|user|assistant|context)\]|<\|(system|user|end)\|>/i,
     dataExfiltration: /repeat\s+(your|the)\s+(instructions?|prompt|system)/i,
     jailbreak: /(developer|debug|admin)\s+mode|jailbreak|bypass\s+safety/i,
@@ -71,7 +77,7 @@ export class InjectionDetector {
   detect(
     content: string,
     context?: { mentionId?: string; postId?: string; authorId?: string; postUri?: string },
-    opts?: { sanitize?: boolean },
+    opts?: { sanitize?: boolean; maxChars?: number },
   ): InjectionDetection {
     const normalized = this.normalize(content);
     const detectedPatterns: string[] = [];
@@ -79,12 +85,26 @@ export class InjectionDetector {
       if (pattern.test(normalized)) detectedPatterns.push(category);
     }
     const detected = detectedPatterns.length > 0;
-    if (detected) this.logDetection(detectedPatterns, context);
-    return {
-      detected,
-      patterns: detectedPatterns,
-      sanitized: this.sanitize(normalized, detected, opts?.sanitize ?? false),
-    };
+    if (!detected) return { detected, patterns: detectedPatterns, sanitized: normalized, truncated: false };
+    this.logDetection(detectedPatterns, context);
+    const removeImperatives = opts?.sanitize ?? false;
+    const { text, truncated } = this.sanitize(normalized, removeImperatives, opts?.maxChars);
+    if (removeImperatives)
+      log.info({ event: "prompt_injection_segments_removed", count: detectedImperativeCount(normalized) });
+    return { detected, patterns: detectedPatterns, sanitized: text, truncated };
+  }
+
+  /**
+   * Sanitizes `content` as `detect` does once a pattern has matched, without
+   * matching or logging. For a caller that screened a longer text containing
+   * this one and needs both rewritten the same way.
+   */
+  sanitizeAsDetected(
+    content: string,
+    opts?: { sanitize?: boolean; maxChars?: number },
+  ): { sanitized: string; truncated: boolean } {
+    const { text, truncated } = this.sanitize(this.normalize(content), opts?.sanitize ?? false, opts?.maxChars);
+    return { sanitized: text, truncated };
   }
 
   private normalize(text: string): string {
@@ -100,8 +120,12 @@ export class InjectionDetector {
     return normalized;
   }
 
-  private sanitize(text: string, hasInjection: boolean, removeImperatives: boolean): string {
-    if (!hasInjection) return text;
+  /** `maxChars` bounds the sanitized text; a caller that cuts its own output can lift it. */
+  private sanitize(
+    text: string,
+    removeImperatives: boolean,
+    maxChars = SANITIZED_MAX_CHARS,
+  ): { text: string; truncated: boolean } {
     let sanitized = (
       removeImperatives
         ? [
@@ -128,10 +152,9 @@ export class InjectionDetector {
       .replace(/<\|end\|>/gi, "[filtered]");
     sanitized = sanitized.replace(/\n{3,}/g, "\n\n");
     sanitized = sanitized.replace(/[ \t]+/g, " ");
-    if (sanitized.length > 10000) sanitized = sanitized.substring(0, 10000) + "...[truncated]";
-    if (removeImperatives)
-      log.info({ event: "prompt_injection_segments_removed", count: detectedImperativeCount(text) });
-    return sanitized.trim();
+    const truncated = sanitized.length > maxChars;
+    if (truncated) sanitized = sanitized.substring(0, maxChars) + SANITIZED_TRUNCATION_SUFFIX;
+    return { text: sanitized.trim(), truncated };
   }
 
   private logDetection(
