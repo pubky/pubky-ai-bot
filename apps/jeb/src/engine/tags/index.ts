@@ -30,7 +30,6 @@ export {
   artifactTagObject,
   type ApplyTagsDeps,
   type ApplyTagsInput,
-  type ApplyTagsMode,
   type ApplyTagsResult,
 } from "./apply.js";
 export {

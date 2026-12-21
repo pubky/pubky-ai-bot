@@ -2798,9 +2798,9 @@ describe("standalone posts, collections, and artifact tags", () => {
         labels.map((label, i) => enqueuePostTag(store, { postUri: i % 2 === 0 ? v0 : v1, label, approvedBy: "op" })),
       );
       expect(results.filter((r) => r.inserted)).toHaveLength(4);
-      expect(
-        await applyTags({ mode: "artifact", targetUri: v1, labels: ["nine"], approvedBy: "op" }, { store }),
-      ).toEqual({ inserted: false });
+      expect(await applyTags({ targetUri: v1, labels: ["nine"], approvedBy: "op" }, { store })).toEqual({
+        inserted: false,
+      });
       const del = vi.fn<Transport["deleteJson"]>().mockResolvedValue(undefined);
       t.deleteJson = del;
       await revokePostTag(store, t, { postUri: v0, ...opts });

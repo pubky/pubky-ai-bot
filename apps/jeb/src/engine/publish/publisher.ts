@@ -1003,10 +1003,12 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
       "publisher tick failed",
     );
   };
+  // failed_ticks counts consecutive failures, so every success resets it.
   const noteTickSuccess = () => {
-    if (!tickFailureOpen) return;
-    tickFailureOpen = false;
-    log.info({ failed_ticks: failedTicks }, "publisher tick recovered");
+    if (tickFailureOpen) {
+      tickFailureOpen = false;
+      log.info({ failed_ticks: failedTicks }, "publisher tick recovered");
+    }
     failedTicks = 0;
   };
 
@@ -1181,6 +1183,8 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
     if (stopped) return;
     let didWork = false;
     let failed = false;
+    // A tick that ends paused by the writer epoch is neither a failure nor a recovery.
+    let epochPausedTick = false;
     tickInFlight = (async () => {
       try {
         const staleMs = cfg.publishStaleMs ?? 120_000;
@@ -1354,6 +1358,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
           if (!epochPaused)
             log.warn({ err: error.message }, "writer epoch unavailable; pausing publish and tag queues");
           epochPaused = true;
+          epochPausedTick = true;
           lastTickAt = null;
           nextEpochProbeAt = 0;
           try {
@@ -1372,7 +1377,7 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
       }
     })();
     void tickInFlight.then(() => {
-      if (!failed) noteTickSuccess();
+      if (!failed && !epochPausedTick) noteTickSuccess();
       if (stopped) return;
       if (didWork) idleDelayMs = PUBLISH_TICK_MS;
       timer = setTimeout(tick, epochPaused || authFailed ? WRITER_EPOCH_PROBE_MS : idleDelayMs);

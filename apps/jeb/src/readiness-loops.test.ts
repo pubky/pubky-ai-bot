@@ -8,6 +8,7 @@ import {
   PUBLISH_CONFIRM_BACKOFF_MS,
   PUBLISH_IDLE_MAX_MS,
   PUBLISH_TICK_MS,
+  TICK_FAILURE_LOG_MS,
   type PublishHooks,
   type PublishStore,
   type PublishClaimRow,
@@ -495,6 +496,53 @@ it("logs a failing tick once, without the driver message, and logs its recovery"
     }
     expect(error).toHaveBeenCalledTimes(2);
     expect(info).not.toHaveBeenCalledWith(expect.anything(), "publisher tick recovered");
+    // A success clears the failures it followed, even when none of them was logged.
+    await vi.advanceTimersByTimeAsync(TICK_FAILURE_LOG_MS);
+    down = true;
+    await vi.advanceTimersToNextTimerAsync();
+    expect(error).toHaveBeenCalledTimes(3);
+    expect(error).toHaveBeenLastCalledWith(
+      { error: "Error", code: "ECONNREFUSED", failed_ticks: 1 },
+      "publisher tick failed",
+    );
+  } finally {
+    await stop();
+  }
+});
+
+it("does not log recovery for a tick that ends paused by the writer epoch", async () => {
+  const { store, transport, stop } = await startLoop("publish");
+  const info = vi.spyOn(log, "info");
+  const warn = vi.spyOn(log, "warn");
+  const error = vi.spyOn(log, "error");
+  let dbDown = true;
+  let epochDown = true;
+  store.switchOn = async () => {
+    if (dbDown) throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+    return false;
+  };
+  const epoch = vi.fn<NonNullable<Transport["writerEpoch"]>>(async () => {
+    if (epochDown) throw new Error("homeserver unreachable");
+    return "v0";
+  });
+  transport.writerEpoch = epoch;
+  try {
+    // The probe is due only after the interval the startup tick set.
+    await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS);
+    expect(error).toHaveBeenCalledWith(
+      { error: "Error", code: "ECONNREFUSED", failed_ticks: 1 },
+      "publisher tick failed",
+    );
+    // The database is back, but the tick stops at the unavailable writer epoch.
+    dbDown = false;
+    await vi.advanceTimersToNextTimerAsync();
+    expect(epoch).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.anything(), "writer epoch unavailable; pausing publish and tag queues");
+    expect(info).not.toHaveBeenCalledWith(expect.anything(), "publisher tick recovered");
+    epochDown = false;
+    await vi.advanceTimersToNextTimerAsync();
+    expect(info).toHaveBeenCalledWith("writer epoch confirmed; resuming publish and tag queues");
+    expect(info).toHaveBeenCalledWith({ failed_ticks: expect.any(Number) }, "publisher tick recovered");
   } finally {
     await stop();
   }

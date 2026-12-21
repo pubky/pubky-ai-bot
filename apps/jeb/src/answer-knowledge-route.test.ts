@@ -193,20 +193,35 @@ describe("answer path knowledge routing", () => {
     }
   });
 
-  it.each(["Show me posts about Paykit", "Who tagged Paykit posts?", "What's the network activity around Paykit?"])(
-    "keeps graph tools available for an explicit graph question: %s",
-    async (question) => {
-      const { out, fake } = await answerQuestion(question);
-      try {
-        expect(toolNames(fake.bodies[0] ?? {})).toEqual(expect.arrayContaining(["get_post", "search_posts_by_tag"]));
-        expect(JSON.stringify(out.toolTrace)).not.toContain("search_knowledge");
-      } finally {
-        await new Promise<void>((resolve) => fake.server.close(() => resolve()));
-      }
-    },
-  );
+  it.each([
+    "Show me posts about Paykit",
+    "Who tagged Paykit posts?",
+    "Which people are discussing Paykit?",
+    "What's the network activity around Paykit?",
+  ])("keeps graph tools available for an explicit graph question: %s", async (question) => {
+    const { out, fake } = await answerQuestion(question);
+    try {
+      expect(toolNames(fake.bodies[0] ?? {})).toEqual(expect.arrayContaining(["get_post", "search_posts_by_tag"]));
+      expect(JSON.stringify(out.toolTrace)).not.toContain("search_knowledge");
+    } finally {
+      await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+    }
+  });
 
-  it.each(["Who built Paykit?", "Which people are discussing Paykit?"])(
+  it("answers a discussion question about a named product with graph tools when knowledge is empty", async () => {
+    stubSearch({ chunks: [], truncated: false });
+    const { out, fake } = await answerQuestion("Which people are discussing Paykit?");
+    try {
+      expect(out.content).toContain("routed-answer");
+      expect(out.knowledgeFailure).toBeUndefined();
+      expect(fake.bodies).toHaveLength(1);
+      expect(toolNames(fake.bodies[0] ?? {})).toEqual(expect.arrayContaining(["get_post", "search_posts_by_tag"]));
+    } finally {
+      await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+    }
+  });
+
+  it.each(["Who built Paykit?", "Which users can pay with Paykit?"])(
     "searches knowledge before a people question about a named product and keeps graph tools: %s",
     async (question) => {
       stubSearch();

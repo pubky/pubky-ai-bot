@@ -56,7 +56,6 @@ export type TagEvent = {
 export interface TagStore extends ArtifactTagWriter {
   switchOn(name: SwitchName): Promise<boolean>;
   insertArtifactTag(row: { postUri: string; label: string; approvedBy: string }): Promise<boolean>;
-  getArtifactTag(postUri: string, label: string): Promise<ArtifactTagRow | null>;
   markArtifactTagDone(id: number, tagUri: string): Promise<number>;
   markArtifactTagRetry(id: number, err: string, attempts: number): Promise<void>;
   markArtifactTagFailed(id: number, err: string): Promise<void>;

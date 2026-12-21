@@ -26,6 +26,13 @@ const EXPLICIT_TAGGER = /\b(?:taggers?|tagged|tagging|who tags)\b/i;
 const EXPLICIT_PEOPLE = /\b(?:who\b|which (?:people|users?)\b)/i;
 const EXPLICIT_NETWORK =
   /\b(?:scout|nexus|trending|emerging|popular|hot topics?|followers?|following|recommend(?:ed)? follows?|what['’]s happening|what are people talking about|who (?:should i |to )?follow|in my network|who mentioned me|mentions of me|network activity|graph)\b/i;
+// The people must be the ones discussing: "Which people are discussing Paykit?" is
+// graph work, "Who built the Paykit everyone is talking about?" is not.
+// Only as the question itself, which starts the text or follows a mention,
+// punctuation or a verb such as "tell me". In "what did the person who is
+// talking about Paykit mean" the people are a detail of a product question.
+const PEOPLE_DISCUSSION =
+  /(?:^\s*|[,:;!?.("“]\s*|@\S+\s+|\b(?:tell me|know|show me|list|ask)\s+)(?:so\s+)?(?:who|which (?:people|users?))(?:['’]s|\s+(?:is|are|was|were|has been|have been|keeps?))?\s+(?:discussing|talking about|posting (?:about|on))\b/i;
 const NEGATED_GRAPH_REQUEST =
   /\b(?:no one|nobody|not|didn['’]t|doesn['’]t|don['’]t)\b.{0,50}\b(?:graph|posts?|people|tags?|network activity)\b/gi;
 const CONTEXTUAL_POST_REFERENCE = /\b(?:parent|original)(?:\s+user)?\s+(?:post|request|question)\b/gi;
@@ -103,6 +110,7 @@ export function routeKnowledgeQuestion(
     EXPLICIT_POST.test(graphRequest) ||
     EXPLICIT_TAGGER.test(graphRequest) ||
     EXPLICIT_NETWORK.test(graphRequest) ||
+    PEOPLE_DISCUSSION.test(graphRequest) ||
     intent === "evidence_map" ||
     intent === "find";
   const peopleAsk = EXPLICIT_PEOPLE.test(graphRequest);

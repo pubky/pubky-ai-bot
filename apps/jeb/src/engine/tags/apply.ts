@@ -10,12 +10,9 @@ import { isValidOpenTagLabel, rejectOpenTagReason } from "@pubky/bot-kit/tags/po
 import { AUTO_ARTIFACT_APPROVER } from "./approval.js";
 import type { TagStore } from "./tag-store.js";
 
-export type ApplyTagsMode = "artifact";
-
 export type ApplyTagsInput = {
   targetUri: string;
   labels: string[];
-  mode: ApplyTagsMode;
   approvedBy?: string;
   personTokens?: string[];
 };

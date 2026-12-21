@@ -137,7 +137,6 @@ export async function enqueueAnsweredArtifactTags(
     {
       targetUri: opts.targetUri,
       labels,
-      mode: "artifact",
       approvedBy: interactionArtifactApprover(opts.sourceMentionUri),
       personTokens: opts.personTokens,
     },

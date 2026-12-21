@@ -83,12 +83,25 @@ describe("knowledge routing", () => {
 
   it("grounds a people question about a named product and keeps graph tools", () => {
     const names = ["paykit", "pubky ring"];
-    for (const question of ["Who built Paykit?", "Who maintains Pubky Ring?", "Which users can pay with Paykit?"]) {
+    for (const question of [
+      "Who built Paykit?",
+      "Who maintains Pubky Ring?",
+      "Which users can pay with Paykit?",
+      "Who built the Paykit everyone is talking about?",
+      "Who maintains the Pubky Ring app people keep discussing?",
+      "What did the person who is talking about Paykit mean by receipts?",
+      "Is the dev who keeps posting about Pubky Ring right that it supports backups?",
+    ]) {
       expect(routeKnowledgeQuestion(question, names), question).toEqual({
         requireKnowledge: true,
         allowGraphTools: true,
       });
     }
+    // A discussion verb without a people ask is still a product question.
+    expect(routeKnowledgeQuestion("What is this Paykit everyone is talking about?", names)).toEqual({
+      requireKnowledge: true,
+      allowGraphTools: false,
+    });
   });
 
   it("leaves an explicit graph ask about a named product off the required lookup", () => {
@@ -98,8 +111,23 @@ describe("knowledge routing", () => {
       "Who should I follow for Paykit news?",
       "Who mentioned me about Pubky Ring?",
       "List posts about Pubky Ring and who wrote them",
+      "Which people are discussing Paykit?",
+      "Who is talking about Paykit?",
+      "Who's posting about Paykit?",
+      "Which users are posting about Pubky Ring?",
+      "@jeb which people are discussing Paykit?",
+      "Hey, who is talking about Pubky Ring?",
+      "Hey @jeb who is talking about Paykit?",
+      "Can you tell me who is talking about Paykit?",
+      "Do you know which people are discussing Pubky Ring?",
+      "Paykit: who is talking about it?",
+      "Ok, so who is posting about Paykit?",
     ]) {
       expect(routeKnowledgeQuestion(question, names), question).toEqual({
+        requireKnowledge: false,
+        allowGraphTools: true,
+      });
+      expect(routeKnowledgeQuestion(question, names, "answer"), question).toEqual({
         requireKnowledge: false,
         allowGraphTools: true,
       });

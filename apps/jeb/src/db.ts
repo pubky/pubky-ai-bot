@@ -1020,6 +1020,7 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     await recordTagEventSql(this.ingestDb(), event);
   }
 
+  /** Test read helper; production reads go through withArtifactTag. */
   async getArtifactTag(postUri: string, label: string) {
     return getArtifactTagSql(this.ingestDb(), postUri, label, this.verifiedPublisherPk ?? this.operatorBotPk);
   }

@@ -22,32 +22,32 @@ class FakeTagStore {
 describe("applyTags capability gates", () => {
   it("artifact mode without approvedBy is refused", async () => {
     const store = new FakeTagStore();
-    await expect(
-      applyTags({ targetUri: FOREIGN_URI, labels: ["debate"], mode: "artifact" }, { store }),
-    ).rejects.toThrow(/approvedBy is required/);
+    await expect(applyTags({ targetUri: FOREIGN_URI, labels: ["debate"] }, { store })).rejects.toThrow(
+      /approvedBy is required/,
+    );
     expect(store.queued).toHaveLength(0);
   });
 
   it("artifact mode with empty approvedBy is refused", async () => {
     const store = new FakeTagStore();
     await expect(
-      applyTags({ targetUri: FOREIGN_URI, labels: ["debate"], mode: "artifact", approvedBy: "   " }, { store }),
+      applyTags({ targetUri: FOREIGN_URI, labels: ["debate"], approvedBy: "   " }, { store }),
     ).rejects.toThrow(/approvedBy is required/);
     expect(store.queued).toHaveLength(0);
   });
 
   it("style-invalid label is refused", async () => {
     const store = new FakeTagStore();
-    await expect(
-      applyTags({ targetUri: FOREIGN_URI, labels: ["Hello"], mode: "artifact", approvedBy: "op" }, { store }),
-    ).rejects.toThrow(/invalid tag label/);
+    await expect(applyTags({ targetUri: FOREIGN_URI, labels: ["Hello"], approvedBy: "op" }, { store })).rejects.toThrow(
+      /invalid tag label/,
+    );
     expect(store.queued).toHaveLength(0);
   });
 
   it("denylisted person label is refused (artifact)", async () => {
     const store = new FakeTagStore();
     await expect(
-      applyTags({ targetUri: FOREIGN_URI, labels: ["john-carvalho"], mode: "artifact", approvedBy: "op" }, { store }),
+      applyTags({ targetUri: FOREIGN_URI, labels: ["john-carvalho"], approvedBy: "op" }, { store }),
     ).rejects.toThrow(/invalid tag label/);
     expect(store.queued).toHaveLength(0);
   });
@@ -55,7 +55,7 @@ describe("applyTags capability gates", () => {
   it("artifact mode without approvedBy succeeds when Jeb already answered", async () => {
     const store = new FakeTagStore();
     store.answered.add(FOREIGN_URI);
-    const out = await applyTags({ targetUri: FOREIGN_URI, labels: ["homeserver"], mode: "artifact" }, { store });
+    const out = await applyTags({ targetUri: FOREIGN_URI, labels: ["homeserver"] }, { store });
     expect(out.inserted).toBe(true);
     expect(store.queued[0]?.approvedBy).toBe("jeb-answered");
   });
@@ -65,7 +65,6 @@ describe("applyTags capability gates", () => {
     const input = {
       targetUri: FOREIGN_URI,
       labels: ["homeserver", "homeserver"],
-      mode: "artifact" as const,
       approvedBy: `jeb-interaction:${SELF_URI}`,
     };
     expect(await applyTags(input, { store })).toEqual({ inserted: true });
@@ -77,10 +76,7 @@ describe("applyTags capability gates", () => {
     const store = new FakeTagStore();
     const putJson = vi.fn<Transport["putJson"]>();
     const deps = { store, transport: { botPk: BOT_PK, putJson } };
-    const out = await applyTags(
-      { targetUri: FOREIGN_URI, labels: ["debate"], mode: "artifact", approvedBy: "op" },
-      deps,
-    );
+    const out = await applyTags({ targetUri: FOREIGN_URI, labels: ["debate"], approvedBy: "op" }, deps);
     expect(out).toEqual({ inserted: true });
     expect(putJson).not.toHaveBeenCalled();
   });
