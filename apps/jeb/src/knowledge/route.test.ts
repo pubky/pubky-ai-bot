@@ -81,6 +81,45 @@ describe("knowledge routing", () => {
     });
   });
 
+  it("grounds a people question about a named product and keeps graph tools", () => {
+    const names = ["paykit", "pubky ring"];
+    for (const question of ["Who built Paykit?", "Who maintains Pubky Ring?", "Which users can pay with Paykit?"]) {
+      expect(routeKnowledgeQuestion(question, names), question).toEqual({
+        requireKnowledge: true,
+        allowGraphTools: true,
+      });
+    }
+  });
+
+  it("leaves an explicit graph ask about a named product off the required lookup", () => {
+    const names = ["paykit", "pubky ring"];
+    for (const question of [
+      "Who tagged posts about Paykit?",
+      "Who should I follow for Paykit news?",
+      "Who mentioned me about Pubky Ring?",
+      "List posts about Pubky Ring and who wrote them",
+    ]) {
+      expect(routeKnowledgeQuestion(question, names), question).toEqual({
+        requireKnowledge: false,
+        allowGraphTools: true,
+      });
+    }
+    expect(routeKnowledgeQuestion("Who built Paykit?", names, "find")).toEqual({
+      requireKnowledge: false,
+      allowGraphTools: true,
+    });
+  });
+
+  it("does not force a lookup for a people question that names no product", () => {
+    const names = ["paykit", "pubky ring"];
+    for (const question of ["Who are you?", "Who made you?", "Which people should I talk to?"]) {
+      expect(routeKnowledgeQuestion(question, names, "answer"), question).toEqual({
+        requireKnowledge: false,
+        allowGraphTools: true,
+      });
+    }
+  });
+
   it("does not treat a product name's graph word as a network ask", () => {
     expect(routeKnowledgeQuestion("What is Graph Explorer?")).toEqual({
       requireKnowledge: true,

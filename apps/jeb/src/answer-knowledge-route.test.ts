@@ -140,6 +140,7 @@ describe("answer path knowledge routing", () => {
       expect(out.toolTrace[0]).toEqual({
         toolCalls: [{ name: "search_knowledge", args: { query: question } }],
       });
+      expect(fake.bodies.length).toBeGreaterThan(0);
       const names = toolNames(fake.bodies[0] ?? {});
       expect(names).toContain("search_knowledge");
       expect(names).not.toContain("get_topic_brief");
@@ -192,15 +193,59 @@ describe("answer path knowledge routing", () => {
     }
   });
 
-  it.each([
-    "Show me posts about Paykit",
-    "Who tagged Paykit posts?",
-    "Which people are discussing Paykit?",
-    "What's the network activity around Paykit?",
-  ])("keeps graph tools available for an explicit graph question: %s", async (question) => {
-    const { fake } = await answerQuestion(question);
+  it.each(["Show me posts about Paykit", "Who tagged Paykit posts?", "What's the network activity around Paykit?"])(
+    "keeps graph tools available for an explicit graph question: %s",
+    async (question) => {
+      const { out, fake } = await answerQuestion(question);
+      try {
+        expect(toolNames(fake.bodies[0] ?? {})).toEqual(expect.arrayContaining(["get_post", "search_posts_by_tag"]));
+        expect(JSON.stringify(out.toolTrace)).not.toContain("search_knowledge");
+      } finally {
+        await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+      }
+    },
+  );
+
+  it.each(["Who built Paykit?", "Which people are discussing Paykit?"])(
+    "searches knowledge before a people question about a named product and keeps graph tools: %s",
+    async (question) => {
+      stubSearch();
+      const { out, fake } = await answerQuestion(question);
+      try {
+        expect(out.content).toContain("routed-answer");
+        expect(out.toolTrace[0]).toEqual({ toolCalls: [{ name: "search_knowledge", args: { query: question } }] });
+        expect(fake.bodies).toHaveLength(1);
+        expect(toolNames(fake.bodies[0] ?? {})).toEqual(
+          expect.arrayContaining(["search_knowledge", "get_post", "search_posts_by_tag"]),
+        );
+        const messages = JSON.stringify(fake.bodies[0]?.messages ?? []);
+        expect(messages).toContain("A retrieved passage from the public documentation.");
+        expect(messages).toContain("Use that evidence before any graph or tag tool");
+      } finally {
+        await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+      }
+    },
+  );
+
+  it("does not let the model answer a people question about a named product without sources", async () => {
+    stubSearch({ error: "knowledge unavailable", reason: "private failure" });
+    const { out, fake } = await answerQuestion("Who built Paykit?");
     try {
-      expect(toolNames(fake.bodies[0] ?? {})).toEqual(expect.arrayContaining(["get_post", "search_posts_by_tag"]));
+      expect(fake.bodies).toHaveLength(0);
+      expect(out.content).toContain("couldn't check my sources");
+      expect(out.knowledgeFailure).toBe("knowledge_unavailable");
+      expect(JSON.stringify(out)).not.toMatch(/private failure|routed-answer/);
+    } finally {
+      await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+    }
+  });
+
+  it("still lets the model answer a people question that names no product", async () => {
+    const { out, fake } = await answerQuestion("Who won the chess match yesterday?");
+    try {
+      expect(out.content).toContain("routed-answer");
+      expect(JSON.stringify(out.toolTrace)).not.toContain("search_knowledge");
+      expect(fake.bodies).toHaveLength(1);
     } finally {
       await new Promise<void>((resolve) => fake.server.close(() => resolve()));
     }

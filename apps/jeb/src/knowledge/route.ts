@@ -99,19 +99,23 @@ export function routeKnowledgeQuestion(
   const namesProduct = patterns.some((pattern) => pattern.test(question));
   const residual = maskProducts(question, patterns);
   const graphRequest = residual.replace(NEGATED_GRAPH_REQUEST, " ").replace(CONTEXTUAL_POST_REFERENCE, "context");
-  const allowGraphTools =
+  const explicitGraphAsk =
     EXPLICIT_POST.test(graphRequest) ||
     EXPLICIT_TAGGER.test(graphRequest) ||
-    EXPLICIT_PEOPLE.test(graphRequest) ||
     EXPLICIT_NETWORK.test(graphRequest) ||
     intent === "evidence_map" ||
     intent === "find";
+  const peopleAsk = EXPLICIT_PEOPLE.test(graphRequest);
+  const allowGraphTools = explicitGraphAsk || peopleAsk;
+  // "Who built Paykit?" asks about the product. A bare "who" must not skip the
+  // required lookup; graph tools stay available for the people part.
+  const knowledgeBeforeGraph = namesProduct && peopleAsk && !explicitGraphAsk;
   const intentRequiresKnowledge =
     intent === "answer" || intent === "explain_pubky" || intent === "research_pubky" || intent === "compare";
   const requireKnowledge =
     intent !== "translate" &&
     !SMALL_TALK.test(question) &&
-    !allowGraphTools &&
+    (!allowGraphTools || knowledgeBeforeGraph) &&
     (intentRequiresKnowledge ||
       namesProduct ||
       mentionsHostname(question) ||
