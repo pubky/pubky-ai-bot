@@ -33,10 +33,10 @@ export type TagEventKind = "suggested" | "applied";
 
 /**
  * Jeb emits `suggested` (persisted on `evidence.categories`) and names
- * `applied` for the type. Applied self-tags persist via `markSelfTagsDone`
- * (`publish_requests.tag_uris`, same column as publisher `tagOne`);
- * artifact applies persist on `artifact_tags`. `recordTagEvent` rejects
- * `kind: "applied"` so it cannot silently no-op.
+ * `applied` for the type. The publisher records applied self-tags on
+ * `publish_requests.tag_uris` (`tagOne`) and applied artifact tags on
+ * `artifact_tags`. `recordTagEvent` rejects `kind: "applied"` so it cannot
+ * silently no-op.
  *
  * Jeb stores judgements on evidence / artifact_tags / corrections — no
  * accuracy table and no ML.
@@ -50,8 +50,8 @@ export type TagEvent = {
 };
 
 /**
- * SQL the Tagky capability needs: artifact tag queue rows, revoke, self-tag
- * persistence, and the suggested-event write. Jeb's Store implements this.
+ * SQL the Tagky capability needs: artifact tag queue rows, revoke, and the
+ * suggested-event write. Jeb's Store implements this.
  */
 export interface TagStore extends ArtifactTagWriter {
   switchOn(name: SwitchName): Promise<boolean>;
@@ -61,7 +61,6 @@ export interface TagStore extends ArtifactTagWriter {
   markArtifactTagRetry(id: number, err: string, attempts: number): Promise<void>;
   markArtifactTagFailed(id: number, err: string): Promise<void>;
   markArtifactTagRevoked(id: number): Promise<void>;
-  markSelfTagsDone(replyUri: string, tagUris: string[]): Promise<void>;
   listArtifactTags(): Promise<ArtifactTagListRow[]>;
   recordTagEvent(event: TagEvent): Promise<void>;
   /** True when Jeb published a reply whose mention_key is this post URI. */
@@ -82,13 +81,13 @@ export async function listArtifactTags(db: Queryable): Promise<ArtifactTagListRo
 /**
  * Persist a suggested snapshot on the latest evidence row for the mention
  * (`evidence.categories` — same column reason already fills). Applied
- * events are operational rows: call `markSelfTagsDone` (self) or
- * `markArtifactTagDone` (artifact). Passing `kind: "applied"` throws.
+ * events are operational rows written by the publisher (`markTagsDone`,
+ * `markArtifactTagDone`). Passing `kind: "applied"` throws.
  */
 export async function recordTagEvent(db: Queryable, event: TagEvent): Promise<void> {
   if (event.kind === "applied") {
     throw new Error(
-      "applied tag events persist via markSelfTagsDone or artifact_tags; recordTagEvent only writes suggested snapshots",
+      "applied tag events persist on publish_requests or artifact_tags; recordTagEvent only writes suggested snapshots",
     );
   }
   if (event.kind !== "suggested" || !event.mentionKey) return;
@@ -96,22 +95,5 @@ export async function recordTagEvent(db: Queryable, event: TagEvent): Promise<vo
     `UPDATE evidence SET categories = $2::jsonb
        WHERE id = (SELECT id FROM evidence WHERE mention_key = $1 ORDER BY id DESC LIMIT 1)`,
     [event.mentionKey, JSON.stringify(event.labels)],
-  );
-}
-
-/**
- * Same write as publisher `tagOne` → `markTagsDone`: set
- * `publish_requests.tag_uris` for the published request whose
- * `confirmed_reply_uri` is `replyUri`.
- */
-export async function markSelfTagsDone(db: Queryable, replyUri: string, tagUris: string[]): Promise<void> {
-  await db.query(
-    `UPDATE publish_requests SET tag_uris = $2::jsonb, updated_at = now()
-       WHERE id = (
-         SELECT p.id FROM publish_requests p
-         WHERE p.confirmed_reply_uri = $1 AND p.status = 'published'
-         ORDER BY p.id DESC LIMIT 1
-       )`,
-    [replyUri, JSON.stringify(tagUris)],
   );
 }

@@ -1,6 +1,7 @@
 // From a built checkout, run npm run test:jeb-restart with DATABASE_URL pointing
 // to an empty jeb_restart_test database on PostgreSQL 16 with pgvector available
-// (CI uses pgvector/pgvector:pg16). Only the homeserver transport is a fixture.
+// (CI uses pgvector/pgvector:pg16). Parallel checkouts may add a suffix, for
+// example jeb_restart_test_ci. Only the homeserver transport is a fixture.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
@@ -18,7 +19,11 @@ import { loadRuntimePersona, personaSnapshotTrace, personaWorkSnapshot } from ".
 
 const databaseUrl = process.env.DATABASE_URL;
 assert.ok(databaseUrl, "set DATABASE_URL to a fresh jeb_restart_test database");
-assert.equal(new URL(databaseUrl).pathname, "/jeb_restart_test", "provide a fresh jeb_restart_test database");
+assert.match(
+  new URL(databaseUrl).pathname,
+  /^\/jeb_restart_test(_[a-z0-9]+)*$/,
+  "provide a fresh jeb_restart_test database",
+);
 const config = {
   databaseUrl,
   appUrl: "https://app.example",

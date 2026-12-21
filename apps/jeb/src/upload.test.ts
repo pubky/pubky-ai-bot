@@ -1,10 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import type { Transport } from "./homeserver.js";
 import {
   assertUploadBytesClean,
   detectImageContentType,
   isKnownImageType,
   MAX_ATTACHMENT_BYTES,
   planFileUpload,
+  planMediaUpload,
+  putMedia,
 } from "./upload.js";
 
 const pngMagic = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 1, 2, 3]);
@@ -55,5 +58,37 @@ describe("assertUploadBytesClean (secret scan before any PUT under the bot key)"
     png.set(utf8(KEY), 16);
     expect(isKnownImageType(png)).toBe(true);
     expect(() => assertUploadBytesClean(png, { env })).not.toThrow();
+  });
+});
+
+describe("putMedia pause check", () => {
+  const v0 = planMediaUpload("v0", BOT, pngMagic, "a.png", { maxBytes: MAX_ATTACHMENT_BYTES, label: "attachment" });
+  const transport = () => {
+    const calls: string[] = [];
+    const t = {
+      putBytes: async () => void calls.push("bytes"),
+      putJson: async () => void calls.push("metadata"),
+    } as unknown as Transport;
+    return { t, calls };
+  };
+
+  it("checks before the bytes and again before the v0 metadata", async () => {
+    const { t, calls } = transport();
+    await putMedia(t, v0, async () => void calls.push("check"));
+    expect(calls).toEqual(["check", "bytes", "check", "metadata"]);
+    calls.length = 0;
+    // v1 stores the bytes alone.
+    await putMedia(t, { ...v0, metadata: undefined }, async () => void calls.push("check"));
+    expect(calls).toEqual(["check", "bytes"]);
+  });
+
+  it("writes nothing more once the check refuses", async () => {
+    const { t, calls } = transport();
+    const paused = new Error("refusing to publish post: replies/global switch is on");
+    await expect(putMedia(t, v0, vi.fn().mockRejectedValue(paused))).rejects.toBe(paused);
+    expect(calls).toEqual([]);
+    const afterBytes = vi.fn<() => Promise<void>>().mockResolvedValueOnce().mockRejectedValue(paused);
+    await expect(putMedia(t, v0, afterBytes)).rejects.toBe(paused);
+    expect(calls).toEqual(["bytes"]);
   });
 });

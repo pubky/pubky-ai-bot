@@ -147,11 +147,11 @@ export async function applyTags(
   input: {
     targetUri: string;
     labels: string[];
-    mode: "self" | "artifact";
+    mode: "artifact";
     approvedBy?: string;
     personTokens?: string[];
   },
-  deps: Omit<ApplyTagsDeps, "selfVocab" | "artifactVocab">,
+  deps: ApplyTagsDeps,
 ): Promise<ApplyTagsResult> {
   return engineApplyTags(input, deps);
 }

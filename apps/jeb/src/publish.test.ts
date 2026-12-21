@@ -1280,35 +1280,6 @@ describe("publisher category self-tags (ticket 12c)", () => {
     expect(await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS), "already recorded → never re-tagged").toBeNull();
   });
 
-  it("self-mode applyTags leaves the same DB trace as publisher tagOne", async () => {
-    const tagOneKey = "pubky://eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee/pub/pubky.app/posts/SELFTAGONE001";
-    const applyKey = "pubky://ffffffffffffffffffffffffffffffffffffffffffffffffffff/pub/pubky.app/posts/SELFTAGAPPLY1";
-    const { transport: t1 } = await seedPublished(tagOneKey, ["answer", "pubky"]);
-    const pending = await store.claimPendingTags(JEB_PUBKY, TAG_MAX_ATTEMPTS);
-    expect(pending?.mention_key).toBe(tagOneKey);
-    await tagOne(store, t1, tagCfg, pending!);
-    const viaTagOne = (await tagRow(tagOneKey)).tag_uris;
-
-    const { transport: t2 } = await seedPublished(applyKey, ["answer", "pubky"]);
-    const replyUri = (await store.get(applyKey))!.reply_uri!;
-    const out = await applyTags(
-      { targetUri: replyUri, labels: ["answer", "pubky"], mode: "self" },
-      { store, transport: t2, cfg: tagCfg },
-    );
-    const viaApply = (await tagRow(applyKey)).tag_uris;
-    expect(Array.isArray(viaTagOne) && viaTagOne.length).toBe(2);
-    expect(viaApply).toEqual(out.uris);
-    expect(Array.isArray(viaApply) && viaApply.length).toBe(2);
-    for (const uri of viaApply as string[]) {
-      expect(uri).toMatch(new RegExp(`^pubky://${t2.botPk}/pub/pubky\\.app/tags/.+`));
-    }
-    const stillPending = await store.pool.query<{ id: number }>(
-      "SELECT id FROM publish_requests WHERE mention_key = $1 AND tag_uris IS NULL",
-      [applyKey],
-    );
-    expect(stillPending.rows).toHaveLength(0);
-  });
-
   it("kill switch blocks the tag PUTs without consuming an attempt", async () => {
     const key = "pubky://dddddddddddddddddddddddddddddddddddddddddddddddddddd/pub/pubky.app/posts/0000000000002";
     const { transport } = await seedPublished(key, ["answer"]);
@@ -2737,16 +2708,6 @@ describe("standalone posts, collections, and artifact tags", () => {
     });
   });
 
-  it("rechecks the signing switch after the inline writer finishes its epoch lookup", async () => {
-    await checkSwitchDuringEpochLookup(async (t) => {
-      const result = await applyTags(
-        { mode: "artifact", targetUri: foreign, labels: ["debate"], approvedBy: "op" },
-        { store, transport: t },
-      );
-      expect(result.uris).toEqual([]);
-    });
-  });
-
   it("retains a failed DELETE for operator retry and blocks reapproval until it succeeds", async () => {
     await store.pool.query("DELETE FROM artifact_tags WHERE post_uri = $1", [foreign]);
     const opts = { postUri: foreign, label: "debate", approvedBy: "op" };
@@ -2826,27 +2787,20 @@ describe("standalone posts, collections, and artifact tags", () => {
       expect((await enqueuePostTag(store, { postUri: v1, ...opts })).inserted).toBe(true);
       expect((await enqueuePostTag(store, { postUri: v0, ...opts })).inserted).toBe(false);
       const t = new FakeTransport();
-      const applied = await applyTags(
-        { mode: "artifact", targetUri: v0, labels: [opts.label], approvedBy: "op" },
-        { store, transport: t },
-      );
+      const row = await store.claimPendingArtifactTag(JEB_PUBKY, 3);
+      expect(row?.post_uri).toBe(v1);
+      await applyArtifactTagOne(store, t, cfg, row!);
       const path = t.lastPath;
-      expect(applied.uris).toHaveLength(1);
+      expect((await store.getArtifactTag(v0, opts.label))?.status).toBe("published");
       expect((await t.getJson(path)) as object).toHaveProperty("uri", v1);
       const labels = ["one", "two", "three", "four", "five", "six", "seven", "eight"];
       const results = await Promise.all(
         labels.map((label, i) => enqueuePostTag(store, { postUri: i % 2 === 0 ? v0 : v1, label, approvedBy: "op" })),
       );
       expect(results.filter((r) => r.inserted)).toHaveLength(4);
-      // Inline tag writes must respect a refused approval too.
       expect(
-        (
-          await applyTags(
-            { mode: "artifact", targetUri: v1, labels: ["nine"], approvedBy: "op" },
-            { store, transport: t },
-          )
-        ).uris,
-      ).toEqual([]);
+        await applyTags({ mode: "artifact", targetUri: v1, labels: ["nine"], approvedBy: "op" }, { store }),
+      ).toEqual({ inserted: false });
       const del = vi.fn<Transport["deleteJson"]>().mockResolvedValue(undefined);
       t.deleteJson = del;
       await revokePostTag(store, t, { postUri: v0, ...opts });
@@ -3103,6 +3057,38 @@ describe("persona replies and tags switches at the publish boundaries", () => {
     await engineTagOne(store, transport, tagCfg, pending!, { tagVocabulary: [] }, hooks);
     expect(transport.tagPuts).toHaveLength(1);
   });
+
+  it.each(["replies switch", "persona tags switch"] as const)(
+    "the %s blocks an operator-approved artifact tag PUT until it clears",
+    async (gate) => {
+      const target = "pubky://bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/pub/pubky.app/posts/00000000000TH";
+      await store.pool.query("DELETE FROM artifact_tags");
+      await enqueuePostTag(store, { postUri: target, label: "debate", approvedBy: "op" });
+      const hooks = createRunPublishHooks(() => store, persona);
+      const transport = new TagAwareTransport();
+      const row = await store.claimPendingArtifactTag(JEB_PUBKY, TAG_MAX_ATTEMPTS);
+      expect(row?.post_uri).toBe(target);
+      const setGate = (on: boolean) =>
+        gate === "replies switch"
+          ? store.setSwitch("replies", on)
+          : store.setPersonaSwitch("jeb", "tags", on, "publish-test");
+      try {
+        await setGate(true);
+        await expect(engineApplyArtifactTagOne(store, transport, tagCfg, row!, hooks)).rejects.toBeInstanceOf(
+          TagsBlockedError,
+        );
+        expect(transport.tagPuts).toHaveLength(0);
+        expect((await store.getArtifactTag(target, "debate"))?.status).toBe("publishing");
+        await setGate(false);
+        await engineApplyArtifactTagOne(store, transport, tagCfg, row!, hooks);
+        expect(transport.tagPuts).toHaveLength(1);
+        expect((await store.getArtifactTag(target, "debate"))?.status).toBe("published");
+      } finally {
+        await setGate(false);
+        await store.pool.query("DELETE FROM artifact_tags");
+      }
+    },
+  );
 });
 
 describe("pre-cutover publisher safety: pause deferral, identity check, and secret isolation", () => {

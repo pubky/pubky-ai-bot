@@ -5,7 +5,6 @@ import { completeReply } from "./model.js";
 import { filterOpenTags, interactionArtifactApprover, proposeOpenTags } from "./engine/tags/index.js";
 import { applyTags, deriveCategories } from "./reply-tags.js";
 import { SCOUT_TOOLS } from "./intent.js";
-import { envSwitchOn } from "./switches.js";
 import { log } from "./log.js";
 
 const REPLY_ONLY = new Set(["answer", "declined", "summary"]);
@@ -142,6 +141,6 @@ export async function enqueueAnsweredArtifactTags(
       approvedBy: interactionArtifactApprover(opts.sourceMentionUri),
       personTokens: opts.personTokens,
     },
-    { store, envSwitchOn },
+    { store },
   );
 }

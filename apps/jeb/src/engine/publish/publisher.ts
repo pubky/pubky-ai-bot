@@ -368,7 +368,15 @@ export async function revokePostTag(
 export class TagsBlockedError extends Error {}
 
 /** Thrown when a kill switch blocks a publish pass; deferred without burning a retry attempt. */
-export class PublishBlockedError extends Error {}
+export class PublishBlockedError extends Error {
+  constructor(
+    message: string,
+    /** Overrides the default pause backoff of the deferral. */
+    readonly backoffMs?: number,
+  ) {
+    super(message);
+  }
+}
 
 export async function tagOne(
   store: PublishStore,
@@ -688,6 +696,7 @@ export async function publishOne(
     try {
       return await read();
     } catch {
+      lg.warn({ attempt: row.attempts }, "deferring publish after failed pause check");
       throw new PublishBlockedError("publish pause check failed");
     }
   };
@@ -875,7 +884,7 @@ export async function publishOne(
           confirmErr instanceof Error &&
           confirmErr.message === "publish attempts exhausted without a matching stored post"
         ) {
-          throw new PublishBlockedError(currentPause);
+          throw new PublishBlockedError(currentPause, PUBLISH_CONFIRM_BACKOFF_MS);
         }
         throw confirmErr;
       }
@@ -927,6 +936,14 @@ export const PUBLISH_TICK_MS = 40;
 export const PUBLISH_IDLE_MAX_MS = 1_500;
 export const PUBLISH_REAP_INTERVAL_MS = 15_000;
 export const WRITER_EPOCH_PROBE_MS = 30_000;
+/**
+ * A paused row with a reserved target is read again from the homeserver and Nexus on
+ * every claim, for as long as the pause lasts. Only an earlier worker's late PUT can
+ * change the result, so read it less often than the 500 ms pause backoff.
+ */
+export const PUBLISH_CONFIRM_BACKOFF_MS = 5_000;
+/** Minimum spacing between two "publisher tick failed" lines. */
+export const TICK_FAILURE_LOG_MS = 60_000;
 
 export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps): Promise<() => Promise<void>> {
   assertNoPublisherForbiddenEnv();
@@ -963,6 +980,45 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
   // and a hung operation must age out even while the tick is in flight.
   const recordProgress = () => {
     if (lastTickAt !== null) lastTickAt = Date.now();
+  };
+
+  // An unexpected tick error, such as a database outage, is otherwise visible only as a
+  // stale readiness poll. Log the error kind, never the driver message, and at most one
+  // error line per interval even when ticks alternate between failing and passing.
+  let failedTicks = 0;
+  let tickFailureLoggedAt = -Infinity;
+  let tickFailureOpen = false;
+  const noteTickFailure = (error: unknown) => {
+    failedTicks += 1;
+    if (Date.now() - tickFailureLoggedAt < TICK_FAILURE_LOG_MS) return;
+    tickFailureLoggedAt = Date.now();
+    tickFailureOpen = true;
+    const { name, code } = (error ?? {}) as { name?: unknown; code?: unknown };
+    log.error(
+      {
+        error: typeof name === "string" ? name : typeof error,
+        code: typeof code === "string" ? code : undefined,
+        failed_ticks: failedTicks,
+      },
+      "publisher tick failed",
+    );
+  };
+  const noteTickSuccess = () => {
+    if (!tickFailureOpen) return;
+    tickFailureOpen = false;
+    log.info({ failed_ticks: failedTicks }, "publisher tick recovered");
+    failedTicks = 0;
+  };
+
+  // When the write that releases a claim fails, the row stays `publishing` until stale
+  // recovery, which charges the attempt once a send has started. Say so and let the tick
+  // move on.
+  const release = async (queue: "publish" | "artifact", id: number, write: () => Promise<unknown>) => {
+    try {
+      await write();
+    } catch {
+      log.warn({ queue, id }, "claim release not written; stale recovery will reclaim the row");
+    }
   };
 
   const hooks = deps.hooks;
@@ -1111,14 +1167,20 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
       tagPut(session, "reply", attempt, (beforePut) =>
         hooks.putReplyTags(session, uri, labels, { ...opts, onProgress: recordProgress, beforePut }),
       ),
-    // Artifact writes use their locked connection for the final gate, including retries.
+    // Same gate as reply tags, then the check on the connection that holds the post lock.
     putArtifactTag: (session, uri, label, checkLocked) =>
-      tagPut(session, "artifact", attempt, () => hooks.putArtifactTag(session, uri, label, checkLocked)),
+      tagPut(session, "artifact", attempt, (beforePut) =>
+        hooks.putArtifactTag(session, uri, label, async () => {
+          await beforePut();
+          await checkLocked?.();
+        }),
+      ),
   });
 
   const tick = (): void => {
     if (stopped) return;
     let didWork = false;
+    let failed = false;
     tickInFlight = (async () => {
       try {
         const staleMs = cfg.publishStaleMs ?? 120_000;
@@ -1188,17 +1250,15 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
               recordProgress();
             } catch (e) {
               if (e instanceof WriterEpochUnavailable) {
-                await store.deferForWriterEpoch(
-                  "publish",
-                  row.id,
-                  row.attempts,
-                  WRITER_EPOCH_PROBE_MS,
-                  row.claim_token,
+                await release("publish", row.id, () =>
+                  store.deferForWriterEpoch("publish", row.id, row.attempts, WRITER_EPOCH_PROBE_MS, row.claim_token),
                 );
                 throw e;
               }
               if (e instanceof PublishBlockedError) {
-                await store.markPublishDeferred(row.id, row.attempts, String(e), row.claim_token);
+                await release("publish", row.id, () =>
+                  store.markPublishDeferred(row.id, row.attempts, String(e), row.claim_token, e.backoffMs),
+                );
               } else if (e instanceof PublishReconciliationRequired) {
                 await store.holdPublish(row.id, row.attempts, e.message, row.claim_token);
                 log.warn({ request_id: row.id, err: e.message }, "publish held for operator reconciliation");
@@ -1250,21 +1310,25 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
                   await applyArtifactTagOne(store, transport, cfg, artifactRow, tagHooks(artifactRow.attempts));
                 } catch (e) {
                   if (e instanceof WriterEpochUnavailable) {
-                    await store.deferForWriterEpoch(
-                      "artifact",
-                      artifactRow.id,
-                      artifactRow.attempts,
-                      WRITER_EPOCH_PROBE_MS,
-                      artifactRow.claim_token,
+                    await release("artifact", artifactRow.id, () =>
+                      store.deferForWriterEpoch(
+                        "artifact",
+                        artifactRow.id,
+                        artifactRow.attempts,
+                        WRITER_EPOCH_PROBE_MS,
+                        artifactRow.claim_token,
+                      ),
                     );
                     throw e;
                   }
                   if (e instanceof TagsBlockedError) {
-                    await store.markArtifactTagDeferUnanswered(
-                      artifactRow.id,
-                      String(e),
-                      artifactRow.attempts,
-                      artifactRow.claim_token,
+                    await release("artifact", artifactRow.id, () =>
+                      store.markArtifactTagDeferUnanswered(
+                        artifactRow.id,
+                        String(e),
+                        artifactRow.attempts,
+                        artifactRow.claim_token,
+                      ),
                     );
                     return;
                   }
@@ -1292,13 +1356,23 @@ export async function runPublish(cfg: PublishLoopConfig, deps: PublishLoopDeps):
           epochPaused = true;
           lastTickAt = null;
           nextEpochProbeAt = 0;
-          if (error.sessionAuthRequired && transport && !stopped && !(await refreshHardPause())) {
-            await renewSession(transport);
+          try {
+            if (error.sessionAuthRequired && transport && !stopped && !(await refreshHardPause())) {
+              await renewSession(transport);
+            }
+          } catch (pauseReadError) {
+            // A rejected tick would never be rescheduled.
+            failed = true;
+            noteTickFailure(pauseReadError);
           }
+        } else {
+          failed = true;
+          noteTickFailure(error);
         }
       }
     })();
     void tickInFlight.then(() => {
+      if (!failed) noteTickSuccess();
       if (stopped) return;
       if (didWork) idleDelayMs = PUBLISH_TICK_MS;
       timer = setTimeout(tick, epochPaused || authFailed ? WRITER_EPOCH_PROBE_MS : idleDelayMs);

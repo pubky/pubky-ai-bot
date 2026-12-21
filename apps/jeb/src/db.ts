@@ -97,7 +97,6 @@ import {
 import { insertWebQuery as insertWebQuerySql, type WebQueryInsert, type WebStore } from "@pubky/bot-kit/web/web-store";
 import {
   listArtifactTags as listArtifactTagsSql,
-  markSelfTagsDone as markSelfTagsDoneSql,
   recordTagEvent as recordTagEventSql,
   type TagEvent,
   type TagStore,
@@ -1073,10 +1072,6 @@ export class Store implements IngestStore, SwitchStore, PolicyStore, WorkStore, 
     } finally {
       client.release(!unlocked);
     }
-  }
-
-  async markSelfTagsDone(replyUri: string, tagUris: string[]): Promise<void> {
-    await markSelfTagsDoneSql(this.ingestDb(), replyUri, tagUris);
   }
 
   async listCollectionRequests(): Promise<
