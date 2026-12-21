@@ -152,6 +152,10 @@ Require a pass for each worker login. Preflight connects to the same database
 using each worker login. It checks that the session can write, that the worker
 can resolve its tables by name and that the table, column, sequence and function
 grants in the public schema match the [worker policy](../../ops/sql/preflight-jeb-runtime.sql).
+It also fails when `PUBLIC` can use another schema, when default privileges
+grant anything to `PUBLIC`, or when the login holds a tablespace or server
+parameter privilege. Other databases on the server need the
+[administrator query](deployment-topology.md#separate-jeb-database-roles).
 Reapply missing grants as owner and investigate unexpected privileges before
 proceeding. Keep the operator URL out of the service.
 
@@ -166,7 +170,7 @@ JEB_PUBLISH_HEALTHZ_URL=http://127.0.0.1:8082/healthz \
   scripts/ops/preflight-handoff.sh --jeb-only
 ```
 
-Standalone preflight requires the database check, including schema head 127.
+Standalone preflight requires the database check, including schema head 128.
 Unset all Pubchi and knowledge probe inputs, including model expectations,
 the private host and the token. Optionally pass `JEB_ENV_NAMES_FILE` with
 one variable name per line. During normal operation require

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import pg from "pg";
-import { MAX_OPEN_TAGS } from "@pubky/bot-kit/tags/policy";
+import { MAX_OPEN_TAGS, TAG_MAX_HYPHEN_WORDS, TAG_STYLE_MAX_CHARS } from "@pubky/bot-kit/tags/policy";
 import { afterEach, expect, it, vi } from "vitest";
 import { adminDatabaseUrl, findPgBinary, rewriteDatabaseName } from "../../../tests/helpers/suite-database.js";
 import type { Nexus } from "./nexus.js";
@@ -55,6 +55,7 @@ async function verifyRestore(
   publish: string,
   major: number,
   grant: (publisher: string, db: string) => void,
+  finish: (db: string) => void,
 ) {
   const restored = `${id}_restored`;
   const dir = mkdtempSync(join(tmpdir(), "jeb-roles-"));
@@ -85,6 +86,7 @@ async function verifyRestore(
     expect(await writer.switchOn("scout")).toBe(true);
     await writer.setSwitch("scout", false);
     await expect(reader.tripScoutSwitch()).rejects.toMatchObject({ code: "42501" });
+    finish(restored);
   } finally {
     await Promise.all([reader.close(), worker.close(), writer.close()]);
     await admin.query(`DROP DATABASE IF EXISTS ${restored}`);
@@ -177,6 +179,37 @@ async function verifyInteractionTags(inbox: Store, worker: Store, writer: Store,
   );
   expect((await writer.listArtifactTags()).filter((t) => [key, source].includes(t.post_uri))).toHaveLength(
     MAX_OPEN_TAGS,
+  );
+
+  // Direct SQL from the reason login gets the publisher's label rules, and a
+  // padded legacy URI is stored the way the publisher will hash it.
+  const plain = key.slice(0, -1) + "H";
+  const enqueue = async (target: string, label: string, mention = target) =>
+    (
+      await worker.pool.query<{ inserted: boolean }>("SELECT public.enqueue_interaction_tag($1, $2, $3) AS inserted", [
+        target,
+        label,
+        mention,
+      ])
+    ).rows[0]?.inserted;
+  const widest = "a".repeat(TAG_STYLE_MAX_CHARS);
+  const words = (count: number) => Array.from({ length: count }, () => "a").join("-");
+  for (const label of ["", "News", "new s", "news\n", "a--b", "-a", "a-", "\u00fcber", widest + "a"]) {
+    expect(await enqueue(plain, label), JSON.stringify(label)).toBe(false);
+  }
+  expect(await enqueue(plain, words(TAG_MAX_HYPHEN_WORDS + 1))).toBe(false);
+  expect(await enqueue(`\t${plain} `, widest, `\u00a0${plain}\n`)).toBe(true);
+  expect(await enqueue(plain, words(TAG_MAX_HYPHEN_WORDS))).toBe(true);
+  const stored = await writer.pool.query(
+    "SELECT post_uri, label, approved_by FROM artifact_tags WHERE post_key = $1 ORDER BY id",
+    [plain],
+  );
+  expect(stored.rows).toEqual(
+    [widest, words(TAG_MAX_HYPHEN_WORDS)].map((label) => ({
+      post_uri: plain,
+      label,
+      approved_by: `jeb-interaction:${plain}`,
+    })),
   );
 }
 
@@ -283,7 +316,7 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
       await setup.query("DELETE FROM public.migrations WHERE id = 999");
       migrate(bot);
       const connection = new URL(url(owner));
-      const grant = (publisher = publish, database = id) =>
+      const asOwner = (file: string, database: string, ...variables: string[]) =>
         execFileSync(
           "psql",
           [
@@ -297,15 +330,20 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
             "-U",
             owner,
             "-v",
-            `ingest_role=${ingest}`,
-            "-v",
-            `reason_role=${reason}`,
-            "-v",
-            `publish_role=${publisher}`,
+            "ON_ERROR_STOP=1",
+            ...variables.flatMap((variable) => ["-v", variable]),
             "-f",
-            "ops/sql/bootstrap-jeb-runtime.sql",
+            file,
           ],
           { env: { PATH: process.env.PATH, PGPASSWORD: password }, stdio: "pipe" },
+        );
+      const grant = (publisher = publish, database = id) =>
+        asOwner(
+          "ops/sql/bootstrap-jeb-runtime.sql",
+          database,
+          `ingest_role=${ingest}`,
+          `reason_role=${reason}`,
+          `publish_role=${publisher}`,
         );
       expect(() => grant(reason)).toThrow(/distinct/);
       // A restore with --no-acl needs the worker grants even when the
@@ -335,11 +373,46 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
       const {
         rows: [{ major }],
       } = await setup.query<{ major: number }>("SELECT current_setting('server_version_num')::int / 10000 AS major");
-      await verifyRestore(admin, id, owner, url, ingest, reason, publish, major, (publisher, db) => {
-        grant(publisher, db);
-        // The same logins also have grants in the restored database.
-        preflight(split, 0);
-      });
+      const passes = (output: string) => {
+        for (const role of ["ingest", "reason", "publish"]) {
+          expect(output).toContain(`PASS  jeb ${role} runtime login and grants`);
+        }
+      };
+      const restoredUrls = (db: string) =>
+        Object.fromEntries(
+          Object.entries({ JEB_DATABASE_URL: url(owner), ...split }).map(([name, value]) => [
+            name,
+            rewriteDatabaseName(value, db),
+          ]),
+        );
+      await verifyRestore(
+        admin,
+        id,
+        owner,
+        url,
+        ingest,
+        reason,
+        publish,
+        major,
+        (publisher, db) => {
+          grant(publisher, db);
+          // The same logins also have grants in the restored database.
+          preflight(split, 0);
+          // The workers pass on the restored database itself. Only the two
+          // PUBLIC reads from bootstrap-jeb-grants.sql are still missing.
+          const restored = preflight(restoredUrls(db), 1);
+          passes(restored);
+          expect(restored.match(/^FAIL.*$/gm)).toEqual(
+            ["maintenance_windows", "publisher_history_cutover"].map(
+              (table) => `FAIL  jeb table ${table} PUBLIC SELECT (privilege_missing)`,
+            ),
+          );
+        },
+        (db) => {
+          asOwner("ops/sql/bootstrap-jeb-grants.sql", db);
+          passes(preflight(restoredUrls(db), 0));
+        },
+      );
 
       // Re-provision logins with stale privileges, including grants at column level.
       await setup.query(`
@@ -356,10 +429,30 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
       await expect(worker.pool.query("SELECT nextval('public.artifact_tags_id_seq')")).rejects.toMatchObject({
         code: "42501",
       });
-      const ready = preflight(split, 0);
-      for (const role of ["ingest", "reason", "publish"]) {
-        expect(ready).toContain(`PASS  jeb ${role} runtime login and grants`);
-      }
+      passes(preflight(split, 0));
+      // Both SQL files list granted columns by hand, so a new column on one of
+      // these tables is denied to every worker with a column grant (42501).
+      // When a count changes, first decide who reads and writes the column in
+      // bootstrap-jeb-runtime.sql and preflight-jeb-runtime.sql.
+      const { rows: granted } = await setup.query<{ name: string; columns: number }>(
+        `SELECT c.relname::text AS name, count(*)::int AS columns
+         FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+         WHERE c.relnamespace = 'public'::regnamespace
+           AND EXISTS (SELECT FROM pg_attribute g CROSS JOIN aclexplode(g.attacl) WHERE g.attrelid = c.oid)
+         GROUP BY c.relname`,
+      );
+      expect(Object.fromEntries(granted.map(({ name, columns }) => [name, columns]))).toEqual({
+        artifact_tags: 18,
+        collection_rules: 7,
+        evidence: 19,
+        feedback_items: 11,
+        handled_mentions: 18,
+        kill_switch: 2,
+        migrations: 3,
+        publish_requests: 32,
+        switches: 3,
+        work_queue: 13,
+      });
       // The shell and the connection checks are exercised above and below.
       // For each ACL variant run just the production SQL as all three real
       // logins, without repeating the operator's full handoff preflight.
@@ -406,6 +499,46 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
         DROP SCHEMA extra;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE SELECT ON TABLES FROM ${publish};
       `);
+      await verifyWorkerGrants("ok");
+      // PUBLIC needs no direct grant. A usable schema exposes everything in
+      // it, including the default EXECUTE on an elevated routine.
+      await setup.query(`
+        CREATE SCHEMA extra;
+        CREATE FUNCTION extra.elevated() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';
+        GRANT USAGE ON SCHEMA extra TO PUBLIC;
+      `);
+      await verifyWorkerGrants("privilege_excessive");
+      expect(() => grant()).toThrow(/PUBLIC access to another schema/);
+      await setup.query("DROP SCHEMA extra CASCADE");
+      // PUBLIC default privileges would open objects created later.
+      for (const [scope, privilege] of [
+        ["IN SCHEMA public", "SELECT ON TABLES"],
+        [`FOR ROLE ${owner}`, "USAGE ON SEQUENCES"],
+      ]) {
+        await setup.query(`ALTER DEFAULT PRIVILEGES ${scope} GRANT ${privilege} TO PUBLIC`);
+        await verifyWorkerGrants("privilege_excessive");
+        expect(() => grant()).toThrow(/PUBLIC default privileges/);
+        await setup.query(`ALTER DEFAULT PRIVILEGES ${scope} REVOKE ${privilege} FROM PUBLIC`);
+      }
+      // A global function entry repeats the built-in PUBLIC EXECUTE. Accept it.
+      await setup.query(`ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} GRANT EXECUTE ON FUNCTIONS TO CURRENT_USER`);
+      expect((await setup.query("SELECT defaclacl::text AS acl FROM pg_default_acl")).rows).toEqual([
+        { acl: expect.stringMatching(/[{,]=X\//) },
+      ]);
+      await verifyWorkerGrants("ok");
+      grant();
+      await setup.query(`ALTER DEFAULT PRIVILEGES FOR ROLE ${owner} REVOKE EXECUTE ON FUNCTIONS FROM CURRENT_USER`);
+      // Tablespaces and server parameters belong to the cluster and outlive
+      // this database, so always revoke them.
+      await admin.query(`GRANT CREATE ON TABLESPACE pg_default TO ${ingest}, ${publish}`);
+      await admin.query(`GRANT SET ON PARAMETER work_mem TO ${reason}`);
+      try {
+        await verifyWorkerGrants("privilege_excessive");
+        expect(() => grant()).toThrow(/privileges remain/);
+      } finally {
+        await admin.query(`REVOKE CREATE ON TABLESPACE pg_default FROM ${ingest}, ${publish}`);
+        await admin.query(`REVOKE SET ON PARAMETER work_mem FROM ${reason}`);
+      }
       await verifyWorkerGrants("ok");
       await setup.query("GRANT UPDATE ON public.switches TO PUBLIC");
       expect(() => grant()).toThrow(/PUBLIC grants/);
@@ -579,4 +712,4 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
     for (const role of roles) await admin.query(`DROP ROLE ${role}`);
     await admin.end();
   }
-}, 60_000);
+}, 90_000);

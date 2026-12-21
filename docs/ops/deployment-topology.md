@@ -78,7 +78,7 @@ different servers. Use a distinct non-superuser login for each workload.
 
 | Database | Extensions required | Schema ledger | Roles | Bootstrap SQL |
 |---|---|---|---|---|
-| Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (47 files in `apps/jeb/src/infrastructure/database/migrations/`, head `127_interaction_tags.sql`) | `jeb_app` (non-superuser owner) and optional [separate worker logins](#separate-jeb-database-roles) | `ops/sql/bootstrap-jeb.sql` |
+| Jeb (`jeb`) | `vector` (`>= 0.8`), `pg_trgm` | `public.migrations` (48 files in `apps/jeb/src/infrastructure/database/migrations/`, head `128_interaction_tag_hygiene.sql`) | `jeb_app` (non-superuser owner) and optional [separate worker logins](#separate-jeb-database-roles) | `ops/sql/bootstrap-jeb.sql` |
 | Pubchi (`pubchi`) | none (`plpgsql` only) | `public.pubchi_migrations` (2 files in `apps/pubchi/src/infrastructure/database/pubchi-migrations/`, head version `2`) | `pubchi_migrator` (non-superuser owner, used only by `node dist/pubchi-migrate.js`) and `pubchi_runtime` (least-privilege DML only, no DDL, no `CREATE` on `public`) | `ops/sql/bootstrap-pubchi-init.sql`, then `node dist/pubchi-migrate.js`, then `ops/sql/bootstrap-pubchi-grants.sql` |
 
 Jeb uses the `001_jeb_foundation.sql` migration history. Preserve any original
@@ -108,8 +108,10 @@ steps on the same Jeb database.
    data and moves the last worker schema changes into the migration ledger.
    Migration 126 replaces the writable Scout view and adds a restricted
    function for interaction tags. Migration 127 validates post addresses and
-   reserves one of four target slots for the source mention. Keep workers
-   offline until grants are reapplied.
+   reserves one of four target slots for the source mention. Migration 128
+   replaces the same function to reject malformed tag labels and to store
+   legacy post addresses without padding. It changes no data and keeps the
+   existing grants. Keep workers offline until grants are reapplied.
 2. As a database administrator, create three dedicated logins without
    memberships or existing privileges. Assign passwords through your secret
    manager. Use the database restrictions from the bootstrap script, including
@@ -117,7 +119,9 @@ steps on the same Jeb database.
    `PUBLIC`. As the owner, run the following after migrations and repeat it
    after a restore that omits grants. The script rebuilds the three logins'
    direct privileges in the public schema. It rejects unsafe logins and
-   unexpected grants. Use dedicated logins and check any reported drift
+   unexpected grants. That includes `PUBLIC` access to any other schema,
+   `PUBLIC` default privileges, and worker privileges on tablespaces or
+   server parameters. Use dedicated logins and check any reported drift
    before restarting. Run `bootstrap-jeb-grants.sql` even for single-login
    restores to remove default public access to the worker functions.
 
@@ -134,6 +138,27 @@ steps on the same Jeb database.
    workers need only their own `DATABASE_URL` and the same skip setting.
    Each process verifies the migration IDs and filenames before starting.
    Existing restricted logins need `SELECT (id, filename)` on `public.migrations`.
+
+Neither script judges other databases on the same server. A restored copy
+can share the three logins, and the privileges inside another database,
+including its `PUBLIC` grants, are only visible from a connection to it.
+By default `PUBLIC` can connect to every database. As an administrator,
+list what each worker login can reach, from any database:
+
+```sql
+SELECT r.rolname, d.datname,
+       has_database_privilege(r.oid, d.oid, 'CONNECT') AS can_connect,
+       EXISTS (SELECT FROM pg_shdepend s
+               WHERE s.refclassid = 'pg_authid'::regclass AND s.refobjid = r.oid
+                 AND s.dbid = d.oid) AS has_grants
+FROM pg_roles r CROSS JOIN pg_database d
+WHERE r.rolname IN ('jeb_ingest', 'jeb_reason', 'jeb_publish') AND d.datallowconn
+ORDER BY 1, 2;
+```
+
+Expect `can_connect` only for Jeb databases. Revoke `CONNECT` from `PUBLIC`
+on the others, or deny these logins in `pg_hba.conf`. Where `has_grants`
+is true for a database that is not a Jeb copy, connect to it and revoke them.
 
 The [worker grants](../../ops/sql/bootstrap-jeb-runtime.sql) cover ingest,
 reason (including the weekly scheduler) and publish (including loopback admin).

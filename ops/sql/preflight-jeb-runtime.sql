@@ -122,17 +122,33 @@ routine_grants AS (
     AND (a.grantee = (SELECT oid FROM login) OR (a.grantee = 0 AND p.prosecdef))
 ),
 -- Catch direct grants outside the objects audited above, including other
--- schemas and ALTER DEFAULT PRIVILEGES. pg_shdepend spans the cluster.
--- Database privileges themselves are checked in login.
+-- schemas and ALTER DEFAULT PRIVILEGES. pg_shdepend spans the cluster, so
+-- also catch tablespaces and server parameters (dbid 0). Privileges on this
+-- database are checked in login. Other databases are an operator check.
 other_grants AS (
   SELECT FROM pg_shdepend d
-  WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = (SELECT oid FROM login)
-    AND d.deptype = 'a' AND d.dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
-    AND NOT (
-      (d.classid = 'pg_namespace'::regclass AND d.objid = 'public'::regnamespace)
-      OR (d.classid = 'pg_class'::regclass AND d.objid IN (SELECT oid FROM objects))
-      OR (d.classid = 'pg_proc'::regclass AND d.objid IN (SELECT oid FROM routine_grants))
-    )
+  WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = (SELECT oid FROM login) AND d.deptype = 'a'
+    AND CASE d.dbid
+      WHEN 0 THEN d.classid <> 'pg_database'::regclass
+      WHEN (SELECT oid FROM pg_database WHERE datname = current_database()) THEN NOT (
+        (d.classid = 'pg_namespace'::regclass AND d.objid = 'public'::regnamespace)
+        OR (d.classid = 'pg_class'::regclass AND d.objid IN (SELECT oid FROM objects))
+        OR (d.classid = 'pg_proc'::regclass AND d.objid IN (SELECT oid FROM routine_grants))
+      )
+      ELSE false
+    END
+),
+-- PUBLIC leaves no pg_shdepend entry. Schema USAGE gates every object in
+-- another schema, including the default EXECUTE on its SECURITY DEFINER
+-- routines, so any reachable user schema is excessive. Global function and
+-- type defaults only restate PostgreSQL's built-in PUBLIC privilege.
+public_grants AS (
+  SELECT FROM pg_namespace n
+  WHERE n.nspname NOT IN ('public', 'information_schema') AND n.nspname !~ '^pg_'
+    AND has_schema_privilege(n.oid, 'USAGE, CREATE')
+  UNION ALL
+  SELECT FROM pg_default_acl d CROSS JOIN aclexplode(d.defaclacl) a
+  WHERE a.grantee = 0 AND NOT (d.defaclnamespace = 0 AND d.defaclobjtype IN ('f', 'T'))
 )
 SELECT CASE
   WHEN NOT EXISTS (SELECT FROM login)
@@ -143,7 +159,7 @@ SELECT CASE
   WHEN EXISTS (TABLE expected EXCEPT SELECT relname, privilege_type, col FROM actual WHERE grantee <> 0)
     OR EXISTS (TABLE expected_routines EXCEPT SELECT oid, prosecdef FROM routine_grants WHERE grantee <> 0)
     THEN 'privilege_missing'
-  WHEN EXISTS (SELECT FROM other_grants)
+  WHEN EXISTS (SELECT FROM other_grants) OR EXISTS (SELECT FROM public_grants)
     OR EXISTS (SELECT FROM actual WHERE is_grantable OR grantee = 0)
     OR EXISTS (SELECT FROM routine_grants WHERE is_grantable OR grantee = 0)
     OR EXISTS (SELECT oid, prosecdef FROM routine_grants EXCEPT TABLE expected_routines)
