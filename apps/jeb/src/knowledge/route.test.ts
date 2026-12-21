@@ -104,6 +104,17 @@ describe("knowledge routing", () => {
     });
   });
 
+  it("keeps the required lookup when a discussion clause asks nothing", () => {
+    const names = ["paykit", "pubky ring"];
+    for (const question of [
+      "I know who is talking about Paykit, but who built it?",
+      "Don't tell me who is talking about Paykit, just what it does",
+      "Do not show me who is posting about Pubky Ring. Who maintains it?",
+    ]) {
+      expect(routeKnowledgeQuestion(question, names), question).toMatchObject({ requireKnowledge: true });
+    }
+  });
+
   it("leaves an explicit graph ask about a named product off the required lookup", () => {
     const names = ["paykit", "pubky ring"];
     for (const question of [

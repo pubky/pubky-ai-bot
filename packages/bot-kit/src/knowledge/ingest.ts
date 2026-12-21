@@ -12,6 +12,7 @@ import { evaluateGate as defaultEvaluateGate, logRefusal, type EvaluateGate, typ
 import { BINARY_EXTENSIONS, selectedByGlobs } from "./glob.js";
 import { BodyTooLargeError, readResponseBodyCapped } from "./bounded-body.js";
 import { crawlHttpSite } from "./http-site.js";
+import { locationHasCredentials } from "./manifest.js";
 import { loadCollectionDocuments } from "./pubky-collection.js";
 import { KnowledgeStore } from "./store.js";
 import type { Chunk, IngestMetrics, SourceEntry } from "./types.js";
@@ -329,6 +330,10 @@ export async function ingestSource(
   embedder: Embedder,
   opts: IngestOptions,
 ): Promise<void> {
+  // Checked before anything stores, records or logs the location.
+  if (locationHasCredentials(entry.kind, entry.location)) {
+    throw new Error(`knowledge source ${entry.id} location must not carry credentials`);
+  }
   // An explicit manifest revocation also applies to previously indexed chunks.
   // Leave the last successful index intact when a public source is unavailable.
   if (entry.enabled === false || entry.confidentiality === "excluded") {

@@ -7,7 +7,8 @@ import type { SourceEntry } from "./types.js";
 
 export const HTTP_SITE_TIMEOUT_MS = 30_000;
 export const HTTP_SITE_MAX_BYTES = 2 * 1024 * 1024;
-export const HTTP_SITE_ROBOTS_MAX_BYTES = 64 * 1024;
+/** RFC 9309 asks crawlers to parse at least 500 KiB. */
+export const HTTP_SITE_ROBOTS_MAX_BYTES = 512 * 1024;
 export const HTTP_SITE_DEFAULT_MAX_PAGES = 60;
 export const HTTP_SITE_MAX_REDIRECTS = 5;
 export const HTTP_SITE_UA = "jeb-knowledge-ingest/1.0";
@@ -33,16 +34,15 @@ function sameHost(a: URL, b: URL): boolean {
 }
 
 /**
- * The same site under another name: apex and `www`, or a subdomain of either.
+ * The same host, or its apex or `www` name, over the same protocol and port.
  * A robots.txt redirect is followed only this far, so a crawled site cannot
  * point the ingester at an internal or unrelated host.
  */
 function sameSite(a: URL, b: URL): boolean {
   if (a.protocol !== "http:" && a.protocol !== "https:") return false;
+  if (a.protocol !== b.protocol || a.port !== b.port) return false;
   const base = (host: string) => host.replace(/^www\./, "");
-  const x = base(a.hostname);
-  const y = base(b.hostname);
-  return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
+  return base(a.hostname) === base(b.hostname);
 }
 
 class HttpStatusError extends Error {
@@ -56,7 +56,7 @@ class HttpStatusError extends Error {
 
 class CrossHostRedirectError extends Error {}
 
-/** A redirect without a Location header, or more than `HTTP_SITE_MAX_REDIRECTS` hops. */
+/** A redirect without a valid Location header, or more than `HTTP_SITE_MAX_REDIRECTS` hops. */
 class BrokenRedirectError extends Error {}
 
 /**
@@ -73,7 +73,7 @@ async function fetchBounded(
   url: URL,
   origin: URL,
   /**
-   * `anyHost` follows a redirect to another host of the same site (see
+   * `anyHost` also follows a redirect between the apex and `www` names (see
    * `sameSite`), and `prefix` keeps the first `maxBytes` (up to the last full
    * line) instead of refusing a larger body. robots.txt uses both.
    */
@@ -89,7 +89,12 @@ async function fetchBounded(
   if (res.status >= 300 && res.status < 400) {
     const loc = res.headers.get("location");
     if (!loc) throw new BrokenRedirectError(`http-site redirect without location ${url.href}`);
-    const next = new URL(loc, url);
+    let next: URL;
+    try {
+      next = new URL(loc, url);
+    } catch {
+      throw new BrokenRedirectError(`http-site redirect with an invalid location ${url.href}`);
+    }
     // fetch refuses userinfo, and its error would carry it into the logs.
     if (next.username || next.password)
       throw new BrokenRedirectError(`http-site redirect with credentials ${url.href}`);
@@ -121,9 +126,10 @@ async function fetchBounded(
 /**
  * RFC 9309: a 4xx robots.txt, or one behind more than five redirects, is
  * unavailable and allows everything. A file over the cap is parsed up to the
- * cap. Redirects are followed within the same site; one to an unrelated host
- * is not, to keep the ingester off internal hosts, and allows everything as a
- * missing file would. A robots.txt that cannot be reached (5xx, timeout,
+ * cap. Redirects are followed on the same host or between its apex and `www`
+ * names, over the same protocol and port. Any other redirect is not followed,
+ * to keep the ingester off internal hosts, and allows everything as a missing
+ * file would. A robots.txt that cannot be reached (5xx, timeout,
  * network error) allows nothing, so it throws.
  */
 async function loadRobots(origin: URL, timeoutMs: number): Promise<RobotsRules> {

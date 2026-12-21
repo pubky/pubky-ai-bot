@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DatabaseMigrator } from "../../apps/jeb/src/infrastructure/database/migrator.js";
 import { chunkCode, chunkMarkdown, documentIndexHashInput } from "../../apps/jeb/src/knowledge/chunker.js";
 import { assertDimension, localEmbedder, type Embedder } from "../../apps/jeb/src/knowledge/embed.js";
@@ -1259,7 +1259,7 @@ describe("http-site crawl (local stub)", () => {
     ["answers 403", { status: 403 }, []],
     ["answers 410", { status: 410 }, []],
     ["answers 429", { status: 429 }, []],
-    ["exceeds its byte cap", { type: "text/plain", body: `# ${"x".repeat(70 * 1024)}\n` }, []],
+    ["exceeds its byte cap", { type: "text/plain", body: `# ${"x".repeat(600 * 1024)}\n` }, []],
     ["redirects without a location", { status: 302 }, []],
     ["redirects in a loop", { status: 302, location: "/robots.txt" }, []],
     ["answers 503", { status: 503 }, ["/robots.txt"]],
@@ -1282,33 +1282,33 @@ describe("http-site crawl (local stub)", () => {
     }
   });
 
-  it("applies the rules of a robots.txt behind a same-site redirect and the first part of an oversized one", async () => {
-    const rulesHost = await serveSite({ "/robots.txt": { type: "text/plain", body: "User-agent: *\nDisallow: /a\n" } });
-    const padding = `# ${"x".repeat(70 * 1024)}\n`;
+  it("applies the first 512 KiB of an oversized robots.txt", async () => {
+    const rules = (padKiB: number) =>
+      `User-agent: *\nDisallow: /a\nAllow: /${"x".repeat(padKiB * 1024)}\nDisallow: /b\n`;
     const routes: Record<string, Reply | string> = {
-      "/robots.txt": { status: 301, location: `${rulesHost.origin}/robots.txt` },
+      "/robots.txt": { type: "text/plain", body: rules(300) },
       "/": html("Home", ["/a", "/b"]),
       "/a": html("Disallowed"),
-      "/b": html("Allowed"),
+      "/b": html("Allowed past the cap"),
     };
     const site = await serveSite(routes);
     try {
       const unavailable: string[] = [];
       const crawl = () =>
         crawlHttpSite(siteSource("http-site-robots-rules", site.origin), { onUnavailable: (p) => unavailable.push(p) });
-      expect((await crawl()).map((p) => p.path)).toEqual(["/", "/b"]);
-      routes["/robots.txt"] = { type: "text/plain", body: `User-agent: *\nDisallow: /a\n${padding}Disallow: /b\n` };
+      expect((await crawl()).map((p) => p.path)).toEqual(["/"]);
+      routes["/robots.txt"] = { type: "text/plain", body: rules(600) };
       expect((await crawl()).map((p) => p.path)).toEqual(["/", "/b"]);
       expect(unavailable).toEqual([]);
     } finally {
       await site.close();
-      await rulesHost.close();
     }
   });
 
   it.each([
     ["an unrelated host", "http://169.254.169.254/robots.txt"],
     ["a URL with credentials", "http://u:secret@127.0.0.1/robots.txt"],
+    ["an invalid location", "http://[invalid"],
   ])("does not follow a robots.txt redirect to %s and allows every path", async (_name, location) => {
     const site = await serveSite({
       "/robots.txt": { status: 301, location },
@@ -1348,6 +1348,57 @@ describe("http-site crawl (local stub)", () => {
     } finally {
       await site.close();
     }
+  });
+
+  describe("robots.txt redirects off the site", () => {
+    afterEach(() => vi.restoreAllMocks());
+
+    /** Serves `/` and `/a` on `origin`, redirects its robots.txt to `location` and records every request. */
+    async function crawlBehindRobotsRedirect(origin: string, location: string, robotsAt: Record<string, string> = {}) {
+      const requested: string[] = [];
+      const reply = (body: string, type: string) =>
+        new Response(body, { status: 200, headers: { "content-type": type } });
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+        const href = String(input instanceof Request ? input.url : input);
+        requested.push(href);
+        if (href === new URL("/robots.txt", origin).href)
+          return new Response(null, { status: 302, headers: { location } });
+        if (robotsAt[href] !== undefined) return reply(robotsAt[href], "text/plain");
+        if (href === new URL("/", origin).href) return reply(html("Home", ["/a"]), "text/html");
+        if (href === new URL("/a", origin).href) return reply(html("Section"), "text/html");
+        return new Response(null, { status: 404 });
+      });
+      const unavailable: string[] = [];
+      const pages = await crawlHttpSite(siteSource("http-site-robots-offsite", origin), {
+        onUnavailable: (p) => unavailable.push(p),
+      });
+      return { requested, unavailable, paths: pages.map((p) => p.path) };
+    }
+
+    it.each([
+      ["https://pubky.app", "http://app:8091/internal/knowledge/retrieve"],
+      ["https://pubky.app", "http://www.app:8080/healthz"],
+      ["https://pubky.app", "http://pubky.app:6379/robots.txt"],
+      ["https://pubky.app", "http://pubky.app/robots.txt"],
+      ["https://pubky.org", "http://org:9000/admin"],
+      ["https://synonym.to", "https://to/robots.txt"],
+      ["https://docs.github.io", "https://github.io/robots.txt"],
+      ["https://pubky.app", "https://docs.pubky.app/robots.txt"],
+    ])("does not follow the robots.txt of %s to %s and allows every path", async (origin, location) => {
+      const { requested, unavailable, paths } = await crawlBehindRobotsRedirect(origin, location);
+      expect(requested).not.toContain(new URL(location).href);
+      expect(paths).toEqual(["/", "/a"]);
+      expect(unavailable).toEqual([]);
+    });
+
+    it("follows a robots.txt redirect between the apex and www names", async () => {
+      const robots = "https://www.pubky.app/robots.txt";
+      const { requested, paths } = await crawlBehindRobotsRedirect("https://pubky.app", robots, {
+        [robots]: "User-agent: *\nDisallow: /a\n",
+      });
+      expect(requested).toContain(robots);
+      expect(paths).toEqual(["/"]);
+    });
   });
 
   it("refuses a site location with credentials and skips links that carry them", async () => {
@@ -1565,6 +1616,22 @@ describe("http sources that cannot be read", () => {
     } finally {
       await site.close();
     }
+  });
+
+  it("refuses a location with credentials before it is stored or read", async () => {
+    const src = httpSource("http-credentials", "https://user:token@example.invalid/README.md");
+    const error = await ingestSource(store, src, zeroEmbedder, { full: false, metrics: emptyMetrics() }).catch(
+      (e: unknown) => e,
+    );
+    expect(String(error)).toMatch(/must not carry credentials/);
+    expect(String(error)).not.toContain("token");
+    const rows = await pool.query("SELECT location FROM knowledge_sources WHERE id = $1", [src.id]);
+    expect(rows.rows).toEqual([]);
+    expect(() =>
+      parseManifest(
+        `sources:\n  - id: a\n    product: p\n    component: c\n    kind: http-site\n    location: https://user:token@example.invalid/\n    status: canonical\n    audience: user\n    confidentiality: public\n    owner: o\n`,
+      ),
+    ).toThrow(/^sources\[0\]\.location must not carry credentials$/);
   });
 
   it.each(["not a url", "file:///etc/hostname", "https://user:token@example.invalid/README.md"])(

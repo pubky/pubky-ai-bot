@@ -29,10 +29,11 @@ const EXPLICIT_NETWORK =
 // The people must be the ones discussing: "Which people are discussing Paykit?" is
 // graph work, "Who built the Paykit everyone is talking about?" is not.
 // Only as the question itself, which starts the text or follows a mention,
-// punctuation or a verb such as "tell me". In "what did the person who is
-// talking about Paykit mean" the people are a detail of a product question.
+// punctuation or a request such as "tell me". In "what did the person who is
+// talking about Paykit mean" the people are a detail of a product question,
+// and "I know who is talking about Paykit" or "don't tell me who..." ask nothing.
 const PEOPLE_DISCUSSION =
-  /(?:^\s*|[,:;!?.("“]\s*|@\S+\s+|\b(?:tell me|know|show me|list|ask)\s+)(?:so\s+)?(?:who|which (?:people|users?))(?:['’]s|\s+(?:is|are|was|were|has been|have been|keeps?))?\s+(?:discussing|talking about|posting (?:about|on))\b/i;
+  /(?:^\s*|[,:;!?.("“]\s*|@\S+\s+|\b(?<!\b(?:don['’]?t|do not|never)\s)(?:tell me|show me|list|ask)\s+|\byou\s+know\s+)(?:so\s+)?(?:who|which (?:people|users?))(?:['’]s|\s+(?:is|are|was|were|has been|have been|keeps?))?\s+(?:discussing|talking about|posting (?:about|on))\b/i;
 const NEGATED_GRAPH_REQUEST =
   /\b(?:no one|nobody|not|didn['’]t|doesn['’]t|don['’]t)\b.{0,50}\b(?:graph|posts?|people|tags?|network activity)\b/gi;
 const CONTEXTUAL_POST_REFERENCE = /\b(?:parent|original)(?:\s+user)?\s+(?:post|request|question)\b/gi;

@@ -17,6 +17,20 @@ function asStringArray(v: unknown, field: string): string[] {
   return v as string[];
 }
 
+/**
+ * True when an `http` or `http-site` location carries a user name or password.
+ * Such a location is refused before it is stored, fetched or logged.
+ */
+export function locationHasCredentials(kind: string, location: string): boolean {
+  if (kind !== "http" && kind !== "http-site") return false;
+  try {
+    const url = new URL(location);
+    return url.username !== "" || url.password !== "";
+  } catch {
+    return false;
+  }
+}
+
 function parseEntry(raw: unknown, index: number): SourceEntry {
   if (!raw || typeof raw !== "object") throw new Error(`manifest sources[${index}] must be an object`);
   const o = raw as Record<string, unknown>;
@@ -36,6 +50,7 @@ function parseEntry(raw: unknown, index: number): SourceEntry {
     throw new Error(`sources[${index}].kind invalid`);
   }
   if (typeof location !== "string" || !location) throw new Error(`sources[${index}].location required`);
+  if (locationHasCredentials(kind, location)) throw new Error(`sources[${index}].location must not carry credentials`);
   if (typeof status !== "string" || !SOURCE_STATUSES.includes(status as never)) {
     throw new Error(`sources[${index}].status invalid`);
   }
@@ -61,7 +76,8 @@ function parseEntry(raw: unknown, index: number): SourceEntry {
     enabled: parseEnabled(o.enabled, index),
     nexus: typeof o.nexus === "string" ? o.nexus : undefined,
     max_pages: typeof o.max_pages === "number" && Number.isFinite(o.max_pages) ? o.max_pages : undefined,
-    allow_paths: o.allow_paths === undefined ? undefined : asStringArray(o.allow_paths, `sources[${index}].allow_paths`),
+    allow_paths:
+      o.allow_paths === undefined ? undefined : asStringArray(o.allow_paths, `sources[${index}].allow_paths`),
   };
 }
 
