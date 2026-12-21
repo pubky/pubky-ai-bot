@@ -1,5 +1,5 @@
 import { log } from "../log.js";
-import { BodyTooLargeError, readResponseBodyCapped } from "./bounded-body.js";
+import { BodyTooLargeError, readResponseBodyCapped, readResponseBodyPrefix } from "./bounded-body.js";
 import { BINARY_EXTENSIONS, globToRegExp } from "./glob.js";
 import { extractHref, htmlToText } from "./html.js";
 import { parseRobotsTxt, pathAllowedByRobots, type RobotsRules } from "./robots.js";
@@ -16,7 +16,8 @@ export interface SitePage {
   path: string;
   url: string;
   text: string;
-  version: string;
+  /** ETag or Last-Modified, or null when the server sent neither. */
+  version: string | null;
 }
 
 function allowPath(pathname: string, globs: string[]): boolean {
@@ -31,6 +32,19 @@ function sameHost(a: URL, b: URL): boolean {
   return a.host === b.host && (a.protocol === "http:" || a.protocol === "https:") && a.protocol === b.protocol;
 }
 
+/**
+ * The same site under another name: apex and `www`, or a subdomain of either.
+ * A robots.txt redirect is followed only this far, so a crawled site cannot
+ * point the ingester at an internal or unrelated host.
+ */
+function sameSite(a: URL, b: URL): boolean {
+  if (a.protocol !== "http:" && a.protocol !== "https:") return false;
+  const base = (host: string) => host.replace(/^www\./, "");
+  const x = base(a.hostname);
+  const y = base(b.hostname);
+  return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
+}
+
 class HttpStatusError extends Error {
   constructor(
     readonly status: number,
@@ -41,6 +55,9 @@ class HttpStatusError extends Error {
 }
 
 class CrossHostRedirectError extends Error {}
+
+/** A redirect without a Location header, or more than `HTTP_SITE_MAX_REDIRECTS` hops. */
+class BrokenRedirectError extends Error {}
 
 /**
  * True when the server gave a final answer that a retry would repeat: the page
@@ -55,10 +72,15 @@ function isFinalAnswer(error: unknown): boolean {
 async function fetchBounded(
   url: URL,
   origin: URL,
-  opts: { timeoutMs: number; maxBytes: number },
+  /**
+   * `anyHost` follows a redirect to another host of the same site (see
+   * `sameSite`), and `prefix` keeps the first `maxBytes` (up to the last full
+   * line) instead of refusing a larger body. robots.txt uses both.
+   */
+  opts: { timeoutMs: number; maxBytes: number; anyHost?: boolean; prefix?: boolean },
   hop = 0,
 ): Promise<{ url: URL; text: string; contentType: string; etag: string | null; lastMod: string | null }> {
-  if (hop > HTTP_SITE_MAX_REDIRECTS) throw new Error(`http-site too many redirects ${url.href}`);
+  if (hop > HTTP_SITE_MAX_REDIRECTS) throw new BrokenRedirectError(`http-site too many redirects ${url.href}`);
   const res = await fetch(url, {
     headers: { "user-agent": HTTP_SITE_UA },
     redirect: "manual",
@@ -66,8 +88,12 @@ async function fetchBounded(
   });
   if (res.status >= 300 && res.status < 400) {
     const loc = res.headers.get("location");
-    if (!loc) throw new Error(`http-site redirect without location ${url.href}`);
+    if (!loc) throw new BrokenRedirectError(`http-site redirect without location ${url.href}`);
     const next = new URL(loc, url);
+    // fetch refuses userinfo, and its error would carry it into the logs.
+    if (next.username || next.password)
+      throw new BrokenRedirectError(`http-site redirect with credentials ${url.href}`);
+    if (opts.anyHost && sameSite(next, origin)) return fetchBounded(next, origin, opts, hop + 1);
     if (!sameHost(next, origin)) {
       throw new CrossHostRedirectError(`http-site cross-host redirect refused ${next.href}`);
     }
@@ -75,8 +101,14 @@ async function fetchBounded(
   }
   if (!res.ok) throw new HttpStatusError(res.status, url);
   const contentType = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
-  const buf = await readResponseBodyCapped(res, opts.maxBytes);
-  const text = buf.toString("utf8").replaceAll("\0", "");
+  let text: string;
+  if (opts.prefix) {
+    const { buf, truncated } = await readResponseBodyPrefix(res, opts.maxBytes);
+    const read = buf.toString("utf8");
+    text = (truncated ? read.slice(0, read.lastIndexOf("\n") + 1) : read).replaceAll("\0", "");
+  } else {
+    text = (await readResponseBodyCapped(res, opts.maxBytes)).toString("utf8").replaceAll("\0", "");
+  }
   return {
     url,
     text,
@@ -86,14 +118,30 @@ async function fetchBounded(
   };
 }
 
-/** RFC 9309: a 4xx answer allows everything. An unreachable robots.txt allows nothing, so it throws. */
+/**
+ * RFC 9309: a 4xx robots.txt, or one behind more than five redirects, is
+ * unavailable and allows everything. A file over the cap is parsed up to the
+ * cap. Redirects are followed within the same site; one to an unrelated host
+ * is not, to keep the ingester off internal hosts, and allows everything as a
+ * missing file would. A robots.txt that cannot be reached (5xx, timeout,
+ * network error) allows nothing, so it throws.
+ */
 async function loadRobots(origin: URL, timeoutMs: number): Promise<RobotsRules> {
   try {
     const robotsUrl = new URL("/robots.txt", origin);
-    const res = await fetchBounded(robotsUrl, origin, { timeoutMs, maxBytes: HTTP_SITE_ROBOTS_MAX_BYTES });
+    const res = await fetchBounded(robotsUrl, origin, {
+      timeoutMs,
+      maxBytes: HTTP_SITE_ROBOTS_MAX_BYTES,
+      anyHost: true,
+      prefix: true,
+    });
     return parseRobotsTxt(res.text, HTTP_SITE_UA);
   } catch (e) {
-    if (e instanceof HttpStatusError && e.status >= 400 && e.status < 500) return { disallow: [], allow: [] };
+    const unavailable =
+      (e instanceof HttpStatusError && e.status >= 400 && e.status < 500) ||
+      e instanceof BrokenRedirectError ||
+      e instanceof CrossHostRedirectError;
+    if (unavailable) return { disallow: [], allow: [] };
     throw e;
   }
 }
@@ -117,6 +165,8 @@ export async function crawlHttpSite(
   const maxPages = entry.max_pages ?? HTTP_SITE_DEFAULT_MAX_PAGES;
   const allow = entry.allow_paths ?? [];
   const origin = new URL(entry.location);
+  // fetch refuses userinfo, and the error would carry it into the logs.
+  if (origin.username || origin.password) throw new Error("http-site location must not carry credentials");
   if (origin.protocol !== "http:" && origin.protocol !== "https:") {
     throw new Error(`http-site invalid location ${entry.location}`);
   }
@@ -166,10 +216,12 @@ export async function crawlHttpSite(
       path,
       url: fetched.url.href,
       text,
-      version: fetched.etag ?? fetched.lastMod ?? new Date().toISOString(),
+      version: fetched.etag ?? fetched.lastMod,
     });
     for (const href of extractHref(fetched.text, fetched.url)) {
       href.hash = "";
+      // fetch refuses userinfo, so such a link could never be read.
+      if (href.username || href.password) continue;
       if (!sameHost(href, origin)) continue;
       const p = canonicalPath(href);
       if (!allowPath(p, allow)) continue;

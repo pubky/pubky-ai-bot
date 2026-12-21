@@ -36,9 +36,12 @@ must hold no grant option on any function there. Other functions stay
 executable through `PUBLIC`. Search needs that for the pgvector and pg_trgm
 operators.
 The grant script verifies its own direct grants. It also fails if the login
-would inherit a write privilege, or `MAINTAIN` on PostgreSQL 17 and later, on
-a corpus table from `PUBLIC`. It leaves `PUBLIC` grants as they are, so revoke
-the reported privilege and run the script again.
+would inherit from `PUBLIC` a table or column write privilege on a corpus
+table, `MAINTAIN` on one on PostgreSQL 17 and later, or `EXECUTE` on a
+`SECURITY DEFINER` function in a user schema. It leaves `PUBLIC` grants as
+they are. The error names the tables or functions. Revoke those `PUBLIC`
+privileges (`\dp public.knowledge_*` and `\df+` list them) and run the
+script again.
 The checks allow PostgreSQL's default database `TEMP` privilege. Revoke it
 from `PUBLIC` separately if your database policy requires that restriction.
 
@@ -130,8 +133,9 @@ real Jeb migrations, applies grants twice,
 checks unauthenticated and authenticated requests, verifies public results
 from both full-text and vector search, and checks readiness after granting
 and revoking schema, sequence, table, column and function privileges and
-grant options. It also checks that the grant script rejects a corpus write
-privilege granted to `PUBLIC`.
+grant options. It also checks that the grant script rejects table and column
+write privileges on the corpus and `EXECUTE` on a `SECURITY DEFINER`
+function granted to `PUBLIC`.
 Pass `17` as the third argument to check the Compose database version and
 the `MAINTAIN` privilege, granted directly and through `PUBLIC`. The test removes its containers and network on exit.
 

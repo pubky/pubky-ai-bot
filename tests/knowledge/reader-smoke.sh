@@ -66,8 +66,13 @@ for _ in 1 2; do sql < ops/sql/bootstrap-knowledge-grants.sql; done
 if sql -v knowledge_role=postgres < ops/sql/bootstrap-knowledge-grants.sql 2>/dev/null; then
   echo "Grant script accepted a privileged account" >&2; exit 1
 fi
-# The grant script must also reject corpus writes that the login inherits from PUBLIC.
-public_writes=('UPDATE ON knowledge_chunks')
+# The grant script must also reject what the login inherits from PUBLIC and the reader refuses.
+public_writes=(
+  'UPDATE ON knowledge_chunks'
+  'UPDATE (content) ON knowledge_chunks'
+  'INSERT (content), REFERENCES (id) ON knowledge_chunks'
+  'EXECUTE ON FUNCTION enqueue_interaction_tag(text, text, text)'
+)
 if [[ "$major" == 17 ]]; then public_writes+=('MAINTAIN ON knowledge_documents'); fi
 for permission in "${public_writes[@]}"; do
   sql -c "GRANT $permission TO PUBLIC"

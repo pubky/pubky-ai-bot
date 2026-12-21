@@ -171,6 +171,35 @@ describe("openai-compatible embeddings", () => {
     await expect(embedWith(reply, ["a", "b"])).rejects.toThrow(error);
   });
 
+  const timeout = () => new DOMException("The operation was aborted due to timeout", "TimeoutError");
+
+  it.each([
+    ["the request", () => Promise.reject(timeout())],
+    [
+      "the response body",
+      async () =>
+        new Response(
+          new ReadableStream({
+            start: (controller) => controller.error(timeout()),
+          }),
+        ),
+    ],
+  ])("reports a timed out embedding call without abort wording when %s times out", async (_name, respond) => {
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>(respond));
+    const { HTTP_EMBED_TIMEOUT_MS, openaiCompatibleEmbedder } = await import("./embed.js");
+    const embedder = openaiCompatibleEmbedder({ model: "m", apiKey: "k", baseUrl: "https://embed.test/v1" });
+    try {
+      // The answer loop reads an abort-like error as its own deadline and skips the knowledge retry.
+      const error = await embedder.embed(["a"]).catch((e: unknown) => e as Error);
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toBe(`embed http timed out after ${HTTP_EMBED_TIMEOUT_MS} ms`);
+      expect(error.name).not.toMatch(/^(AbortError|TimeoutError)$/);
+      expect(error.message).not.toMatch(/abort/i);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("splits a large document into bounded requests and keeps the order", async () => {
     const texts = Array.from({ length: 130 }, (_, i) => String(i));
     const { vectors, fetcher } = await embedWith(

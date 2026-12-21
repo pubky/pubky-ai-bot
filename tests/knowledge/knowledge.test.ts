@@ -7,7 +7,7 @@ import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DatabaseMigrator } from "../../apps/jeb/src/infrastructure/database/migrator.js";
 import { chunkCode, chunkMarkdown, documentIndexHashInput } from "../../apps/jeb/src/knowledge/chunker.js";
-import { assertDimension, localEmbedder } from "../../apps/jeb/src/knowledge/embed.js";
+import { assertDimension, localEmbedder, type Embedder } from "../../apps/jeb/src/knowledge/embed.js";
 import { evaluateGate } from "../../apps/jeb/src/knowledge/gate.js";
 import { crawlHttpSite } from "../../apps/jeb/src/knowledge/http-site.js";
 import {
@@ -24,13 +24,19 @@ import { INGEST_INCOMPLETE_EXIT_CODE, runKnowledgeIngest } from "../../apps/jeb/
 import { KnowledgeStore } from "../../apps/jeb/src/knowledge/store.js";
 import { searchKnowledgeParameters } from "../../apps/jeb/src/tools.js";
 import { selectedByGlobs } from "@pubky/bot-kit/knowledge/glob";
-import { ingestSource as kitIngestSource } from "@pubky/bot-kit/knowledge/ingest";
+import { ingestSource as kitIngestSource, SourceUnavailableError } from "@pubky/bot-kit/knowledge/ingest";
 import type { SourceEntry } from "../../apps/jeb/src/knowledge/types.js";
 import { knowledgeTestDatabaseUrl } from "../helpers/suite-database.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixtures = path.join(here, "fixtures");
 const url = knowledgeTestDatabaseUrl();
+// Zero vectors avoid filling the cosine index with hundreds of identical test vectors.
+const zeroEmbedder: Embedder = {
+  modelId: "test",
+  dim: 384,
+  embed: async (texts) => texts.map(() => Array<number>(384).fill(0)),
+};
 
 describe("manifest parsing", () => {
   it("loads sources.yaml", () => {
@@ -280,12 +286,6 @@ describe("postgres knowledge", () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-atomic-"));
       const file = path.join(dir, "article.md");
       const source = fixtureSource(`atomic-${existing}`, "canonical", dir);
-      const stub = {
-        modelId: "test",
-        dim: 384,
-        // Avoid filling the cosine index with hundreds of identical test vectors.
-        embed: async (texts: string[]) => texts.map(() => Array<number>(384).fill(0)),
-      };
       const snapshot = async () => {
         const result = await pool.query(
           `SELECT d.id, d.content_hash, d.ingested_at, d.source_url, c.id AS chunk_id, c.ordinal, c.content
@@ -298,7 +298,7 @@ describe("postgres knowledge", () => {
       try {
         if (existing) {
           fs.writeFileSync(file, "# Last good version\n");
-          await ingestSource(store, source, stub, { full: true, metrics: emptyMetrics() });
+          await ingestSource(store, source, zeroEmbedder, { full: true, metrics: emptyMetrics() });
         }
         const before = await snapshot();
         expect(before).toHaveLength(existing ? 1 : 0);
@@ -306,9 +306,9 @@ describe("postgres knowledge", () => {
         const replacement = Array.from({ length: 101 }, (_, i) => `# Section ${i}\n`).join("");
         fs.writeFileSync(file, replacement);
         const broken = {
-          ...stub,
+          ...zeroEmbedder,
           embed: async (texts: string[]) => {
-            const vectors = await stub.embed(texts);
+            const vectors = await zeroEmbedder.embed(texts);
             // Keep the dimension valid so pgvector rejects the second INSERT.
             vectors[100][0] = Number.NaN;
             return vectors;
@@ -320,7 +320,7 @@ describe("postgres knowledge", () => {
         expect(await snapshot()).toEqual(before);
 
         const retry = emptyMetrics();
-        await ingestSource(store, source, stub, { full: false, metrics: retry });
+        await ingestSource(store, source, zeroEmbedder, { full: false, metrics: retry });
         expect(retry).toMatchObject({ documents: 1, chunks: 101, skippedUnchanged: 0 });
         const after = await snapshot();
         expect(after.map((row) => row.ordinal)).toEqual(Array.from({ length: 101 }, (_, i) => i));
@@ -328,7 +328,7 @@ describe("postgres knowledge", () => {
         expect(after[0].source_url).toBe("https://example.test/updated/article.md");
 
         fs.writeFileSync(file, "");
-        await ingestSource(store, source, stub, { full: false, metrics: emptyMetrics() });
+        await ingestSource(store, source, zeroEmbedder, { full: false, metrics: emptyMetrics() });
         expect(await snapshot()).toMatchObject([
           {
             id: after[0].id,
@@ -369,11 +369,6 @@ describe("postgres knowledge", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-txn-"));
     const file = path.join(dir, "article.md");
     const source = fixtureSource("txn-failure", "canonical", dir);
-    const stub = {
-      modelId: "test",
-      dim: 384,
-      embed: async (texts: string[]) => texts.map(() => Array<number>(384).fill(0)),
-    };
     const released: unknown[] = [];
     const statements: string[] = [];
     // Fail chosen statements on a real connection so the database decides what survives.
@@ -404,14 +399,14 @@ describe("postgres knowledge", () => {
       ).rows;
     try {
       fs.writeFileSync(file, "# Last good version\n");
-      await ingestSource(store, source, stub, { full: true, metrics: emptyMetrics() });
+      await ingestSource(store, source, zeroEmbedder, { full: true, metrics: emptyMetrics() });
       const before = await snapshot();
       expect(before).toHaveLength(1);
 
       fs.writeFileSync(file, "# Replacement\n\n## Second section\n");
       const failed = emptyMetrics();
       // The first injected error surfaces, not a later rollback error.
-      await expect(ingestSource(faulty, source, stub, { full: false, metrics: failed })).rejects.toThrow(
+      await expect(ingestSource(faulty, source, zeroEmbedder, { full: false, metrics: failed })).rejects.toThrow(
         `injected ${failOn[0].source.slice(1)}`,
       );
       expect(statements.at(-1)).toBe("ROLLBACK");
@@ -420,9 +415,38 @@ describe("postgres knowledge", () => {
       expect(await snapshot()).toEqual(before);
 
       const retry = emptyMetrics();
-      await ingestSource(store, source, stub, { full: false, metrics: retry });
+      await ingestSource(store, source, zeroEmbedder, { full: false, metrics: retry });
       expect(retry).toMatchObject({ documents: 1, chunks: 2, skippedUnchanged: 0 });
       expect((await snapshot()).map((row) => row.ordinal)).toEqual([0, 1]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      await store.deleteSource(source.id);
+    }
+  });
+
+  it("reads an unchanged document's state in one query and writes nothing", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-unchanged-"));
+    fs.writeFileSync(path.join(dir, "a.md"), "# Title\n\nBody.\n");
+    const source = fixtureSource("unchanged-queries", "canonical", dir);
+    const statements: string[] = [];
+    const counting = new KnowledgeStore({
+      query: (text: string, values?: unknown[]) => {
+        statements.push(text.replace(/\s+/g, " ").trim());
+        return pool.query(text, values);
+      },
+      connect: () => pool.connect(),
+    } as unknown as pg.Pool);
+    try {
+      await ingestSource(counting, source, zeroEmbedder, { full: false, metrics: emptyMetrics() });
+      statements.length = 0;
+      const metrics = emptyMetrics();
+      await ingestSource(counting, source, zeroEmbedder, { full: false, metrics });
+      expect(metrics).toMatchObject({ documents: 0, skippedUnchanged: 1 });
+      const perDocument = statements.filter((sql) =>
+        /knowledge_documents .*WHERE source_id = \$1 AND path = \$2/.test(sql),
+      );
+      expect(perDocument).toHaveLength(1);
+      expect(perDocument[0]).toMatch(/^SELECT /);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
       await store.deleteSource(source.id);
@@ -460,7 +484,7 @@ describe("postgres knowledge", () => {
       await ingestSource(store, source, stub, { full: false, metrics });
       expect(metrics).toMatchObject({ documents: 0, skippedUnchanged: 1 });
       expect(embedded).toBe(before.chunks.length);
-      // Nothing was read again, so the document does not count as newly ingested.
+      // Nothing was embedded again, so the document does not count as newly ingested.
       expect(await row()).toEqual({ ...before, source_url: "https://example.test/moved/a.md" });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -826,11 +850,13 @@ describe("pubky-collection ingest (fixture stub)", () => {
       const second = emptyMetrics();
       await ingestSource(store, src, embedder, { full: false, metrics: second });
       expect(second.skippedUnchanged).toBe(2);
+      expect(second.unavailable).toBe(0);
       articleUnavailable = true;
       const partial = emptyMetrics();
       await ingestSource(store, src, embedder, { full: false, metrics: partial });
       expect(partial.skippedUnchanged).toBe(1);
       expect(partial.deleted).toBe(0);
+      expect(partial.unavailable).toBe(1);
       articleUnavailable = false;
       const slim = JSON.parse(fs.readFileSync(path.join(fixtures, "collection.json"), "utf8")) as {
         details: { content: string };
@@ -993,12 +1019,6 @@ describe("http-site crawl (local stub)", () => {
     owner: "test",
   });
 
-  const stub = {
-    modelId: "test",
-    dim: 384,
-    embed: async (texts: string[]) => texts.map(() => Array<number>(384).fill(0)),
-  };
-
   const indexedPaths = async (id: string) =>
     (
       await pool.query<{ path: string }>("SELECT path FROM knowledge_documents WHERE source_id = $1 ORDER BY path", [
@@ -1008,7 +1028,7 @@ describe("http-site crawl (local stub)", () => {
 
   const crawlSite = async (src: SourceEntry) => {
     const metrics = emptyMetrics();
-    await ingestSource(store, src, stub, { full: false, metrics });
+    await ingestSource(store, src, zeroEmbedder, { full: false, metrics });
     return metrics;
   };
 
@@ -1122,7 +1142,7 @@ describe("http-site crawl (local stub)", () => {
       routes["/a"] = { status: 503 };
       // The refused page is reachable only through the page that failed.
       const metrics = emptyMetrics();
-      await kitIngestSource(store, src, stub, {
+      await kitIngestSource(store, src, zeroEmbedder, {
         full: false,
         metrics,
         gate: (path) => (path.endsWith("/roadmap") ? { ok: false, rule: "filename-plan" } : { ok: true }),
@@ -1140,11 +1160,11 @@ describe("http-site crawl (local stub)", () => {
     const src = siteSource("http-site-retry", site.origin);
     let calls = 0;
     const failsSecond = {
-      ...stub,
+      ...zeroEmbedder,
       embed: async (texts: string[]) => {
         calls += 1;
         if (calls === 2) throw new Error("embedding provider down");
-        return stub.embed(texts);
+        return zeroEmbedder.embed(texts);
       },
     };
     try {
@@ -1175,6 +1195,29 @@ describe("http-site crawl (local stub)", () => {
       routes["/"] = { body: html("Home"), etag: '"v2"' };
       expect(await crawlSite(src)).toMatchObject({ documents: 0, skippedUnchanged: 1 });
       expect(await version()).toBe('"v2"');
+      // An answer without a validator says nothing about the version, so the stored one stays.
+      routes["/"] = { body: html("Home") };
+      expect(await crawlSite(src)).toMatchObject({ documents: 0, skippedUnchanged: 1 });
+      expect(await version()).toBe('"v2"');
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it("leaves an unchanged page without a validator untouched", async () => {
+    const site = await serveSite({ "/": html("Home") });
+    const src = siteSource("http-site-no-validator", site.origin);
+    const row = async () =>
+      (await pool.query("SELECT version, xmin::text AS xmin FROM knowledge_documents WHERE source_id = $1", [src.id]))
+        .rows[0];
+    try {
+      await crawlSite(src);
+      const before = await row();
+      // New content is stamped with the time it was fetched.
+      expect(Number.isNaN(Date.parse(before.version))).toBe(false);
+      expect(await crawlSite(src)).toMatchObject({ documents: 0, skippedUnchanged: 1 });
+      expect(await row()).toEqual(before);
     } finally {
       await site.close();
       await store.deleteSource(src.id);
@@ -1211,6 +1254,81 @@ describe("http-site crawl (local stub)", () => {
     }
   });
 
+  it.each<[string, Reply | undefined, string[]]>([
+    ["is missing", undefined, []],
+    ["answers 403", { status: 403 }, []],
+    ["answers 410", { status: 410 }, []],
+    ["answers 429", { status: 429 }, []],
+    ["exceeds its byte cap", { type: "text/plain", body: `# ${"x".repeat(70 * 1024)}\n` }, []],
+    ["redirects without a location", { status: 302 }, []],
+    ["redirects in a loop", { status: 302, location: "/robots.txt" }, []],
+    ["answers 503", { status: 503 }, ["/robots.txt"]],
+    ["drops the connection", { reset: true }, ["/robots.txt"]],
+    ["times out", { hang: true }, ["/robots.txt"]],
+  ])("crawls with allow-all only when robots.txt gives a final answer: it %s", async (_name, robots, expected) => {
+    const routes: Record<string, Reply | string> = { "/": html("Home", ["/a"]), "/a": html("Section") };
+    if (robots) routes["/robots.txt"] = robots;
+    const site = await serveSite(routes);
+    try {
+      const unavailable: string[] = [];
+      const pages = await crawlHttpSite(siteSource("http-site-robots-answer", site.origin), {
+        timeoutMs: 200,
+        onUnavailable: (p) => unavailable.push(p),
+      });
+      expect(unavailable).toEqual(expected);
+      expect(pages.map((p) => p.path)).toEqual(expected.length ? [] : ["/", "/a"]);
+    } finally {
+      await site.close();
+    }
+  });
+
+  it("applies the rules of a robots.txt behind a same-site redirect and the first part of an oversized one", async () => {
+    const rulesHost = await serveSite({ "/robots.txt": { type: "text/plain", body: "User-agent: *\nDisallow: /a\n" } });
+    const padding = `# ${"x".repeat(70 * 1024)}\n`;
+    const routes: Record<string, Reply | string> = {
+      "/robots.txt": { status: 301, location: `${rulesHost.origin}/robots.txt` },
+      "/": html("Home", ["/a", "/b"]),
+      "/a": html("Disallowed"),
+      "/b": html("Allowed"),
+    };
+    const site = await serveSite(routes);
+    try {
+      const unavailable: string[] = [];
+      const crawl = () =>
+        crawlHttpSite(siteSource("http-site-robots-rules", site.origin), { onUnavailable: (p) => unavailable.push(p) });
+      expect((await crawl()).map((p) => p.path)).toEqual(["/", "/b"]);
+      routes["/robots.txt"] = { type: "text/plain", body: `User-agent: *\nDisallow: /a\n${padding}Disallow: /b\n` };
+      expect((await crawl()).map((p) => p.path)).toEqual(["/", "/b"]);
+      expect(unavailable).toEqual([]);
+    } finally {
+      await site.close();
+      await rulesHost.close();
+    }
+  });
+
+  it.each([
+    ["an unrelated host", "http://169.254.169.254/robots.txt"],
+    ["a URL with credentials", "http://u:secret@127.0.0.1/robots.txt"],
+  ])("does not follow a robots.txt redirect to %s and allows every path", async (_name, location) => {
+    const site = await serveSite({
+      "/robots.txt": { status: 301, location },
+      "/": html("Home", ["/a"]),
+      "/a": html("Section"),
+    });
+    try {
+      const unavailable: string[] = [];
+      const pages = await crawlHttpSite(siteSource("http-site-robots-elsewhere", site.origin), {
+        timeoutMs: 500,
+        onUnavailable: (p) => unavailable.push(p),
+      });
+      expect(pages.map((p) => p.path)).toEqual(["/", "/a"]);
+      expect(unavailable).toEqual([]);
+      expect(site.requests).toEqual(["/robots.txt", "/", "/a"]);
+    } finally {
+      await site.close();
+    }
+  });
+
   it("follows a same-host robots.txt redirect and treats a missing robots.txt as allow-all", async () => {
     const routes: Record<string, Reply | string> = {
       "/robots.txt": { status: 308, location: "/api/robots" },
@@ -1231,16 +1349,30 @@ describe("http-site crawl (local stub)", () => {
       await site.close();
     }
   });
+
+  it("refuses a site location with credentials and skips links that carry them", async () => {
+    await expect(
+      crawlHttpSite(siteSource("http-site-credentials", "https://user:token@example.invalid/")),
+    ).rejects.toThrow(/must not carry credentials/);
+    const routes: Record<string, string> = { "/next": html("Next") };
+    const site = await serveSite(routes);
+    routes["/"] = html("Start", [site.origin.replace("http://", "http://u:p@") + "/secret", "/next"]);
+    try {
+      const unavailable: string[] = [];
+      const pages = await crawlHttpSite(siteSource("http-site-userinfo-link", site.origin), {
+        onUnavailable: (p) => unavailable.push(p),
+      });
+      expect(pages.map((p) => p.path).sort()).toEqual(["/", "/next"]);
+      expect(unavailable).toEqual([]);
+    } finally {
+      await site.close();
+    }
+  });
 });
 
 describe("sources that resolve to nothing", () => {
   const pool = new pg.Pool({ connectionString: url, max: 4 });
   const store = new KnowledgeStore(pool);
-  const stub = {
-    modelId: "test",
-    dim: 384,
-    embed: async (texts: string[]) => texts.map(() => Array<number>(384).fill(0)),
-  };
 
   beforeAll(async () => {
     await new DatabaseMigrator(pool).runMigrations();
@@ -1267,9 +1399,9 @@ describe("sources that resolve to nothing", () => {
       owner: "test",
     };
     try {
-      await ingestSource(store, source, stub, { full: false, metrics: emptyMetrics() });
+      await ingestSource(store, source, zeroEmbedder, { full: false, metrics: emptyMetrics() });
       const metrics = emptyMetrics();
-      await ingestSource(store, { ...source, include: ["docs/**"] }, stub, { full: false, metrics });
+      await ingestSource(store, { ...source, include: ["docs/**"] }, zeroEmbedder, { full: false, metrics });
       expect(metrics).toMatchObject({ deleted: 0, unavailable: 1 });
       expect(await store.getDocumentHash(source.id, "a.md")).toBeTruthy();
 
@@ -1277,12 +1409,212 @@ describe("sources that resolve to nothing", () => {
       fs.writeFileSync(path.join(dir, "b.md"), "# Other\n\nBody.\n");
       fs.rmSync(path.join(dir, "a.md"));
       const removed = emptyMetrics();
-      await ingestSource(store, source, stub, { full: false, metrics: removed });
+      await ingestSource(store, source, zeroEmbedder, { full: false, metrics: removed });
       expect(removed).toMatchObject({ documents: 1, deleted: 1, unavailable: 0 });
       expect(await store.getDocumentHash(source.id, "a.md")).toBeNull();
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
       await store.deleteSource(source.id);
+    }
+  });
+
+  it("removes an indexed file whose path is now refused, even when the listing matches nothing", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-empty-gate-"));
+    fs.mkdirSync(path.join(dir, "annual-reports"));
+    fs.writeFileSync(path.join(dir, "guide.md"), "# Guide\n\nBody.\n");
+    fs.writeFileSync(path.join(dir, "annual-reports", "summary.md"), "# Summary\n\nBody.\n");
+    const source: SourceEntry = {
+      id: "empty-listing-gate",
+      product: "pubky",
+      component: "test",
+      kind: "local",
+      location: dir,
+      include: ["**/*.md"],
+      exclude: [],
+      status: "canonical",
+      audience: "developer",
+      confidentiality: "public",
+      owner: "test",
+    };
+    const allowAll = () => ({ ok: true });
+    try {
+      // Index both files before the rule applies, then apply it while the listing is empty.
+      await kitIngestSource(store, source, zeroEmbedder, { full: false, metrics: emptyMetrics(), gate: allowAll });
+      const metrics = emptyMetrics();
+      await ingestSource(store, { ...source, include: ["missing/**"] }, zeroEmbedder, { full: false, metrics });
+      expect(metrics).toMatchObject({ deleted: 1, unavailable: 1, refusedByRule: { "annual-reports": 1 } });
+      expect(await store.getDocumentHash(source.id, "guide.md")).toBeTruthy();
+      expect(await store.getDocumentHash(source.id, path.join("annual-reports", "summary.md"))).toBeNull();
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      await store.deleteSource(source.id);
+    }
+  });
+});
+
+describe("http sources that cannot be read", () => {
+  const pool = new pg.Pool({ connectionString: url, max: 4 });
+  const store = new KnowledgeStore(pool);
+
+  beforeAll(async () => {
+    await new DatabaseMigrator(pool).runMigrations();
+  }, 180_000);
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  type Answer = { status?: number; location?: string; etag?: string; reset?: boolean; hang?: boolean };
+
+  // Each path answers with a markdown body unless its entry says otherwise.
+  async function serveFiles(answers: Record<string, Answer | undefined>) {
+    const { createServer } = await import("node:http");
+    const server = createServer((req, res) => {
+      const answer = answers[req.url ?? ""] ?? {};
+      if (answer.reset) {
+        req.socket.destroy();
+        return;
+      }
+      if (answer.hang) return;
+      res.writeHead(answer.status ?? 200, {
+        "content-type": "text/markdown",
+        ...(answer.location ? { location: answer.location } : {}),
+        ...(answer.etag ? { etag: answer.etag } : {}),
+      });
+      res.end(`# ${req.url}\n\nBody.\n`);
+    });
+    await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
+    const { port } = server.address() as import("node:net").AddressInfo;
+    return {
+      url: (file: string) => `http://127.0.0.1:${port}${file}`,
+      close: () => {
+        server.closeAllConnections();
+        return new Promise<void>((r) => server.close(() => r()));
+      },
+    };
+  }
+
+  const httpSource = (id: string, location: string): SourceEntry => ({
+    id,
+    product: "pubky",
+    component: "test",
+    kind: "http",
+    location,
+    include: [],
+    exclude: [],
+    status: "canonical",
+    audience: "developer",
+    confidentiality: "public",
+    owner: "test",
+  });
+
+  const stored = async (id: string) =>
+    (await pool.query("SELECT path, version FROM knowledge_documents WHERE source_id = $1", [id])).rows;
+
+  it.each<[string, Answer]>([
+    ["answers 503", { status: 503 }],
+    ["answers 429", { status: 429 }],
+    ["answers 408", { status: 408 }],
+    ["drops the connection", { reset: true }],
+  ])("keeps the indexed copy and reports it unavailable when the source %s", async (_name, failure) => {
+    const answers: Record<string, Answer | undefined> = {};
+    const site = await serveFiles(answers);
+    const src = httpSource("http-transient", site.url("/README.md"));
+    try {
+      await ingestSource(store, src, zeroEmbedder, { full: false, metrics: emptyMetrics() });
+      const before = await stored(src.id);
+      expect(before).toHaveLength(1);
+      answers["/README.md"] = failure;
+      const metrics = emptyMetrics();
+      await ingestSource(store, src, zeroEmbedder, { full: false, metrics });
+      expect(metrics).toMatchObject({ unavailable: 1, deleted: 0, documents: 0 });
+      expect(await stored(src.id)).toEqual(before);
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it.each<[string, Answer, RegExp]>([
+    ["answers 404", { status: 404 }, /http 404/],
+    ["redirects", { status: 302, location: "/moved.md" }, /redirect refused/],
+  ])("still fails the run when the source %s", async (_name, failure, error) => {
+    const answers: Record<string, Answer | undefined> = {};
+    const site = await serveFiles(answers);
+    const src = httpSource("http-final", site.url("/README.md"));
+    try {
+      await ingestSource(store, src, zeroEmbedder, { full: false, metrics: emptyMetrics() });
+      answers["/README.md"] = failure;
+      await expect(ingestSource(store, src, zeroEmbedder, { full: false, metrics: emptyMetrics() })).rejects.toThrow(
+        error,
+      );
+      expect(await stored(src.id)).toHaveLength(1);
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it("treats a timed out read as unavailable", async () => {
+    const site = await serveFiles({ "/slow.md": { hang: true } });
+    try {
+      const slow = site.url("/slow.md");
+      await expect(readSourceFile(httpSource("http-slow", slow), slow, { timeoutMs: 60 })).rejects.toBeInstanceOf(
+        SourceUnavailableError,
+      );
+    } finally {
+      await site.close();
+    }
+  });
+
+  it.each(["not a url", "file:///etc/hostname", "https://user:token@example.invalid/README.md"])(
+    "fails the run for a location that is not a plain http URL: %s",
+    async (location) => {
+      const error = await readSourceFile(httpSource("http-bad-location", location), location).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(SourceUnavailableError);
+      expect(String(error)).not.toContain("token");
+    },
+  );
+
+  it("keeps the stored version of an unchanged file served without a validator", async () => {
+    const answers: Record<string, Answer | undefined> = { "/README.md": { etag: '"v1"' } };
+    const site = await serveFiles(answers);
+    const src = httpSource("http-version", site.url("/README.md"));
+    try {
+      await ingestSource(store, src, zeroEmbedder, { full: false, metrics: emptyMetrics() });
+      answers["/README.md"] = undefined;
+      const metrics = emptyMetrics();
+      await ingestSource(store, src, zeroEmbedder, { full: false, metrics });
+      expect(metrics).toMatchObject({ documents: 0, skippedUnchanged: 1 });
+      expect(await stored(src.id)).toEqual([{ path: src.location, version: '"v1"' }]);
+    } finally {
+      await site.close();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it("ingests the later sources of a run and exits with status 2", async () => {
+    const answers: Record<string, Answer | undefined> = { "/down.md": { status: 503 } };
+    const site = await serveFiles(answers);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-http-run-"));
+    const manifestPath = path.join(dir, "sources.yaml");
+    const entry = (id: string, file: string) =>
+      `  - id: ${id}\n    product: pubky\n    component: test\n    kind: http\n    location: ${site.url(file)}\n    include: []\n    exclude: []\n    status: canonical\n    audience: developer\n    confidentiality: public\n    owner: test\n`;
+    fs.writeFileSync(manifestPath, `sources:\n${entry("http-run-down", "/down.md")}${entry("http-run-up", "/up.md")}`);
+    try {
+      const result = await runKnowledgeIngest({ databaseUrl: url, full: false, manifestPath });
+      expect(result).toMatchObject({
+        ok: true,
+        exitCode: INGEST_INCOMPLETE_EXIT_CODE,
+        report: { ingest: { unavailable: 1 } },
+      });
+      expect(await stored("http-run-up")).toHaveLength(1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+      await site.close();
+      await store.deleteSource("http-run-down");
+      await store.deleteSource("http-run-up");
     }
   });
 });
@@ -1311,7 +1643,6 @@ describe("ingest run report", () => {
       writeManifest("*.md");
       // Clear what earlier tests left behind, then add one source that the manifest does not list.
       await run(true);
-      const stub = { modelId: "test", dim: 384, embed: async (texts: string[]) => texts.map(() => Array(384).fill(0)) };
       const stale: SourceEntry = {
         id: "run-stale",
         product: "pubky",
@@ -1325,7 +1656,7 @@ describe("ingest run report", () => {
         confidentiality: "public",
         owner: "test",
       };
-      await ingestSource(store, stale, stub, { full: true, metrics: emptyMetrics() });
+      await ingestSource(store, stale, zeroEmbedder, { full: true, metrics: emptyMetrics() });
 
       const complete = await run(true);
       expect(complete).toMatchObject({ ok: true, exitCode: 0, report: { ingest: { deleted: 1, unavailable: 0 } } });

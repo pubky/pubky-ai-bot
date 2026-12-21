@@ -214,17 +214,27 @@ export function openaiCompatibleEmbedder(opts: { model?: string; apiKey?: string
   if (!model) throw new Error("JEB_EMBED_MODEL required for openai-compatible embeddings");
   if (!apiKey) throw new Error("JEB_EMBED_API_KEY required for openai-compatible embeddings");
   async function embedBatch(texts: string[]): Promise<number[][]> {
-    const res = await fetch(`${baseUrl}/embeddings`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${apiKey}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ model, input: texts.map((t) => t.slice(0, 8000) || " ") }),
-      signal: AbortSignal.timeout(HTTP_EMBED_TIMEOUT_MS),
-    });
-    if (!res.ok) throw new Error(`embed http ${res.status}`);
-    const body = (await res.json()) as { data: Array<{ index?: number; embedding: number[] }> };
+    let body: { data: Array<{ index?: number; embedding: number[] }> };
+    try {
+      const res = await fetch(`${baseUrl}/embeddings`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${apiKey}`,
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ model, input: texts.map((t) => t.slice(0, 8000) || " ") }),
+        signal: AbortSignal.timeout(HTTP_EMBED_TIMEOUT_MS),
+      });
+      if (!res.ok) throw new Error(`embed http ${res.status}`);
+      body = (await res.json()) as typeof body;
+    } catch (e) {
+      // Callers read an abort-like error as their own deadline. This is a failed
+      // provider call, so it must not carry abort wording.
+      if (e instanceof Error && e.name === "TimeoutError") {
+        throw new Error(`embed http timed out after ${HTTP_EMBED_TIMEOUT_MS} ms`);
+      }
+      throw e;
+    }
     if (body.data.length !== texts.length) {
       throw new Error(`embedding count mismatch: expected ${texts.length}, got ${body.data.length}`);
     }

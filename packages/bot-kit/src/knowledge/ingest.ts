@@ -8,9 +8,9 @@ import { InjectionDetector } from "../security/injection-detector.js";
 import { log } from "../log.js";
 import { chunkFile, documentIndexHashInput, documentTitle } from "./chunker.js";
 import { assertDimension, type Embedder } from "./embed.js";
-import { evaluateGate as defaultEvaluateGate, logRefusal, type EvaluateGate } from "./gate.js";
+import { evaluateGate as defaultEvaluateGate, logRefusal, type EvaluateGate, type RefusalRule } from "./gate.js";
 import { BINARY_EXTENSIONS, selectedByGlobs } from "./glob.js";
-import { readResponseBodyCapped } from "./bounded-body.js";
+import { BodyTooLargeError, readResponseBodyCapped } from "./bounded-body.js";
 import { crawlHttpSite } from "./http-site.js";
 import { loadCollectionDocuments } from "./pubky-collection.js";
 import { KnowledgeStore } from "./store.js";
@@ -198,6 +198,14 @@ export async function listSourceFiles(entry: SourceEntry): Promise<Array<{ path:
   return picked;
 }
 
+/** A read that may succeed on a later run: 5xx, 408, 429, a timeout or a network error. */
+export class SourceUnavailableError extends Error {}
+
+function unreachable(filePath: string, error: unknown): SourceUnavailableError {
+  const reason = error instanceof Error ? error.message : String(error);
+  return new SourceUnavailableError(`http source unreachable ${filePath}: ${reason}`, { cause: error });
+}
+
 export async function readSourceFile(
   entry: SourceEntry,
   filePath: string,
@@ -206,25 +214,58 @@ export async function readSourceFile(
   if (entry.kind === "http") {
     const timeoutMs = opts?.timeoutMs ?? HTTP_SOURCE_TIMEOUT_MS;
     const maxBytes = opts?.maxBytes ?? HTTP_SOURCE_MAX_BYTES;
-    const res = await fetch(filePath, {
-      headers: { "user-agent": "jeb-knowledge-ingest/1.0" },
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    // A bad location is a manifest error, not an outage, so it fails before the fetch.
+    const url = new URL(filePath);
+    // fetch refuses userinfo, and the error would carry it into the logs.
+    if (url.username || url.password) throw new Error("http source location must not carry credentials");
+    if (url.protocol !== "http:" && url.protocol !== "https:")
+      throw new Error(`http source invalid location ${filePath}`);
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: { "user-agent": "jeb-knowledge-ingest/1.0" },
+        // Refused below, so a redirect is not mistaken for a network error.
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (e) {
+      throw unreachable(filePath, e);
+    }
+    if (res.status >= 300 && res.status < 400) throw new Error(`http source redirect refused ${filePath}`);
+    if (res.status >= 500 || res.status === 408 || res.status === 429) {
+      throw new SourceUnavailableError(`http ${res.status} ${filePath}`);
+    }
     if (!res.ok) throw new Error(`http ${res.status} ${filePath}`);
     const contentType = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
     if (contentType && !HTTP_SOURCE_CONTENT_TYPE.test(contentType)) {
       throw new Error(`http source content-type rejected: ${contentType}`);
     }
-    const text = (await readResponseBodyCapped(res, maxBytes)).toString("utf8").replaceAll("\0", "");
+    let body: Buffer;
+    try {
+      body = await readResponseBodyCapped(res, maxBytes);
+    } catch (e) {
+      if (e instanceof BodyTooLargeError) throw e;
+      throw unreachable(filePath, e);
+    }
+    const text = body.toString("utf8").replaceAll("\0", "");
     const etag = res.headers.get("etag");
     const lastMod = res.headers.get("last-modified");
-    return { text, version: etag ?? lastMod ?? new Date().toISOString() };
+    return { text, version: etag ?? lastMod };
   }
   const raw = await fs.readFile(filePath, "utf8");
   const text = raw.replaceAll("\0", "");
   const version = opts && "gitSha" in opts ? (opts.gitSha ?? null) : await gitHead(entry.location, opts?.gitEnv);
   return { text, version };
+}
+
+/**
+ * An HTTP answer without ETag or Last-Modified carries no version. New content
+ * is stamped with the time it was read; an unchanged document keeps its stored
+ * version. Other kinds store their version, including null, as given.
+ */
+function versionToStore(kind: SourceEntry["kind"], version: string | null, stored: string | null): string | null {
+  if (version !== null || (kind !== "http" && kind !== "http-site")) return version;
+  return stored ?? new Date().toISOString();
 }
 
 async function localPathExists(location: string): Promise<boolean> {
@@ -245,6 +286,43 @@ type IngestOptions = {
   collection?: { maxItems?: number; nexusUrl?: string; appUrl?: string };
 };
 
+/** Counts, logs and stores one refusal. The caller removes the content. */
+async function recordRefusal(
+  store: KnowledgeStore,
+  opts: IngestOptions,
+  sourceId: string,
+  docPath: string,
+  rule: RefusalRule,
+): Promise<void> {
+  opts.metrics.refused += 1;
+  opts.metrics.refusedByRule[rule] = (opts.metrics.refusedByRule[rule] ?? 0) + 1;
+  logRefusal(docPath, rule);
+  await store.recordRefusal(sourceId, docPath, rule);
+}
+
+/**
+ * Indexed documents that were not read keep their copy, unless the gate now
+ * refuses their path. Returns the stored paths to remove.
+ */
+async function refusedUnreadPaths(
+  store: KnowledgeStore,
+  opts: IngestOptions,
+  catalog: SourceEntry,
+  read: ReadonlySet<string>,
+  gatePath: (stored: string) => string = (stored) => stored,
+): Promise<string[]> {
+  const evaluate = opts.gate ?? defaultEvaluateGate;
+  const refused: string[] = [];
+  for (const stored of await store.listDocumentPaths(catalog.id)) {
+    if (read.has(stored)) continue;
+    const pathGate = evaluate(gatePath(stored), null, catalog.confidentiality);
+    if (pathGate.ok || !pathGate.rule) continue;
+    await recordRefusal(store, opts, catalog.id, gatePath(stored), pathGate.rule);
+    refused.push(stored);
+  }
+  return refused;
+}
+
 export async function ingestSource(
   store: KnowledgeStore,
   entry: SourceEntry,
@@ -261,11 +339,7 @@ export async function ingestSource(
     return;
   }
   if (entry.confidentiality !== "public") {
-    opts.metrics.refused += 1;
-    opts.metrics.refusedByRule["confidentiality-excluded"] =
-      (opts.metrics.refusedByRule["confidentiality-excluded"] ?? 0) + 1;
-    logRefusal(entry.location, "confidentiality-excluded");
-    await store.recordRefusal(entry.id, entry.location, "confidentiality-excluded");
+    await recordRefusal(store, opts, entry.id, entry.location, "confidentiality-excluded");
     return;
   }
 
@@ -365,35 +439,28 @@ async function ingestPreparedDocs(
   for (const doc of docs) {
     const pathGate = evaluate(doc.rel, null, catalog.confidentiality);
     if (!pathGate.ok && pathGate.rule) {
-      opts.metrics.refused += 1;
-      opts.metrics.refusedByRule[pathGate.rule] = (opts.metrics.refusedByRule[pathGate.rule] ?? 0) + 1;
-      logRefusal(doc.rel, pathGate.rule);
-      await store.recordRefusal(catalog.id, doc.rel, pathGate.rule);
+      await recordRefusal(store, opts, catalog.id, doc.rel, pathGate.rule);
       refused.push(doc.rel);
       continue;
     }
     const contentGate = evaluate(doc.rel, doc.text, catalog.confidentiality);
     if (!contentGate.ok && contentGate.rule) {
-      opts.metrics.refused += 1;
-      opts.metrics.refusedByRule[contentGate.rule] = (opts.metrics.refusedByRule[contentGate.rule] ?? 0) + 1;
-      logRefusal(doc.rel, contentGate.rule);
-      await store.recordRefusal(catalog.id, doc.rel, contentGate.rule);
+      await recordRefusal(store, opts, catalog.id, doc.rel, contentGate.rule);
       refused.push(doc.rel);
       continue;
     }
     const hash = contentHash(documentIndexHashInput(doc.rel, doc.text, embedder.modelId));
     kept.push(doc.rel);
-    const existing = await store.getDocumentHash(catalog.id, doc.rel);
-    if (!opts.full && existing === hash) {
-      await store.refreshDocument({
-        sourceId: catalog.id,
-        path: doc.rel,
-        sourceUrl: doc.sourceUrl,
-        version: doc.version,
-      });
+    const stored = await store.getDocumentState(catalog.id, doc.rel);
+    if (!opts.full && stored?.contentHash === hash) {
+      const version = versionToStore(catalog.kind, doc.version, stored.version);
+      if (stored.sourceUrl !== doc.sourceUrl || stored.version !== version) {
+        await store.refreshDocument({ sourceId: catalog.id, path: doc.rel, sourceUrl: doc.sourceUrl, version });
+      }
       opts.metrics.skippedUnchanged += 1;
       continue;
     }
+    const version = versionToStore(catalog.kind, doc.version, null);
     const titleHint = typeof doc.extraMeta.title === "string" ? doc.extraMeta.title : documentTitle(doc.rel, doc.text);
     const chunks = chunkFile(`${titleHint}.md`, doc.text).map((c) => ({
       ...c,
@@ -406,7 +473,7 @@ async function ingestPreparedDocs(
         sourceId: catalog.id,
         path: doc.rel,
         sourceUrl,
-        version: doc.version,
+        version,
         contentHash: hash,
       },
       chunks.map((c, i) => ({
@@ -420,7 +487,7 @@ async function ingestPreparedDocs(
           source_id: catalog.id,
           path: doc.rel,
           source_url: sourceUrl,
-          version: doc.version,
+          version,
           status: catalog.status,
           audience: catalog.audience,
           suspect_injection: injectionDetector.detect(c.content).detected,
@@ -435,18 +502,7 @@ async function ingestPreparedDocs(
     opts.metrics.chunks += chunks.length;
   }
   if (!pruneMissing) {
-    // Documents that were not read keep their copy, unless the gate now refuses their path.
-    const read = new Set(docs.map((doc) => doc.rel));
-    for (const path of await store.listDocumentPaths(catalog.id)) {
-      if (read.has(path)) continue;
-      const pathGate = evaluate(path, null, catalog.confidentiality);
-      if (pathGate.ok || !pathGate.rule) continue;
-      opts.metrics.refused += 1;
-      opts.metrics.refusedByRule[pathGate.rule] = (opts.metrics.refusedByRule[pathGate.rule] ?? 0) + 1;
-      logRefusal(path, pathGate.rule);
-      await store.recordRefusal(catalog.id, path, pathGate.rule);
-      refused.push(path);
-    }
+    refused.push(...(await refusedUnreadPaths(store, opts, catalog, new Set(docs.map((doc) => doc.rel)))));
   }
   // Refused content always leaves the index, even when the rest of the source is kept.
   opts.metrics.deleted += pruneMissing
@@ -473,6 +529,11 @@ async function ingestResolvedSource(
     // an emptied source. A source is retired in the manifest.
     log.warn({ source: catalog.id }, "knowledge source matched no files, keeping its index");
     opts.metrics.unavailable += 1;
+    // Gate the same absolute path that a listed file is checked against.
+    const refused = await refusedUnreadPaths(store, opts, catalog, new Set(), (rel) =>
+      path.join(filesRoot.location, rel),
+    );
+    opts.metrics.deleted += await store.deleteDocuments(catalog.id, refused);
     return;
   }
   const resolvedGitSha = gitSha ?? (filesRoot.kind === "http" ? null : await gitHead(filesRoot.location, opts.gitEnv));
@@ -480,10 +541,7 @@ async function ingestResolvedSource(
   for (const file of files) {
     const pathGate = evaluate(file.path, null, catalog.confidentiality);
     if (!pathGate.ok && pathGate.rule) {
-      opts.metrics.refused += 1;
-      opts.metrics.refusedByRule[pathGate.rule] = (opts.metrics.refusedByRule[pathGate.rule] ?? 0) + 1;
-      logRefusal(file.path, pathGate.rule);
-      await store.recordRefusal(catalog.id, file.path, pathGate.rule);
+      await recordRefusal(store, opts, catalog.id, file.path, pathGate.rule);
       continue;
     }
     let text: string;
@@ -492,31 +550,34 @@ async function ingestResolvedSource(
       ({ text, version } = await readSourceFile(filesRoot, file.path, { gitSha: resolvedGitSha }));
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
+      if (e instanceof SourceUnavailableError) {
+        // Only an http source reads over the network, and it lists one file.
+        log.warn({ source: catalog.id, path: file.path, reason }, "knowledge source unavailable, keeping its index");
+        opts.metrics.unavailable += 1;
+        return;
+      }
       log.warn({ source: catalog.id, path: file.path, reason }, "knowledge source read failed");
       throw e;
     }
     if (resolvedGitSha) version = resolvedGitSha;
     const contentGate = evaluate(file.path, text, catalog.confidentiality);
     if (!contentGate.ok && contentGate.rule) {
-      opts.metrics.refused += 1;
-      opts.metrics.refusedByRule[contentGate.rule] = (opts.metrics.refusedByRule[contentGate.rule] ?? 0) + 1;
-      logRefusal(file.path, contentGate.rule);
-      await store.recordRefusal(catalog.id, file.path, contentGate.rule);
+      await recordRefusal(store, opts, catalog.id, file.path, contentGate.rule);
       continue;
     }
     const hash = contentHash(documentIndexHashInput(file.rel, text, embedder.modelId));
     kept.push(file.rel);
-    const existing = await store.getDocumentHash(catalog.id, file.rel);
-    if (!opts.full && existing === hash) {
-      await store.refreshDocument({
-        sourceId: catalog.id,
-        path: file.rel,
-        sourceUrl: citeUrl(catalog, file.rel),
-        version,
-      });
+    const sourceUrl = citeUrl(catalog, file.rel);
+    const stored = await store.getDocumentState(catalog.id, file.rel);
+    if (!opts.full && stored?.contentHash === hash) {
+      const refreshed = versionToStore(catalog.kind, version, stored.version);
+      if (stored.sourceUrl !== sourceUrl || stored.version !== refreshed) {
+        await store.refreshDocument({ sourceId: catalog.id, path: file.rel, sourceUrl, version: refreshed });
+      }
       opts.metrics.skippedUnchanged += 1;
       continue;
     }
+    version = versionToStore(catalog.kind, version, null);
     const chunks = chunkFile(file.path, text).map((c) => ({
       ...c,
       content: withPathPrefix(file.rel, c.content),
@@ -526,7 +587,7 @@ async function ingestResolvedSource(
       {
         sourceId: catalog.id,
         path: file.rel,
-        sourceUrl: citeUrl(catalog, file.rel),
+        sourceUrl,
         version,
         contentHash: hash,
       },
@@ -540,7 +601,7 @@ async function ingestResolvedSource(
           component: catalog.component,
           source_id: catalog.id,
           path: file.rel,
-          source_url: citeUrl(catalog, file.rel),
+          source_url: sourceUrl,
           version,
           status: catalog.status,
           audience: catalog.audience,

@@ -16,8 +16,9 @@ export function documentTitle(filePath: string, text: string): string {
 
 /**
  * A matching hash lets ingest skip a document, so it must change with the
- * model that produced the stored vectors. Hashes written before the model was
- * part of the input came from the local model, which therefore stays implicit.
+ * model that produced the stored vectors. The local model is left out of the
+ * input, so hashes written before the model was added still match for it. Any
+ * other model re-embeds every document once.
  */
 export function documentIndexHashInput(relPath: string, text: string, modelId: string = LOCAL_EMBED_MODEL): string {
   const model = modelId === LOCAL_EMBED_MODEL ? "" : `\n${modelId}`;
