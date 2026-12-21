@@ -8,7 +8,8 @@ import { log } from "@pubky/bot-kit/log";
 import { runAsk } from "./ask.js";
 import { createPubchiDeploymentBrain } from "./brain-fallback.js";
 import { createPubchiBrainServe } from "./brain-serve.js";
-import { isDraftPostQuestion, remainingAskWallMs, c6BrainDeadlineMs, runDraftPost } from "./draft.js";
+import { remainingAskWallMs } from "./deadline.js";
+import { isDraftPostQuestion, c6BrainDeadlineMs, runDraftPost } from "./draft.js";
 import { createLoggedPubchiWebSearch } from "./process.js";
 import type { C5Nexus, C5Scout } from "./tags.js";
 import { countingBrain, dummyNlqOpts, testTenant, TEST_BOT, TEST_FAKE, TEST_NOW, TEST_OWNER } from "./test-helpers.js";
@@ -202,7 +203,9 @@ describe("C6 draft post planner", () => {
     const draft = readFileSync(join(here, "draft.ts"), "utf8");
     const ask = readFileSync(join(here, "ask.ts"), "utf8");
     expect(ask).toMatch(/const deadline = started \+ opts\.tenant\.budgets\.per_request_wall_clock_ms/);
-    expect(ask).toMatch(/remainingMs:\s*remaining/);
+    // Both the C5 and the C6 route run on the ask's own clock.
+    expect(ask).toMatch(/runTagSuggestions\(\{[^}]*remainingMs:\s*remaining,/);
+    expect(ask).toMatch(/runDraftPost\(\{[^}]*remainingMs:\s*remaining,/);
     expect(draft).toMatch(/c6BrainDeadlineMs\(remainingWall\(\)\)/);
     expect(draft).not.toMatch(/\b1_200\b|\b1200\b/);
     const literals = [...draft.matchAll(/(?:setTimeout\([^,]+,\s*|AbortSignal\.timeout\()(\d[\d_]*)/g)];
@@ -249,6 +252,16 @@ describe("C6 draft post planner", () => {
       Object.assign(tenant.budgets, { per_tenant_web_calls: 1 });
       return tenant;
     };
+    // A run that ignores the wall stays unsettled instead of failing at the test timeout.
+    async function settledAfter<T>(ms: number, out: Promise<T>): Promise<T> {
+      let settled = false;
+      void out.finally(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(ms);
+      expect(settled).toBe(true);
+      return out;
+    }
     const run = (extra: Partial<Parameters<typeof runDraftPost>[0]>) => {
       const call = opts("draft a post about bitcoin");
       const deadline = performance.now() + 60;
@@ -283,12 +296,69 @@ describe("C6 draft post planner", () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
       try {
         const { out, call } = run({ scoutBudget: { reserve: async () => true }, ...extra } as never);
-        await vi.advanceTimersByTimeAsync(60);
-        expect(await out).toMatchObject({ ok: false, code: "BRAIN_UNAVAILABLE", cause: "C6_BRAIN_UNAVAILABLE" });
+        expect(await settledAfter(60, out)).toMatchObject({
+          ok: false,
+          code: "BRAIN_UNAVAILABLE",
+          cause: "C6_BRAIN_UNAVAILABLE",
+        });
         expect(call.brainState.calls).toBe(0);
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it("stops waiting for a Scout thread read that outlasts the wall", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        const thread = vi.fn<C5Scout["scout_get_thread"]["execute"]>(never);
+        const { out, call } = run({
+          question: `draft a post about bitcoin ${parent}`,
+          scout: { get_identity_summary: { execute: async () => ({}) }, scout_get_thread: { execute: thread } },
+          scoutBudget: { reserve: async () => true },
+        } as never);
+        expect(await settledAfter(60, out)).toMatchObject({
+          ok: false,
+          code: "BRAIN_UNAVAILABLE",
+          cause: "C6_BRAIN_UNAVAILABLE",
+        });
+        expect(thread).toHaveBeenCalledOnce();
+        expect(call.brainState.calls).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("charges no Scout or knowledge slot once a pre-read spent the wall", async () => {
+      let left = 1_000;
+      const reader = {
+        getJson: vi.fn<AskOptions["reader"]["getJson"]>(async () => {
+          left = 0;
+          return { status: 200, body: { name: "Alice", bio: "Builder" } };
+        }),
+      };
+      const reserve = vi.fn<(owner: string, queries: number, now?: Date) => Promise<boolean>>(async () => true);
+      const allow = vi.fn<(owner: string) => Promise<boolean>>(async () => true);
+      const search = vi.fn<(query: string, k?: number) => Promise<never>>(never);
+      const call = opts("draft a post about bitcoin");
+      const out = await runDraftPost({
+        tenant: call.tenant,
+        question: `draft a post about bitcoin ${parent}`,
+        now: TEST_NOW,
+        runId: "c6-spent-wall",
+        brain: call.brain,
+        reader,
+        scout: { get_identity_summary: { execute: never }, scout_get_thread: { execute: never } } as never,
+        scoutBudget: { reserve },
+        knowledge: { search } as never,
+        knowledgeBudget: { allow },
+        remainingMs: () => left,
+      });
+      expect(out).toMatchObject({ ok: false, code: "BRAIN_UNAVAILABLE", cause: "C6_BRAIN_UNAVAILABLE" });
+      expect(reader.getJson).toHaveBeenCalledOnce();
+      expect(reserve).not.toHaveBeenCalled();
+      expect(allow).not.toHaveBeenCalled();
+      expect(search).not.toHaveBeenCalled();
+      expect(call.brainState.calls).toBe(0);
     });
   });
 

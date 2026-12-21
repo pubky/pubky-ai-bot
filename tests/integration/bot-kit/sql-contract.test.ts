@@ -52,6 +52,67 @@ async function recordQuery(pool: pg.Pool, key: string, identity?: PersonaLedgerI
   });
 }
 
+async function insertFailedRawQuery(pool: pg.Pool, mentionKey: string) {
+  await pool.query(
+    `INSERT INTO scout_queries (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
+     VALUES ('query_graph', 'raw', 'raw', 0, FALSE, 1, FALSE, 'TIMEOUT', $1)`,
+    [mentionKey],
+  );
+}
+
+async function ageRow(pool: pg.Pool, id: string | undefined, minutes: number) {
+  await pool.query("UPDATE scout_queries SET created_at = now() - make_interval(mins => $2) WHERE id = $1", [
+    id,
+    minutes,
+  ]);
+}
+
+// The raw caps keep counting failed raw queries but drop an orphaned admission once stale.
+async function checkRawGlobalSql(pool: pg.Pool) {
+  const raw = { tool: "query_graph", mentionKey: "raw-orphan", raw: true };
+  await insertFailedRawQuery(pool, "raw-failed");
+  const orphan = await reserveScoutCall(pool, limits, raw);
+  expect(orphan.blocked).toBe(false);
+  const probe = { ...raw, mentionKey: "raw-probe" };
+  const twoRaw = { ...limits, scoutRawGlobalDaily: 2 };
+  expect(await checkScoutBudgets(pool, twoRaw, probe)).toEqual({ blocked: true, reason: "raw_global_daily_cap" });
+  await ageRow(pool, orphan.reservationId, 11);
+  expect(await checkScoutBudgets(pool, twoRaw, probe)).toEqual({ blocked: false });
+  expect(await checkScoutBudgets(pool, { ...limits, scoutRawGlobalDaily: 1 }, probe)).toEqual({
+    blocked: true,
+    reason: "raw_global_daily_cap",
+  });
+  await pool.query("DELETE FROM scout_queries WHERE mention_key IN ('raw-orphan', 'raw-failed')");
+}
+
+// Pubchi has no handled_mentions table, so only Jeb can attribute raw calls to an author.
+async function checkRawPerUserSql(pool: pg.Pool) {
+  const keys = ["raw-user-orphan", "raw-user-failed"];
+  for (const key of keys) {
+    await pool.query("INSERT INTO handled_mentions (mention_key, status, author) VALUES ($1, 'published', 'bob')", [
+      key,
+    ]);
+  }
+  const raw = { tool: "query_graph", mentionKey: keys[0], author: "bob", raw: true };
+  await insertFailedRawQuery(pool, keys[1]);
+  const orphan = await reserveScoutCall(pool, limits, raw);
+  expect(orphan.blocked).toBe(false);
+  const probe = { ...raw, mentionKey: "raw-user-probe" };
+  const twoPerUser = { ...limits, scoutRawGlobalDaily: 100, scoutRawPerUserDaily: 2 };
+  expect(await checkScoutBudgets(pool, twoPerUser, probe)).toEqual({
+    blocked: true,
+    reason: "raw_per_user_daily_cap",
+  });
+  await ageRow(pool, orphan.reservationId, 11);
+  expect(await checkScoutBudgets(pool, twoPerUser, probe)).toEqual({ blocked: false });
+  expect(await checkScoutBudgets(pool, { ...twoPerUser, scoutRawPerUserDaily: 1 }, probe)).toEqual({
+    blocked: true,
+    reason: "raw_per_user_daily_cap",
+  });
+  await pool.query("DELETE FROM scout_queries WHERE mention_key = ANY($1::text[])", [keys]);
+  await pool.query("DELETE FROM handled_mentions WHERE mention_key = ANY($1::text[])", [keys]);
+}
+
 async function checkSharedSql(pool: pg.Pool) {
   expect(await switchOn(pool, "scout")).toBe(false);
   await setSwitch(pool, "scout", true);
@@ -84,15 +145,18 @@ async function checkSharedSql(pool: pg.Pool) {
     ]);
   const elsewhere = { ...call, mentionKey: "other" };
   const oneADay = { ...limits, scoutDailyCeiling: 1 };
+  // Before any aging: an aged row can fall into the previous UTC day just after midnight.
+  expect(await checkScoutBudgets(pool, oneADay, elsewhere)).toEqual({ blocked: true, reason: "daily_scout_ceiling" });
   await age(9);
   expect(await checkScoutBudgets(pool, limits, call)).toEqual({ blocked: true, reason: "per_mention_scout_cap" });
-  expect(await checkScoutBudgets(pool, oneADay, elsewhere)).toEqual({ blocked: true, reason: "daily_scout_ceiling" });
   await age(11);
   expect(await checkScoutBudgets(pool, oneADay, elsewhere)).toEqual({ blocked: false });
   const next = await reserveScoutCall(pool, limits, call);
   expect(next.blocked).toBe(false);
   await releaseScoutCall(pool, next.reservationId!);
   await releaseScoutCall(pool, orphan.reservationId!);
+
+  await checkRawGlobalSql(pool);
 
   await recordQuery(pool, call.mentionKey);
   expect(await checkNlqDailyBudget(pool, 1, call.mentionKey)).toEqual({ blocked: true, reason: "nlq_daily_ceiling" });
@@ -363,6 +427,7 @@ describe("Bot Kit SQL on independent application migrations", () => {
     await withFreshDatabase(async (pool) => {
       await new DatabaseMigrator(pool).runMigrations();
       await checkSharedSql(pool);
+      await checkRawPerUserSql(pool);
       const {
         rows: [identity],
       } = await pool.query<PersonaLedgerIdentity>(

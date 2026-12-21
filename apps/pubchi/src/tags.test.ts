@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PHASE0_BUDGETS, PubchiAnswerV1Schema, snapshotSha256 } from "@pubky/pubchi-schemas";
 import type { Brain } from "@pubky/bot-kit/brain/types";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
 import { log } from "@pubky/bot-kit/log";
 import { runAsk, type AskNlqFn, type AskOk, type AskOutcome } from "./ask.js";
-import type { C5Nexus, C5Scout } from "./tags.js";
+import { runTagSuggestions, type C5Nexus, type C5Scout } from "./tags.js";
 import { countingBrain, testTenant, TEST_BOT, TEST_FAKE, TEST_OWNER, TEST_NOW } from "./test-helpers.js";
 
 const post = `pubky://${TEST_OWNER}/pub/social/v1/posts/0035NV17R994G`;
@@ -75,36 +75,94 @@ function expectAnswer(out: AskOutcome): asserts out is AskOk {
 
 describe("C5 tag suggestion route", () => {
   describe("under the ask wall-clock deadline", () => {
+    const WALL_MS = 60;
     const never = () => new Promise<never>(() => {});
     const shortWall = () => {
       const tenant = testTenant({ bot: TEST_BOT, budgets: { ...PHASE0_BUDGETS } });
-      Object.assign(tenant.budgets, { per_request_wall_clock_ms: 60 });
+      Object.assign(tenant.budgets, { per_request_wall_clock_ms: WALL_MS });
       return tenant;
     };
+    // A real timer can fire a few milliseconds before `performance.now` reaches the wall.
+    // One fake clock drives both, and a run that ignores the wall stays unsettled.
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    async function settledAfter<T>(ms: number, out: Promise<T>): Promise<T> {
+      let settled = false;
+      void out.finally(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(ms);
+      expect(settled).toBe(true);
+      return out;
+    }
 
     it("fails the target read when it outlasts the wall", async () => {
       const call = opts("Suggest tags for this post", { kind: "post", uri: post });
       call.reader.readPublicTargetSnapshot.mockImplementation(never);
-      const out = await runAsk({ ...call, tenant: shortWall() });
+      const out = await settledAfter(WALL_MS, runAsk({ ...call, tenant: shortWall() }));
       expect(out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE", cause: "c5_target_read" });
     });
 
     it("fails the Nexus target read when it outlasts the wall", async () => {
       const call = opts("Suggest tags for this post", { kind: "post", uri: post });
       call.nexus.post.mockImplementation(never);
-      const out = await runAsk({ ...call, tenant: shortWall() });
+      const out = await settledAfter(WALL_MS, runAsk({ ...call, tenant: shortWall() }));
       expect(out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE", cause: "c5_target_read" });
+      expect(call.nexus.post).toHaveBeenCalledOnce();
     });
 
-    it("answers without an optional source or a model call that outlasts the wall", async () => {
+    it.each(["userDetails", "userTags"] as const)(
+      "fails the Nexus %s read for a user target when it outlasts the wall",
+      async (read) => {
+        const call = opts("Suggest tags for this user", { kind: "user", uri: user });
+        call.nexus[read].mockImplementation(never);
+        const out = await settledAfter(WALL_MS, runAsk({ ...call, tenant: shortWall() }));
+        expect(out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE", cause: "c5_target_read" });
+        expect(call.nexus[read]).toHaveBeenCalledOnce();
+      },
+    );
+
+    it("answers within the wall when an optional source hangs", async () => {
       const call = opts("Suggest tags for this post", { kind: "post", uri: post });
       call.nexus.hotTags.mockImplementation(never);
       const generate = vi.spyOn(call.brain, "generate").mockImplementation(never);
-      const started = performance.now();
-      const out = await runAsk({ ...call, tenant: shortWall() });
-      expect(performance.now() - started).toBeLessThan(1_000);
+      const out = await settledAfter(WALL_MS, runAsk({ ...call, tenant: shortWall() }));
       expectAnswer(out);
-      expect(generate.mock.calls.length).toBeLessThanOrEqual(1);
+      expect(call.nexus.hotTags).toHaveBeenCalledOnce();
+      // The hanging source spent the wall, so no model call starts.
+      expect(generate).not.toHaveBeenCalled();
+    });
+
+    it("aborts a model call that outlasts the wall and still answers", async () => {
+      const call = opts("Suggest tags for this post", { kind: "post", uri: post });
+      const generate = vi.spyOn(call.brain, "generate").mockImplementation(never);
+      const out = await settledAfter(WALL_MS, runAsk({ ...call, tenant: shortWall() }));
+      expectAnswer(out);
+      expect(generate).toHaveBeenCalledOnce();
+      expect(generate.mock.calls[0]?.[0].abortSignal?.aborted).toBe(true);
+    });
+
+    it("bounds the reads by the injected ask clock, not its own wall", async () => {
+      const call = opts("Suggest tags for this post", { kind: "post", uri: post });
+      call.reader.readPublicTargetSnapshot.mockImplementation(never);
+      const out = await settledAfter(
+        0,
+        runTagSuggestions({
+          tenant: call.tenant,
+          target: { kind: "post", uri: post, author: TEST_OWNER, postId: "0035NV17R994G" },
+          nexus: call.nexus,
+          readPublicTargetSnapshot: call.reader.readPublicTargetSnapshot,
+          now: TEST_NOW,
+          runId: "c5-injected-clock",
+          remainingMs: () => 0,
+        }),
+      );
+      expect(call.tenant.budgets.per_request_wall_clock_ms).toBe(PHASE0_BUDGETS.per_request_wall_clock_ms);
+      expect(out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE", cause: "c5_target_read" });
     });
   });
 

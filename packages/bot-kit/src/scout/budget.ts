@@ -113,7 +113,10 @@ export function memoryComposedQueryBudget(
 
 export type ScoutBudgetPool = Pick<pg.Pool, "query"> & Partial<Pick<pg.Pool, "connect">>;
 
-/** Longest wait for a budget lock. A stalled holder must not queue pool connections behind it. */
+/**
+ * Longest wait for the lock in `withScoutBudgetLock`. A stalled holder must not
+ * queue pool connections behind it. `reserveScoutCall` waits without a bound.
+ */
 export const SCOUT_BUDGET_LOCK_TIMEOUT = "2s";
 const LOCK_NOT_AVAILABLE = "55P03";
 
@@ -276,7 +279,8 @@ export async function checkScoutBudgets(
   }
   if (opts.raw) {
     const g = await pool.query<{ n: string }>(
-      `SELECT count(*)::text AS n FROM scout_queries WHERE tool = 'query_graph' AND created_at >= ${UTC_DAY_START_SQL}`,
+      `SELECT count(*)::text AS n FROM scout_queries
+       WHERE tool = 'query_graph' AND created_at >= ${UTC_DAY_START_SQL} AND ${rawCountedSql("")}`,
     );
     if (Number(g.rows[0]?.n ?? 0) >= cfg.scoutRawGlobalDaily) {
       return { blocked: true, reason: "raw_global_daily_cap" };
@@ -285,7 +289,8 @@ export async function checkScoutBudgets(
       const u = await pool.query<{ n: string }>(
         `SELECT count(*)::text AS n FROM scout_queries q
          JOIN handled_mentions h ON h.mention_key = q.mention_key
-         WHERE q.tool = 'query_graph' AND h.author = $1 AND q.created_at >= ${UTC_DAY_START_SQL}`,
+         WHERE q.tool = 'query_graph' AND h.author = $1 AND q.created_at >= ${UTC_DAY_START_SQL}
+           AND ${rawCountedSql("q.")}`,
         [opts.author],
       );
       if (Number(u.rows[0]?.n ?? 0) >= cfg.scoutRawPerUserDaily) {
@@ -296,16 +301,32 @@ export async function checkScoutBudgets(
   return { blocked: false };
 }
 
-/** In-flight Scout tool-call admission row; counted by every Scout ceiling until released. */
+/**
+ * In-flight Scout tool-call admission row. The fleet daily, per-mention and
+ * persona daily ceilings count it, and the raw caps count a `query_graph` one,
+ * until it is released or older than `SCOUT_CALL_RESERVED_MAX_AGE`.
+ * `checkNlqDailyBudget` counts every row of the UTC day on the mention key and
+ * the `nlq:` prefix, this one included, whatever its age.
+ */
 export const SCOUT_CALL_RESERVED = "CALL_RESERVED";
 /**
  * A call that died before releasing leaves its admission row behind. Past this
- * age the row no longer counts; no tool call stays in flight nearly this long.
+ * age the Scout ceilings stop counting the row; no tool call stays in flight
+ * nearly this long.
  */
 export const SCOUT_CALL_RESERVED_MAX_AGE = "10 minutes";
-/** Rows a Scout ceiling counts: executed queries plus admissions still in flight. */
+/** Rows the fleet, per-mention and persona ceilings count: successful queries plus fresh admissions. */
 const COUNTED_SCOUT_CALL_SQL = `(ok = TRUE OR (error_code = '${SCOUT_CALL_RESERVED}'
          AND created_at > now() - interval '${SCOUT_CALL_RESERVED_MAX_AGE}'))`;
+
+/**
+ * Rows the raw `query_graph` caps count: every executed query, failed ones too,
+ * plus fresh admissions. `alias` qualifies the columns inside a join.
+ */
+function rawCountedSql(alias: "" | "q."): string {
+  return `(${alias}error_code IS DISTINCT FROM '${SCOUT_CALL_RESERVED}'
+         OR ${alias}created_at > now() - interval '${SCOUT_CALL_RESERVED_MAX_AGE}')`;
+}
 const SCOUT_CALL_BUDGET_LOCK = "scout_call_budget";
 
 /** Persona Scout layer; admitted in the same transaction as the fleet Scout layer. */
@@ -354,6 +375,7 @@ export async function reserveScoutCall(
   try {
     // The counts must see the preceding holder's commit, even after a lock wait.
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    // No lock_timeout here: a timed-out wait would deny a graph lookup.
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [SCOUT_CALL_BUDGET_LOCK]);
     const gate = await checkScoutBudgets(client as unknown as pg.Pool, effectiveCfg, opts);
     if (gate.blocked) {
@@ -418,7 +440,8 @@ export async function reserveScoutCall(
 /**
  * Remove the exact in-flight admission row once the call finished. The
  * upstream queries the call made are already recorded as their own rows.
- * A row this never reaches stops counting after `SCOUT_CALL_RESERVED_MAX_AGE`.
+ * A row this never reaches stops counting toward the Scout ceilings after
+ * `SCOUT_CALL_RESERVED_MAX_AGE`.
  */
 export async function releaseScoutCall(pool: Pick<pg.Pool, "query">, reservationId: string): Promise<void> {
   await pool.query(`DELETE FROM scout_queries WHERE id = $1 AND error_code = '${SCOUT_CALL_RESERVED}'`, [

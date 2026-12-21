@@ -657,6 +657,44 @@ describe("planner failure copies reach the answer", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([
+    ["a dropped connection", new Error("connection terminated")],
+    [
+      "an admin shutdown",
+      Object.assign(new Error("terminating connection due to administrator command"), { code: "57P01" }),
+    ],
+  ])("fails as upstream when the composed budget read hits %s", async (_name, error) => {
+    const scout = scoutStub();
+    const brain = scriptedBrain([
+      JSON.stringify({
+        kind: "cypher",
+        query:
+          "MATCH (u:User {id:$user})-[t:TAGGED]->(p:Post) WHERE t.indexed_at >= $since RETURN t.label AS label,count(*) AS count ORDER BY count DESC LIMIT 10",
+        params: { user: OTHER, since: SINCE },
+        rationale: "tag breakdown",
+        scope,
+      }),
+      SUMMARY,
+    ]);
+    const allow = vi.fn<(owner: string) => Promise<boolean>>(async () => {
+      throw error;
+    });
+    const out = await runAsk({
+      tenant: testTenant(),
+      body: { question: "zxqv two" },
+      now: TEST_NOW,
+      runId: "composed-budget-down",
+      nlq: queryNlq,
+      nlqOpts: nlqOpts(scout.client),
+      brain: brain.brain,
+      composedQueryBudget: { allow },
+    });
+    // A budget that could not be read is an outage, not a planner denial answered with HTTP 200.
+    expect(out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE" });
+    expect(allow).toHaveBeenCalledWith(TEST_OWNER);
+    expect(scout.calls).toHaveLength(0);
+  });
+
   it("invalid plan after repair", async () => {
     const scout = scoutStub();
     const brain = scriptedBrain(["not json", "still not json", SUMMARY]);

@@ -1,4 +1,4 @@
-import { withDeadline } from "./deadline.js";
+import { remainingAskWallMs, withDeadline } from "./deadline.js";
 import { createHash } from "node:crypto";
 import { buildUri } from "pubky-social-specs";
 import {
@@ -93,11 +93,6 @@ function screened(text: string): boolean {
 export function isDraftPostQuestion(question: string): boolean {
   const trimmed = normalizePubchiCourtesyPrefix(question.trim());
   return DRAFT_POST_COMMAND.test(trimmed) || HELP_ME_POST.test(trimmed);
-}
-
-/** Remaining ask-path wall, same formula as `ask.ts` (`started + tenant.budgets.per_request_wall_clock_ms`). */
-export function remainingAskWallMs(deadlineAt: number, now = performance.now()): number {
-  return Math.max(0, Math.floor(deadlineAt - now));
 }
 
 /** C6 brain race budget. Never shorter than the remaining answer-path wall. */
@@ -329,7 +324,8 @@ async function optionalCitations(input: {
   let truncated = false;
   if (input.knowledge && input.knowledgeBudget) {
     try {
-      const allowed = await input.knowledgeBudget.allow(input.owner);
+      // A spent wall fails the read before it starts, so it must not charge a slot.
+      const allowed = input.remainingMs() >= 1 && (await input.knowledgeBudget.allow(input.owner));
       if (allowed) {
         tools.push("knowledge");
         const knowledge = input.knowledge;
@@ -420,9 +416,11 @@ export async function runDraftPost(input: {
   const tools: string[] = [];
   const nowDate = new Date(input.now > 100_000_000_000 ? input.now : input.now * 1000);
   const scoutQueries = (questionUris.length ? 1 : 0) + 1;
+  // Reserve only while the reads can still start; a spent wall fails them unrun.
   const scoutAllowed =
     Boolean(input.scout) &&
     input.scoutBudget !== undefined &&
+    remainingWall() >= 1 &&
     (await input.scoutBudget.reserve(input.tenant.owner, scoutQueries, nowDate));
   if (scoutAllowed && input.scout) {
     try {

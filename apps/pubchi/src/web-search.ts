@@ -7,7 +7,12 @@ import { WebToolError } from "@pubky/bot-kit/web/error";
 import { kimiWebSearch, KIMI_SEARCH_API_TIMEOUT_SECONDS, KIMI_SEARCH_COST_USD } from "@pubky/bot-kit/web/kimi";
 import { MOONSHOT_BASE_URL } from "@pubky/bot-kit/brain/egress";
 import type { WebToolsConfig } from "@pubky/bot-kit/web/web-config";
-import { UTC_DAY_START_SQL } from "@pubky/bot-kit/scout/budget";
+import {
+  SCOUT_BUDGET_LOCK_TIMEOUT,
+  UTC_DAY_START_SQL,
+  withScoutBudgetLock,
+  type ScoutBudgetPool,
+} from "@pubky/bot-kit/scout/budget";
 import { hashMentionKeyForLog } from "@pubky/bot-kit/scout/tools";
 import { fetchJson } from "@pubky/bot-kit/http";
 
@@ -202,7 +207,7 @@ export const PUBCHI_WEB_GLOBAL_DAILY_CAP_DEFAULT = 500;
 export const PUBCHI_WEB_BUDGET_TOOL = "web_search";
 /** Second advisory-lock key; must be process-global, never the owner mention key. */
 export const PUBCHI_WEB_GLOBAL_LOCK_KEY = "global";
-export const PUBCHI_WEB_LOCK_TIMEOUT = "2s";
+export const PUBCHI_WEB_LOCK_TIMEOUT = SCOUT_BUDGET_LOCK_TIMEOUT;
 
 export function memoryPubchiWebBudget(
   opts: {
@@ -243,68 +248,36 @@ export function memoryPubchiWebBudget(
 }
 
 export function postgresPubchiWebBudget(
-  pool: {
-    query: (sql: string, values?: unknown[]) => Promise<{ rows: Array<{ n?: string; id?: string }> }>;
-    connect?: () => Promise<{
-      query: (sql: string, values?: unknown[]) => Promise<{ rows: Array<{ n?: string; id?: string }> }>;
-      release(destroy?: boolean): void;
-    }>;
-  },
+  pool: ScoutBudgetPool,
   opts: { ownerDailyCap?: number; globalDailyCap?: number } = {},
 ): PubchiWebBudget {
   const ownerDailyCap = opts.ownerDailyCap ?? PUBCHI_WEB_OWNER_DAILY_CAP_DEFAULT;
   const globalDailyCap = opts.globalDailyCap ?? PUBCHI_WEB_GLOBAL_DAILY_CAP_DEFAULT;
   return {
     async allow(owner) {
-      // Fail-closed: without a transaction the global ceiling cannot be serialized
-      // across owners. Admitting unlocked would over-admit.
-      if (!pool.connect) return false;
       const key = ownerBudgetKey(owner);
-      let client: {
-        query: (sql: string, values?: unknown[]) => Promise<{ rows: Array<{ n?: string; id?: string }> }>;
-        release(destroy?: boolean): void;
-      };
       try {
-        client = await pool.connect();
+        // Without a transaction the helper denies: an unlocked count would over-admit across owners.
+        return await withScoutBudgetLock(pool, PUBCHI_WEB_BUDGET_TOOL, PUBCHI_WEB_GLOBAL_LOCK_KEY, async (client) => {
+          const reserved = await client.query(
+            `INSERT INTO scout_queries (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
+             SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
+             WHERE (
+               SELECT count(*) FROM scout_queries
+               WHERE tool = $1 AND mention_key = $3 AND created_at >= ${UTC_DAY_START_SQL}
+             ) < $4
+             AND (
+               SELECT count(*) FROM scout_queries
+               WHERE tool = $1 AND created_at >= ${UTC_DAY_START_SQL}
+             ) < $5
+             RETURNING id`,
+            [PUBCHI_WEB_BUDGET_TOOL, "budget-reservation", key, ownerDailyCap, globalDailyCap],
+          );
+          return reserved.rows.length === 1;
+        });
       } catch {
+        // Fail closed: any connection or statement error denies the call.
         return false;
-      }
-      let discard = false;
-      try {
-        // The count must see the preceding holder's commit, even after a lock wait.
-        await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-        await client.query(`SET LOCAL lock_timeout = '${PUBCHI_WEB_LOCK_TIMEOUT}'`);
-        await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [
-          PUBCHI_WEB_BUDGET_TOOL,
-          PUBCHI_WEB_GLOBAL_LOCK_KEY,
-        ]);
-        const reserved = await client.query(
-          `INSERT INTO scout_queries (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
-           SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
-           WHERE (
-             SELECT count(*) FROM scout_queries
-             WHERE tool = $1 AND mention_key = $3 AND created_at >= ${UTC_DAY_START_SQL}
-           ) < $4
-           AND (
-             SELECT count(*) FROM scout_queries
-             WHERE tool = $1 AND created_at >= ${UTC_DAY_START_SQL}
-           ) < $5
-           RETURNING id`,
-          [PUBCHI_WEB_BUDGET_TOOL, "budget-reservation", key, ownerDailyCap, globalDailyCap],
-        );
-        const allowed = reserved.rows.length === 1;
-        await client.query("COMMIT");
-        return allowed;
-      } catch {
-        try {
-          await client.query("ROLLBACK");
-        } catch {
-          // Deny stands; the original reservation failure remains authoritative.
-          discard = true;
-        }
-        return false;
-      } finally {
-        client.release(discard);
       }
     },
   };

@@ -1,4 +1,4 @@
-import { withDeadline } from "./deadline.js";
+import { remainingAskWallMs, withDeadline } from "./deadline.js";
 import { createHash } from "node:crypto";
 import {
   parsePubchiAnswerV1,
@@ -201,7 +201,7 @@ export async function runTagSuggestions(input: {
   const started = performance.now();
   // Reads and the model call share the ask wall, same formula as `ask.ts`.
   const deadlineAt = started + input.tenant.budgets.per_request_wall_clock_ms;
-  const remainingWall = () => input.remainingMs?.() ?? Math.max(0, deadlineAt - performance.now());
+  const remainingWall = () => input.remainingMs?.() ?? remainingAskWallMs(deadlineAt);
   const { target, nexus } = input;
   let post: PostView | null = null;
   let user: UserDetails | null = null;
