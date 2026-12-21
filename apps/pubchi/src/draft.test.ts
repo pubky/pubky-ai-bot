@@ -278,9 +278,17 @@ describe("C6 draft post planner", () => {
       ["knowledge", { knowledge: { search: never }, knowledgeBudget: { allow: async () => true } }],
       ["web", { webSearch: { search: never }, tenant: webTenant() }],
     ])("stops waiting for a %s read that outlasts the wall", async (_name, extra) => {
-      const { out, call } = run({ scoutBudget: { reserve: async () => true }, ...extra } as never);
-      expect(await out).toMatchObject({ ok: false, code: "BRAIN_UNAVAILABLE", cause: "C6_BRAIN_UNAVAILABLE" });
-      expect(call.brainState.calls).toBe(0);
+      // A real timer can fire a few milliseconds before `performance.now` reaches the wall,
+      // which leaves the instant test brain time to answer. One fake clock drives both.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        const { out, call } = run({ scoutBudget: { reserve: async () => true }, ...extra } as never);
+        await vi.advanceTimersByTimeAsync(60);
+        expect(await out).toMatchObject({ ok: false, code: "BRAIN_UNAVAILABLE", cause: "C6_BRAIN_UNAVAILABLE" });
+        expect(call.brainState.calls).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 
