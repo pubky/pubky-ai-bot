@@ -38,9 +38,10 @@ guard.
 
 ## Budgets
 
-`memoryComposedQueryBudget` and `postgresComposedQueryBudget` count successful
-`composed_cypher` rows in `scout_queries`: 60 per owner per UTC day and 2,000
-globally per UTC day. `ScoutCallMeter` caps a request at 10 calls and 20,000
+`memoryComposedQueryBudget` and `postgresComposedQueryBudget` charge one slot
+per admitted `composed_cypher` query, whether it then succeeds, fails or is
+cancelled: 60 per owner per UTC day and 2,000 globally per UTC day. The
+Postgres budget counts its `BUDGET_RESERVED` rows in `scout_queries`. `ScoutCallMeter` caps a request at 10 calls and 20,000
 cumulative Scout milliseconds.
 
 ## Telemetry and server enforcement

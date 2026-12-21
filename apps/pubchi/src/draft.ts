@@ -267,6 +267,7 @@ function profileSnippet(body: Record<string, unknown>): string {
 async function fetchOwnerProfile(
   reader: PublicHomeserverReader | undefined,
   owner: string,
+  remainingMs: number,
 ): Promise<{ uri: string; body: Record<string, unknown> } | { error: DraftAskOutcome }> {
   const uri = buildUri(owner, "user");
   if (!reader) {
@@ -281,7 +282,7 @@ async function fetchOwnerProfile(
     };
   }
   try {
-    const fetched = await reader.getJson(uri);
+    const fetched = await withDeadline(remainingMs, () => reader.getJson(uri));
     if (
       fetched.status !== 200 ||
       fetched.body === null ||
@@ -320,6 +321,7 @@ async function optionalCitations(input: {
   knowledge?: RemoteKnowledgeClient;
   knowledgeBudget?: { allow(owner: string): Promise<boolean> };
   webSearch?: { search(query: string, k?: number): Promise<unknown> };
+  remainingMs: () => number;
 }): Promise<{ citations: PubchiCitation[]; tools: string[]; truncated: boolean; allowedUrls: Set<string> }> {
   const citations: PubchiCitation[] = [];
   const tools: string[] = [];
@@ -330,7 +332,8 @@ async function optionalCitations(input: {
       const allowed = await input.knowledgeBudget.allow(input.owner);
       if (allowed) {
         tools.push("knowledge");
-        const payload = await input.knowledge.search(input.topic, 3);
+        const knowledge = input.knowledge;
+        const payload = await withDeadline(input.remainingMs(), () => knowledge.search(input.topic, 3));
         for (const chunk of payload.chunks.slice(0, 3)) {
           if (!chunk.url.startsWith("https://")) continue;
           const snippet = screenText(codePointSlice(chunk.snippet, 240), "c6_knowledge");
@@ -353,7 +356,10 @@ async function optionalCitations(input: {
   if (input.webSearch && input.tenant.budgets.per_tenant_web_calls > 0) {
     try {
       tools.push("web");
-      const payload = await input.webSearch.search(screenText(input.topic, "c6_web_query"), 3);
+      const webSearch = input.webSearch;
+      const payload = await withDeadline(input.remainingMs(), () =>
+        webSearch.search(screenText(input.topic, "c6_web_query"), 3),
+      );
       const results =
         payload &&
         typeof payload === "object" &&
@@ -403,7 +409,8 @@ export async function runDraftPost(input: {
   if (!input.brain) {
     return { ok: false, code: "BRAIN_UNAVAILABLE", stage: "upstream", cause: "C6_BRAIN_REQUIRED", settlementTokens: 1 };
   }
-  const profile = await fetchOwnerProfile(input.reader, input.tenant.owner);
+  // Every pre-read shares the ask wall; one that outlasts it degrades like a failed read.
+  const profile = await fetchOwnerProfile(input.reader, input.tenant.owner, remainingWall());
   if ("error" in profile) return profile.error;
 
   const questionUris = extractPostUris(input.question);
@@ -419,10 +426,13 @@ export async function runDraftPost(input: {
     (await input.scoutBudget.reserve(input.tenant.owner, scoutQueries, nowDate));
   if (scoutAllowed && input.scout) {
     try {
-      await input.scout.get_identity_summary.execute({
-        pubky: input.tenant.owner,
-        time_range: { until: nowDate.getTime() },
-      });
+      const scout = input.scout;
+      await withDeadline(remainingWall(), () =>
+        scout.get_identity_summary.execute({
+          pubky: input.tenant.owner,
+          time_range: { until: nowDate.getTime() },
+        }),
+      );
       ownerInGraph = true;
       tools.push("scout");
     } catch {
@@ -430,7 +440,9 @@ export async function runDraftPost(input: {
     }
     if (questionUris[0]) {
       try {
-        const thread = await input.scout.scout_get_thread.execute({ uri: questionUris[0], depth: 2 });
+        const scout = input.scout;
+        const uri = questionUris[0];
+        const thread = await withDeadline(remainingWall(), () => scout.scout_get_thread.execute({ uri, depth: 2 }));
         for (const uri of urisFromThread(thread)) graphUris.add(uri);
       } catch {
         droppedParent = true;
@@ -448,6 +460,7 @@ export async function runDraftPost(input: {
     knowledge: input.knowledge,
     knowledgeBudget: input.knowledgeBudget,
     webSearch: input.webSearch,
+    remainingMs: remainingWall,
   });
   const brain = input.brain;
   const brainMs = c6BrainDeadlineMs(remainingWall());

@@ -15,6 +15,9 @@ SELECT format('CREATE ROLE pubchi_runtime LOGIN NOINHERIT PASSWORD %L', :'runtim
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pubchi_runtime')
 \gexec
 
+-- An existing volume keeps its role; only the attribute is normalized.
+ALTER ROLE pubchi_runtime NOINHERIT;
+
 DO $$
 BEGIN
   IF EXISTS (SELECT FROM pg_roles WHERE rolname = 'pubchi_runtime'
@@ -22,9 +25,16 @@ BEGIN
      OR EXISTS (SELECT FROM pg_auth_members WHERE member = 'pubchi_runtime'::regrole) THEN
     RAISE EXCEPTION 'Expected an unprivileged pubchi_runtime login';
   END IF;
+  -- Grants cannot contain a role that owns the database or anything in it.
+  IF EXISTS (SELECT FROM pg_shdepend d JOIN pg_database db ON db.datname = current_database()
+             WHERE d.refclassid = 'pg_authid'::regclass AND d.refobjid = 'pubchi_runtime'::regrole
+               AND d.deptype = 'o'
+               AND (d.dbid = db.oid OR (d.classid = 'pg_database'::regclass AND d.objid = db.oid))) THEN
+    RAISE EXCEPTION 'pubchi_runtime must not own the pubchi database or any object in it';
+  END IF;
 END $$;
 
-REVOKE CONNECT, TEMP ON DATABASE pubchi FROM PUBLIC;
+REVOKE ALL ON DATABASE pubchi FROM PUBLIC;
 REVOKE ALL ON DATABASE pubchi FROM pubchi_runtime;
 GRANT CONNECT ON DATABASE pubchi TO pubchi_runtime;
 \ir bootstrap-pubchi-grants.sql

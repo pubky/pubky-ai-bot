@@ -28,7 +28,8 @@ describe("Pubchi knowledge retrieval budget", () => {
     const budget = postgresPubchiKnowledgeBudget({ query: unexpectedPoolQuery, connect: async () => client });
     expect(await budget.allow("owner-a")).toBe(true);
     expect(query.mock.calls).toEqual([
-      [expect.stringContaining("BEGIN")],
+      ["BEGIN ISOLATION LEVEL READ COMMITTED"],
+      [expect.stringContaining("lock_timeout")],
       [expect.stringContaining("pg_advisory_xact_lock"), ["knowledge_search", "pubchi:owner-a"]],
       [
         expect.stringContaining("INSERT INTO scout_queries"),

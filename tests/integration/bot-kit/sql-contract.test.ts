@@ -1,6 +1,6 @@
-import type pg from "pg";
+import pg from "pg";
 import { describe, expect, it, vi } from "vitest";
-import { setSwitch, switchOn } from "@pubky/bot-kit/queue/switch-store";
+import { killSwitchOn, setSwitch, switchOn } from "@pubky/bot-kit/queue/switch-store";
 import { ScoutClient } from "@pubky/bot-kit/scout/client";
 import {
   checkNlqDailyBudget,
@@ -9,13 +9,21 @@ import {
   postgresComposedQueryBudget,
   releaseScoutCall,
   reserveScoutCall,
+  resetScoutBreakerForTests,
 } from "@pubky/bot-kit/scout/budget";
+import { createScoutTools } from "@pubky/bot-kit/scout/tools";
+import { startScoutStub } from "../../../apps/jeb/src/scout/stub.js";
 import { finalizeWebCall, reserveWebCall } from "@pubky/bot-kit/web/budget";
+import { insertWebQuery } from "@pubky/bot-kit/web/web-store";
+import { ScoutWriteCanary } from "@pubky/bot-kit/scout/canary";
+import { KnowledgeStore } from "@pubky/bot-kit/knowledge/store";
+import { LOCAL_EMBED_DIM, LOCAL_EMBED_MODEL } from "@pubky/bot-kit/knowledge/types";
 import type { PersonaLedgerIdentity } from "@pubky/bot-kit/policy/persona-ledger";
 import { DatabaseMigrator } from "../../../apps/jeb/src/infrastructure/database/migrator.js";
 import { PubchiMigrator } from "../../../apps/pubchi/src/infrastructure/database/pubchi-migrator.js";
 import { C5_SCOUT_BUDGET, COMPOSED_QUERY_BUDGET } from "../../../apps/pubchi/src/env.js";
 import { postgresPubchiKnowledgeBudget } from "../../../apps/pubchi/src/knowledge-budget.js";
+import { postgresPubchiWebBudget } from "../../../apps/pubchi/src/web-search.js";
 import { withFreshDatabase } from "../../helpers/fresh-database.js";
 
 const limits = {
@@ -50,12 +58,42 @@ async function checkSharedSql(pool: pg.Pool) {
   expect(await switchOn(pool, "scout")).toBe(true);
   await setSwitch(pool, "scout", false);
 
+  // The global switch drives every named switch and the legacy row.
+  expect(await killSwitchOn(pool)).toBe(false);
+  await setSwitch(pool, "global", true);
+  expect(await killSwitchOn(pool)).toBe(true);
+  expect(await switchOn(pool, "scout")).toBe(true);
+  await setSwitch(pool, "global", false);
+  expect(await killSwitchOn(pool)).toBe(false);
+  expect(await switchOn(pool, "scout")).toBe(false);
+
   const call = { tool: "search_posts", mentionKey: "contract", raw: false };
   const reservation = await reserveScoutCall(pool, limits, call);
   expect(reservation.blocked).toBe(false);
   expect(await checkScoutBudgets(pool, limits, call)).toEqual({ blocked: true, reason: "per_mention_scout_cap" });
   await releaseScoutCall(pool, reservation.reservationId!);
   expect(await checkScoutBudgets(pool, limits, call)).toEqual({ blocked: false });
+
+  // A call that died before releasing keeps its row. It stops counting once stale.
+  const orphan = await reserveScoutCall(pool, limits, call);
+  expect(await reserveScoutCall(pool, limits, call)).toEqual({ blocked: true, reason: "per_mention_scout_cap" });
+  const age = (minutes: number) =>
+    pool.query("UPDATE scout_queries SET created_at = now() - make_interval(mins => $2) WHERE id = $1", [
+      orphan.reservationId,
+      minutes,
+    ]);
+  const elsewhere = { ...call, mentionKey: "other" };
+  const oneADay = { ...limits, scoutDailyCeiling: 1 };
+  await age(9);
+  expect(await checkScoutBudgets(pool, limits, call)).toEqual({ blocked: true, reason: "per_mention_scout_cap" });
+  expect(await checkScoutBudgets(pool, oneADay, elsewhere)).toEqual({ blocked: true, reason: "daily_scout_ceiling" });
+  await age(11);
+  expect(await checkScoutBudgets(pool, oneADay, elsewhere)).toEqual({ blocked: false });
+  const next = await reserveScoutCall(pool, limits, call);
+  expect(next.blocked).toBe(false);
+  await releaseScoutCall(pool, next.reservationId!);
+  await releaseScoutCall(pool, orphan.reservationId!);
+
   await recordQuery(pool, call.mentionKey);
   expect(await checkNlqDailyBudget(pool, 1, call.mentionKey)).toEqual({ blocked: true, reason: "nlq_daily_ceiling" });
 }
@@ -137,6 +175,144 @@ describe("Bot Kit SQL on independent application migrations", () => {
     });
   });
 
+  it("charges one composed slot per admission whatever happens to the query", async () => {
+    const scout = await startScoutStub([
+      { match: (cypher) => cypher.includes("$fail"), status: 500, body: { error: "INTERNAL_ERROR", message: "down" } },
+      { status: 200, body: { results: [{ id: "alice" }], count: 1, truncated: false } },
+    ]);
+    try {
+      await withFreshDatabase(async (pool) => {
+        await new PubchiMigrator(pool).runMigrations();
+        const cfg = {
+          ...limits,
+          scoutUrl: scout.url,
+          scoutTimeoutMs: 2_000,
+          scoutLimitMax: 10,
+          scoutEnabled: true,
+          scoutRawEnabled: true,
+          scoutProfilePropMax: 3,
+          scoutClaimantCap: 5,
+        };
+        const { query_graph: graph } = createScoutTools({
+          cfg,
+          pool,
+          client: new ScoutClient(cfg, pool),
+          mentionKey: COMPOSED_QUERY_BUDGET.ownerKey("alice"),
+          persistent: true,
+          storeSwitchOn: async () => false,
+        });
+        const alice = postgresComposedQueryBudget(pool, { ...COMPOSED_QUERY_BUDGET, ownerDailyCap: 5 });
+        const everyone = postgresComposedQueryBudget(pool, { ...COMPOSED_QUERY_BUDGET, globalDailyCap: 6 });
+
+        expect(await alice.allow("alice")).toBe(true);
+        expect(
+          await graph.executeComposed({ cypher: "MATCH (u:User {id: $id}) RETURN u.id LIMIT 1", params: { id: "a" } }),
+        ).toMatchObject({ count: 1 });
+        expect(await alice.allow("alice")).toBe(true);
+        expect(await graph.executeComposed({ cypher: "MATCH (n) DETACH DELETE n LIMIT 1" })).toMatchObject({
+          error: "QUERY_REJECTED",
+        });
+        expect(await alice.allow("alice")).toBe(true);
+        expect(
+          await graph.executeComposed({
+            cypher: "MATCH (u:User {id: $fail}) RETURN u.id LIMIT 1",
+            params: { fail: "a" },
+          }),
+        ).toMatchObject({ error: "INTERNAL_ERROR" });
+        // Cancelled after admission: nothing runs.
+        expect(await alice.allow("alice")).toBe(true);
+
+        const ledger = await pool.query(
+          `SELECT ok, error_code, count(*)::int AS n FROM scout_queries
+           WHERE tool = 'composed_cypher' AND mention_key = 'pubchi:alice' GROUP BY ok, error_code ORDER BY error_code`,
+        );
+        expect(ledger.rows).toEqual([
+          { ok: false, error_code: "BUDGET_RESERVED", n: 4 },
+          { ok: false, error_code: "INTERNAL_ERROR", n: 1 },
+          { ok: true, error_code: null, n: 1 },
+        ]);
+        expect(await alice.allow("alice")).toBe(true);
+        expect(await alice.allow("alice")).toBe(false);
+        expect(await everyone.allow("bob")).toBe(true);
+        expect(await everyone.allow("bob")).toBe(false);
+      });
+    } finally {
+      resetScoutBreakerForTests();
+      await new Promise<void>((resolve) => scout.server.close(() => resolve()));
+    }
+  });
+
+  it.each(["repeatable read", "serializable"])(
+    "admits one caller for the last slot when sessions default to %s",
+    async (isolation) => {
+      await withFreshDatabase(async (admin) => {
+        await new PubchiMigrator(admin).runMigrations();
+        const pool = new pg.Pool({
+          ...admin.options,
+          options: `-c default_transaction_isolation=${isolation.replace(" ", "\\ ")}`,
+        });
+        try {
+          const shown = await pool.query("SHOW default_transaction_isolation");
+          expect(shown.rows).toEqual([{ default_transaction_isolation: isolation }]);
+          const c5 = postgresC5ScoutBudget(pool, { ...C5_SCOUT_BUDGET, ownerDailyCap: 1 });
+          const call = { tool: "search_posts", mentionKey: "last-slot", raw: false };
+          const budgets = [
+            postgresPubchiKnowledgeBudget(pool, { ownerDailyCap: 1 }),
+            postgresComposedQueryBudget(pool, { ...COMPOSED_QUERY_BUDGET, globalDailyCap: 1 }),
+            postgresPubchiWebBudget(pool, { globalDailyCap: 1 }),
+            { allow: (owner: string) => c5.reserve(owner, 1) },
+            { allow: async () => !(await reserveScoutCall(pool, limits, call)).blocked },
+          ];
+          for (const budget of budgets) await raceLastSlot(pool, budget, ["alice", "alice"]);
+        } finally {
+          await pool.end();
+        }
+      });
+    },
+  );
+
+  it("admits nothing and writes nothing when a cap is zero", async () => {
+    await withFreshDatabase(async (pool) => {
+      await new PubchiMigrator(pool).runMigrations();
+      const c5 = postgresC5ScoutBudget(pool, { ...C5_SCOUT_BUDGET, ownerDailyCap: 0 });
+      expect(await c5.reserve("alice", 1)).toBe(false);
+      for (const budget of [
+        postgresPubchiKnowledgeBudget(pool, { ownerDailyCap: 0 }),
+        postgresComposedQueryBudget(pool, { ...COMPOSED_QUERY_BUDGET, ownerDailyCap: 0 }),
+        postgresComposedQueryBudget(pool, { ...COMPOSED_QUERY_BUDGET, globalDailyCap: 0 }),
+        postgresPubchiWebBudget(pool, { ownerDailyCap: 0 }),
+        postgresPubchiWebBudget(pool, { globalDailyCap: 0 }),
+      ]) {
+        expect(await budget.allow("alice")).toBe(false);
+      }
+      expect((await pool.query("SELECT id FROM scout_queries")).rows).toEqual([]);
+    });
+  });
+
+  it("denies a composed query instead of queueing behind a held global lock", async () => {
+    await withFreshDatabase(async (pool) => {
+      await new PubchiMigrator(pool).runMigrations();
+      const budget = postgresComposedQueryBudget(pool, COMPOSED_QUERY_BUDGET);
+      const holder = await pool.connect();
+      try {
+        await holder.query("BEGIN");
+        await holder.query("SELECT pg_advisory_xact_lock(hashtext('composed_cypher'), hashtext('global'))");
+        const started = Date.now();
+        expect(await budget.allow("alice")).toBe(false);
+        expect(Date.now() - started).toBeGreaterThanOrEqual(1_000);
+        expect(pool.idleCount).toBe(pool.totalCount - 1);
+      } finally {
+        try {
+          await holder.query("ROLLBACK");
+        } finally {
+          holder.release();
+        }
+      }
+      expect((await pool.query("SELECT id FROM scout_queries")).rows).toEqual([]);
+      expect(await budget.allow("alice")).toBe(true);
+    });
+  });
+
   it("releases the transaction and leaves the slot available after a reservation fails", async () => {
     await withFreshDatabase(async (pool) => {
       await new PubchiMigrator(pool).runMigrations();
@@ -201,6 +377,19 @@ describe("Bot Kit SQL on independent application migrations", () => {
         persona,
       });
       expect(reservation.blocked).toBe(false);
+      // The shared check left one executed row on this persona, so one admission fills the ceiling of two.
+      const second = { tool: "search_posts", mentionKey: "persona-2", raw: false, persona };
+      expect(await reserveScoutCall(pool, limits, second)).toEqual({
+        blocked: true,
+        reason: "persona_daily_scout_ceiling",
+      });
+      // The persona ceiling drops a stale admission too.
+      await pool.query("UPDATE scout_queries SET created_at = now() - interval '11 minutes' WHERE id = $1", [
+        reservation.reservationId,
+      ]);
+      const afterStale = await reserveScoutCall(pool, limits, second);
+      expect(afterStale.blocked).toBe(false);
+      await releaseScoutCall(pool, afterStale.reservationId!);
       await releaseScoutCall(pool, reservation.reservationId!);
       await recordQuery(pool, "persona", identity);
       const web = await reserveWebCall(
@@ -221,5 +410,90 @@ describe("Bot Kit SQL on independent application migrations", () => {
       );
       expect(result.rows).toEqual([{ persona_version: identity.version }, { persona_version: identity.version }]);
     });
+  });
+  it("runs the web audit, canary and knowledge SQL on the Jeb tables", async () => {
+    const scout = await startScoutStub([
+      {
+        match: (cypher) => cypher.includes("MATCH (n:JebCanary)"),
+        status: 200,
+        body: { results: [{ c: 0 }], count: 1, truncated: false },
+      },
+      { status: 400, body: { error: "READ_ONLY", message: "writes disabled" } },
+    ]);
+    try {
+      await withFreshDatabase(async (pool) => {
+        await new DatabaseMigrator(pool).runMigrations();
+
+        await insertWebQuery(pool, { provider: "brave", queryHash: "hash", ok: true, sourcesCount: 2, durationMs: 3 });
+        const web = await pool.query("SELECT provider, ok, sources_count, mention_key FROM web_queries");
+        expect(web.rows).toEqual([{ provider: "brave", ok: true, sources_count: 2, mention_key: null }]);
+
+        const canary = new ScoutWriteCanary(
+          {
+            scoutUrl: scout.url,
+            scoutTimeoutMs: 2_000,
+            scoutSchemaRefreshMs: 21_600_000,
+            skipSchemaRefresh: true,
+            scoutCanaryUnknownThreshold: 3,
+          },
+          pool,
+          async () => {
+            throw new Error("the switch must not flip on a pass");
+          },
+        );
+        expect((await canary.run()).outcome).toBe("pass");
+        const runs = await pool.query("SELECT outcome, accepted_probe, switch_flipped FROM scout_canary");
+        expect(runs.rows).toEqual([{ outcome: "pass", accepted_probe: null, switch_flipped: false }]);
+
+        const store = new KnowledgeStore(pool);
+        const embedding = Array.from({ length: LOCAL_EMBED_DIM }, (_, index) => (index === 0 ? 1 : 0));
+        await store.upsertSource(
+          {
+            id: "contract-docs",
+            product: "pubky",
+            component: "core",
+            kind: "http",
+            location: "https://example.com/docs",
+            include: [],
+            exclude: [],
+            status: "canonical",
+            audience: "developer",
+            confidentiality: "public",
+            owner: "contract",
+          },
+          LOCAL_EMBED_MODEL,
+          LOCAL_EMBED_DIM,
+        );
+        const sourceUrl = "https://example.com/docs/guide";
+        await store.replaceDocument(
+          { sourceId: "contract-docs", path: "guide.md", sourceUrl, version: "1", contentHash: "h1" },
+          [{ content: "Homeservers store public Pubky data.", ordinal: 0, hash: "c1", embedding, metadata: {} }],
+        );
+        expect(await store.getDocumentHash("contract-docs", "guide.md")).toBe("h1");
+        const found = await store.hybridSearch({
+          query: "homeservers",
+          queryEmbedding: embedding,
+          confidentiality: "public",
+          statuses: ["canonical"],
+          historical: false,
+          k: 3,
+          perSourceCap: 2,
+        });
+        expect(found.chunks).toMatchObject([{ source_id: "contract-docs", source_url: sourceUrl }]);
+        await store.recordAnswerEvidence("contract", [
+          { chunkId: found.chunks[0]!.id, score: 1, sourceUrl, product: "pubky", status: "canonical" },
+        ]);
+        await store.recordRefusal("contract-docs", "secret.md", "env_secret");
+        const evidence = await pool.query("SELECT mention_key FROM knowledge_answer_evidence");
+        expect(evidence.rows).toEqual([{ mention_key: "contract" }]);
+        const refusals = await pool.query("SELECT path, rule FROM knowledge_refusals");
+        expect(refusals.rows).toEqual([{ path: "secret.md", rule: "env_secret" }]);
+        expect(await store.deleteMissingDocuments("contract-docs", [])).toBe(1);
+        expect(await store.deleteSource("contract-docs")).toBe(0);
+      });
+    } finally {
+      resetScoutBreakerForTests();
+      await new Promise<void>((resolve) => scout.server.close(() => resolve()));
+    }
   });
 });

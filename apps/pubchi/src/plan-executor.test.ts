@@ -252,6 +252,41 @@ describe("typed plan executor", () => {
     expect(result.message).toBe("I couldn't make a safe read-only query for that request. I did not run it.");
   });
 
+  it("separates a spent composed budget from a budget that could not be read", async () => {
+    const run = (allow: () => Promise<boolean>) =>
+      executeConversationalPlan({
+        owner: firstUser,
+        nowMs: scope.window.until_ms,
+        meter: meter(),
+        composedCypherEnabled: true,
+        composedQueryBudget: { allow },
+        tools: {},
+        plan: {
+          kind: "cypher",
+          query: "MATCH (u:User {id:$owner}) RETURN u.id LIMIT 1",
+          params: {},
+          rationale: "test",
+          scope,
+        },
+      });
+    expect(await run(async () => false)).toMatchObject({
+      failureCode: "COMPOSER_COST",
+      message: "That graph question is too broad to run safely. Choose a smaller window, fewer hops, or one metric.",
+    });
+    // No copy: the service maps a bare failure code to an upstream failure.
+    const failed = await run(async () => {
+      throw new Error("connection terminated");
+    });
+    expect(failed).toMatchObject({ kind: "cypher", complete: false, results: [], failureCode: "upstream_error" });
+    expect(failed.message).toBeUndefined();
+    // A database error keeps its SQLSTATE as the code and still carries no copy.
+    const refused = await run(async () => {
+      throw Object.assign(new Error("terminating connection due to administrator command"), { code: "57P01" });
+    });
+    expect(refused).toMatchObject({ complete: false, results: [], failureCode: "57P01" });
+    expect(refused.message).toBeUndefined();
+  });
+
   it("derives scope from executed parameters, not from the model's plan label", async () => {
     const executedSince = scope.window.until_ms - 30 * 24 * 60 * 60 * 1000;
     const result = await executeConversationalPlan({

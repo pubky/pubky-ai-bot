@@ -3,6 +3,15 @@ import { redactSecrets } from "./secret-scrub.js";
 
 /** Per-string-field cap applied to tool results before they re-enter the model context. */
 export const TOOL_RESULT_STRING_CAP = 10_000;
+/**
+ * How far past the cap screening reads, so a secret or instruction of up to this
+ * many characters that the cap would split is still seen whole. Longer spans
+ * (a split hex key padded with separators, a mnemonic with long gaps) can still
+ * be cut. Screening the whole string is not an option: the detector's patterns
+ * are quadratic on long runs of one character.
+ */
+export const TOOL_RESULT_SCREEN_LOOKAHEAD = 512;
+const TRUNCATED_SUFFIX = "...[truncated]";
 /** Total serialized JSON cap for one tool result (after per-string screening). */
 export const TOOL_RESULT_TOTAL_CAP = 24_000;
 export const TOOL_RESULT_TOTAL_TRUNCATION_MARKER = "[truncated: tool result exceeded cap]";
@@ -21,11 +30,11 @@ export interface ScreenedResult {
 
 /**
  * Screens an untrusted tool result before it is handed back to the model.
- * Every string field is capped at `cap` chars, run through the injection
- * detector (detected instruction patterns are replaced with the sanitized
- * form), and run through the secret scrubber (secret-shaped spans are
- * replaced with "[redacted]") so a poisoned post/page cannot smuggle a fake
- * key into context. Each detection is returned as a flag so the caller can
+ * Every string field is run through the injection detector (detected
+ * instruction patterns are replaced with the sanitized form) and the secret
+ * scrubber (secret-shaped spans are replaced with "[redacted]"), then capped
+ * at `cap` chars, so a poisoned post/page cannot smuggle a fake key into
+ * context. Each detection is returned as a flag so the caller can
  * record it in the evidence bundle. Tool output is data, never instructions.
  */
 export function screenToolResult(
@@ -39,12 +48,11 @@ export function screenToolResult(
 
   const walk = (v: unknown, path: string): unknown => {
     if (typeof v === "string") {
-      let s = v;
-      let truncated = false;
-      if (s.length > cap) {
-        s = `${s.slice(0, cap)}...[truncated]`;
-        truncated = true;
-      }
+      const truncated = v.length > cap;
+      // Screen first, cut after. A cut made first can leave the head of a token
+      // on the kept side, where no rule matches it any more.
+      let s = truncated ? v.slice(0, cap + TOOL_RESULT_SCREEN_LOOKAHEAD) : v;
+      const windowCut = s.length < v.length;
       const d = detector.detect(s, undefined, { sanitize: opts?.sanitize ?? true });
       const patterns = [...d.patterns];
       if (d.detected) s = d.sanitized;
@@ -52,6 +60,14 @@ export function screenToolResult(
       if (redacted.hits.length) {
         s = redacted.text;
         patterns.push(...redacted.hits.map((h) => `secret:${h.rule}`));
+      }
+      if (truncated) {
+        // The window, and the detector's own cap on what it sanitizes, can each
+        // split a token. Its head is then within the last lookahead characters.
+        const body = s.endsWith(TRUNCATED_SUFFIX) ? s.slice(0, -TRUNCATED_SUFFIX.length) : s;
+        const splitTail = windowCut || body.length < s.length;
+        const keep = splitTail ? Math.min(cap, body.length - TOOL_RESULT_SCREEN_LOOKAHEAD) : cap;
+        s = `${body.slice(0, Math.max(0, keep))}${TRUNCATED_SUFFIX}`;
       }
       if (patterns.length || truncated) {
         flags.push({ tool, path, patterns, truncated });
@@ -72,7 +88,7 @@ export function screenToolResult(
   return capSerializedSize(walk(value, ""), flags, TOOL_RESULT_TOTAL_CAP);
 }
 
-function truncateArraysStructurally(value: unknown, cap: number): unknown | null {
+function truncateArraysStructurally(value: unknown, cap: number): unknown {
   if (Array.isArray(value)) {
     const out: unknown[] = [];
     for (const item of value) {
@@ -88,7 +104,11 @@ function truncateArraysStructurally(value: unknown, cap: number): unknown | null
   const arrayKeys = Object.keys(record).filter((k) => Array.isArray(record[k]) && (record[k] as unknown[]).length > 0);
   if (arrayKeys.length === 0) return null;
 
-  const clone: Record<string, unknown> = { ...record, truncated: true, truncation_note: TOOL_RESULT_TOTAL_TRUNCATION_MARKER };
+  const clone: Record<string, unknown> = {
+    ...record,
+    truncated: true,
+    truncation_note: TOOL_RESULT_TOTAL_TRUNCATION_MARKER,
+  };
   for (const key of arrayKeys) {
     clone[key] = [...(record[key] as unknown[])];
   }

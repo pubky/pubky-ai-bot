@@ -247,7 +247,7 @@ export function postgresPubchiWebBudget(
     query: (sql: string, values?: unknown[]) => Promise<{ rows: Array<{ n?: string; id?: string }> }>;
     connect?: () => Promise<{
       query: (sql: string, values?: unknown[]) => Promise<{ rows: Array<{ n?: string; id?: string }> }>;
-      release(): void;
+      release(destroy?: boolean): void;
     }>;
   },
   opts: { ownerDailyCap?: number; globalDailyCap?: number } = {},
@@ -262,15 +262,17 @@ export function postgresPubchiWebBudget(
       const key = ownerBudgetKey(owner);
       let client: {
         query: (sql: string, values?: unknown[]) => Promise<{ rows: Array<{ n?: string; id?: string }> }>;
-        release(): void;
+        release(destroy?: boolean): void;
       };
       try {
         client = await pool.connect();
       } catch {
         return false;
       }
+      let discard = false;
       try {
-        await client.query("BEGIN");
+        // The count must see the preceding holder's commit, even after a lock wait.
+        await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
         await client.query(`SET LOCAL lock_timeout = '${PUBCHI_WEB_LOCK_TIMEOUT}'`);
         await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [
           PUBCHI_WEB_BUDGET_TOOL,
@@ -298,10 +300,11 @@ export function postgresPubchiWebBudget(
           await client.query("ROLLBACK");
         } catch {
           // Deny stands; the original reservation failure remains authoritative.
+          discard = true;
         }
         return false;
       } finally {
-        client.release();
+        client.release(discard);
       }
     },
   };

@@ -569,7 +569,13 @@ export function createScoutTools(opts: {
       if (e instanceof ScoutToolError) return e.toPublic();
       throw e;
     } finally {
-      if (gate.reservationId) await releaseScoutCall(opts.pool, gate.reservationId);
+      if (gate.reservationId) {
+        // A failed release must not replace the call's result. The admission row ages out.
+        await releaseScoutCall(opts.pool, gate.reservationId).catch((error: unknown) => {
+          const err = error instanceof Error ? error.message : String(error);
+          log.warn({ event: "scout_call_release_failed", name: tool, err }, "scout call reservation release failed");
+        });
+      }
     }
   };
 

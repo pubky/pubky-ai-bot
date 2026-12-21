@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { PubchiAnswerV1Schema, snapshotSha256 } from "@pubky/pubchi-schemas";
+import { PHASE0_BUDGETS, PubchiAnswerV1Schema, snapshotSha256 } from "@pubky/pubchi-schemas";
 import type { Brain } from "@pubky/bot-kit/brain/types";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
 import { log } from "@pubky/bot-kit/log";
@@ -74,6 +74,40 @@ function expectAnswer(out: AskOutcome): asserts out is AskOk {
 }
 
 describe("C5 tag suggestion route", () => {
+  describe("under the ask wall-clock deadline", () => {
+    const never = () => new Promise<never>(() => {});
+    const shortWall = () => {
+      const tenant = testTenant({ bot: TEST_BOT, budgets: { ...PHASE0_BUDGETS } });
+      Object.assign(tenant.budgets, { per_request_wall_clock_ms: 60 });
+      return tenant;
+    };
+
+    it("fails the target read when it outlasts the wall", async () => {
+      const call = opts("Suggest tags for this post", { kind: "post", uri: post });
+      call.reader.readPublicTargetSnapshot.mockImplementation(never);
+      const out = await runAsk({ ...call, tenant: shortWall() });
+      expect(out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE", cause: "c5_target_read" });
+    });
+
+    it("fails the Nexus target read when it outlasts the wall", async () => {
+      const call = opts("Suggest tags for this post", { kind: "post", uri: post });
+      call.nexus.post.mockImplementation(never);
+      const out = await runAsk({ ...call, tenant: shortWall() });
+      expect(out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE", cause: "c5_target_read" });
+    });
+
+    it("answers without an optional source or a model call that outlasts the wall", async () => {
+      const call = opts("Suggest tags for this post", { kind: "post", uri: post });
+      call.nexus.hotTags.mockImplementation(never);
+      const generate = vi.spyOn(call.brain, "generate").mockImplementation(never);
+      const started = performance.now();
+      const out = await runAsk({ ...call, tenant: shortWall() });
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expectAnswer(out);
+      expect(generate.mock.calls.length).toBeLessThanOrEqual(1);
+    });
+  });
+
   it.each([false, true])("estimates a failed call only with possible spend = %s", async (possibleSpend) => {
     const call = opts("Suggest tags for this post", { kind: "post", uri: post });
     const generate = vi.spyOn(call.brain, "generate").mockImplementationOnce(async ({ onPossibleSpend }) => {

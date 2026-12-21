@@ -406,11 +406,12 @@ export async function executeConversationalPlan(opts: PlanExecutorOptions): Prom
       ...(message ? { message } : {}),
     });
     if (plan.kind === "cypher" && !composedCypherEnabled) return denied(COMPOSER_DENIED_COPY, "COMPOSER_DISABLED");
-    if (plan.kind === "cypher" && opts.composedQueryBudget && !(await opts.composedQueryBudget.allow(opts.owner))) {
-      return denied(COMPOSER_COST_COPY, "COMPOSER_COST");
-    }
     let executedStep: { result: unknown; executed: Executed };
     try {
+      // Inside the try: a failed budget read is an upstream failure, not a planner denial.
+      if (plan.kind === "cypher" && opts.composedQueryBudget && !(await opts.composedQueryBudget.allow(opts.owner))) {
+        return denied(COMPOSER_COST_COPY, "COMPOSER_COST");
+      }
       executedStep = await executeAction(plan, opts, new Map());
       opts.meter.assertBudget();
     } catch (error) {

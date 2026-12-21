@@ -41,28 +41,21 @@ export function memoryC5ScoutBudget(
 }
 
 export function postgresC5ScoutBudget(
-  pool: Pick<pg.Pool, "query"> & Partial<Pick<pg.Pool, "connect">>,
+  pool: ScoutBudgetPool,
   opts: OwnerBudgetOptions & { tool: string },
 ): C5ScoutBudget {
   return {
     async reserve(owner, queries) {
       if (!Number.isInteger(queries) || queries < 1) return false;
       const key = opts.ownerKey(owner);
-      const client = pool.connect ? await pool.connect() : undefined;
-      const db = client ?? pool;
-      try {
-        if (client) await client.query("BEGIN");
-        if (client) await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [opts.tool, key]);
+      const reserve = async (db: Pick<pg.Pool, "query">) => {
         const used = await db.query<{ n: string }>(
           `SELECT count(*)::text AS n FROM scout_queries
            WHERE tool = $1 AND mention_key = $2 AND created_at >= ${UTC_DAY_START_SQL}
              AND (ok = TRUE OR error_code = 'BUDGET_RESERVED')`,
           [opts.tool, key],
         );
-        if (Number(used.rows[0]?.n ?? 0) + queries > opts.ownerDailyCap) {
-          if (client) await client.query("COMMIT");
-          return false;
-        }
+        if (Number(used.rows[0]?.n ?? 0) + queries > opts.ownerDailyCap) return false;
         for (let i = 0; i < queries; i += 1) {
           await db.query(
             `INSERT INTO scout_queries
@@ -71,14 +64,10 @@ export function postgresC5ScoutBudget(
             [opts.tool, "budget-reservation", "budget-reservation", key],
           );
         }
-        if (client) await client.query("COMMIT");
         return true;
-      } catch (error) {
-        if (client) await client.query("ROLLBACK");
-        throw error;
-      } finally {
-        client?.release();
-      }
+      };
+      // A query-only pool cannot hold a transaction, so it reserves unlocked.
+      return pool.connect ? withScoutBudgetLock(pool, opts.tool, key, reserve) : reserve(pool);
     },
   };
 }
@@ -124,7 +113,14 @@ export function memoryComposedQueryBudget(
 
 export type ScoutBudgetPool = Pick<pg.Pool, "query"> & Partial<Pick<pg.Pool, "connect">>;
 
-/** Serialize reservations that share a ceiling on one checked-out connection. */
+/** Longest wait for a budget lock. A stalled holder must not queue pool connections behind it. */
+export const SCOUT_BUDGET_LOCK_TIMEOUT = "2s";
+const LOCK_NOT_AVAILABLE = "55P03";
+
+/**
+ * Serialize reservations that share a ceiling on one checked-out connection.
+ * A lock that stays contended past the timeout is a denial, not an error.
+ */
 export async function withScoutBudgetLock(
   pool: ScoutBudgetPool,
   tool: string,
@@ -137,6 +133,7 @@ export async function withScoutBudgetLock(
   try {
     // The count must see the preceding holder's commit, even after a lock wait.
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    await client.query(`SET LOCAL lock_timeout = '${SCOUT_BUDGET_LOCK_TIMEOUT}'`);
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [tool, scope]);
     const allowed = await reserve(client);
     await client.query("COMMIT");
@@ -147,6 +144,7 @@ export async function withScoutBudgetLock(
     } catch {
       discard = true;
     }
+    if ((error as { code?: unknown } | null)?.code === LOCK_NOT_AVAILABLE) return false;
     throw error;
   } finally {
     client.release(discard);
@@ -160,13 +158,15 @@ export function postgresComposedQueryBudget(pool: ScoutBudgetPool, opts: Compose
       const key = opts.ownerKey(owner);
       // Every owner competes for the same global slots.
       return withScoutBudgetLock(pool, COMPOSED_TOOL, "global", async (client) => {
+        // The admission row is the slot. ScoutClient records the execution under
+        // the same tool and key, so counting `ok` rows would charge a success twice.
         const reserved = await client.query(
           `INSERT INTO scout_queries
              (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
            SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
            FROM scout_queries
            WHERE tool = $1 AND created_at >= ${UTC_DAY_START_SQL}
-             AND (ok = TRUE OR error_code = 'BUDGET_RESERVED')
+             AND error_code = 'BUDGET_RESERVED'
            HAVING count(*) FILTER (WHERE mention_key = $3) < $4 AND count(*) < $5`,
           [COMPOSED_TOOL, "budget-reservation", key, ownerDailyCap, globalDailyCap],
         );
@@ -254,7 +254,7 @@ export async function checkScoutBudgets(
   const day = await pool.query<{ n: string }>(
     `SELECT count(*)::text AS n FROM scout_queries
      WHERE created_at >= ${UTC_DAY_START_SQL}
-       AND (ok = TRUE OR error_code = '${SCOUT_CALL_RESERVED}')`,
+       AND ${COUNTED_SCOUT_CALL_SQL}`,
   );
   if (Number(day.rows[0]?.n ?? 0) >= cfg.scoutDailyCeiling) {
     return { blocked: true, reason: "daily_scout_ceiling" };
@@ -267,7 +267,7 @@ export async function checkScoutBudgets(
   if (opts.mentionKey && !persistent) {
     const m = await pool.query<{ n: string }>(
       `SELECT count(*)::text AS n FROM scout_queries
-       WHERE mention_key = $1 AND (ok = TRUE OR error_code = '${SCOUT_CALL_RESERVED}')`,
+       WHERE mention_key = $1 AND ${COUNTED_SCOUT_CALL_SQL}`,
       [opts.mentionKey],
     );
     if (Number(m.rows[0]?.n ?? 0) >= cfg.scoutPerMentionCap) {
@@ -298,6 +298,14 @@ export async function checkScoutBudgets(
 
 /** In-flight Scout tool-call admission row; counted by every Scout ceiling until released. */
 export const SCOUT_CALL_RESERVED = "CALL_RESERVED";
+/**
+ * A call that died before releasing leaves its admission row behind. Past this
+ * age the row no longer counts; no tool call stays in flight nearly this long.
+ */
+export const SCOUT_CALL_RESERVED_MAX_AGE = "10 minutes";
+/** Rows a Scout ceiling counts: executed queries plus admissions still in flight. */
+const COUNTED_SCOUT_CALL_SQL = `(ok = TRUE OR (error_code = '${SCOUT_CALL_RESERVED}'
+         AND created_at > now() - interval '${SCOUT_CALL_RESERVED_MAX_AGE}'))`;
 const SCOUT_CALL_BUDGET_LOCK = "scout_call_budget";
 
 /** Persona Scout layer; admitted in the same transaction as the fleet Scout layer. */
@@ -342,8 +350,10 @@ export async function reserveScoutCall(
     return checkScoutBudgets(pool, cfg, opts);
   }
   const client = await pool.connect();
+  let discard = false;
   try {
-    await client.query("BEGIN");
+    // The counts must see the preceding holder's commit, even after a lock wait.
+    await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [SCOUT_CALL_BUDGET_LOCK]);
     const gate = await checkScoutBudgets(client as unknown as pg.Pool, effectiveCfg, opts);
     if (gate.blocked) {
@@ -355,7 +365,7 @@ export async function reserveScoutCall(
         `SELECT count(*)::text AS n FROM scout_queries
          WHERE persona_id = $1
            AND created_at >= ${UTC_DAY_START_SQL}
-           AND (ok = TRUE OR error_code = '${SCOUT_CALL_RESERVED}')`,
+           AND ${COUNTED_SCOUT_CALL_SQL}`,
         [persona.identity.id],
       );
       if (Number(used.rows[0]?.n ?? 0) >= persona.dailyCeiling) {
@@ -397,16 +407,18 @@ export async function reserveScoutCall(
       await client.query("ROLLBACK");
     } catch {
       // The original reservation failure remains authoritative.
+      discard = true;
     }
     throw error;
   } finally {
-    client.release();
+    client.release(discard);
   }
 }
 
 /**
  * Remove the exact in-flight admission row once the call finished. The
  * upstream queries the call made are already recorded as their own rows.
+ * A row this never reaches stops counting after `SCOUT_CALL_RESERVED_MAX_AGE`.
  */
 export async function releaseScoutCall(pool: Pick<pg.Pool, "query">, reservationId: string): Promise<void> {
   await pool.query(`DELETE FROM scout_queries WHERE id = $1 AND error_code = '${SCOUT_CALL_RESERVED}'`, [

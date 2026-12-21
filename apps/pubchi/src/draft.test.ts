@@ -242,6 +242,48 @@ describe("C6 draft post planner", () => {
     expect(out).toMatchObject({ ok: false, code: "BRAIN_UNAVAILABLE", cause: "C6_BRAIN_TIMEOUT" });
   });
 
+  describe("pre-reads under the ask wall-clock deadline", () => {
+    const never = () => new Promise<never>(() => {});
+    const webTenant = () => {
+      const tenant = testTenant({ bot: TEST_BOT, budgets: { ...PHASE0_BUDGETS } });
+      Object.assign(tenant.budgets, { per_tenant_web_calls: 1 });
+      return tenant;
+    };
+    const run = (extra: Partial<Parameters<typeof runDraftPost>[0]>) => {
+      const call = opts("draft a post about bitcoin");
+      const deadline = performance.now() + 60;
+      return {
+        call,
+        out: runDraftPost({
+          tenant: call.tenant,
+          question: "draft a post about bitcoin",
+          now: TEST_NOW,
+          runId: "c6-pre-read",
+          brain: call.brain,
+          reader: call.reader,
+          remainingMs: () => Math.max(0, deadline - performance.now()),
+          ...extra,
+        }),
+      };
+    };
+
+    it("fails closed when the owner profile read outlasts the wall", async () => {
+      const { out, call } = run({ reader: { getJson: never } as never });
+      expect(await out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE", cause: "C6_PROFILE_REQUIRED" });
+      expect(call.brainState.calls).toBe(0);
+    });
+
+    it.each([
+      ["Scout", { scout: { get_identity_summary: { execute: never }, scout_get_thread: { execute: never } } }],
+      ["knowledge", { knowledge: { search: never }, knowledgeBudget: { allow: async () => true } }],
+      ["web", { webSearch: { search: never }, tenant: webTenant() }],
+    ])("stops waiting for a %s read that outlasts the wall", async (_name, extra) => {
+      const { out, call } = run({ scoutBudget: { reserve: async () => true }, ...extra } as never);
+      expect(await out).toMatchObject({ ok: false, code: "BRAIN_UNAVAILABLE", cause: "C6_BRAIN_UNAVAILABLE" });
+      expect(call.brainState.calls).toBe(0);
+    });
+  });
+
   describe("on the hosted deployment brain with a model fallback", () => {
     const servers: Array<Awaited<ReturnType<typeof startFakeOpenAI>>> = [];
     afterEach(async () => {

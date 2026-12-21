@@ -208,6 +208,51 @@ describe("postgres token budget", () => {
     expect(release).toHaveBeenCalledTimes(1);
   });
 
+  // A signer reservation on a checked-out client whose matching statements reject.
+  function reserveWithFailures(failures: Record<string, Error>) {
+    const statements: string[] = [];
+    const release = vi.fn<pg.PoolClient["release"]>();
+    const query = async (sql: string) => {
+      statements.push(sql.trim().split(/\s+/)[0]);
+      const failed = Object.keys(failures).find((statement) => sql.trim().startsWith(statement));
+      if (failed) throw failures[failed];
+      return { rows: [{ reserved: "1", utc_day: "2026-09-10" }] };
+    };
+    const budget = postgresTokenBudget(
+      {
+        query: () => {
+          throw new Error("expected a transaction on the connected client");
+        },
+        connect: async () => Object.assign(new pg.Client(), { query, release }),
+      },
+      { dailyCeiling: 10, perRequestCap: 10 },
+    );
+    return { attempt: budget.reserve(testTenant(), 1, TEST_OWNER), statements, release };
+  }
+
+  it("rolls back a failed reservation and keeps a healthy client", async () => {
+    const failure = new Error("insert failed");
+    const { attempt, statements, release } = reserveWithFailures({ INSERT: failure });
+    await expect(attempt).rejects.toBe(failure);
+    expect(statements).toEqual(["BEGIN", "INSERT", "ROLLBACK"]);
+    expect(release.mock.calls).toEqual([[false]]);
+  });
+
+  it("keeps the reservation error and discards the client when the rollback also fails", async () => {
+    const failure = new Error("insert failed");
+    const { attempt, release } = reserveWithFailures({ INSERT: failure, ROLLBACK: new Error("connection lost") });
+    await expect(attempt).rejects.toBe(failure);
+    expect(release.mock.calls).toEqual([[true]]);
+  });
+
+  it("discards the client without a rollback when the COMMIT outcome is unknown", async () => {
+    const failure = new Error("connection lost");
+    const { attempt, statements, release } = reserveWithFailures({ COMMIT: failure });
+    await expect(attempt).rejects.toBe(failure);
+    expect(statements).toEqual(["BEGIN", "INSERT", "INSERT", "COMMIT"]);
+    expect(release.mock.calls).toEqual([[true]]);
+  });
+
   it("UTC-day window ignores session TimeZone", async () => {
     const client = await pool.connect();
     const key = `pubchi:k1-utc-${Date.now()}`;

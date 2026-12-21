@@ -390,6 +390,8 @@ export function postgresTokenBudget(
       }
       const client = signerKey && pool.connect ? await pool.connect() : undefined;
       const db = client ?? pool;
+      let discard = false;
+      let committing = false;
       try {
         if (client) await client.query("BEGIN");
         const r = await db.query<{ reserved: string; utc_day: string }>(
@@ -430,7 +432,10 @@ export function postgresTokenBudget(
             return { ok: false, code: "BUDGET_EXCEEDED" };
           }
         }
-        if (client) await client.query("COMMIT");
+        if (client) {
+          committing = true;
+          await client.query("COMMIT");
+        }
         return {
           ok: true,
           reservation: issue({
@@ -443,12 +448,22 @@ export function postgresTokenBudget(
           }),
         };
       } catch (error) {
-        if (client) {
-          await client.query("ROLLBACK");
+        if (client && committing) {
+          // The reservation may have landed. Releasing tokens that did not would
+          // erase another request's spend, so the request fails and the tokens
+          // stay reserved for the day.
+          discard = true;
+        } else if (client) {
+          try {
+            await client.query("ROLLBACK");
+          } catch {
+            // The reservation failure stays authoritative; closing the session rolls it back.
+            discard = true;
+          }
         }
         throw error;
       } finally {
-        client?.release();
+        client?.release(discard);
       }
     },
     settle(reservation) {

@@ -193,32 +193,40 @@ export async function runTagSuggestions(input: {
   signer?: string;
   now: number;
   runId: string;
+  remainingMs?: () => number;
 }): Promise<
   | { ok: true; result: PubchiAnswerV1; settlementTokens: number }
   | { ok: false; code: "UPSTREAM_UNAVAILABLE"; stage: "upstream"; cause: string; settlementTokens: number }
 > {
   const started = performance.now();
+  // Reads and the model call share the ask wall, same formula as `ask.ts`.
+  const deadlineAt = started + input.tenant.budgets.per_request_wall_clock_ms;
+  const remainingWall = () => input.remainingMs?.() ?? Math.max(0, deadlineAt - performance.now());
   const { target, nexus } = input;
   let post: PostView | null = null;
   let user: UserDetails | null = null;
   let targetTags: unknown = [];
   let snapshotHash: string;
   try {
-    const source = await input.readPublicTargetSnapshot(target);
+    const source = await withDeadline(remainingWall(), () => input.readPublicTargetSnapshot(target));
     if (!source) return { ok: true, result: buildAnswer(input, target, null, [], true), settlementTokens: 1 };
     if (target.kind === "post" && source.kind === "post") {
-      [post, user] = await Promise.all([
-        nexus.post(target.uri),
-        nexus
-          .userDetails(target.author)
-          .then(userSnapshot)
-          .catch(() => null),
-      ]);
+      [post, user] = await withDeadline(remainingWall(), () =>
+        Promise.all([
+          nexus.post(target.uri),
+          nexus
+            .userDetails(target.author)
+            .then(userSnapshot)
+            .catch(() => null),
+        ]),
+      );
       if (!post) return { ok: true, result: buildAnswer(input, target, null, [], true), settlementTokens: 1 };
       // Nexus supplies graph metadata. Its article text may differ from the stored Social object.
       post = { ...post, details: { ...post.details, content: source.content, kind: source.postKind } };
     } else if (target.kind === "user" && source.kind === "user") {
-      const [rawUser, tags] = await Promise.all([nexus.userDetails(target.pubky), nexus.userTags(target.pubky)]);
+      const [rawUser, tags] = await withDeadline(remainingWall(), () =>
+        Promise.all([nexus.userDetails(target.pubky), nexus.userTags(target.pubky)]),
+      );
       if (!rawUser) return { ok: true, result: buildAnswer(input, target, null, [], true), settlementTokens: 1 };
       user = { ...rawUser, name: source.name, bio: source.bio };
       targetTags = tags;
@@ -266,7 +274,11 @@ export async function runTagSuggestions(input: {
     ...(seed ? [{ source: "Nexus tag search", request: nexus.searchTags(seed, 15) }] : []),
   ];
   const legStarted = performance.now();
-  const global = await Promise.allSettled(optional.map((item) => item.request));
+  // A source that outlasts the wall counts as unavailable. The requests are already
+  // running, so the floor of 1 ms keeps each one attached to its race.
+  const global = await Promise.allSettled(
+    optional.map((item) => withDeadline(Math.max(1, remainingWall()), () => item.request)),
+  );
   const legMs = Math.max(1, Math.round(performance.now() - legStarted));
   const unavailableOptionalSources = global.filter((item) => item.status === "rejected").length;
   const legTruncated = global.some(
@@ -391,7 +403,7 @@ export async function runTagSuggestions(input: {
       },
     ];
     try {
-      const generated = await withDeadline(5_000, (abortSignal) =>
+      const generated = await withDeadline(Math.min(5_000, remainingWall()), (abortSignal) =>
         brain.generate({
           messages,
           temperature: brain.temperature,

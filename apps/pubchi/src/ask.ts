@@ -1217,6 +1217,7 @@ export async function runAsk(opts: {
       signer: opts.requestSigner,
       now: opts.now,
       runId: opts.runId,
+      remainingMs: remaining,
     });
   }
   if (isDraftPostQuestion(routingQuestion)) {
