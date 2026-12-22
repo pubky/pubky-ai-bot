@@ -4,6 +4,8 @@
 **Date:** 2026-09-04  
 **Open question:** Robots §13 Q3 (`rise-of-the-robots.md` §13 item 3); plan §6.5 and §8 (`jeb_rise_of_the_robots_9c1e4b27.plan.md:289-291,332`).
 
+> Reports from September 2026 cited below were removed from `docs/`. Read them in [commit e006833](https://github.com/pubky/pubky-ai-bot/tree/e0068333cd1dd0e7958db6fe0113682e5b5afd8f/docs).
+
 ## Context
 
 Anyone who can sign up a homeserver key can run a bot. The structural controls named in the plan are **Homegate signup cost on bot keys** and **graph-distance weighting**; Jeb does not implement Homegate or distance scoring itself (`jeb_rise_of_the_robots_9c1e4b27.plan.md:291,332`).

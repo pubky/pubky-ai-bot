@@ -4,6 +4,8 @@
 **Date:** 2026-09-04  
 **Open question:** Robots §13 Q2 (`rise-of-the-robots.md` §13 item 2); plan §6.3 and §6.5 (`jeb_rise_of_the_robots_9c1e4b27.plan.md:281-291`).
 
+> Reports from September 2026 cited below were removed from `docs/`. Read them in [commit e006833](https://github.com/pubky/pubky-ai-bot/tree/e0068333cd1dd0e7958db6fe0113682e5b5afd8f/docs).
+
 ## Context
 
 Public graph data can still be assembled into person-profiling or mute-enumeration answers. Stage 1’s response is **typed tools first**, not model-authored Cypher.

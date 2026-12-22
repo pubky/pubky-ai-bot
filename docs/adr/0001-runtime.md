@@ -3,6 +3,8 @@
 **Status:** Decided — extract the slim runtime; owner acceptance remains the Stage 0 gate  
 **Date:** 2026-09-03
 
+> Reports from September 2026 cited below were removed from `docs/`. Read them in [commit e006833](https://github.com/pubky/pubky-ai-bot/tree/e0068333cd1dd0e7958db6fe0113682e5b5afd8f/docs).
+
 ## Context
 
 Jeb needs a deterministic shell around an agentic core, with typed read-only tools, pre-call budgets, evidence records, and an ingest/reason/publish trust split (`$WORKSPACE_PLANS/jeb_rise_of_the_robots_9c1e4b27.plan.md:169-223`). Option A and Option B both passed the same staging contract at 19/19, while publish failure after generation was removed from that contract because SDK-native HTTP cannot be intercepted (`$WORKSPACE/jeb-contract/README.md:30-33`). Stage 0 therefore decides on structural fit and evidenced migration cost, not fashion or incumbency.
