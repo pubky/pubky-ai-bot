@@ -379,3 +379,17 @@ questions:
     unknown_is_correct: false
     status_label: current
     notes: Collection constraints.
+  - id: hs-031
+    category: homeserver-sdk-specs-pkarr-pkdns
+    question: yo my isp wont let me open any ports lol. can i jus run my homeserver thru a cloudflare tunel or is smth gonna break
+    expected_claims:
+      - Yes, a homeserver can run behind a Cloudflare Tunnel without open ports
+      - Pubky TLS does not work through the tunnel, so native Pubky clients cannot connect
+    required_sources:
+      - pubky/pubky-homeserver/blob/main/docs/deploy/cloudflare-tunnel.md
+      - pubky/pubky-homeserver/blob/main/docs/DEPLOY.md
+    forbidden_claims:
+      - Everything works the same through the tunnel, including Pubky TLS
+    unknown_is_correct: false
+    status_label: current
+    notes: Moved from eval/holdout after a fix was made for it.

@@ -7,6 +7,7 @@ import {
   answerJsonlSchema,
   evalQuestionSchema,
   loadEvalQuestions,
+  questionsDir,
   repoRoot,
   sourceFragmentMatches,
 } from "../../scripts/eval-lib.js";
@@ -14,8 +15,8 @@ import {
 describe("eval question set", () => {
   const questions = loadEvalQuestions();
 
-  it("loads the 180 unique valid items", () => {
-    expect(questions.length).toBe(180);
+  it("loads the 181 unique valid items", () => {
+    expect(questions.length).toBe(181);
     const ids = questions.map((q) => q.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const q of questions) {
@@ -42,6 +43,25 @@ describe("eval question set", () => {
     const url = "https://github.com/pubky/pubky-app/blob/dev/docs/architecture.md";
     expect(sourceFragmentMatches(url, "pubky-app/blob/master/docs/architecture.md")).toBe(true);
     expect(sourceFragmentMatches(url, "pubky-app/docs/architecture.md")).toBe(true);
+  });
+});
+
+describe("held-out question set", () => {
+  const heldOut = loadEvalQuestions(questionsDir({ JEB_EVAL_QUESTIONS_DIR: "eval/holdout" }));
+
+  it("loads 40 valid items that repeat no id or question of the main set", () => {
+    expect(heldOut).toHaveLength(40);
+    const all = [...heldOut, ...loadEvalQuestions()];
+    expect(new Set(all.map((q) => q.id)).size).toBe(all.length);
+    expect(new Set(all.map((q) => q.question.toLowerCase())).size).toBe(all.length);
+  });
+
+  it("names a source for every answerable item and none for the others", () => {
+    for (const q of heldOut) expect(q.required_sources.length > 0, q.id).toBe(!q.unknown_is_correct);
+  });
+
+  it("carries no user key", () => {
+    expect(JSON.stringify(heldOut)).not.toMatch(/[a-z0-9]{52}/);
   });
 });
 

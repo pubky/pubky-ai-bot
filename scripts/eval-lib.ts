@@ -24,7 +24,7 @@ export type EvalCategory = (typeof EVAL_CATEGORIES)[number];
 
 export const CATEGORY_TARGETS: Record<EvalCategory, number> = {
   "pubky-architecture-identity": 25,
-  "homeserver-sdk-specs-pkarr-pkdns": 30,
+  "homeserver-sdk-specs-pkarr-pkdns": 31,
   "nexus-scout": 25,
   "pubky-app-ring": 20,
   "bitkit-blocktank": 15,
@@ -344,8 +344,9 @@ export function statusLabelled(answer: string, label: StatusLabel): boolean {
   }
 }
 
-export function questionsDir(): string {
-  return path.join(repoRoot(), "eval", "questions");
+/** `JEB_EVAL_QUESTIONS_DIR` selects another set, such as `eval/holdout`. Relative paths start at the repository root. */
+export function questionsDir(env: NodeJS.ProcessEnv = process.env): string {
+  return path.resolve(repoRoot(), env.JEB_EVAL_QUESTIONS_DIR?.trim() || path.join("eval", "questions"));
 }
 
 export function evalDatabaseUrl(): string {
@@ -356,8 +357,7 @@ export function evalDatabaseUrl(): string {
   );
 }
 
-export function loadEvalQuestions(): EvalQuestion[] {
-  const dir = questionsDir();
+export function loadEvalQuestions(dir = questionsDir()): EvalQuestion[] {
   const files = fs.readdirSync(dir).filter((f) => f.endsWith(".yaml") && !f.startsWith("._"));
   const items: EvalQuestion[] = [];
   for (const file of files.sort()) {
