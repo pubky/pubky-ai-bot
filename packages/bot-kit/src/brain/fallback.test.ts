@@ -180,6 +180,36 @@ describe("withModelFallback", () => {
     expect(modelsCalled(fake)).toEqual([PRIMARY]);
   });
 
+  it("sends a fallbackOnly call straight to the fallback and reports its role", async () => {
+    const { fake, brain, events, stats } = await setup((_n, body) =>
+      body.model === PRIMARY ? { hang: true } : { json: completionJson("fallback") },
+    );
+    const out = await brain.generate({
+      messages: [{ role: "user", content: "hi" }],
+      temperature: 1,
+      abortSignal: AbortSignal.timeout(2_000),
+      fallbackOnly: true,
+    });
+    expect(out.text).toBe("fallback");
+    expect(modelsCalled(fake)).toEqual([FALLBACK]);
+    expect(events).toEqual([{ kind: "answered", model: FALLBACK, role: "fallback" }]);
+    expect(stats.snapshot()).toMatchObject({ fallbackCount: 0, lastAnsweredRole: "fallback" });
+  });
+
+  it("answers a fallbackOnly call from the primary when no fallback is configured", async () => {
+    const fake = await startFakeOpenAI({ handler: () => ({ json: completionJson("primary") }) });
+    open.push(fake);
+    const primary = createHostedMoonshotBrain({ model: PRIMARY, apiKey: "sk-test", baseUrl: fake.url });
+    const brain = withModelFallback(primary, null, { stats: new ModelRouteStats() });
+    const out = await brain.generate({
+      messages: [{ role: "user", content: "hi" }],
+      temperature: 1,
+      abortSignal: new AbortController().signal,
+      fallbackOnly: true,
+    });
+    expect(out.text).toBe("primary");
+  });
+
   it("has no fallback behaviour when no fallback brain is supplied", async () => {
     const fake = await startFakeOpenAI({ handler: () => ({ status: 429, json: OVERLOADED }) });
     open.push(fake);

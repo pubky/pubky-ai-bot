@@ -1,4 +1,5 @@
 import { completionJson, startFakeOpenAI } from "../../../../../tests/fake-openai.js";
+import { ModelRouteStats, withModelFallback, type Brain } from "@pubky/bot-kit/brain";
 import { createOpenAICompatibleBrain } from "@pubky/bot-kit/brain/openai-compatible";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
@@ -1067,6 +1068,43 @@ describe("evidence composition retry", () => {
     expect(out.tokens).toBeNull();
   });
 
+  it("composes on the fallback model after a slow primary, before the fallback window opens", async () => {
+    const asked: Array<string | null> = [];
+    const brain = (name: string, generate: ToolLoopGenerate): Brain => ({
+      generate: (args) => {
+        asked.push(args.tools ? null : name);
+        return generate(args);
+      },
+      temperature: 1,
+      capabilities: {
+        name,
+        providerId: "test",
+        supportsTools: true,
+        supportsImages: false,
+        maxContextTokens: 1_000,
+        samplingDefaults: { temperature: 1 },
+      },
+    });
+    const model = withModelFallback(
+      brain("slow", async ({ abortSignal }) => abortWait(abortSignal)),
+      brain("spare", async () => textResult("composed by the spare model")),
+      { primaryTimeoutMs: 60_000, stats: new ModelRouteStats() },
+    );
+    const loop = createToolLoop({
+      model,
+      tools: { search_knowledge: knowledgeSpec([]) },
+      screen: passthroughScreen,
+      compose: honestCompose,
+      timeouts: { modelTimeoutMs: 90_000 },
+      budgets: { answerBudgetMs: 1_000, toolMaxSteps: 1 },
+      knowledgeFirst: route(false, "How does recovery work?"),
+    });
+
+    const out = await loop.run({ prompt: "How does recovery work?" });
+    expect(asked).toEqual(["slow", "spare"]);
+    expect(out.text).toBe("composed by the spare model");
+  });
+
   it("returns an honest fallback after both compose attempts fail", async () => {
     let modelCalls = 0;
     const generate: ToolLoopGenerate = async ({ abortSignal }) => {
@@ -1120,6 +1158,48 @@ describe("evidence composition retry", () => {
     expect(out.text).toBe(honestCompose.deterministicText);
     expect(out.toolTrace).toContainEqual({ compose_failed: reason });
     expect(JSON.stringify(out.toolTrace)).not.toContain("credits");
+  });
+
+  it("gives the second attempt the whole required search and the start of every later search", async () => {
+    const chunk = (text: string) => ({ content: text, source_url: "https://example.com/doc" });
+    let searches = 0;
+    let retry = "";
+    const search: ToolLoopSpec = {
+      description: "knowledge",
+      parameters: z.object({ query: z.string() }),
+      execute: async () => {
+        searches += 1;
+        if (searches > 1)
+          return { chunks: [chunk(`later search ${searches} best passage`), chunk("x".repeat(20_000))] };
+        return { chunks: [chunk("y".repeat(15_000)), chunk("last passage of the required search")] };
+      },
+    };
+    const generate: ToolLoopGenerate = async ({ tools, messages }) => {
+      if (tools)
+        return toolTurn("search_knowledge", await executeTool(tools, "search_knowledge", { query: "q" }), {
+          query: "q",
+        });
+      const text = JSON.stringify(messages);
+      if (!text.includes("Required knowledge evidence")) return textResult("");
+      retry = text;
+      return textResult("composed");
+    };
+    const loop = createToolLoop({
+      model: { generate, temperature: 1 },
+      tools: { search_knowledge: search },
+      screen: passthroughScreen,
+      compose: honestCompose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 4 },
+      knowledgeFirst: route(false, "How does recovery work?"),
+      knowledgeTool: (name) => name === "search_knowledge",
+    });
+
+    const out = await loop.run({ prompt: "How does recovery work?" });
+    expect(out.text).toBe("composed");
+    expect(retry).toContain("last passage of the required search");
+    for (const n of [2, 3, 4]) expect(retry).toContain(`later search ${n} best passage`);
+    expect(retry.length).toBeLessThan(60_000);
   });
 
   it("retains forced knowledge after later tool steps and accounts for a blank compose response", async () => {

@@ -31,6 +31,12 @@ export type ToolLoopGenerate = (args: {
    * without a fallback route ignore it.
    */
   primaryOnly?: boolean;
+  /**
+   * Model routes only: skip the primary model. For a retry after the primary
+   * already used its share of the deadline. Brains without a fallback route
+   * ignore it.
+   */
+  fallbackOnly?: boolean;
   /** Called when the provider may have spent tokens, before decoding or executing tools. */
   onPossibleSpend?: () => void;
 }) => Promise<ToolLoopGenerateResult>;

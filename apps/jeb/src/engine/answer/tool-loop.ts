@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ToolLoopModel } from "@pubky/bot-kit/brain/types";
 export type { ToolLoopGenerate, ToolLoopGenerateResult, ToolLoopModel } from "@pubky/bot-kit/brain/types";
 import { isTokenCount } from "@pubky/bot-kit/brain/usage";
-import type { ScreenFlag } from "@pubky/bot-kit/security/tool-screen";
+import { TOOL_RESULT_TOTAL_CAP, type ScreenFlag } from "@pubky/bot-kit/security/tool-screen";
 
 export type ToolLoopIdentity = {
   /** System prompt body supplied by Jeb. */
@@ -112,6 +112,8 @@ export type ToolLoop = {
   run: (input: ToolLoopRunInput) => Promise<ToolLoopResult>;
 };
 
+/** The search that runs before the model. */
+const REQUIRED_CALL_ID = "knowledge-first";
 const DEFAULT_FATAL = ["generation switch on", "token budget exceeded"] as const;
 
 /** Same join as Jeb `answer.ts` before the step-10 move. Empty addenda stay empty (extra spaces). */
@@ -218,6 +220,16 @@ function boundedJson(value: unknown, max: number): string {
   }
 }
 
+/** The start of every result after the required search, so each search keeps its best passage. */
+function laterEvidence(messages: ModelMessage[]): string {
+  const results = messages
+    .flatMap((message) => (message.role === "tool" ? message.content : []))
+    .filter((part) => !("toolCallId" in part) || part.toolCallId !== REQUIRED_CALL_ID);
+  const share = Math.floor(TOOL_RESULT_TOTAL_CAP / Math.max(1, results.length));
+  return results.map((part) => boundedJson(part, share)).join("\n");
+}
+
+/** A shorter request for the second attempt: the whole required search and a part of each later one. */
 function trimmedComposeMessages(
   messages: ModelMessage[],
   prompt: string,
@@ -225,15 +237,13 @@ function trimmedComposeMessages(
 ): ModelMessage[] {
   const systemMessage = messages.find((message) => message.role === "system");
   const userMessage = messages.find((message) => message.role === "user");
-  const evidence = messages.filter((message) => message.role === "tool" || message.role === "assistant");
   const request = boundedJson(userMessage?.content ?? "", 4_000);
-  const knowledgeText = boundedJson(forcedKnowledgeEvidence, 8_000);
-  const evidenceText = boundedJson(evidence.slice(-8), 8_000);
+  const knowledgeText = boundedJson(forcedKnowledgeEvidence, TOOL_RESULT_TOTAL_CAP);
   return [
     ...(systemMessage ? [systemMessage] : []),
     {
       role: "user",
-      content: `${prompt}\n\nOriginal request:\n${request}\n\nRequired knowledge evidence:\n${knowledgeText}\n\nRecent bounded evidence:\n${evidenceText}`,
+      content: `${prompt}\n\nOriginal request:\n${request}\n\nRequired knowledge evidence:\n${knowledgeText}\n\nLater evidence, each result cut short:\n${laterEvidence(messages)}`,
     },
   ];
 }
@@ -376,7 +386,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       // The required call is step 0 of the answer budget: without room for it the model must not answer ungrounded.
       if (opts.budgets.toolMaxSteps < 1 || remaining() <= reserve) return stoppedWithoutEvidence("budget");
       firstModelStep = 1;
-      const toolCallId = "knowledge-first";
+      const toolCallId = REQUIRED_CALL_ID;
       // Resolves to undefined when the step deadline ends the call.
       const requiredSearch = async () => {
         const stepMs = Math.min(opts.timeouts.modelTimeoutMs, Math.max(1, remaining() - reserve));
@@ -429,7 +439,12 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       ];
     }
 
-    const generate = async (stepMessages: ModelMessage[], stepTools: ToolSet | undefined, signal: AbortSignal) => {
+    const generate = async (
+      stepMessages: ModelMessage[],
+      stepTools: ToolSet | undefined,
+      signal: AbortSignal,
+      fallbackOnly = false,
+    ) => {
       const boundedMessages =
         (await opts.beforeModel?.({
           messages: stepMessages,
@@ -444,6 +459,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
           temperature: opts.model.temperature,
           abortSignal: signal,
           maxOutputTokens: opts.maxOutputTokens,
+          ...(fallbackOnly ? { fallbackOnly } : {}),
         });
         const used = out.usage?.totalTokens;
         if (!isTokenCount(used)) {
@@ -561,7 +577,9 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
           : trimmedComposeMessages(messages, opts.compose.fromEvidencePrompt, forcedKnowledgeEvidence);
       try {
         const out = await runWithStepTimeout(composeMs, input.abortSignal, (signal) =>
-          generate(attemptMessages, undefined, signal),
+          // The fallback window is often longer than this attempt, so a slow
+          // primary would use up both. The retry goes to the fallback model.
+          generate(attemptMessages, undefined, signal, attempt > 0),
         );
         if (!out.text.trim()) {
           composeFailure = "empty";

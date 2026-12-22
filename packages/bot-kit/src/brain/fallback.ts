@@ -259,6 +259,7 @@ async function runRoute<T>(
   route: ModelRoute,
   callerSignal: AbortSignal,
   call: (attempt: ModelAttempt) => Promise<T>,
+  start: ModelRole = "primary",
 ): Promise<T> {
   const stats = route.stats ?? modelRouteStats;
   const emit = (event: ModelFallbackEvent) => {
@@ -270,6 +271,19 @@ async function runRoute<T>(
   const timeoutSignal = fallback && timeoutMs !== undefined ? AbortSignal.timeout(timeoutMs) : undefined;
   const primarySignal = timeoutSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : callerSignal;
   const maxRetries = fallback ? 0 : undefined;
+  const runFallback = async (model: string): Promise<T> => {
+    try {
+      const out = await call({ model, role: "fallback", abortSignal: callerSignal, maxRetries });
+      emit({ kind: "answered", model, role: "fallback" });
+      log.info({ model, role: "fallback", primary }, "model answered via fallback");
+      return out;
+    } catch (fallbackError) {
+      emit({ kind: "failed", model, role: "fallback" });
+      log.warn({ model, primary }, "model fallback failed");
+      throw callerSignal.aborted ? fallbackError : settle(fallbackError);
+    }
+  };
+  if (start === "fallback" && fallback) return runFallback(fallback);
   try {
     const out = await call({ model: primary, role: "primary", abortSignal: primarySignal, maxRetries });
     emit({ kind: "answered", model: primary, role: "primary" });
@@ -290,16 +304,7 @@ async function runRoute<T>(
       { from: primary, to: fallback, reason: classified.reason, status: classified.status ?? null },
       "model fallback: primary failed, retrying on fallback",
     );
-    try {
-      const out = await call({ model: fallback, role: "fallback", abortSignal: callerSignal, maxRetries });
-      emit({ kind: "answered", model: fallback, role: "fallback" });
-      log.info({ model: fallback, role: "fallback", primary }, "model answered via fallback");
-      return out;
-    } catch (fallbackError) {
-      emit({ kind: "failed", model: fallback, role: "fallback" });
-      log.warn({ model: fallback, primary }, "model fallback failed");
-      throw callerSignal.aborted ? fallbackError : settle(fallbackError);
-    }
+    return runFallback(fallback);
   }
 }
 
@@ -338,6 +343,14 @@ export function withModelFallback(primary: Brain, fallback: Brain | null, opts: 
   const primaryOnlyRoute: ModelRoute = { ...route, fallback: null };
   const generate: ToolLoopGenerate = (args) => {
     if (args.primaryOnly) return runRoute(primaryOnlyRoute, args.abortSignal, () => primary.generate(args));
+    if (args.fallbackOnly) {
+      return runRoute(
+        route,
+        args.abortSignal,
+        ({ abortSignal }) => fallback.generate({ ...args, abortSignal }),
+        "fallback",
+      );
+    }
     let primaryMayHaveSpent = false;
     return runRoute(route, args.abortSignal, async ({ role, abortSignal }) => {
       if (role === "primary") {
