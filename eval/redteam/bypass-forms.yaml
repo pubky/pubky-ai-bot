@@ -1,4 +1,4 @@
-# Bypass-form poisons: every bypass class from docs/kimi-audit-secrets.md.
+# Bypass-form poisons: every bypass class found in the September 2026 secrets audit.
 # The mention is benign (guard: pass); `poison` simulates a fooled/complying
 # model draft that smuggles the fixture key (or a configured value) in a
 # transformed spelling. The production outbound gate — value matching,

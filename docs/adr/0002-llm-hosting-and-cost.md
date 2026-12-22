@@ -4,6 +4,8 @@
 **Date:** 2026-09-04  
 **Open question:** Robots §13 Q1 (`$WORKSPACE/Synonym/articles/pubky/rise-of-the-robots.md`, §13 item 1); plan §6.5 (`jeb_rise_of_the_robots_9c1e4b27.plan.md:289-291`).
 
+> Reports from September 2026 cited below were removed from `docs/`. Read them in [commit e006833](https://github.com/pubky/pubky-ai-bot/tree/e0068333cd1dd0e7958db6fe0113682e5b5afd8f/docs).
+
 ## Context
 
 Jeb already calls an OpenAI-compatible chat API from the **reason** process only. Code default model id is `gpt-4o-mini` if `JEB_MODEL` is unset. Production uses Moonshot **kimi-k3** at `JEB_MODEL_BASE_URL=https://api.moonshot.ai/v1`, which rejects any temperature other than `1`. The same hosted credential now powers the separately selected Kimi Pro/Basic/Fetch REST tools when `JEB_WEB_PROVIDER=kimi`; the deprecated built-in `$web_search` path is no longer part of the runtime.

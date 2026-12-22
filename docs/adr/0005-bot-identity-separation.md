@@ -4,6 +4,8 @@
 **Date:** 2026-09-04  
 **Open question:** Robots §13 Q6 (`rise-of-the-robots.md` §13 item 6); plan §6.2, §6.5, §7.1 (`jeb_rise_of_the_robots_9c1e4b27.plan.md:273-291,301-305`).
 
+> Reports from September 2026 cited below were removed from `docs/`. Read them in [commit e006833](https://github.com/pubky/pubky-ai-bot/tree/e0068333cd1dd0e7958db6fe0113682e5b5afd8f/docs).
+
 ## Context
 
 Jeb publishes under a **dedicated bot key**. Profile copy states it is automated and operated by Synonym (`src/profile.ts:5-10,55-60`; `docs/voice.md:25-28`). Status default `"automated"` (`BOT_STATUS`, `src/profile.ts:6`). Specs validation is `PubkySpecsBuilder.createUser` (`src/profile.ts:79-80`) — today’s schema has **no** `automation` object; the additive field is being drafted on `pubky-app-specs` branch `proposal/bot-automation-field` (plan: `operator` pubky, `capabilities`, `source` URL, `policy` URL; prefer optional field over a new object — `jeb_rise_of_the_robots_9c1e4b27.plan.md:273-279`). As of this ADR that branch’s recent commits are marketplace objects, not the field text; the **proposal target** is still that branch.
