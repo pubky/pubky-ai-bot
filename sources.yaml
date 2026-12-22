@@ -28,8 +28,8 @@ sources:
     confidentiality: public
     owner: pubky
 
-  # pubky/pubky-app-specs was renamed to pubky/pubky-social-specs; main still
-  # carries the released 0.8.x format that Pubky App uses.
+  # pubky/pubky-app-specs was renamed to pubky/pubky-social-specs. SPEC.md on
+  # main describes 1.x; docs/SPEC_V0.md keeps the 0.x format.
   - id: pubky-app-specs
     product: pubky-app-specs
     component: spec
@@ -54,7 +54,7 @@ sources:
     # HEAD 9e20cbff89f629c31f72b137dae6754e4485e755
     cite_base: https://github.com/pubky/pubky-nexus/blob/main
     include: ["README.md", "docs/**"]
-    exclude: []
+    exclude: ["**/*.tldr"] # drawing files, not text
     status: canonical
     audience: developer
     confidentiality: public
@@ -106,6 +106,8 @@ sources:
       - "blog-draft-*"
       - "quartz/**"
       - "personas/**"
+      # Says homeservers hold public data only. Private storage has shipped.
+      - "Explore/PubkyCore/Homeserver.md"
       - "Explore/Technologies/PubkyNoise.md"
       - "Explore/Technologies/Paykit.md"
     status: canonical

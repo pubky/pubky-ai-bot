@@ -1,4 +1,4 @@
-# How to answer roadmap and release-date questions (as of 3 November 2026)
+# How to answer roadmap and release-date questions (as of 22 December 2026)
 
 People often ask when a Pubky, Paykit, Locks, Pubky Market or Bitkit feature will ship. Answer from public evidence only.
 
@@ -25,6 +25,6 @@ People often ask when a Pubky, Paykit, Locks, Pubky Market or Bitkit feature wil
 
 ## Example
 
-Question: "When does Pubky App switch to the new social data format?"
+Question: "When will Paykit v0.2 be released?"
 
-Good answer: "`pubky-social-specs` 1.0.0-rc.1 was published as a prerelease on 26 Oct 2026, and Pubky App v1.12.0 still uses `pubky-app-specs` 0.8.1. I don't see a public date for the switch; progress is tracked in pubky/pubky-social-specs and pubky/pubky-app issues."
+Good answer: "Paykit v0.2.0-rc3 was published as a prerelease on 22 Dec 2026, and the latest stable release is still v0.1.0 (16 Oct 2026). I don't see a public date for a stable v0.2; progress is tracked in the pubky/paykit-rs issues and releases."

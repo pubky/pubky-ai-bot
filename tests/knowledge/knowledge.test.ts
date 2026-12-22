@@ -75,7 +75,7 @@ describe("manifest parsing", () => {
     );
   });
 
-  it("excludes Paykit and PubkyNoise from the knowledge-base corpus and keeps sibling docs", () => {
+  it("excludes outdated and fork-specific pages from the knowledge-base corpus and keeps sibling docs", () => {
     const text = fs.readFileSync(path.join(here, "../../sources.yaml"), "utf8");
     const kb = parseManifest(text).sources.find((s) => s.id === "pubky-knowledge-base");
     expect(kb).toBeDefined();
@@ -85,9 +85,17 @@ describe("manifest parsing", () => {
     expect(selectedByGlobs("Explore/Technologies/PubkyNoise.md", include, exclude)).toBe(false);
     expect(selectedByGlobs("index.md", include, exclude)).toBe(true);
     expect(selectedByGlobs("Architecture.md", include, exclude)).toBe(true);
-    expect(selectedByGlobs("Explore/PubkyCore/Homeserver.md", include, exclude)).toBe(true);
+    expect(selectedByGlobs("Explore/PubkyCore/Homeserver.md", include, exclude)).toBe(false);
+    expect(selectedByGlobs("Explore/PubkyCore/SecurityModel.md", include, exclude)).toBe(true);
     expect(selectedByGlobs("Explore/Technologies/Homegate.md", include, exclude)).toBe(true);
     expect(selectedByGlobs("personas/satoshi-nakamoto/whitepaper.md", include, exclude)).toBe(false);
+  });
+
+  it("keeps drawing files out of the Nexus docs", () => {
+    const text = fs.readFileSync(path.join(here, "../../sources.yaml"), "utf8");
+    const nexus = parseManifest(text).sources.find((s) => s.id === "pubky-nexus-docs")!;
+    expect(selectedByGlobs("docs/files/pubky-nexus.tldr", nexus.include, nexus.exclude)).toBe(false);
+    expect(selectedByGlobs("docs/guides/versioning.md", nexus.include, nexus.exclude)).toBe(true);
   });
 
   it("builds GitHub blob citation URLs for root and nested knowledge-base paths", () => {
