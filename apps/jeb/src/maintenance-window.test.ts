@@ -1008,7 +1008,16 @@ describe("maintenance window mention skipping: before, during, after, and delaye
     await store.setCursor(TEST_BOT, NEXUS_URL, W_START - 60_000, true);
     let stop = await startIngestLoop();
     try {
-      await waitUntil(async () => (await store.get(beforeMention.identityKey)) !== null, "beforeMention claimed");
+      // The claim commits before the work row, so wait for the row that is updated below.
+      await waitUntil(
+        async () =>
+          (
+            await store.pool.query("SELECT 1 FROM public.work_queue WHERE mention_key = $1", [
+              beforeMention.identityKey,
+            ])
+          ).rowCount === 1,
+        "beforeMention queued",
+      );
       // Pause intake and drain beforeMention to published.
       await store.setSwitch("consumption", true);
       await store.pool.query("UPDATE public.work_queue SET status = 'done' WHERE mention_key = $1", [
