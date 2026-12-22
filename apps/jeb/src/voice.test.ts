@@ -57,6 +57,27 @@ describe("voice linter: AI disclaimers and throat clearing", () => {
     expect(lintVoice("PKARR uses the DHT.\nAs an AI, I cannot test it.").text).toBe("PKARR uses the DHT.");
   });
 
+  it.each([
+    ["bold sentence", "**As an AI language model, I cannot test it.** PKARR works.", "PKARR works."],
+    ["bold opening", "**As an AI**, I cannot test it. PKARR works.", "PKARR works."],
+    ["heading", "# As an AI, I cannot test it.\nPKARR works.", "PKARR works."],
+    ["bullet", "- As an AI, I cannot test it.\n- PKARR works.", "- PKARR works."],
+    ["bullet with more text", "- As an AI, I cannot test it. PKARR works.", "- PKARR works."],
+    ["numbered item", "1. As an AI, I cannot test it.\n2. PKARR works.", "2. PKARR works."],
+    ["quote", "> As an AI, I cannot test it.\n> PKARR works.", "> PKARR works."],
+    ["hyphenated, first person", "As an AI-powered assistant, I cannot test it. PKARR works.", "PKARR works."],
+  ])("removes a disclaimer in a %s and leaves no empty mark", (_, text, kept) => {
+    const r = lintVoice(text);
+    expect(r.text).toBe(kept);
+    expect(rules(r)).toContain("ai_disclaimer");
+  });
+
+  it("stays fast on long runs of list marks and spaces", () => {
+    const started = performance.now();
+    for (const run of ["* ", " ", "\n", "*", "as an ai-"]) lintVoice(`${run.repeat(100_000)}as an ai`);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it("removes hedging spam and sign-offs", () => {
     const r = lintVoice(
       "It's important to note that tags are claims. In conclusion, claimants matter. I hope this helps!",

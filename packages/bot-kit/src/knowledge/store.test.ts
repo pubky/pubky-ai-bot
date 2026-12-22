@@ -129,8 +129,13 @@ describe("passages beyond the ranked documents", () => {
   // Lexical search prefers passage 1 of doc "a"; by embedding, 2 to 5 are closer.
   const lexical = [row(1, "a"), row(6, "b")];
   const vector = [row(2, "a"), row(3, "a", true), row(4, "a"), row(5, "c"), row(1, "a")];
+  // The excluded ids are the last parameter of both queries.
   const pool = {
-    query: async (text: string) => ({ rows: text.includes("ts_rank_cd") ? lexical : vector }),
+    query: async (text: string, params: unknown[]) => {
+      const excluded = params.at(-1) as number[];
+      const rows = text.includes("ts_rank_cd") ? lexical : vector;
+      return { rows: rows.filter((r) => !excluded.includes(Number(r.id))) };
+    },
   } as never;
   const search = async (extra: { nearest?: number; excludeChunkIds?: ReadonlySet<number>; k?: number }) => {
     const result = await new KnowledgeStore(pool).hybridSearch({
@@ -148,6 +153,11 @@ describe("passages beyond the ranked documents", () => {
     const ranked = await search({});
     expect(ranked).toEqual([1, 6]);
     expect(await search({ nearest: 2 })).toEqual([...ranked, 2, 4]);
+  });
+
+  it("adds nothing for a zero or negative count", async () => {
+    expect(await search({ nearest: 0 })).toEqual([1, 6]);
+    expect(await search({ nearest: -1 })).toEqual([1, 6]);
   });
 
   it("never adds a passage flagged as a suspected injection", async () => {

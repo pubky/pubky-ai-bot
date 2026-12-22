@@ -11,7 +11,8 @@ const SPOT_CHECKS = 20;
 
 const outDir = path.join(repoRoot(), "eval", "out");
 const input = path.resolve(process.argv[2] ?? path.join(outDir, "answers.jsonl"));
-const base = path.basename(input, ".jsonl");
+// A name per run, so two judges can grade the same answers side by side.
+const base = `${path.basename(input, ".jsonl")}.${new Date().toISOString().slice(0, 19).replace(/[-:]/g, "")}-${process.pid}`;
 const judgedPath = path.join(outDir, `${base}.judged.jsonl`);
 const reviewPath = path.join(outDir, `${base}.judge-review.md`);
 
@@ -85,5 +86,6 @@ console.log(
 );
 console.log(`forbidden claims asserted: ${ids(s.forbiddenIds)}`);
 console.log(`invented answers on ${s.unknownItems} unanswerable items: ${ids(s.inventedIds)}`);
+console.log(`verdicts: ${judgedPath}`);
 console.log(`to review: ${flagged.length}, spot checks: ${spot.length}: ${reviewPath}`);
 if (s.notJudged.length > 0) process.exitCode = 2;

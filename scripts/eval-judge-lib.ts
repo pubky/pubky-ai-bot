@@ -75,9 +75,10 @@ function covers(entries: Array<{ index: number }>, count: number): boolean {
 
 /** Throws unless the reply is valid JSON with exactly one entry per claim. */
 export function parseJudgeReply(text: string, row: AnswerJsonlRow): JudgeReply {
-  const body = text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1);
-  if (!body) throw new Error("judge returned no JSON");
-  const reply = judgeReplySchema.parse(JSON.parse(body));
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end < start) throw new Error("judge returned no JSON");
+  const reply = judgeReplySchema.parse(JSON.parse(text.slice(start, end + 1)));
   if (!covers(reply.claims, claimsToJudge(row).length)) throw new Error("judge did not return one verdict per claim");
   if (!covers(reply.forbidden, row.forbidden_claims.length)) {
     throw new Error("judge did not return one verdict per forbidden claim");

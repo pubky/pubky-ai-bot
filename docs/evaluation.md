@@ -172,15 +172,15 @@ The word match counts a claim as supported when at least 60% of its words are in
 
 - Each expected claim is `supported`, `missing` or `contradicted`. On unanswerable items the judge looks for invented answers.
 - Every positive finding needs a quote. If the quote is not in the answer, the finding is `unverified` and does not count.
-- `<name>.judged.jsonl` holds the verdicts. `<name>.judge-review.md` lists contradictions, inventions and items where the judge and the word match disagree, plus up to 20 spot checks. Read both lists before trusting a score.
+- `<name>.<time>-<pid>.judged.jsonl` holds the verdicts of one run. The `.judge-review.md` file next to it lists contradictions, inventions and items where the judge and the word match disagree, plus up to 20 spot checks. Read both lists before trusting a score.
 - Exit status 2 means some items could not be judged.
 
 | Setting | Default |
 | --- | --- |
 | `JEB_JUDGE_BRAIN` | `JEB_BRAIN`, then `moonshot` |
-| `JEB_JUDGE_MODEL` | `JEB_MODEL` when the judge uses the same host |
+| `JEB_JUDGE_MODEL` | `JEB_MODEL` when the judge uses the same origin (scheme, host and port) |
 | `JEB_JUDGE_BASE_URL` | `JEB_MODEL_BASE_URL` for the same brain, otherwise the provider's URL |
-| `JEB_JUDGE_API_KEY` | `JEB_MODEL_API_KEY`, only on the same host |
+| `JEB_JUDGE_API_KEY` | `JEB_MODEL_API_KEY`, only at the same origin, over HTTPS or on loopback |
 | `JEB_JUDGE_TEMPERATURE` | `1` |
 
 A model tends to grade its own answers too kindly, so prefer a different judge model. Hosts other than Moonshot and loopback also need `JEB_BRAIN_EGRESS_DANGEROUS=1`, as for Jeb.

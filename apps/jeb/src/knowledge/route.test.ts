@@ -204,6 +204,7 @@ describe("knowledge routing", () => {
 
   it.each([
     "Ask Scout who tagged me",
+    "Hi Jeb\nask Scout about pkarr",
     "@jeb use nexus to check my latest activity",
     "Can you query Scout for this account?",
     "Please check Nexus Scout for replies to this post",

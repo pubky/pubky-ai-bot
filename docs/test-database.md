@@ -25,7 +25,9 @@ Inside a test, `DATABASE_URL` and `JEB_KNOWLEDGE_TEST_DATABASE_URL` already name
 
 At every suite start the setup process fails if:
 
-- another client backend is connected to the selected suite database, including a run already in progress in this worktree, or
+- another test run holds the lock for this suite database, for example a second run in the same worktree,
+- another client backend is connected to the selected suite database,
+- a copy it would drop has the name of a configured database, such as `JEB_EVAL_DATABASE_URL` or the knowledge source, or
 - work tables already have rows (`handled_mentions`, `work_queue`, `publish_requests`, `evidence`, `token_usage`, `scout_queries`, `web_queries`, `corrections`)
 
 Migration seed rows (`kill_switch`, `collection_rules`, `tracked_projects`) are expected and do not trip the guard.

@@ -82,7 +82,9 @@ describe("judge verdicts", () => {
   it("rejects a reply that skips, repeats or adds a claim", () => {
     const text = (claims: JudgeReply["claims"]) => JSON.stringify({ ...supported, claims });
     expect(parseJudgeReply(`\`\`\`json\n${JSON.stringify(supported)}\n\`\`\``, row)).toEqual(supported);
-    expect(() => parseJudgeReply("I can't help with that.", row)).toThrow("judge returned no JSON");
+    for (const text of ["I can't help with that.", "Sorry }", "} {"]) {
+      expect(() => parseJudgeReply(text, row)).toThrow("judge returned no JSON");
+    }
     expect(() => parseJudgeReply(text([]), row)).toThrow("one verdict per claim");
     expect(() => parseJudgeReply(text([supported.claims[0], supported.claims[0]]), row)).toThrow(
       "one verdict per claim",
@@ -140,6 +142,44 @@ describe("judge settings", () => {
     expect(() => judgeConfigFromEnv(other)).toThrow("missing env: JEB_JUDGE_API_KEY");
     expect(judgeConfigFromEnv({ ...other, JEB_JUDGE_API_KEY: "own" }).apiKey).toBe("own");
     expect(() => judgeConfigFromEnv({ ...other, JEB_JUDGE_MODEL: "" })).toThrow("missing env: JEB_JUDGE_MODEL");
+  });
+
+  it.each([
+    ["plain HTTP", "http://api.moonshot.ai/v1", {}],
+    ["another port", "https://api.moonshot.ai:444/v1", {}],
+    ["another loopback port", "http://127.0.0.1:9001/v1", { JEB_MODEL_BASE_URL: "http://127.0.0.1:9000/v1" }],
+    ["plain HTTP that Jeb itself uses", "http://models.example/v1", { JEB_MODEL_BASE_URL: "http://models.example/v1" }],
+  ])("does not reuse Jeb's key over %s", (_, url, jeb) => {
+    const env = { JEB_MODEL_API_KEY: "jeb", JEB_JUDGE_MODEL: "judge", JEB_JUDGE_BASE_URL: url, ...jeb };
+    expect(() => judgeConfigFromEnv(env)).toThrow("missing env: JEB_JUDGE_API_KEY");
+    expect(judgeConfigFromEnv({ ...env, JEB_JUDGE_API_KEY: "own" }).apiKey).toBe("own");
+  });
+
+  it("reuses the key at the same origin, with the default port written out or on loopback", () => {
+    const env = { JEB_MODEL_API_KEY: "jeb", JEB_JUDGE_BASE_URL: "https://api.moonshot.ai:443/v1" };
+    expect(judgeConfigFromEnv(env).apiKey).toBe("jeb");
+    const local = "http://127.0.0.1:9000/v1";
+    expect(judgeConfigFromEnv({ ...env, JEB_MODEL_BASE_URL: local, JEB_JUDGE_BASE_URL: local }).apiKey).toBe("jeb");
+  });
+
+  it("rejects credentials in the URL without repeating them", () => {
+    const env = { JEB_MODEL_API_KEY: "jeb", JEB_JUDGE_BASE_URL: "https://user:hunter2@api.moonshot.ai/v1" };
+    expect(() => judgeConfigFromEnv(env)).toThrow(/^the judge URL must not contain credentials$/);
+  });
+
+  it("does not check Jeb's settings when the judge has its own", () => {
+    const own = {
+      JEB_JUDGE_BRAIN: "openai-compatible",
+      JEB_JUDGE_BASE_URL: "https://judge.example/v1",
+      JEB_JUDGE_MODEL: "judge",
+      JEB_JUDGE_API_KEY: "own",
+    };
+    for (const jeb of [{ JEB_BRAIN: "typo" }, { JEB_BRAIN: "openai-compatible" }, { JEB_MODEL_BASE_URL: "nonsense" }]) {
+      expect(judgeConfigFromEnv({ ...own, ...jeb })).toMatchObject({ id: "openai-compatible", apiKey: "own" });
+    }
+    expect(() => judgeConfigFromEnv({ JEB_BRAIN: "typo", JEB_MODEL_API_KEY: "jeb" })).toThrow(
+      "invalid JEB_BRAIN 'typo'",
+    );
   });
 });
 

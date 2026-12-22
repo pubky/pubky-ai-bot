@@ -364,6 +364,8 @@ export class KnowledgeStore {
       dist?: string;
       suspect: boolean;
     };
+    // Excluded in SQL, so passages already seen do not use up the 50 candidates.
+    const excluded = [...(opts.excludeChunkIds ?? [])];
     const [lexical, vector] = await Promise.all([
       this.pool.query<HitRow>(
         `SELECT c.id, c.content, d.source_url, s.product, s.component, s.status, s.confidentiality, d.version, s.id AS source_id, s.kind,
@@ -382,6 +384,7 @@ export class KnowledgeStore {
            AND (COALESCE(array_length($7::text[], 1), 0) = 0 OR s.status = ANY($7::text[]))
            AND ($8::text IS NULL OR d.path NOT LIKE $8 || '%')
            AND ($9::text IS NULL OR d.path LIKE $9 || '%')
+           AND c.id <> ALL($10::bigint[])
          ORDER BY ts_rank_cd(c.tsv, CASE WHEN $5 = '' THEN websearch_to_tsquery('english', $1)
                   ELSE websearch_to_tsquery('english', $1) || to_tsquery('english', $5) END) DESC
          LIMIT 50`,
@@ -395,6 +398,7 @@ export class KnowledgeStore {
           opts.statuses ?? [],
           opts.excludePathPrefix ?? null,
           opts.includePathPrefix ?? null,
+          excluded,
         ],
       ),
       this.pool.query<HitRow>(
@@ -412,6 +416,7 @@ export class KnowledgeStore {
            AND (COALESCE(array_length($6::text[], 1), 0) = 0 OR s.status = ANY($6::text[]))
            AND ($7::text IS NULL OR d.path NOT LIKE $7 || '%')
            AND ($8::text IS NULL OR d.path LIKE $8 || '%')
+           AND c.id <> ALL($9::bigint[])
          ORDER BY c.embedding <=> $1::vector
          LIMIT 50`,
         [
@@ -423,6 +428,7 @@ export class KnowledgeStore {
           opts.statuses ?? [],
           opts.excludePathPrefix ?? null,
           opts.includePathPrefix ?? null,
+          excluded,
         ],
       ),
     ]);
@@ -480,7 +486,6 @@ export class KnowledgeStore {
     let siteCount = 0;
     let collectionCount = 0;
     for (const row of weighted) {
-      if (opts.excludeChunkIds?.has(row.id)) continue;
       const docKey = row.source_url ?? `${row.source_id}:${row.id}`;
       if ((perDoc.get(docKey) ?? 0) >= 1) continue;
       if (row.kind === "http-site" && siteCount >= opts.perSourceCap) continue;
@@ -491,14 +496,15 @@ export class KnowledgeStore {
       capped.push(row);
     }
     const truncated = capped.length > opts.k;
-    const top = capped.slice(0, opts.k);
-    if (opts.nearest) {
-      const skip = new Set([...top.map((row) => row.id), ...(opts.excludeChunkIds ?? [])]);
+    const top: Array<(typeof weighted)[number] & { nearest?: true }> = capped.slice(0, opts.k);
+    if (opts.nearest && opts.nearest > 0) {
+      const listed = new Set(top.map((row) => row.id));
       const byId = new Map(weighted.map((row) => [row.id, row]));
       const extra = vector.rows
         .map((row) => byId.get(Number(row.id))!)
-        .filter((row) => !row.suspect && !skip.has(row.id))
-        .slice(0, opts.nearest);
+        .filter((row) => !row.suspect && !listed.has(row.id))
+        .slice(0, opts.nearest)
+        .map((row) => ({ ...row, nearest: true as const }));
       top.push(...extra);
     }
     const result: RetrievalResult & { explain?: ExplainHit[] } = {
@@ -513,6 +519,7 @@ export class KnowledgeStore {
         confidentiality: c.confidentiality,
         version: c.version,
         score: c.score,
+        ...(c.nearest ? { nearest: c.nearest } : {}),
       })),
       truncated,
     };

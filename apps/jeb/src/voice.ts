@@ -37,10 +37,15 @@ export const EXCLAMATION_CAP = 2;
 export const SHORT_LENGTH_TARGET_MIN = 600;
 export const SHORT_LENGTH_TARGET_MAX = 900;
 
-/** The rest of a sentence. A dot inside a URL, file name or version does not end it. */
-const SENTENCE_REST = String.raw`(?:[^.!?\n]|[.!?](?![\s)"'\]]|$))*[.!?]?\s*`;
+/** The rest of a sentence with its closing emphasis. A dot inside a URL, file name or version does not end it. */
+const SENTENCE_REST = String.raw`(?:[^.!?\n]|[.!?](?![*_]*(?:[\s)"'\]]|$)))*[.!?]?[*_]*`;
 const upToSentenceEnd = (start: string, tail = "", flags = "gi"): RegExp =>
-  new RegExp(`${start}${SENTENCE_REST}${tail}`, flags);
+  new RegExp(String.raw`${start}${SENTENCE_REST}\s*${tail}`, flags);
+
+/** Heading, quote and list marks at the start of a line. */
+const LINE_MARKS = String.raw`(?:(?:#{1,6}|[-*+>]|\d{1,3}[.)])[ \t]+){1,4}`;
+/** "As an AI-powered bot, Jeb ..." is content; "As an AI-powered bot, I ..." is not. */
+const AS_AN_AI = String.raw`[*_]{0,3}as an ai(?:(?![-\w])|-[^.!?\n,]*,\s*(?:i|my|we|our)\b)`;
 
 const LABELLING_META: RegExp[] = [
   upToSentenceEnd(String.raw`\bdemo label is mine`),
@@ -62,10 +67,19 @@ const OPENERS: RegExp[] = [
 /** Phrases stripped wherever they appear; a following lowercase letter at a
  * sentence start is re-capitalized (captured as group 1). */
 const STRIP_PHRASES: Array<{ rule: VoiceRule; rx: RegExp }> = [
-  // Only a sentence that opens with it. "Jeb is described as an AI-powered bot" is content.
+  // A line that holds nothing else goes with its marks, so no empty bullet stays.
   {
     rule: "ai_disclaimer",
-    rx: upToSentenceEnd(String.raw`(?<=^\s*|[.!?]\s+|\n\s*)as an ai(?![-\w])`, "([a-z])?"),
+    rx: new RegExp(String.raw`^[ \t]*${LINE_MARKS}${AS_AN_AI}${SENTENCE_REST}[ \t]*(?:\n|$)([a-z])?`, "gim"),
+  },
+  // Otherwise only a sentence that opens with it. "Jeb is described as an
+  // AI-powered bot" is content. The lookahead keeps the lookbehind off other text.
+  {
+    rule: "ai_disclaimer",
+    rx: upToSentenceEnd(
+      String.raw`(?=[*_]{0,3}as an ai)(?<=^\s*|[.!?][*_]*\s+|\n\s*|(?:^|\n)[ \t]*${LINE_MARKS})${AS_AN_AI}`,
+      "([a-z])?",
+    ),
   },
   { rule: "throat_clearing", rx: /\bin conclusion[,]?\s*([a-z])?/gi },
   { rule: "throat_clearing", rx: /\bit['’]?s important to note that\s*([a-z])?/gi },

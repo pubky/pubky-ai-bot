@@ -56,10 +56,9 @@ function botDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
   return names;
 }
 
-export function knowledgeTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
-  const url = env[KNOWLEDGE_URL_KEY]?.trim() || KNOWLEDGE_TEST_DEFAULT;
-  const name = guardedDatabaseName(KNOWLEDGE_URL_KEY, url);
-  const protectedNames = botDatabaseNames(env);
+/** Every database the tests must never write to or drop. Names count even on another host. */
+function protectedDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
+  const names = botDatabaseNames(env);
   for (const key of [
     "JEB_EVAL_DATABASE_URL",
     "JEB_SUITE_DATABASE_URL",
@@ -68,12 +67,17 @@ export function knowledgeTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): 
     "PUBCHI_MIGRATOR_DATABASE_URL",
   ]) {
     const target = env[key]?.trim();
-    if (target) protectedNames.add(guardedDatabaseName(key, target));
+    if (target) names.add(guardedDatabaseName(key, target));
   }
+  for (const name of [...FORBIDDEN_DATABASE_NAMES, "jeb_eval", "pubchi", "template0", "template1"]) names.add(name);
+  return names;
+}
+
+export function knowledgeTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const url = env[KNOWLEDGE_URL_KEY]?.trim() || KNOWLEDGE_TEST_DEFAULT;
+  const name = guardedDatabaseName(KNOWLEDGE_URL_KEY, url);
   if (
-    protectedNames.has(name) ||
-    FORBIDDEN_DATABASE_NAMES.has(name) ||
-    ["jeb_eval", "pubchi", "template0", "template1"].includes(name) ||
+    protectedDatabaseNames(env).has(name) ||
     name === SUITE_DATABASE_NAME ||
     name.startsWith(`${SUITE_DATABASE_NAME}_`)
   ) {
@@ -204,7 +208,8 @@ export function knowledgeWorkerDatabaseUrl(
     : rewriteDatabaseName(suiteDatabaseUrl(env, root), databaseName(KNOWLEDGE_TEST_DEFAULT));
   const suite = suiteDatabaseName(env, root).slice(SUITE_DATABASE_NAME.length);
   const name = databaseName(template);
-  const url = name.endsWith(suite) ? template : rewriteDatabaseName(template, `${name}${suite}`);
+  // The name is quoted in SQL, so keep whatever the caller's database is called.
+  const url = name.endsWith(suite) ? template : formatPostgresUrl(template, `/${encodeURIComponent(name + suite)}`);
   if (Buffer.byteLength(databaseName(url)) > 63) throw new Error(`${KNOWLEDGE_URL_KEY} database name is too long`);
   return { template, url };
 }
@@ -224,7 +229,7 @@ async function withAdmin<T>(url: string, fn: (admin: pg.Client) => Promise<T>): 
 }
 
 const dropDatabase = (admin: pg.Client, url: string) =>
-  admin.query(`DROP DATABASE IF EXISTS ${quoteIdent(databaseName(url))} WITH (FORCE)`);
+  admin.query(`DROP DATABASE IF EXISTS ${pg.escapeIdentifier(databaseName(url))} WITH (FORCE)`);
 
 /** An idle copy of the migrated suite database. PostgreSQL cannot copy a database that has connections. */
 function suiteTemplateUrl(env: NodeJS.ProcessEnv): string {
@@ -233,10 +238,35 @@ function suiteTemplateUrl(env: NodeJS.ProcessEnv): string {
 }
 
 /**
+ * Admits one test run per suite database. The lock lives on the maintenance
+ * database, because PostgreSQL cannot copy a database that has connections.
+ * Take it before the suite database is touched and release it after teardown.
+ * A crashed run loses its connection and with it the lock.
+ */
+export async function lockSuiteDatabase(url: string): Promise<() => Promise<void>> {
+  const client = new pg.Client({ connectionString: adminDatabaseUrl(url), application_name: "jeb-vitest-run" });
+  // Without a listener a dropped connection would end the whole run.
+  client.on("error", (e) => console.error(`lost the test run lock: ${e.message}`));
+  try {
+    await client.connect();
+  } catch (e) {
+    throw postgresUnreachableError(url, e);
+  }
+  const name = databaseName(url);
+  const lock = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok", [
+    `jeb-vitest:${name}`,
+  ]);
+  if (!lock.rows[0]?.ok) {
+    await client.end();
+    throw new Error(`Another test run is using ${name}. Wait for it, or set JEB_SUITE_DATABASE_SUFFIX for this one.`);
+  }
+  return () => client.end();
+}
+
+/**
  * Prepares the databases that parallel workers copy, replacing any that a
- * crashed run left behind. The returned function drops everything. Until then
- * a connection to the shared database makes a second run in this worktree
- * fail its collision check instead of dropping them.
+ * crashed run left behind. Every name is checked before the first one is
+ * dropped. The returned function drops the copies.
  */
 export async function createWorkerDatabases(
   workers: number,
@@ -246,30 +276,29 @@ export async function createWorkerDatabases(
   const template = suiteTemplateUrl(env);
   const workerEnvs = Array.from({ length: workers }, (_, i) => ({ ...env, VITEST_POOL_ID: String(i + 1) }));
   const knowledge = workerEnvs.map((worker) => knowledgeWorkerDatabaseUrl(worker));
+  const targets = [template, ...workerEnvs.map((worker) => suiteDatabaseUrl(worker)), ...knowledge.map((k) => k.url)];
+  const keep = protectedDatabaseNames(env);
+  for (const url of [base, ...knowledge.map((k) => k.template)]) keep.add(databaseName(url));
+  const taken = targets.map(databaseName).find((name) => keep.has(name));
+  if (taken !== undefined) {
+    throw new Error(
+      `Tests would drop ${taken}, which is configured as a source or a protected database. ` +
+        "Rename it or set JEB_SUITE_DATABASE_SUFFIX.",
+    );
+  }
   const drop = async () => {
-    for (const url of [
-      template,
-      ...workerEnvs.map((worker) => suiteDatabaseUrl(worker)),
-      ...knowledge.map((k) => k.url),
-    ]) {
-      await withAdmin(url, (admin) => dropDatabase(admin, url));
-    }
+    for (const url of targets) await withAdmin(url, (admin) => dropDatabase(admin, url));
   };
   await drop();
   for (const copy of [{ template: base, url: template }, ...knowledge]) {
     await withAdmin(copy.url, async (admin) => {
       const name = databaseName(copy.template);
       const found = await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [name]);
-      const source = found.rowCount ? ` TEMPLATE ${quoteIdent(name)}` : "";
-      await admin.query(`CREATE DATABASE ${quoteIdent(databaseName(copy.url))}${source}`);
+      const source = found.rowCount ? ` TEMPLATE ${pg.escapeIdentifier(name)}` : "";
+      await admin.query(`CREATE DATABASE ${pg.escapeIdentifier(databaseName(copy.url))}${source}`);
     });
   }
-  const guard = new pg.Client({ connectionString: base, application_name: "jeb-vitest-run" });
-  await guard.connect();
-  return async () => {
-    await guard.end();
-    await drop();
-  };
+  return drop;
 }
 
 /** Gives the next test file a fresh copy, so rows from an earlier file in this worker cannot reach it. */

@@ -4,6 +4,7 @@ import {
   assertSuiteDatabaseIdle,
   createWorkerDatabases,
   ensureSuiteDatabase,
+  lockSuiteDatabase,
   postgresUnreachableError,
   pinSuiteDatabaseEnv,
 } from "./helpers/suite-database.js";
@@ -30,8 +31,21 @@ export default async function globalSetup(project: TestProject): Promise<() => P
   }
   const url = pinSuiteDatabaseEnv();
   process.env.JEB_BOT_PK ??= "9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y";
-  await ensureSuiteDatabase(url);
-  await migrateSuiteDatabase(url);
-  await assertSuiteDatabaseIdle(url);
-  return createWorkerDatabases(project.vitest.config.maxWorkers);
+  const unlock = await lockSuiteDatabase(url);
+  try {
+    await ensureSuiteDatabase(url);
+    await migrateSuiteDatabase(url);
+    await assertSuiteDatabaseIdle(url);
+    const dropCopies = await createWorkerDatabases(project.vitest.config.maxWorkers);
+    return async () => {
+      try {
+        await dropCopies();
+      } finally {
+        await unlock();
+      }
+    };
+  } catch (e) {
+    await unlock();
+    throw e;
+  }
 }
