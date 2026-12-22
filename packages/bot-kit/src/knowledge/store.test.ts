@@ -111,3 +111,51 @@ describe("knowledge visibility SQL gate", () => {
     }
   });
 });
+
+describe("passages beyond the ranked documents", () => {
+  const row = (id: number, doc: string, suspect = false) => ({
+    id: String(id),
+    content: `passage ${id}`,
+    source_url: `https://example.com/${doc}`,
+    source_id: doc,
+    product: "pubky",
+    component: "docs",
+    status: "canonical",
+    confidentiality: "public",
+    version: "1",
+    kind: "git",
+    suspect,
+  });
+  // Lexical search prefers passage 1 of doc "a"; by embedding, 2 to 5 are closer.
+  const lexical = [row(1, "a"), row(6, "b")];
+  const vector = [row(2, "a"), row(3, "a", true), row(4, "a"), row(5, "c"), row(1, "a")];
+  const pool = {
+    query: async (text: string) => ({ rows: text.includes("ts_rank_cd") ? lexical : vector }),
+  } as never;
+  const search = async (extra: { nearest?: number; excludeChunkIds?: ReadonlySet<number>; k?: number }) => {
+    const result = await new KnowledgeStore(pool).hybridSearch({
+      query: "q",
+      queryEmbedding: [0],
+      historical: false,
+      k: 2,
+      perSourceCap: 2,
+      ...extra,
+    });
+    return result.chunks.map((chunk) => chunk.id);
+  };
+
+  it("returns one passage per document unless the nearest ones are asked for", async () => {
+    const ranked = await search({});
+    expect(ranked).toEqual([1, 6]);
+    expect(await search({ nearest: 2 })).toEqual([...ranked, 2, 4]);
+  });
+
+  it("never adds a passage flagged as a suspected injection", async () => {
+    expect(await search({ nearest: 10 })).toEqual([1, 6, 2, 4, 5]);
+  });
+
+  it("replaces passages the caller already has", async () => {
+    expect(await search({ excludeChunkIds: new Set([1]), nearest: 1 })).toEqual([6, 2, 4]);
+    expect(await search({ excludeChunkIds: new Set([1, 2, 3, 4, 5, 6]), nearest: 2 })).toEqual([]);
+  });
+});

@@ -339,6 +339,13 @@ export class KnowledgeStore {
     historical: boolean;
     k: number;
     perSourceCap: number;
+    /**
+     * Adds up to this many passages after the ranked ones: the closest by
+     * embedding that ranking left out, often another part of a listed document.
+     */
+    nearest?: number;
+    /** Passages the caller already has. The next best ones take their place. */
+    excludeChunkIds?: ReadonlySet<number>;
     explain?: boolean;
   }): Promise<RetrievalResult & { explain?: ExplainHit[] }> {
     const extra = extraTsquery(opts.query, this.retrieval.queryExpansion);
@@ -473,6 +480,7 @@ export class KnowledgeStore {
     let siteCount = 0;
     let collectionCount = 0;
     for (const row of weighted) {
+      if (opts.excludeChunkIds?.has(row.id)) continue;
       const docKey = row.source_url ?? `${row.source_id}:${row.id}`;
       if ((perDoc.get(docKey) ?? 0) >= 1) continue;
       if (row.kind === "http-site" && siteCount >= opts.perSourceCap) continue;
@@ -484,6 +492,15 @@ export class KnowledgeStore {
     }
     const truncated = capped.length > opts.k;
     const top = capped.slice(0, opts.k);
+    if (opts.nearest) {
+      const skip = new Set([...top.map((row) => row.id), ...(opts.excludeChunkIds ?? [])]);
+      const byId = new Map(weighted.map((row) => [row.id, row]));
+      const extra = vector.rows
+        .map((row) => byId.get(Number(row.id))!)
+        .filter((row) => !row.suspect && !skip.has(row.id))
+        .slice(0, opts.nearest);
+      top.push(...extra);
+    }
     const result: RetrievalResult & { explain?: ExplainHit[] } = {
       chunks: top.map((c) => ({
         id: c.id,

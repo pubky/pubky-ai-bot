@@ -16,6 +16,8 @@ export async function retrieveKnowledge(
     includePathPrefix?: string;
     excludePathPrefix?: string;
     k?: number;
+    nearest?: number;
+    excludeChunkIds?: ReadonlySet<number>;
     explain?: boolean;
   },
 ): Promise<RetrievalResult & { explain?: ExplainHit[] }> {
@@ -36,6 +38,8 @@ export async function retrieveKnowledge(
     historical: isHistoricalQuery(q, store.retrieval.historicalCues),
     k,
     perSourceCap: 2,
+    nearest: filters?.nearest,
+    excludeChunkIds: filters?.excludeChunkIds,
     explain: filters?.explain,
   });
 }

@@ -624,6 +624,20 @@ describe("postgres knowledge", () => {
     expect(ping.rows[0].ok).toBe(1);
   }, 180_000);
 
+  it("a repeated search_knowledge call returns passages the answer has not seen", async () => {
+    const { createSearchKnowledgeExecute } = await import("../../apps/jeb/src/knowledge/tool.js");
+    const { execute, binder } = createSearchKnowledgeExecute({ pool });
+    const ids = async () => {
+      await execute({ query: "zxqwv credible exit anchor", k: 1 });
+      return binder.take()!.chunks.map((chunk) => chunk.id);
+    };
+    const first = await ids();
+    const second = await ids();
+    expect(first.length).toBeGreaterThan(1);
+    expect(second.length).toBeGreaterThan(0);
+    expect(second.filter((id) => first.includes(id))).toEqual([]);
+  }, 180_000);
+
   it("errors on dimension mismatch", () => {
     expect(() => assertDimension(384, 768, "other-model")).toThrow(/dimension mismatch/);
     expect(() => assertDimension(null, 768, "other-model")).toThrow(/dimension mismatch/);
