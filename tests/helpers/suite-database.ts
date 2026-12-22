@@ -129,7 +129,18 @@ export function defaultSuiteDatabaseSuffix(root: string = worktreeRoot()): strin
   return createHash("sha256").update(root).digest("hex").slice(0, 6);
 }
 
+/** Vitest numbers its parallel workers from 1 to maxWorkers. Empty outside a worker. */
+function workerSuffix(env: NodeJS.ProcessEnv): string {
+  const id = env.VITEST_POOL_ID;
+  return id && /^[1-9][0-9]{0,2}$/.test(id) ? `_w${id}` : "";
+}
+
+/** The shared suite database, or this worker's own copy of it inside a Vitest worker. */
 export function suiteDatabaseName(env: NodeJS.ProcessEnv = process.env, root: string = worktreeRoot()): string {
+  return `${baseSuiteDatabaseName(env, root)}${workerSuffix(env)}`;
+}
+
+function baseSuiteDatabaseName(env: NodeJS.ProcessEnv, root: string): string {
   const configured = env.JEB_SUITE_DATABASE_SUFFIX;
   if (configured === "") return SUITE_DATABASE_NAME;
   const suffix = configured === undefined ? defaultSuiteDatabaseSuffix(root) : configured.trim();
@@ -177,6 +188,100 @@ export function pinSuiteDatabaseEnv(env: NodeJS.ProcessEnv = process.env): strin
   delete env.JEB_DB_URL_PUBLISH;
   delete env.JEB_SKIP_MIGRATIONS;
   return url;
+}
+
+/**
+ * Knowledge tests delete data, so each worker gets its own database. It is
+ * named after `JEB_KNOWLEDGE_TEST_DATABASE_URL`, or created on the suite's
+ * server when that is unset.
+ */
+export function knowledgeWorkerDatabaseUrl(
+  env: NodeJS.ProcessEnv = process.env,
+  root: string = worktreeRoot(),
+): { template: string; url: string } {
+  const template = env[KNOWLEDGE_URL_KEY]?.trim()
+    ? knowledgeTestDatabaseUrl(env)
+    : rewriteDatabaseName(suiteDatabaseUrl(env, root), databaseName(KNOWLEDGE_TEST_DEFAULT));
+  const suite = suiteDatabaseName(env, root).slice(SUITE_DATABASE_NAME.length);
+  const name = databaseName(template);
+  const url = name.endsWith(suite) ? template : rewriteDatabaseName(template, `${name}${suite}`);
+  if (Buffer.byteLength(databaseName(url)) > 63) throw new Error(`${KNOWLEDGE_URL_KEY} database name is too long`);
+  return { template, url };
+}
+
+async function withAdmin<T>(url: string, fn: (admin: pg.Client) => Promise<T>): Promise<T> {
+  const admin = new pg.Client({ connectionString: adminDatabaseUrl(url) });
+  try {
+    await admin.connect();
+  } catch (e) {
+    throw postgresUnreachableError(url, e);
+  }
+  try {
+    return await fn(admin);
+  } finally {
+    await admin.end();
+  }
+}
+
+const dropDatabase = (admin: pg.Client, url: string) =>
+  admin.query(`DROP DATABASE IF EXISTS ${quoteIdent(databaseName(url))} WITH (FORCE)`);
+
+/** An idle copy of the migrated suite database. PostgreSQL cannot copy a database that has connections. */
+function suiteTemplateUrl(env: NodeJS.ProcessEnv): string {
+  const base = suiteDatabaseUrl({ ...env, VITEST_POOL_ID: undefined });
+  return rewriteDatabaseName(base, `${databaseName(base)}_template`);
+}
+
+/**
+ * Prepares the databases that parallel workers copy, replacing any that a
+ * crashed run left behind. The returned function drops everything. Until then
+ * a connection to the shared database makes a second run in this worktree
+ * fail its collision check instead of dropping them.
+ */
+export async function createWorkerDatabases(
+  workers: number,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<() => Promise<void>> {
+  const base = suiteDatabaseUrl(env);
+  const template = suiteTemplateUrl(env);
+  const workerEnvs = Array.from({ length: workers }, (_, i) => ({ ...env, VITEST_POOL_ID: String(i + 1) }));
+  const knowledge = workerEnvs.map((worker) => knowledgeWorkerDatabaseUrl(worker));
+  const drop = async () => {
+    for (const url of [
+      template,
+      ...workerEnvs.map((worker) => suiteDatabaseUrl(worker)),
+      ...knowledge.map((k) => k.url),
+    ]) {
+      await withAdmin(url, (admin) => dropDatabase(admin, url));
+    }
+  };
+  await drop();
+  for (const copy of [{ template: base, url: template }, ...knowledge]) {
+    await withAdmin(copy.url, async (admin) => {
+      const name = databaseName(copy.template);
+      const found = await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [name]);
+      const source = found.rowCount ? ` TEMPLATE ${quoteIdent(name)}` : "";
+      await admin.query(`CREATE DATABASE ${quoteIdent(databaseName(copy.url))}${source}`);
+    });
+  }
+  const guard = new pg.Client({ connectionString: base, application_name: "jeb-vitest-run" });
+  await guard.connect();
+  return async () => {
+    await guard.end();
+    await drop();
+  };
+}
+
+/** Gives the next test file a fresh copy, so rows from an earlier file in this worker cannot reach it. */
+export async function resetWorkerDatabase(env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const url = suiteDatabaseUrl(env);
+  if (!workerSuffix(env)) throw new Error("only a test worker may reset its database");
+  await withAdmin(url, async (admin) => {
+    await dropDatabase(admin, url);
+    await admin.query(
+      `CREATE DATABASE ${quoteIdent(databaseName(url))} TEMPLATE ${quoteIdent(databaseName(suiteTemplateUrl(env)))}`,
+    );
+  });
 }
 
 export function postgresUnreachableError(url: string, cause: unknown): Error {
@@ -320,20 +425,6 @@ export async function assertSuiteDatabaseIdle(url: string, expectedName: string 
     if (foreign.length > 0 || rows.length > 0) {
       throw collisionError({ database: name, foreign, rows });
     }
-  } finally {
-    await client.end();
-  }
-}
-
-export async function truncateOwnedTables(url: string): Promise<void> {
-  const client = new pg.Client({ connectionString: url, application_name: "jeb-vitest-teardown" });
-  await client.connect();
-  try {
-    const present = new Set(await ownedPublicTables(client));
-    const tables = SUITE_COLLISION_TABLES.filter((t) => present.has(t));
-    if (tables.length === 0) return;
-    const list = tables.map(quoteIdent).join(", ");
-    await client.query(`TRUNCATE ${list} CASCADE`);
   } finally {
     await client.end();
   }

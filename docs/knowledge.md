@@ -82,13 +82,12 @@ The document hash covers the path, the text and any embedding model other than t
 | Database | Env | Purpose |
 | --- | --- | --- |
 | `jeb_vitest_<suffix>` | Suite URL selected by [Vitest setup](test-database.md) | Bot, Scout and database tests. By default the suffix depends on the worktree. |
-| `jeb_knowledge_unit` | Set `JEB_KNOWLEDGE_TEST_DATABASE_URL` explicitly | Knowledge tests **delete data**. Give each concurrent run a separate disposable database. |
+| `jeb_knowledge_unit_<suffix>_w<n>` | Created per [test worker](test-database.md#parallel-workers), on the server of `JEB_KNOWLEDGE_TEST_DATABASE_URL` or the suite | Knowledge tests **delete data**, so they only use these copies. |
 | `jeb_eval` | Set `JEB_EVAL_DATABASE_URL` explicitly | Ingested public corpus for retrieval and answer evaluation. Keep separate from both test databases. |
 | production | `DATABASE_URL` | Live bot. Never use for tests. |
 
-On the disposable server, create the knowledge test database before running tests.
-For example, use `createdb jeb_knowledge_unit` with a local test role. Check the
-destination of each connection before running the [evaluation setup](evaluation.md#how-to-run).
+Check the destination of each connection before running the
+[evaluation setup](evaluation.md#how-to-run).
 
 Ingest and eval still take `DATABASE_URL` (or `JEB_EVAL_DATABASE_URL` for eval). Historical proof below used `jeb_knowledge_test`; the eval corpus now lives in `jeb_eval`.
 

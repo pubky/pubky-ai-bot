@@ -8,15 +8,24 @@ With no database URL configured, tests connect to `127.0.0.1:5432` using the def
 
 `tests/global-setup.ts` (wired from `vitest.config.ts`) creates the selected suite database if it is missing by connecting to the `postgres` maintenance database with the same credentials, applies the same migrations as `Store.migrate()`, then runs the collision guard. If Postgres is down or the role cannot connect, the suite **fails** with a start/install hint. Database-backed tests are not skipped.
 
-On normal teardown Vitest truncates the work tables listed below with `CASCADE`. It keeps the migration ledger and seed rows.
+## Parallel workers
 
-**Configure the other two databases separately.** The worktree suffix protects only the suite database. Set `JEB_KNOWLEDGE_TEST_DATABASE_URL` to an existing disposable database for knowledge tests, which truncate data. Give concurrent runs separate knowledge databases. Set `JEB_EVAL_DATABASE_URL` to an existing database with the public evaluation corpus. If omitted, Vitest can reuse the original `DATABASE_URL` for evaluation when its name differs from the suite database, otherwise it selects `jeb_eval`. See [evaluation setup](evaluation.md#how-to-run) for a complete example.
+Test files run in up to four workers. No two files may write to one database at the same time, so each worker uses its own:
+
+| Database | Name for worker 1 | Contents |
+| --- | --- | --- |
+| Suite | `jeb_vitest_a1b2c3_w1` | A fresh copy of the migrated suite database for every test file |
+| Knowledge | `jeb_knowledge_unit_a1b2c3_w1` | Copied once per run from `JEB_KNOWLEDGE_TEST_DATABASE_URL` if that database exists, otherwise empty. The knowledge files of one worker share it and clean up themselves |
+
+Inside a test, `DATABASE_URL` and `JEB_KNOWLEDGE_TEST_DATABASE_URL` already name the worker's databases. Tests do not write to the shared ones. Teardown drops the copies and their `jeb_vitest_a1b2c3_template` source, and the next run replaces any that a crashed run left behind. Use `npx vitest run --maxWorkers=1` to rule out a problem between files.
+
+`JEB_KNOWLEDGE_TEST_DATABASE_URL` is optional. Without it the knowledge copies are created on the suite's server. Set `JEB_EVAL_DATABASE_URL` to an existing database with the public evaluation corpus. If omitted, Vitest can reuse the original `DATABASE_URL` for evaluation when its name differs from the suite database, otherwise it selects `jeb_eval`. See [evaluation setup](evaluation.md#how-to-run) for a complete example.
 
 ## Collision guard
 
 At every suite start the setup process fails if:
 
-- another client backend is connected to the selected suite database, or
+- another client backend is connected to the selected suite database, including a run already in progress in this worktree, or
 - work tables already have rows (`handled_mentions`, `work_queue`, `publish_requests`, `evidence`, `token_usage`, `scout_queries`, `web_queries`, `corrections`)
 
 Migration seed rows (`kill_switch`, `collection_rules`, `tracked_projects`) are expected and do not trip the guard.

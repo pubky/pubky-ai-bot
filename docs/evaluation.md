@@ -13,20 +13,17 @@ Migration 110 requires `JEB_BOT_PK` on an empty database. No signing key is need
 | Database | Setting | Purpose |
 | --- | --- | --- |
 | `jeb_vitest_<suffix>` | `JEB_SUITE_DATABASE_URL` supplies the server and credentials | Vitest creates and migrates a [per-worktree database](test-database.md). |
-| `jeb_knowledge_unit` | `JEB_KNOWLEDGE_TEST_DATABASE_URL` | Knowledge tests truncate this database. |
 | `jeb_eval` | `JEB_EVAL_DATABASE_URL` | Public corpus shared by retrieval, answer evaluation and `tests/eval`. |
 
-Create the last two databases once. Then ingest and run the checks.
+Create the evaluation database once. Then ingest and run the checks.
 
 ```bash
 export JEB_MODEL_CACHE="$PWD/.cache/jeb-models"
 export JEB_BOT_PK=9o6xrx8wgqu48dmb47uep6w3dgbwdnf5jgw83gbeuxg9yi7x444y
 export JEB_SUITE_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_vitest
-export JEB_KNOWLEDGE_TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_knowledge_unit
 export JEB_EVAL_DATABASE_URL=postgres://postgres@127.0.0.1:5432/jeb_eval
 unset JEB_SKIP_MIGRATIONS JEB_DB_URL_INGEST JEB_DB_URL_REASON JEB_DB_URL_PUBLISH DATABASE_URL
 
-createdb -h 127.0.0.1 -U postgres jeb_knowledge_unit
 createdb -h 127.0.0.1 -U postgres jeb_eval
 npm run build
 DATABASE_URL="$JEB_EVAL_DATABASE_URL" npm run ingest -- --full

@@ -65,7 +65,8 @@ jobs:
           fi
           npm run quality:changed -- "$BASE_SHA"
 
-  verify:
+  tests:
+    name: Unit and integration tests
     # Ubuntu 24.04 includes the PostgreSQL 16 clients for the restore test.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -85,7 +86,6 @@ jobs:
           --health-retries 10
     env:
       DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_vitest
-      JEB_KNOWLEDGE_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/jeb_knowledge_unit
       ONNXRUNTIME_NODE_INSTALL_CUDA: skip
     steps:
       - name: Checkout
@@ -105,12 +105,14 @@ jobs:
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
 
-      - name: Create test databases
+      # The database is discarded with the job, so do not wait for the disk.
+      - name: Prepare PostgreSQL
         run: >-
           node -e "import('pg').then(async ({ default: pg }) => {
             const c = new pg.Client('postgres://postgres:postgres@127.0.0.1:5432/postgres');
             await c.connect();
-            await c.query('CREATE DATABASE jeb_knowledge_unit');
+            await c.query('ALTER SYSTEM SET fsync = off');
+            await c.query('SELECT pg_reload_conf()');
             await c.query('CREATE DATABASE jeb_restart_test_ci');
             await c.end();
           })"
@@ -137,6 +139,16 @@ jobs:
           VITEST_USE_BUILT_WORKSPACES: "1"
         run: npx vitest run --exclude tests/eval/retrieval-gate.test.ts && npm run test:docker
 
+  images:
+    name: Jeb and Knowledge images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
       - name: Build Jeb and Knowledge images
         run: |
           docker build --target jeb -t jeb-check .
@@ -158,6 +170,21 @@ jobs:
 
       - name: Verify Knowledge on PostgreSQL 17 including MAINTAIN privilege drift
         run: bash tests/knowledge/reader-smoke.sh jeb-check knowledge-check 17
+
+  # The required check. It passes only when both jobs above did.
+  verify:
+    needs: [tests, images]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require the tests and image checks to pass
+        env:
+          TESTS: ${{ needs.tests.result }}
+          IMAGES: ${{ needs.images.result }}
+        run: |
+          echo "tests: $TESTS, images: $IMAGES"
+          [[ "$TESTS" == success && "$IMAGES" == success ]]
 
   pubchi-smoke:
     name: Pubchi migration and App-signed request

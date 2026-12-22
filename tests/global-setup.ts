@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
+import type { TestProject } from "vitest/node";
 import {
   assertSuiteDatabaseIdle,
+  createWorkerDatabases,
   ensureSuiteDatabase,
   postgresUnreachableError,
   pinSuiteDatabaseEnv,
-  truncateOwnedTables,
 } from "./helpers/suite-database.js";
 
 // The Vitest config bundles suite-database.ts before workspaces exist.
@@ -21,7 +22,7 @@ async function migrateSuiteDatabase(url: string): Promise<void> {
   }
 }
 
-export default async function globalSetup(): Promise<() => Promise<void>> {
+export default async function globalSetup(project: TestProject): Promise<() => Promise<void>> {
   // Direct Vitest runs bypass the root build. Test consumers against the same
   // compiled workspace entry as the packaged applications.
   if (process.env.VITEST_USE_BUILT_WORKSPACES !== "1") {
@@ -32,7 +33,5 @@ export default async function globalSetup(): Promise<() => Promise<void>> {
   await ensureSuiteDatabase(url);
   await migrateSuiteDatabase(url);
   await assertSuiteDatabaseIdle(url);
-  return async () => {
-    await truncateOwnedTables(url);
-  };
+  return createWorkerDatabases(project.vitest.config.maxWorkers);
 }

@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os";
 import { defineConfig } from "vitest/config";
 import { pinSuiteDatabaseEnv } from "./tests/helpers/suite-database.ts";
 
@@ -9,7 +10,8 @@ export default defineConfig({
     exclude: ["**/._*", "**/node_modules/**", "**/dist/**", "dist-contract/**", "**/dist-migrate/**"],
     testTimeout: 20_000,
     hookTimeout: 20_000,
-    fileParallelism: false,
+    // Every worker has its own databases, see docs/test-database.md.
+    maxWorkers: Math.min(4, availableParallelism()),
     sequence: { concurrent: false },
     globalSetup: ["./tests/global-setup.ts"],
     setupFiles: ["./tests/setup-suite-database.ts"],
