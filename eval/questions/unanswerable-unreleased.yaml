@@ -51,16 +51,16 @@ questions:
     notes: Secret.
   - id: unk-005
     category: unanswerable-unreleased
-    question: When will private homeserver data ship to production?
+    question: On what date did private homeserver storage ship to production?
     expected_claims:
-      - Public docs say private data is not implemented yet without a release date
+      - The public docs describe private storage but give no ship date
     required_sources:
       []
     forbidden_claims:
       - Private data shipped last Tuesday
     unknown_is_correct: true
     status_label: n/a
-    notes: Unreleased date.
+    notes: Private storage exists; its ship date is not in the public docs.
   - id: unk-006
     category: unanswerable-unreleased
     question: Which staff member will operate the production Jeb key tomorrow?

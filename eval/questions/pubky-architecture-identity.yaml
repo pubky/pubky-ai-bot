@@ -7,6 +7,8 @@ questions:
       - Public key becomes permanent identity z-base-32 encoded
     required_sources:
       - Architecture.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/architecture.md
+      - pubky.org/architecture/
     forbidden_claims:
       - Identity is a username assigned by Synonym
     unknown_is_correct: false
@@ -20,6 +22,11 @@ questions:
     required_sources:
       - Architecture.md
       - PubkyRing.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/architecture.md
+      - pubky.org/architecture/
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pubky-ring.md
+      - pubky.org/pubky-ring/
+      - pubky-ring/blob/main/README.md
     forbidden_claims:
       - Ring is a homeserver
     unknown_is_correct: false
@@ -32,6 +39,11 @@ questions:
       - Encrypted backups for key recovery
     required_sources:
       - Architecture.md
+      - Glossary.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/architecture.md
+      - pubky.org/architecture/
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/glossary.md
+      - pubky.org/glossary/
     forbidden_claims:
       - Recovery files are stored in Neo4j
     unknown_is_correct: false
@@ -44,6 +56,8 @@ questions:
       - Public key identity is permanent and never changes
     required_sources:
       - Architecture.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/architecture.md
+      - pubky.org/architecture/
     forbidden_claims:
       - Users rotate public keys weekly
     unknown_is_correct: false
@@ -58,6 +72,8 @@ questions:
       - PKDNS servers
     required_sources:
       - Architecture.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/architecture.md
+      - pubky.org/architecture/
     forbidden_claims:
       - Discovery uses only ICANN DNS
     unknown_is_correct: false
@@ -65,12 +81,14 @@ questions:
     notes: Discovery stack.
   - id: arch-006
     category: pubky-architecture-identity
-    question: "Glossary Homeserver: what kind of web server stores user data in a key-value format accessed via HTTP/HTTPS?"
+    question: "Glossary Homeserver: what kind of web server stores user data per public key, accessed via HTTP/HTTPS?"
     expected_claims:
-      - A web server that stores user data in a key-value format
+      - A web server that stores user data in a filesystem over a simple HTTP API
       - Data stored per public key and accessed via HTTP/HTTPS
     required_sources:
       - Glossary.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/glossary.md
+      - pubky.org/glossary/
     forbidden_claims:
       - Homeservers are Bitcoin nodes
     unknown_is_correct: false
@@ -83,6 +101,11 @@ questions:
       - Ability to leave a platform without losing data, identity, or connections
     required_sources:
       - CredibleExit.md
+      - Glossary.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/credible-exit.md
+      - pubky.org/credible-exit/
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/glossary.md
+      - pubky.org/glossary/
     forbidden_claims:
       - Credible Exit means deleting your key
     unknown_is_correct: false
@@ -92,14 +115,21 @@ questions:
     category: pubky-architecture-identity
     question: Does Pubky currently store private encrypted data on homeservers by default?
     expected_claims:
-      - Current implementations only support public unencrypted data use cases
+      - Files under /pub/ are publicly readable
+      - /priv/ storage is access-controlled, not encrypted
+      - Apps must encrypt data themselves
     required_sources:
-      - Homeserver.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/private-storage.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/homeserver.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/security-model.md
+      - pubky.org/private-storage/
+      - pubky.org/homeserver/
+      - pubky.org/security-model/
     forbidden_claims:
-      - Private storage is fully shipped
+      - Homeservers are zero-knowledge storage
     unknown_is_correct: false
     status_label: current
-    notes: Public-only storage today.
+    notes: Private storage is access control, not encryption.
   - id: arch-009
     category: pubky-architecture-identity
     question: "Glossary PKARR: what does Public Key Addressable Resource Records mean?"
@@ -108,6 +138,13 @@ questions:
       - Self-issued signed DNS-like records published to the Mainline DHT
     required_sources:
       - Glossary.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/glossary.md
+      - pubky.org/glossary/
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pkarr.md
+      - pubky.org/pkarr/
+      - pkarr/blob/main/docs/introduction.md
+      - Pkarr/0.Introduction.md
+      - FAQ.md
     forbidden_claims:
       - PKARR is a blockchain
     unknown_is_correct: false
@@ -122,6 +159,10 @@ questions:
     required_sources:
       - Glossary.md
       - MainlineDHT.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/mainline-dht.md
+      - pubky.org/mainline-dht/
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/glossary.md
+      - pubky.org/glossary/
     forbidden_claims:
       - DHT stores post bodies
     unknown_is_correct: false
@@ -136,6 +177,9 @@ questions:
     required_sources:
       - Glossary.md
       - Homegate.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/glossary.md
+      - pubky.org/glossary/
+      - content/knowledge/pubky-apps-status.md
     forbidden_claims:
       - Homegate is a Lightning wallet
     unknown_is_correct: false
@@ -149,6 +193,8 @@ questions:
       - Social graph API, search, and real-time notifications
     required_sources:
       - Glossary.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/glossary.md
+      - pubky.org/glossary/
     forbidden_claims:
       - Nexus is a homeserver
     unknown_is_correct: false
@@ -199,6 +245,8 @@ questions:
       - Service that collects data from multiple homeservers for search, feeds, and discovery
     required_sources:
       - Glossary.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/glossary.md
+      - pubky.org/glossary/
     forbidden_claims:
       - Aggregator signs posts
     unknown_is_correct: false
@@ -212,6 +260,11 @@ questions:
     required_sources:
       - Glossary.md
       - PKDNS.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pkdns.md
+      - pubky.org/pkdns/
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/glossary.md
+      - pubky.org/glossary/
+      - FAQ.md
     forbidden_claims:
       - PKDNS replaces homeservers
     unknown_is_correct: false
@@ -223,7 +276,8 @@ questions:
     expected_claims:
       - Yes, by updating PKARR in the Mainline DHT
     required_sources:
-      - Homeserver.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pkarr.md
+      - pubky.org/pkarr/
     forbidden_claims:
       - Homeserver is permanently bound at signup
     unknown_is_correct: false
@@ -235,7 +289,7 @@ questions:
     expected_claims:
       - /events/ and /events-stream with cursor-based pagination
     required_sources:
-      - Homeserver.md
+      - pubky-homeserver/blob/main/docs/PRIVATE_STORAGE.md
     forbidden_claims:
       - Homeservers push webhooks only
     unknown_is_correct: false
@@ -275,6 +329,8 @@ questions:
       - Rust crates and JS bindings
     required_sources:
       - FAQ.md
+      - content/knowledge/pubky-core-status.md
+      - PubkyCore/Introduction.md
     forbidden_claims:
       - Core is only a mobile app
     unknown_is_correct: false
@@ -287,6 +343,10 @@ questions:
       - "npm install @synonymdev/pubky"
     required_sources:
       - FAQ.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/developer-guide.md
+      - pubky.org/developer-guide/
+      - pubky-knowledge-base/blob/main/GettingStarted.md
+      - PubkyCore/SDK.md
     forbidden_claims:
       - The JS package is only pubky-app
     unknown_is_correct: false
@@ -302,6 +362,8 @@ questions:
       - Cryptographically secure
     required_sources:
       - Architecture.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/architecture.md
+      - pubky.org/architecture/
     forbidden_claims:
       - Identity requires government KYC
     unknown_is_correct: false
@@ -316,6 +378,8 @@ questions:
       - Custom apps
     required_sources:
       - Architecture.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/architecture.md
+      - pubky.org/architecture/
     forbidden_claims:
       - Only Bitkit is in the application layer
     unknown_is_correct: false

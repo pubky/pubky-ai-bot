@@ -59,7 +59,7 @@ questions:
       - Current design is PKARR plus homeservers
     required_sources:
       - FAQ.md
-      - Homeserver.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/homeserver.md
     forbidden_claims:
       - Slashtags is canonical current
     unknown_is_correct: false
@@ -69,26 +69,27 @@ questions:
     category: current-vs-historical-traps
     question: Originally, how long did homeserver session cookies last before the revocation proposal?
     expected_claims:
-      - "Cookie expiry was Duration::days(365)"
+      - Cookie sessions can last up to one year
       - Grant-authentication rework uses short-lived bearer tokens
     required_sources:
-      - AUTH.md
+      - v0.10-migration/grant-auth.md
     forbidden_claims:
       - TTL was always 30 days in production docs as the only design
     unknown_is_correct: false
-    status_label: proposal
+    status_label: historical
     notes: "Public v0.10 migration docs: cookie sessions up to one year; grant bearer tokens are short-lived."
   - id: hist-007
     category: current-vs-historical-traps
     question: Originally, could only the session holder sign out?
     expected_claims:
-      - DELETE /session required the cookie so only the holder could end it
+      - Cookie sessions had no listing or revocation
+      - Grants can be listed and revoked individually
     required_sources:
-      - AUTH.md
+      - v0.10-migration/grant-auth.md
     forbidden_claims:
       - Owners always listed sessions
     unknown_is_correct: false
-    status_label: proposal
+    status_label: historical
     notes: Originally holder-only revoke.
   - id: hist-011
     category: current-vs-historical-traps
@@ -125,21 +126,22 @@ questions:
     category: current-vs-historical-traps
     question: Was Jeb historically described as using Redis Streams?
     expected_claims:
-      - KB Jeb page says event-driven Redis Streams
+      - Jeb uses Postgres, not Redis
     required_sources:
       - JebPubkyAIBot.md
     forbidden_claims:
-      - Jeb never used Redis according to the KB
+      - "Redis Streams is Jeb's current queue backend"
     unknown_is_correct: false
     status_label: current
-    notes: KB may drift; still a documented claim.
+    notes: The KB Jeb page now describes a Postgres-only runtime; no indexed page mentions Redis Streams for Jeb.
   - id: hist-014
     category: current-vs-historical-traps
     question: Is marketplace indexing historical on official Nexus?
     expected_claims:
-      - Marketplace endpoints exist on a fork not official Nexus
+      - Marketplace endpoints are on the dedicated marketplace Nexus, not the shared official Nexus
     required_sources:
-      - pubky-nexus/blob/master/README.md
+      - pubky/marketplace-nexus/blob/main/README.md
+      - pubky-market-status.md
     forbidden_claims:
       - Production nexus.pubky.app has /v0/stream/listings
     unknown_is_correct: false
@@ -149,12 +151,13 @@ questions:
     category: current-vs-historical-traps
     question: Historically, did AUTH.md assume an Authenticator session directory that was not implemented?
     expected_claims:
-      - Current AUTH.md has no Authenticator-maintained session directory
-      - Session is created homeserver-side from the AuthToken
+      - AUTH.md assumes the user can see and revoke all active sessions from the Authenticator
+      - Cookie sessions had no listing or revocation
     required_sources:
       - AUTH.md
+      - v0.10-migration/grant-auth.md
     forbidden_claims:
       - Session listing always existed
     unknown_is_correct: false
-    status_label: proposal
-    notes: Shipped AUTH.md has no Authenticator session directory; expiry remains out of scope.
+    status_label: historical
+    notes: AUTH.md still states the assumption; cookie sessions never had listing or revocation, grants do.

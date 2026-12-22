@@ -386,6 +386,28 @@ export function sourceFragmentMatches(url: string, frag: string): boolean {
   return normalizeSourceRef(url).includes(normalizeSourceRef(frag)) || url.includes(frag);
 }
 
+/** Items in flight at once, from JEB_EVAL_CONCURRENCY. One by default. */
+export function evalConcurrency(raw = process.env.JEB_EVAL_CONCURRENCY): number {
+  if (!raw?.trim()) return 1;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 16) throw new Error("JEB_EVAL_CONCURRENCY must be 1 to 16");
+  return n;
+}
+
+/** Runs `fn` over `items` with at most `limit` in flight. Results keep the input order. */
+export async function mapLimit<T, R>(items: readonly T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = Array.from({ length: items.length });
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      results[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 export interface RetrievalEvalRow {
   id: string;
   category: EvalCategory;

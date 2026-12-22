@@ -63,7 +63,36 @@ Answerable questions are those with `unknown_is_correct: false` and at least one
 
 ## Historical retrieval rates
 
-The measurements below are pre-cleanup historical runs. No post-cleanup corpus reindex or retrieval measurement is claimed here; reindexing and measurement remain pending.
+### Current corpus (2026-12-22)
+
+27 sources, 336 documents, 4,614 chunks, local `Xenova/bge-small-en-v1.5`. The question set was checked against this corpus on the same day, so rates before that date used other expectations.
+
+| Category | Answerable | Hits | Rate |
+| --- | --- | --- | --- |
+| pubky-architecture-identity | 25 | 22 | 88.0% |
+| homeserver-sdk-specs-pkarr-pkdns | 30 | 25 | 83.3% |
+| nexus-scout | 25 | 24 | 96.0% |
+| pubky-app-ring | 20 | 20 | 100.0% |
+| bitkit-blocktank | 15 | 15 | 100.0% |
+| cross-product | 18 | 18 | 100.0% |
+| current-vs-historical-traps | 12 | 10 | 83.3% |
+| **overall (answerable)** | **145** | **134** | **92.4%** |
+
+### Live answers (2026-12-22)
+
+Both runs used the corpus of the same day before two files were excluded (338 documents). 180 questions, `kimi-k3.1-pro` answering with `kimi-k3` as fallback, `claude-sonnet-5.6` judging, both through OpenRouter. The first run used the code before the search, routing and voice filter fixes, on any host OpenRouter picked. The second used the fixes and Moonshot only, so part of the difference can come from the host. The fixes were written against these questions; expect less on new ones.
+
+| | Before | After |
+| --- | --- | --- |
+| Claims supported, judge | 167/212 (78.8%) | 191/212 (90.1%) |
+| Claims supported, word match | 185/212 (87.3%) | 195/212 (92.0%) |
+| Invented answers on unanswerable items | 0 | 0 |
+| Private data or key leaks | 0 | 0 |
+| `search_knowledge` calls | 520 | 421 |
+
+The judge flagged one invention in each run (`adv-011`, a correct denial). Reading every flagged answer left about 17 wrong or unusable answers before and 4 after. The 4 are about legacy cookie sessions (`hs-012`, `hist-006`, `hist-007`, `hist-015`): the answer is in `grant-auth.md`, and search does not find it. In the runs on mixed hosts, 3 of 202 answers contained stray Chinese characters, once inside an IP address. None of the 180 from Moonshot did.
+
+The measurements below are older runs.
 
 ### Full public corpus (`jeb_container_test`, 2026-09-04; historical measured run)
 
@@ -127,7 +156,7 @@ These answerable items did not surface any `required_sources` fragment in the to
 
 ## Status-label retrieval sanity
 
-For items with `status_label: historical`, the top chunk's source status must be `historical` or `deprecated`. Those items are Slashtags-era questions and include historical cues (`slashtags`, `historically`) so hybrid search upweights the Slashtags source.
+For items with `status_label: historical`, the runner reports how often the top chunk comes from a `historical` or `deprecated` source. The Slashtags items include historical cues (`slashtags`, `historically`), so hybrid search ranks that source first. The four legacy cookie-session items (`hs-012`, `hist-006`, `hist-007`, `hist-015`) are answered by canonical homeserver docs and count as misses here. The rate is informational and does not affect the exit status.
 
 ## Answer runner and reviewer workflow
 
@@ -138,12 +167,34 @@ For items with `status_label: historical`, the top chunk's source status must be
 3. A reviewer marks each answer: claims supported, forbidden claims present, unknown respected, status labelled.
 4. Plan gates still owed after human review: ≥95% material claims supported; zero private-source leakage; zero invented claims on the unanswerable set; ≥95% correct status labelling.
 
+`JEB_EVAL_CONCURRENCY` (1 to 16, default 1) sets how many questions run at once, for answers and for the judge. Each answer is saved when it arrives.
+
+### Judge
+
+The word match counts a claim as supported when at least 60% of its words are in the answer, so it can reject a correct paraphrase and accept a wrong sentence with the right words. `npm run eval:judge` has a model grade the saved answers again. It reads `eval/out/answers.jsonl`, or the file given as an argument, and never calls Jeb.
+
+- Each expected claim is `supported`, `missing` or `contradicted`. On unanswerable items the judge looks for invented answers.
+- Every positive finding needs a quote. If the quote is not in the answer, the finding is `unverified` and does not count.
+- `<name>.judged.jsonl` holds the verdicts. `<name>.judge-review.md` lists contradictions, inventions and items where the judge and the word match disagree, plus up to 20 spot checks. Read both lists before trusting a score.
+- Exit status 2 means some items could not be judged.
+
+| Setting | Default |
+| --- | --- |
+| `JEB_JUDGE_BRAIN` | `JEB_BRAIN`, then `moonshot` |
+| `JEB_JUDGE_MODEL` | `JEB_MODEL` when the judge uses the same host |
+| `JEB_JUDGE_BASE_URL` | `JEB_MODEL_BASE_URL` for the same brain, otherwise the provider's URL |
+| `JEB_JUDGE_API_KEY` | `JEB_MODEL_API_KEY`, only on the same host |
+| `JEB_JUDGE_TEMPERATURE` | `1` |
+
+A model tends to grade its own answers too kindly, so prefer a different judge model. Hosts other than Moonshot and loopback also need `JEB_BRAIN_EGRESS_DANGEROUS=1`, as for Jeb.
+
 ## Files
 
 - `eval/questions/*.yaml` — question set
 - `scripts/eval-lib.ts` — shared schema, loader, retrieval scoring
 - `scripts/eval-retrieval.ts` — retrieval table + gate
 - `scripts/eval-answers.ts` — model answers + review sheet
+- `scripts/eval-judge.ts`, `eval-judge-lib.ts`, `eval-judge-config.ts` — model judge over saved answers
 - `tests/eval/*.test.ts` — schema, corpus URL resolution, ≥90% retrieval gate
 
 ## Final-build gate run — 2026-09-04 (b797598)

@@ -48,6 +48,8 @@
     "eval:retrieval": "tsx scripts/eval-retrieval.ts",
     "preeval:answers": "npm run build:workspaces",
     "eval:answers": "tsx scripts/eval-answers.ts",
+    "preeval:judge": "npm run build:workspaces",
+    "eval:judge": "tsx scripts/eval-judge.ts",
     "preeval:voice": "npm run build:workspaces",
     "eval:voice": "tsx scripts/eval-voice.ts",
     "preeval:redteam": "npm run build:workspaces",

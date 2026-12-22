@@ -4,8 +4,10 @@ questions:
     question: Where is a PubkyAppUser profile stored?
     expected_claims:
       - URI /pub/pubky.app/profile.json
+      - "1.x profile moved to social/v1: /pub/social/v1/profile.json"
     required_sources:
       - SPEC.md
+      - docs/SPEC_V0.md
     forbidden_claims:
       - Profile lives only in Neo4j
     unknown_is_correct: false
@@ -15,10 +17,11 @@ questions:
     category: homeserver-sdk-specs-pkarr-pkdns
     question: What are Pubky.app post content length limits?
     expected_claims:
-      - Max 2000 for short posts
-      - Max 50000 for long posts
+      - "Short posts (notes): at most 2000 characters"
+      - "Long posts (articles): at most 50000 characters"
     required_sources:
       - SPEC.md
+      - docs/SPEC_V0.md
     forbidden_claims:
       - Posts are unlimited
     unknown_is_correct: false
@@ -68,6 +71,7 @@ questions:
       - Max length 20 characters
     required_sources:
       - SPEC.md
+      - docs/SPEC_V0.md
     forbidden_claims:
       - Tags can be 200 characters with commas
     unknown_is_correct: false
@@ -80,16 +84,17 @@ questions:
       - "[DELETED]"
     required_sources:
       - SPEC.md
+      - docs/SPEC_V0.md
     forbidden_claims:
-      - "Names can be [DELETED]"
+      []
     unknown_is_correct: false
     status_label: current
-    notes: Reserved keyword.
+    notes: Reserved in 0.x only; 1.x treats it as an ordinary name.
   - id: hs-008
     category: homeserver-sdk-specs-pkarr-pkdns
     question: What is the pubky-app-specs data model version in SPEC.md?
     expected_claims:
-      - Version 0.6.0
+      - 1.x
     required_sources:
       - SPEC.md
     forbidden_claims:
@@ -104,6 +109,7 @@ questions:
       - PostgreSQL
     required_sources:
       - GettingStarted.md
+      - docs/INSTALL.md
     forbidden_claims:
       - Homeserver requires Neo4j
     unknown_is_correct: false
@@ -116,7 +122,7 @@ questions:
       - ~/.pubky application folder
       - sample config.toml
     required_sources:
-      - GettingStarted.md
+      - docs/INSTALL.md
     forbidden_claims:
       - Config is only in Redis
     unknown_is_correct: false
@@ -124,42 +130,41 @@ questions:
     notes: Homeserver config.
   - id: hs-011
     category: homeserver-sdk-specs-pkarr-pkdns
-    question: What is the default session TTL in the session revocation proposal?
+    question: How long does a grant bearer token last on a Pubky homeserver?
     expected_claims:
-      - Expiration is out of scope
-      - Auth spec does not set a default session TTL
+      - One hour
     required_sources:
-      - AUTH.md
+      - v0.10-migration/grant-auth.md
     forbidden_claims:
       - Sessions last forever
     unknown_is_correct: false
-    status_label: proposal
-    notes: Current AUTH.md leaves session expiry to the service; no 30-day default in the public spec.
+    status_label: current
+    notes: Replaces a question about a proposal the docs no longer describe.
   - id: hs-012
     category: homeserver-sdk-specs-pkarr-pkdns
     question: Could a Pubky homeserver session previously last a year?
     expected_claims:
-      - "Sign-in cookie expired in one year Duration::days(365)"
+      - Cookie sessions can last up to one year
     required_sources:
-      - AUTH.md
+      - v0.10-migration/grant-auth.md
     forbidden_claims:
       - Cookies never existed
     unknown_is_correct: false
-    status_label: proposal
-    notes: Historical cookie bug in proposal doc.
+    status_label: historical
+    notes: Legacy cookie sessions; the v0.10 migration guide gives the one-year limit.
   - id: hs-013
     category: homeserver-sdk-specs-pkarr-pkdns
-    question: What does POST /sessions return in the revocation proposal?
+    question: Which homeserver endpoint lists active grant sessions, and who can call it?
     expected_claims:
-      - AUTH.md leaves session management out of scope
-      - No POST /sessions list endpoint in the indexed spec
+      - GET /auth/grant/sessions
+      - Requires a root session
     required_sources:
-      - AUTH.md
+      - docs/delegated-grants.md
     forbidden_claims:
       - It returns the raw session cookie
     unknown_is_correct: false
-    status_label: proposal
-    notes: Current AUTH.md has no POST /sessions list; session management is out of scope.
+    status_label: current
+    notes: Replaces a question about a proposal the docs no longer describe.
   - id: hs-014
     category: homeserver-sdk-specs-pkarr-pkdns
     question: What is Pubky Request Auth?
@@ -239,6 +244,7 @@ questions:
       - 52-character z-base-32 encoded Ed25519 public keys
     required_sources:
       - PKDNS.md
+      - docs/pkdns.md
     forbidden_claims:
       - Domains are 12-word phrases
     unknown_is_correct: false
@@ -251,6 +257,7 @@ questions:
       - 8.8.8.8
     required_sources:
       - PKDNS.md
+      - docs/pkdns.md
     forbidden_claims:
       - There is no ICANN fallback
     unknown_is_correct: false
@@ -263,6 +270,7 @@ questions:
       - Yes, IPv4 A and IPv6 AAAA
     required_sources:
       - PKDNS.md
+      - docs/pkdns.md
     forbidden_claims:
       - Only TXT records
     unknown_is_correct: false
@@ -275,6 +283,7 @@ questions:
       - Pubky Explorer at explorer.pubky.app
     required_sources:
       - FAQ.md
+      - docs/pubky-explorer.md
     forbidden_claims:
       - Only via SSH
     unknown_is_correct: false
@@ -296,9 +305,11 @@ questions:
     category: homeserver-sdk-specs-pkarr-pkdns
     question: Is homeserver data currently public-only?
     expected_claims:
-      - Public reads under /pub/; not end-to-end encrypted
+      - /pub/ is publicly readable
+      - /priv/ is access-controlled, not encrypted
     required_sources:
-      - Homeserver.md
+      - docs/homeserver.md
+      - docs/private-storage.md
     forbidden_claims:
       - E2E private folders are default
     unknown_is_correct: false
@@ -306,30 +317,31 @@ questions:
     notes: /pub/ is world-readable; /priv/ is access control, not E2E.
   - id: hs-026
     category: homeserver-sdk-specs-pkarr-pkdns
-    question: "FAQ: How is redundancy handled? Use mirrors in PKARR. Clients pick healthy ones."
+    question: How is homeserver redundancy handled today?
     expected_claims:
-      - Use mirrors in PKARR
-      - Clients pick healthy ones
+      - Homeserver mirroring and failover are planned, not available yet
+      - Pubky Backup keeps local copies
     required_sources:
-      - FAQ.md
+      - docs/censorship-resistance.md
+      - PubkyCore/SecurityModel.md
     forbidden_claims:
       - Automatic RAID across all homeservers
     unknown_is_correct: false
-    status_label: current
-    notes: Mirrors.
+    status_label: planned
+    notes: The FAQ still says to use mirrors; newer docs list homeserver mirroring as planned.
   - id: hs-027
     category: homeserver-sdk-specs-pkarr-pkdns
-    question: "FAQ: Does it support load balancing? Yes for reads. Writes go to a single primary."
+    question: Can reads be load-balanced across homeserver mirrors today?
     expected_claims:
-      - Reads can load-balance
-      - Writes go to a single primary
+      - Homeserver mirroring is planned, not available yet
     required_sources:
-      - FAQ.md
+      - docs/censorship-resistance.md
+      - PubkyCore/SecurityModel.md
     forbidden_claims:
       - Multi-primary writes
     unknown_is_correct: false
-    status_label: current
-    notes: Write primary.
+    status_label: planned
+    notes: The older FAQ still says reads can load-balance.
   - id: hs-028
     category: homeserver-sdk-specs-pkarr-pkdns
     question: "FAQ: How do I start building on Pubky? npm install @synonymdev/pubky"
@@ -337,6 +349,7 @@ questions:
       - "@synonymdev/pubky"
     required_sources:
       - FAQ.md
+      - GettingStarted.md
     forbidden_claims:
       - "@pubky/sdk"
     unknown_is_correct: false

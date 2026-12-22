@@ -9,18 +9,22 @@ questions:
     forbidden_claims:
       - Ring is a Lightning node
     unknown_is_correct: false
-    status_label: proposal
+    status_label: current
     notes: Ring+Paykit.
   - id: xpr-002
     category: cross-product
     question: What does the current Paykit documentation say about Locks?
     expected_claims:
-      - Paykit does not implement Locks or payment receipts
-    required_sources: []
+      - Paykit Server verifies payments for Locks invoices
+      - Locks, not Paykit, decides access to the content
+    required_sources:
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/paykit.md
+      - paykit-status.md
+      - pubky/paykit-server/blob/master/README.md
     forbidden_claims:
       - Paykit issues Locks grants
-    unknown_is_correct: true
-    status_label: proposal
+    unknown_is_correct: false
+    status_label: current
     notes: Paykit status boundary.
   - id: xpr-003
     category: cross-product
@@ -29,7 +33,7 @@ questions:
       - Watcher ingests homeserver events into a social graph
     required_sources:
       - pubky-nexus/blob/master/README.md
-      - Homeserver.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pubky-nexus.md
     forbidden_claims:
       - Nexus replaces homeservers
     unknown_is_correct: false
@@ -44,6 +48,7 @@ questions:
     required_sources:
       - Architecture.md
       - pkarr/blob/master/README.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pkarr.md
     forbidden_claims:
       - Homeserver is in the public key
     unknown_is_correct: false
@@ -57,6 +62,7 @@ questions:
     required_sources:
       - pubky-nexus/blob/master/README.md
       - PubkyApp/Introduction.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pubky-app.md
     forbidden_claims:
       - App writes only to Bitcoin
     unknown_is_correct: false
@@ -69,7 +75,7 @@ questions:
       - Optional SMS or Lightning verification before signup
     required_sources:
       - Homegate.md
-      - Homeserver.md
+      - pubky-apps-status.md
     forbidden_claims:
       - Homegate mines blocks
     unknown_is_correct: false
@@ -83,6 +89,7 @@ questions:
     required_sources:
       - nexus-scout.pubky.app/llms.txt
       - pubky-nexus/blob/master/README.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pubky-nexus.md
     forbidden_claims:
       - Scout writes posts
     unknown_is_correct: false
@@ -92,9 +99,11 @@ questions:
     category: cross-product
     question: How does Bitkit-core Blocktank relate to Lightning channels?
     expected_claims:
-      - LSP orders and JIT channels via Blocktank module
+      - Blocktank no longer sells Lightning channels
+      - The module keeps saved orders and CJIT entries for past activity
     required_sources:
       - bitkit-core/blob/master/README.md
+      - bitkit-core/blob/master/src/modules/blocktank/README.md
     forbidden_claims:
       - Blocktank is PKDNS
     unknown_is_correct: false
@@ -119,7 +128,7 @@ questions:
       - "Bootstrapping note: exit may not be practical until more providers join"
     required_sources:
       - CredibleExit.md
-      - Homeserver.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/credible-exit.md
     forbidden_claims:
       - Exit is already complete with one host
     unknown_is_correct: false
@@ -133,6 +142,7 @@ questions:
     required_sources:
       - SPEC.md
       - pubky-nexus/blob/master/README.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pubky-app-specs.md
     forbidden_claims:
       - Tags never leave the phone
     unknown_is_correct: false
@@ -145,6 +155,7 @@ questions:
       - "One compose stack: pkarr relay, homeserver, Nexus, App"
     required_sources:
       - FAQ.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pubky-docker.md
     forbidden_claims:
       - Docker is Bitkit-only
     unknown_is_correct: false
@@ -169,6 +180,7 @@ questions:
       - Resolves 52-character public key domains by fetching DHT records
     required_sources:
       - PKDNS.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pkdns.md
     forbidden_claims:
       - PKDNS stores posts
     unknown_is_correct: false
@@ -193,32 +205,42 @@ questions:
     category: cross-product
     question: Does Paykit itself provide payment receipts?
     expected_claims:
-      - The Paykit library does not implement payment receipts
-    required_sources: []
+      - Paykit supports payment receipts that the payee shares with the payer
+    required_sources:
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/paykit.md
+      - paykit-status.md
+      - pubky/paykit-rs/blob/master/THESAURUS.md
     forbidden_claims:
       - Paykit guarantees settlement
-    unknown_is_correct: true
-    status_label: proposal
+    unknown_is_correct: false
+    status_label: current
     notes: Paykit scope guardrail.
   - id: xpr-018
     category: cross-product
     question: Is Paykit trustless custody for user money?
     expected_claims:
       - Paykit is a protocol library, not a custody service
-    required_sources: []
+    required_sources:
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/paykit.md
+      - paykit-status.md
     forbidden_claims:
       - Paykit takes custody of funds
-    unknown_is_correct: true
-    status_label: proposal
+    unknown_is_correct: false
+    status_label: current
     notes: Custody guardrail.
   - id: xpr-019
     category: cross-product
     question: What should an answer say about the status of Pubky Locks?
     expected_claims:
-      - Pubky Locks is not a shipped production dependency
-    required_sources: []
+      - Pubky Locks v0.1.0 was released on 17 October 2026
+      - Pubky App uses Locks for paid posts and articles
+      - The Locks README labels it pre-production
+    required_sources:
+      - locks-status.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pubky-locks.md
+      - pubky/locks/blob/master/README.md
     forbidden_claims:
       - Pubky Locks is live on every homeserver
-    unknown_is_correct: true
-    status_label: proposal
-    notes: No clean public Locks source is currently ingested.
+    unknown_is_correct: false
+    status_label: current
+    notes: Locks is released and in use, with a pre-production caveat from its README.
