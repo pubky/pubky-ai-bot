@@ -165,6 +165,8 @@ describe("judge settings", () => {
   it("rejects credentials in the URL without repeating them", () => {
     const env = { JEB_MODEL_API_KEY: "jeb", JEB_JUDGE_BASE_URL: "https://user:hunter2@api.moonshot.ai/v1" };
     expect(() => judgeConfigFromEnv(env)).toThrow(/^the judge URL must not contain credentials$/);
+    const malformed = { ...env, JEB_JUDGE_BASE_URL: "https://user:hunter2@api.moonshot.ai:port/v1" };
+    expect(() => judgeConfigFromEnv(malformed)).toThrow(/^the judge URL is not valid$/);
   });
 
   it("does not check Jeb's settings when the judge has its own", () => {

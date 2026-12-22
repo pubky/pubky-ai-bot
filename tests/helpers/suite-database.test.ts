@@ -312,6 +312,8 @@ describe("databases of parallel workers", () => {
       await resetWorkerDatabase(second);
       expect(await rows("SELECT * FROM migrated")).toEqual([]);
       await expect(resetWorkerDatabase(env)).rejects.toThrow(/only a test worker/);
+      const reserved = { ...second, JEB_EVAL_DATABASE_URL: suiteDatabaseUrl(second) };
+      await expect(resetWorkerDatabase(reserved)).rejects.toThrow(/refusing to reset/);
       expect(await copies()).not.toEqual([]);
       await remove();
       expect(await copies()).toEqual([]);

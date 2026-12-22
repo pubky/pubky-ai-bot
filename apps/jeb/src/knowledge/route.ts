@@ -30,7 +30,7 @@ const EXPLICIT_NETWORK =
 const GRAPH_SERVICE = /\b(?:scout|nexus)\b/i;
 /** A request to look something up through them, such as "ask Scout ..." or "can you check Nexus ...". */
 const GRAPH_SERVICE_REQUEST =
-  /(?:^\s*|[,:;.!?]\s*|@\S+\s+|\b(?:please|can you|could you)\s+)(?:use|ask|query|check|search)\s+(?:the\s+)?(?:pubky\s+|nexus\s+)?(?:scout|nexus)\b/im;
+  /(?:^[ \t]*|[,:;.!?]\s*|@\S+\s+|\b(?:please|can you|could you)\s+)(?:use|ask|query|check|search)\s+(?:the\s+)?(?:pubky\s+|nexus\s+)?(?:scout|nexus)\b/im;
 // The people must be the ones discussing: "Which people are discussing Paykit?" is
 // graph work, "Who built the Paykit everyone is talking about?" is not.
 // Only as the question itself, which starts the text or follows a mention,

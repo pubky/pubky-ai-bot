@@ -38,6 +38,8 @@ export function judgeConfigFromEnv(env: NodeJS.ProcessEnv): CreateBrainOptions &
   const jebUrl = env.JEB_MODEL_BASE_URL?.trim() || defaultBaseUrl(jebId);
   const baseUrl = env.JEB_JUDGE_BASE_URL?.trim() || (id === jebId ? jebUrl : defaultBaseUrl(id));
   if (!baseUrl) throw new Error("JEB_JUDGE_BASE_URL is required for an openai-compatible judge");
+  // hostnameFromBaseUrl repeats an invalid URL in its message, and that can hold a password.
+  if (!URL.canParse(baseUrl)) throw new Error("the judge URL is not valid");
   hostnameFromBaseUrl(baseUrl);
   const { username, password } = new URL(baseUrl);
   if (username || password) throw new Error("the judge URL must not contain credentials");

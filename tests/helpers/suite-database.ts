@@ -56,9 +56,9 @@ function botDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
   return names;
 }
 
-/** Every database the tests must never write to or drop. Names count even on another host. */
-function protectedDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
-  const names = botDatabaseNames(env);
+/** Databases that no test setup writes to, in a worker or outside one. */
+function reservedDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
+  const names = new Set<string>();
   for (const key of [
     "JEB_EVAL_DATABASE_URL",
     "JEB_SUITE_DATABASE_URL",
@@ -71,6 +71,11 @@ function protectedDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
   }
   for (const name of [...FORBIDDEN_DATABASE_NAMES, "jeb_eval", "pubchi", "template0", "template1"]) names.add(name);
   return names;
+}
+
+/** Every database the tests must never write to or drop. Names count even on another host. */
+function protectedDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
+  return new Set([...botDatabaseNames(env), ...reservedDatabaseNames(env)]);
 }
 
 export function knowledgeTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
@@ -253,11 +258,16 @@ export async function lockSuiteDatabase(url: string): Promise<() => Promise<void
     throw postgresUnreachableError(url, e);
   }
   const name = databaseName(url);
-  const lock = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok", [
-    `jeb-vitest:${name}`,
-  ]);
-  if (!lock.rows[0]?.ok) {
-    await client.end();
+  let locked = false;
+  try {
+    const lock = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok", [
+      `jeb-vitest:${name}`,
+    ]);
+    locked = lock.rows[0]?.ok === true;
+  } finally {
+    if (!locked) await client.end();
+  }
+  if (!locked) {
     throw new Error(`Another test run is using ${name}. Wait for it, or set JEB_SUITE_DATABASE_SUFFIX for this one.`);
   }
   return () => client.end();
@@ -305,6 +315,10 @@ export async function createWorkerDatabases(
 export async function resetWorkerDatabase(env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const url = suiteDatabaseUrl(env);
   if (!workerSuffix(env)) throw new Error("only a test worker may reset its database");
+  // DATABASE_URL already names this worker's copy here, so only the reserved names can be checked.
+  if (reservedDatabaseNames(env).has(databaseName(url))) {
+    throw new Error(`refusing to reset ${databaseName(url)}, which is configured as another database`);
+  }
   await withAdmin(url, async (admin) => {
     await dropDatabase(admin, url);
     await admin.query(
