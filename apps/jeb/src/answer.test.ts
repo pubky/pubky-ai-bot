@@ -7,6 +7,7 @@ import {
   CAPABILITY_ADDENDUM,
   EVIDENCE_LABEL_EVERYONE,
   EVIDENCE_LABEL_WITHIN_TWO,
+  IMAGE_ADDENDUM,
   TRANSLATE_ADDENDUM,
   WEB_SEARCH_ADDENDUM,
   evidenceMapAddendum,
@@ -428,6 +429,7 @@ describe("answer-level image capability and reservation gate", () => {
       expect(result.out.content).toContain("fake-answer");
       expect(result.imageFetch).not.toHaveBeenCalled();
       expect(JSON.stringify(result.fake.bodies)).not.toContain("image_url");
+      expect(JSON.stringify(result.fake.bodies)).not.toContain(IMAGE_ADDENDUM);
       expect(result.out.visualReservation).toBeUndefined();
     } finally {
       await result.store.pool.query("DELETE FROM token_usage WHERE mention_key = $1", [imageMention.uri]);
@@ -443,6 +445,7 @@ describe("answer-level image capability and reservation gate", () => {
       expect(result.imageFetch).toHaveBeenCalledTimes(1);
       expect(JSON.stringify(result.fake.bodies)).toContain("image_url");
       expect(JSON.stringify(result.fake.bodies)).toContain("data:image/png;base64");
+      expect(JSON.stringify(result.fake.bodies)).toContain(IMAGE_ADDENDUM);
       expect(result.out.visualReservation?.estimatedTokens).toBeGreaterThan(1_536);
       expect(result.fake.bodies.every((body) => body.max_tokens === 4_096)).toBe(true);
       const imageEvents = info.mock.calls

@@ -94,7 +94,22 @@ const STRIP_PHRASES: Array<{ rule: VoiceRule; rx: RegExp }> = [
 
 const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200D|\u20E3|\uFE0E|\uFE0F/gu;
 
-const CITATION = /\b(?:pubky:\/\/[a-z0-9]{52}[^\s)]*|https?:\/\/[^\s)]+)/gi;
+const CITATION_URL = String.raw`(?:pubky:\/\/[a-z0-9]{52}[^\s)]*|https?:\/\/[^\s)]+)`;
+/** Code (\x60 is a backtick), a Markdown link with its text as group 1, or a bare URL. */
+const CITATION = new RegExp(
+  String.raw`\x60{3}[^]*?\x60{3}|\x60[^\x60\n]*\x60|!?\[([^\[\]\n]*)\]\(\s*${CITATION_URL}(?:\s+"[^"\n]*")?\s*\)|\b${CITATION_URL}`,
+  "gi",
+);
+
+/** The host, so a sentence around the URL stays whole. Nothing for a URL alone on its line. */
+function droppedUrl(url: string, offset: number, whole: string): string {
+  const start = whole.lastIndexOf("\n", offset - 1) + 1;
+  const end = whole.indexOf("\n", offset);
+  const rest = whole.slice(start, offset) + whole.slice(offset + url.length, end < 0 ? undefined : end);
+  if (!/[\p{L}\p{N}]/u.test(rest) || !/^https?:/i.test(url)) return "";
+  const punctuation = /[.,;:!?]+$/.exec(url)?.[0] ?? "";
+  return URL.canParse(url) ? new URL(url).host + punctuation : "";
+}
 
 export function lintVoice(
   text: string,
@@ -159,14 +174,19 @@ export function lintVoice(
 
   const cap = opts?.citationCap ?? SHORT_REPLY_CITATION_CAP;
   let cited = 0;
-  out = out.replace(CITATION, (m) => {
+  out = out.replace(CITATION, (m, linkText: string | undefined, offset: number, whole: string) => {
+    // Code and an address with a placeholder, such as https://<your-key>/, cite nothing.
+    if (m.startsWith("`") || m.includes("<")) return m;
     cited += 1;
     if (cited > cap) {
       violations.push({ rule: "citation_cap", detail: `dropped citation ${cited} (cap ${cap}): ${m}` });
-      return "";
+      return linkText ?? droppedUrl(m, offset, whole);
     }
     return m;
   });
+
+  // A list item that held only a dropped URL.
+  if (cited > cap) out = out.replace(new RegExp(String.raw`^[ \t]*${LINE_MARKS}(?:\n|$)`, "gm"), "");
 
   if (!opts?.allowMarkdown) {
     out = stripMarkdownEmphasis(out, violations);

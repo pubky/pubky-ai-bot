@@ -118,6 +118,29 @@ describe("voice linter: citation cap", () => {
     expect(rules(r)).toContain("citation_cap");
   });
 
+  it("keeps the text of a Markdown link over the cap and leaves no empty link", () => {
+    const link = (n: number) => `[source ${n}](https://example.com/doc${n})`;
+    const r = lintVoice(`See ${link(1)}, ${link(2)}, ${link(3)}, ${link(4)} and https://example.com/doc5 too.`);
+    expect(r.text).toBe(`See ${link(1)}, ${link(2)}, ${link(3)}, source 4 and example.com too.`);
+    expect(r.violations.filter((v) => v.rule === "citation_cap")).toHaveLength(2);
+  });
+
+  it("does not count code or placeholder addresses, so the real source stays", () => {
+    const text =
+      "Your site is https://<your-key>/ and https://blog.<your-key>/.\n```\ncurl https://example.com/a\n```\nUse `https://example.com/b`, https://example.com/1 and https://example.com/2.\nGuide: https://example.com/3";
+    expect(lintVoice(text)).toMatchObject({ text, violations: [] });
+  });
+
+  it("drops a URL that stands alone on its line, and names the host inside a sentence", () => {
+    const r = lintVoice(`See ${urls(3)}\n- https://example.com/doc3\nOpen https://explorer.example.org/x, then check.`);
+    expect(r.text).toBe(`See ${urls(3)}\nOpen explorer.example.org, then check.`);
+  });
+
+  it("counts a link whose text is its own URL once", () => {
+    const link = (n: number) => `[https://example.com/doc${n}](https://example.com/doc${n})`;
+    expect(lintVoice(`See ${link(1)} ${link(2)} ${link(3)}`).violations).toHaveLength(0);
+  });
+
   it("allows more citations in sources mode cap", () => {
     const r = lintVoice(`See ${urls(6)}`, { citationCap: SOURCES_MODE_CITATION_CAP });
     expect((r.text.match(/https:\/\/example\.com/g) ?? []).length).toBe(6);

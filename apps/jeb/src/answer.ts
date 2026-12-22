@@ -81,6 +81,10 @@ export const EVIDENCE_MAP_ADDENDUM = evidenceMapAddendum("<asker-pubky>");
 export const WEB_SEARCH_ADDENDUM =
   "When a search_web tool is present in this call, use it for current external events and cite the returned URLs. If search_web is not among the tools in this call, say so; do not invent sources. Do not claim web search is unavailable when the tool is present.";
 
+/** Only when images can reach the model. Without it Jeb denies the ability when asked. */
+export const IMAGE_ADDENDUM =
+  "You can look at public images attached to the mention or to posts in its thread. They reach you as image evidence. If there is none, say that no image reached you, not that you cannot see images.";
+
 export const CAPABILITY_ADDENDUM = [
   "You have Nexus Scout tools for emerging topics (get_emerging_topics), tag landscape (get_tag_landscape),",
   "what-changed (get_what_changed), debate maps (get_debate_map), identity summaries (get_identity_summary),",
@@ -535,7 +539,7 @@ export async function answerMention(
         security: SECURITY_PROMPT_ADDENDUM,
         knowledge: KNOWLEDGE_SYSTEM_ADDENDUM,
         scout: SCOUT_SYSTEM_ADDENDUM,
-        capability: CAPABILITY_ADDENDUM,
+        capability: imagesEnabled ? `${CAPABILITY_ADDENDUM} ${IMAGE_ADDENDUM}` : CAPABILITY_ADDENDUM,
         webSearch: WEB_SEARCH_ADDENDUM,
         pubkyOnly: modes.has("pubky_only") ? PUBKY_ONLY_ADDENDUM : undefined,
         guidance,
