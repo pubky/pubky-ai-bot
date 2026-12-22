@@ -32,6 +32,31 @@ describe("voice linter: AI disclaimers and throat clearing", () => {
     expect(rules(r)).toContain("ai_disclaimer");
   });
 
+  it("keeps an answer that describes something as an AI product", () => {
+    const answer =
+      "The knowledge base describes Jeb as an AI-powered bot that writes summaries ([Glossary](https://github.com/pubky/kb/blob/main/Glossary.md)).\n\nIt reads public data.";
+    expect(lintVoice(answer)).toMatchObject({ text: answer });
+    expect(lintVoice("As an AI-powered bot, Jeb reads public posts.").text).toBe(
+      "As an AI-powered bot, Jeb reads public posts.",
+    );
+  });
+
+  it("strips a phrase up to the end of its sentence, not to a dot inside a URL or version", () => {
+    expect(
+      lintVoice("As an AI model, I read https://pubky.org/faq.md for v0.10 only. Homeservers store data.").text,
+    ).toBe("Homeservers store data.");
+    expect(lintVoice("Homeservers store data. Let me know if you need any help with pubky.app or v1.2.").text).toBe(
+      "Homeservers store data.",
+    );
+  });
+
+  it("removes a disclaimer that starts a later sentence or line", () => {
+    expect(lintVoice("PKARR uses the DHT. As an AI, I cannot test it. Records expire.").text).toBe(
+      "PKARR uses the DHT. Records expire.",
+    );
+    expect(lintVoice("PKARR uses the DHT.\nAs an AI, I cannot test it.").text).toBe("PKARR uses the DHT.");
+  });
+
   it("removes hedging spam and sign-offs", () => {
     const r = lintVoice(
       "It's important to note that tags are claims. In conclusion, claimants matter. I hope this helps!",

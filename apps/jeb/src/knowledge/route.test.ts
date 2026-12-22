@@ -189,6 +189,33 @@ describe("knowledge routing", () => {
     });
   });
 
+  it.each([
+    "What are nexus-service and nexus-watcher?",
+    "How does Nexus index homeserver events?",
+    "What does Scout return on /v1/query?",
+    "How do I query Scout?",
+    "How does Pubky App work with Nexus?",
+  ])("searches the docs first when a question only names Nexus or Scout: %s", (question) => {
+    expect(routeKnowledgeQuestion(question, undefined, "research_pubky")).toEqual({
+      requireKnowledge: true,
+      allowGraphTools: true,
+    });
+  });
+
+  it.each([
+    "Ask Scout who tagged me",
+    "@jeb use nexus to check my latest activity",
+    "Can you query Scout for this account?",
+    "Please check Nexus Scout for replies to this post",
+    "What is trending on Nexus?",
+    "Show my followers from Nexus",
+  ])("keeps an explicit Nexus or Scout lookup on the graph: %s", (question) => {
+    expect(routeKnowledgeQuestion(question, undefined, "research_pubky")).toEqual({
+      requireKnowledge: false,
+      allowGraphTools: true,
+    });
+  });
+
   it("does not mistake a request to reread the original user post for graph work", () => {
     expect(
       routeKnowledgeQuestion(

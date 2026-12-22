@@ -25,7 +25,12 @@ const EXPLICIT_POST =
 const EXPLICIT_TAGGER = /\b(?:taggers?|tagged|tagging|who tags)\b/i;
 const EXPLICIT_PEOPLE = /\b(?:who\b|which (?:people|users?)\b)/i;
 const EXPLICIT_NETWORK =
-  /\b(?:scout|nexus|trending|emerging|popular|hot topics?|followers?|following|recommend(?:ed)? follows?|what['’]s happening|what are people talking about|who (?:should i |to )?follow|in my network|who mentioned me|mentions of me|network activity|graph)\b/i;
+  /\b(?:trending|emerging|popular|hot topics?|followers?|following|recommend(?:ed)? follows?|what['’]s happening|what are people talking about|who (?:should i |to )?follow|in my network|who mentioned me|mentions of me|network activity|graph)\b/i;
+/** The services by name. "What does Scout return?" asks about them, so the docs come first. */
+const GRAPH_SERVICE = /\b(?:scout|nexus)\b/i;
+/** A request to look something up through them, such as "ask Scout ..." or "can you check Nexus ...". */
+const GRAPH_SERVICE_REQUEST =
+  /(?:^\s*|[,:;.!?]\s*|@\S+\s+|\b(?:please|can you|could you)\s+)(?:use|ask|query|check|search)\s+(?:the\s+)?(?:pubky\s+|nexus\s+)?(?:scout|nexus)\b/i;
 // The people must be the ones discussing: "Which people are discussing Paykit?" is
 // graph work, "Who built the Paykit everyone is talking about?" is not.
 // Only as the question itself, which starts the text or follows a mention,
@@ -112,13 +117,15 @@ export function routeKnowledgeQuestion(
     EXPLICIT_TAGGER.test(graphRequest) ||
     EXPLICIT_NETWORK.test(graphRequest) ||
     PEOPLE_DISCUSSION.test(graphRequest) ||
+    GRAPH_SERVICE_REQUEST.test(question) ||
     intent === "evidence_map" ||
     intent === "find";
   const peopleAsk = EXPLICIT_PEOPLE.test(graphRequest);
-  const allowGraphTools = explicitGraphAsk || peopleAsk;
+  const namesGraphService = GRAPH_SERVICE.test(graphRequest);
+  const allowGraphTools = explicitGraphAsk || peopleAsk || namesGraphService;
   // "Who built Paykit?" asks about the product. A bare "who" must not skip the
   // required lookup; graph tools stay available for the people part.
-  const knowledgeBeforeGraph = namesProduct && peopleAsk && !explicitGraphAsk;
+  const knowledgeBeforeGraph = !explicitGraphAsk && (namesGraphService || (namesProduct && peopleAsk));
   const intentRequiresKnowledge =
     intent === "answer" || intent === "explain_pubky" || intent === "research_pubky" || intent === "compare";
   const requireKnowledge =
@@ -127,6 +134,7 @@ export function routeKnowledgeQuestion(
     (!allowGraphTools || knowledgeBeforeGraph) &&
     (intentRequiresKnowledge ||
       namesProduct ||
+      namesGraphService ||
       mentionsHostname(question) ||
       BOARD_OR_PORTAL.test(question) ||
       WHAT_IS.test(question) ||

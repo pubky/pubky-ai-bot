@@ -550,6 +550,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       { role: "user", content: opts.compose.fromEvidencePrompt },
     ];
     let composeSucceeded = false;
+    let composeFailure: "no_time" | "empty" | "timeout" | "error" = "no_time";
     for (let attempt = 0; attempt < 2; attempt += 1) {
       if (remaining() <= 0) break;
       const attemptsLeft = 2 - attempt;
@@ -562,7 +563,10 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         const out = await runWithStepTimeout(composeMs, input.abortSignal, (signal) =>
           generate(attemptMessages, undefined, signal),
         );
-        if (!out.text.trim()) continue;
+        if (!out.text.trim()) {
+          composeFailure = "empty";
+          continue;
+        }
         text = out.text;
         composeSucceeded = true;
         break;
@@ -570,9 +574,13 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         if (input.abortSignal?.aborted) throw abortError();
         const msg = e instanceof Error ? e.message : String(e);
         if (fatal.has(msg)) throw e;
+        composeFailure = isAbort(e) ? "timeout" : "error";
       }
     }
-    if (!composeSucceeded) text = opts.compose.deterministicText;
+    if (!composeSucceeded) {
+      text = opts.compose.deterministicText;
+      trace.push({ compose_failed: composeFailure });
+    }
     return {
       text,
       tokens,

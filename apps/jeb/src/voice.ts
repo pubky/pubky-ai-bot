@@ -37,23 +37,36 @@ export const EXCLAMATION_CAP = 2;
 export const SHORT_LENGTH_TARGET_MIN = 600;
 export const SHORT_LENGTH_TARGET_MAX = 900;
 
+/** The rest of a sentence. A dot inside a URL, file name or version does not end it. */
+const SENTENCE_REST = String.raw`(?:[^.!?\n]|[.!?](?![\s)"'\]]|$))*[.!?]?\s*`;
+const upToSentenceEnd = (start: string, tail = "", flags = "gi"): RegExp =>
+  new RegExp(`${start}${SENTENCE_REST}${tail}`, flags);
+
 const LABELLING_META: RegExp[] = [
-  /\bdemo label is mine[^.!?\n]*[.!?]?\s*/gi,
-  /\byour position, per\b[^.!?\n]*[.!?]?\s*/gi,
-  /\btreat \S+ as planned[^.!?\n]*[.!?]?\s*/gi,
+  upToSentenceEnd(String.raw`\bdemo label is mine`),
+  upToSentenceEnd(String.raw`\byour position, per\b`),
+  upToSentenceEnd(String.raw`\btreat \S+ as planned`),
 ];
 
 const OPENERS: RegExp[] = [
   /^\s*(great|good|nice|excellent|awesome|amazing|fantastic|wonderful|brilliant)\s+(question|point|one)[!.,:;]?\s*/i,
   /^\s*(sure|certainly|of course|absolutely|definitely)[,!.\s]\s*/i,
-  /^\s*(i['’]?d be happy to|i would be happy to|happy to help|glad to help|i can help with that)[^.!?\n]*[.!?]?\s*/i,
+  upToSentenceEnd(
+    String.raw`^\s*(i['’]?d be happy to|i would be happy to|happy to help|glad to help|i can help with that)`,
+    "",
+    "i",
+  ),
   /^\s*(hello|hi|hey|greetings)[,!.\s]\s*/i,
 ];
 
 /** Phrases stripped wherever they appear; a following lowercase letter at a
  * sentence start is re-capitalized (captured as group 1). */
 const STRIP_PHRASES: Array<{ rule: VoiceRule; rx: RegExp }> = [
-  { rule: "ai_disclaimer", rx: /\bas an ai\b[^.!?\n]*[.!?]?\s*([a-z])?/gi },
+  // Only a sentence that opens with it. "Jeb is described as an AI-powered bot" is content.
+  {
+    rule: "ai_disclaimer",
+    rx: upToSentenceEnd(String.raw`(?<=^\s*|[.!?]\s+|\n\s*)as an ai(?![-\w])`, "([a-z])?"),
+  },
   { rule: "throat_clearing", rx: /\bin conclusion[,]?\s*([a-z])?/gi },
   { rule: "throat_clearing", rx: /\bit['’]?s important to note that\s*([a-z])?/gi },
   { rule: "throat_clearing", rx: /\bit is important to note that\s*([a-z])?/gi },
@@ -61,8 +74,8 @@ const STRIP_PHRASES: Array<{ rule: VoiceRule; rx: RegExp }> = [
   { rule: "throat_clearing", rx: /\bit is worth noting that\s*([a-z])?/gi },
   { rule: "throat_clearing", rx: /\bneedless to say[,]?\s*([a-z])?/gi },
   { rule: "throat_clearing", rx: /\bit goes without saying that\s*([a-z])?/gi },
-  { rule: "throat_clearing", rx: /\bi hope this helps[^.!?\n]*[.!?]?\s*([a-z])?/gi },
-  { rule: "throat_clearing", rx: /\blet me know if you (need|have) any[^.!?\n]*[.!?]?\s*([a-z])?/gi },
+  { rule: "throat_clearing", rx: upToSentenceEnd(String.raw`\bi hope this helps`, "([a-z])?") },
+  { rule: "throat_clearing", rx: upToSentenceEnd(String.raw`\blet me know if you (?:need|have) any`, "([a-z])?") },
 ];
 
 const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200D|\u20E3|\uFE0E|\uFE0F/gu;
