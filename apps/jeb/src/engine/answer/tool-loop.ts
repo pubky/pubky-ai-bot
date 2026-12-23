@@ -2,8 +2,11 @@ import { tool, zodSchema, type ModelMessage, type FilePart, type ImagePart, type
 import { z } from "zod";
 import type { ToolLoopModel } from "@pubky/bot-kit/brain/types";
 export type { ToolLoopGenerate, ToolLoopGenerateResult, ToolLoopModel } from "@pubky/bot-kit/brain/types";
+import { isModelFailureSettled } from "@pubky/bot-kit/brain";
 import { isTokenCount } from "@pubky/bot-kit/brain/usage";
 import { TOOL_RESULT_TOTAL_CAP, type ScreenFlag } from "@pubky/bot-kit/security/tool-screen";
+
+import { cutText, fitEvidence } from "./fit-evidence.js";
 
 export type ToolLoopIdentity = {
   /** System prompt body supplied by Jeb. */
@@ -212,12 +215,11 @@ export function messagesContainImages(messages: ModelMessage[]): boolean {
   return messages.some((message) => Array.isArray(message.content) && message.content.some(isImagePart));
 }
 
-function boundedJson(value: unknown, max: number): string {
-  try {
-    return JSON.stringify(value).slice(0, max);
-  } catch {
-    return String(value).slice(0, max);
-  }
+/** The words of a message. Image data would fill the space and mean nothing as text. */
+function messageText(message: ModelMessage | undefined): string {
+  if (!message) return "";
+  if (typeof message.content === "string") return message.content;
+  return message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 }
 
 /** The start of every result after the required search, so each search keeps its best passage. */
@@ -226,24 +228,41 @@ function laterEvidence(messages: ModelMessage[]): string {
     .flatMap((message) => (message.role === "tool" ? message.content : []))
     .filter((part) => !("toolCallId" in part) || part.toolCallId !== REQUIRED_CALL_ID);
   const share = Math.floor(TOOL_RESULT_TOTAL_CAP / Math.max(1, results.length));
-  return results.map((part) => boundedJson(part, share)).join("\n");
+  return results
+    .map((part) => {
+      if (part.type !== "tool-result") return fitEvidence(part, share);
+      const value = "value" in part.output ? part.output.value : part.output;
+      return `${part.toolName}: ${fitEvidence(value, share - part.toolName.length - 2)}`;
+    })
+    .join("\n");
+}
+
+interface RequiredEvidence {
+  args: unknown;
+  result: unknown;
 }
 
 /** A shorter request for the second attempt: the whole required search and a part of each later one. */
 function trimmedComposeMessages(
   messages: ModelMessage[],
   prompt: string,
-  forcedKnowledgeEvidence: unknown,
+  required: RequiredEvidence | undefined,
+  imagesLeftOut: boolean,
 ): ModelMessage[] {
   const systemMessage = messages.find((message) => message.role === "system");
   const userMessage = messages.find((message) => message.role === "user");
-  const request = boundedJson(userMessage?.content ?? "", 4_000);
-  const knowledgeText = boundedJson(forcedKnowledgeEvidence, TOOL_RESULT_TOTAL_CAP);
+  const request = cutText(messageText(userMessage), 4_000);
+  // The query has its own limit. A long one must not push passages out of the result.
+  const query = fitEvidence(required?.args, 1_000);
+  const knowledgeText = fitEvidence(required?.result, TOOL_RESULT_TOTAL_CAP);
+  const imageNote = imagesLeftOut
+    ? "\n\nImages were attached, but there is no time left to look at them. If the answer depends on one, say that you could not look at it this time."
+    : "";
   return [
     ...(systemMessage ? [systemMessage] : []),
     {
       role: "user",
-      content: `${prompt}\n\nOriginal request:\n${request}\n\nRequired knowledge evidence:\n${knowledgeText}\n\nLater evidence, each result cut short:\n${laterEvidence(messages)}`,
+      content: `${prompt}${imageNote}\n\nOriginal request:\n${request}\n\nRequired knowledge search: ${query}\nRequired knowledge evidence:\n${knowledgeText}\n\nLater evidence, each result cut short:\n${laterEvidence(messages)}`,
     },
   ];
 }
@@ -377,7 +396,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     };
 
     let firstModelStep = 0;
-    let forcedKnowledgeEvidence: unknown;
+    let requiredEvidence: RequiredEvidence | undefined;
     const route = opts.knowledgeFirst;
     if (route) {
       if (input.abortSignal?.aborted) throw abortError();
@@ -418,7 +437,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       }
       hasEvidence = true;
       madeProgress = true;
-      forcedKnowledgeEvidence = { tool: route.tool, args: route.args, result: value };
+      requiredEvidence = { args: route.args, result: value };
       messages = [
         ...messages,
         {
@@ -574,7 +593,12 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       const attemptMessages =
         attempt === 0
           ? composeMessages
-          : trimmedComposeMessages(messages, opts.compose.fromEvidencePrompt, forcedKnowledgeEvidence);
+          : trimmedComposeMessages(
+              messages,
+              opts.compose.fromEvidencePrompt,
+              requiredEvidence,
+              messagesContainImages(composeMessages),
+            );
       try {
         const out = await runWithStepTimeout(composeMs, input.abortSignal, (signal) =>
           // The fallback window is often longer than this attempt, so a slow
@@ -593,6 +617,8 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         const msg = e instanceof Error ? e.message : String(e);
         if (fatal.has(msg)) throw e;
         composeFailure = isAbort(e) ? "timeout" : "error";
+        // The model route already used its fallback or refused to. Another request would go past that decision.
+        if (isModelFailureSettled(e)) break;
       }
     }
     if (!composeSucceeded) {

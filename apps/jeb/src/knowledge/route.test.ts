@@ -217,6 +217,16 @@ describe("knowledge routing", () => {
     });
   });
 
+  it.each([
+    ["blank lines", "\n".repeat(60_000)],
+    ["at signs", "@".repeat(60_000)],
+    ["mentions", "@jeb".repeat(15_000)],
+  ])("reads a long post of %s without rescanning it", (_name, filler) => {
+    const started = performance.now();
+    routeKnowledgeQuestion(`${filler} what is pkarr`, undefined, "research_pubky");
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it("does not mistake a request to reread the original user post for graph work", () => {
     expect(
       routeKnowledgeQuestion(

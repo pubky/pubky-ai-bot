@@ -438,6 +438,22 @@ describe("answer-level image capability and reservation gate", () => {
     }
   });
 
+  it("does not offer images while the image switch is on", async () => {
+    const result = await runImageAnswer({
+      supportsImages: true,
+      maxEstimatedTokens: 64_000,
+      personaSwitchOn: async (name) => name === "images",
+    });
+    try {
+      expect(result.imageFetch).not.toHaveBeenCalled();
+      expect(JSON.stringify(result.fake.bodies)).not.toContain(IMAGE_ADDENDUM);
+    } finally {
+      await result.store.pool.query("DELETE FROM token_usage WHERE mention_key = $1", [imageMention.uri]);
+      await result.store.close();
+      await new Promise<void>((resolve) => result.fake.server.close(() => resolve()));
+    }
+  });
+
   it("supportsImages=true decodes and serializes an in-budget image through the real adapter", async () => {
     const info = vi.spyOn(log, "info");
     const result = await runImageAnswer({ supportsImages: true, maxEstimatedTokens: 64_000 });

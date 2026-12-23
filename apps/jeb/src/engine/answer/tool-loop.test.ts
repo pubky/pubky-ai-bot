@@ -1105,6 +1105,88 @@ describe("evidence composition retry", () => {
     expect(out.text).toBe("composed by the spare model");
   });
 
+  it.each([
+    ["a refused key", 401, ["primary"]],
+    ["a bad request", 400, ["primary"]],
+    ["an outage of both models", 503, ["primary", "fallback"]],
+  ])("does not ask again after the route settled %s", async (_name, status, expected) => {
+    const composed: unknown[] = [];
+    const fake = await startFakeOpenAI({
+      handler: (_call, body) => {
+        composed.push(body.model);
+        return { status, json: { error: { message: "refused", type: "error" } } };
+      },
+    });
+    try {
+      const brain = (model: string) =>
+        createOpenAICompatibleBrain({ model, apiKey: "sk-test", baseUrl: fake.url, temperature: 1 });
+      const loop = createToolLoop({
+        model: withModelFallback(brain("primary"), brain("fallback"), {
+          primaryTimeoutMs: 60_000,
+          stats: new ModelRouteStats(),
+        }),
+        tools: { search_knowledge: knowledgeSpec([]) },
+        screen: passthroughScreen,
+        compose: honestCompose,
+        timeouts: { modelTimeoutMs: 5_000 },
+        budgets: { answerBudgetMs: 20_000, toolMaxSteps: 1 },
+        knowledgeFirst: route(false, "How does recovery work?"),
+      });
+      const out = await loop.run({ prompt: "How does recovery work?" });
+      expect(composed).toEqual(expected);
+      expect(out.text).toBe(honestCompose.deterministicText);
+      expect(out.toolTrace).toContainEqual({ compose_failed: "error" });
+    } finally {
+      await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+    }
+  });
+
+  it("keeps the source of every later passage the second attempt gets", async () => {
+    const source = (search: number, n: number) => `https://docs.example/${search}/${"path-".repeat(8)}${n}`;
+    let searches = 0;
+    let retry = "";
+    const loop = createToolLoop({
+      model: {
+        generate: async ({ tools, messages }) => {
+          if (tools) {
+            const args = { query: "q" };
+            return toolTurn("search_knowledge", await executeTool(tools, "search_knowledge", args), args);
+          }
+          const text = messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+          if (!text.includes("Required knowledge evidence")) return textResult("");
+          retry = text;
+          return textResult("composed");
+        },
+        temperature: 1,
+      },
+      tools: {
+        search_knowledge: {
+          description: "knowledge",
+          parameters: z.object({ query: z.string() }),
+          execute: async () => {
+            searches += 1;
+            return {
+              chunks: [1, 2, 3].map((n) => ({
+                content: `passage ${searches}.${n} ${"y".repeat(2_520)}`,
+                source_url: source(searches, n),
+              })),
+            };
+          },
+        },
+      },
+      screen: passthroughScreen,
+      compose: honestCompose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 4 },
+      knowledgeFirst: route(false, "How does recovery work?"),
+      knowledgeTool: (name) => name === "search_knowledge",
+    });
+    await loop.run({ prompt: "How does recovery work?" });
+    const kept = [...retry.matchAll(/passage (\d)\.(\d) /g)].map((m) => source(Number(m[1]), Number(m[2])));
+    expect(kept.length).toBeGreaterThanOrEqual(9);
+    for (const url of kept) expect(retry).toContain(`"${url}"`);
+  });
+
   it("returns an honest fallback after both compose attempts fail", async () => {
     let modelCalls = 0;
     const generate: ToolLoopGenerate = async ({ abortSignal }) => {
@@ -1200,6 +1282,75 @@ describe("evidence composition retry", () => {
     expect(retry).toContain("last passage of the required search");
     for (const n of [2, 3, 4]) expect(retry).toContain(`later search ${n} best passage`);
     expect(retry.length).toBeLessThan(60_000);
+  });
+
+  /** Runs a loop whose first compose attempt is blank and returns what the second one is sent. */
+  async function secondAttempt(opts: { query?: string; prompt?: string; result?: unknown; image?: boolean }) {
+    let retry = "";
+    const loop = createToolLoop({
+      model: {
+        generate: async ({ messages }) => {
+          const text = messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+          if (!text.includes("Required knowledge evidence")) return textResult("");
+          retry = text;
+          return textResult("composed");
+        },
+        temperature: 1,
+      },
+      tools: {
+        search_knowledge: {
+          description: "knowledge",
+          parameters: z.object({ query: z.string() }),
+          execute: async () =>
+            opts.result ?? { chunks: [{ content: "passage", source_url: "https://example.com/doc" }] },
+        },
+      },
+      screen: passthroughScreen,
+      compose: honestCompose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 1 },
+      knowledgeFirst: route(false, opts.query ?? "How does recovery work?"),
+      takeAdditionalMessages: () =>
+        opts.image
+          ? [{ role: "user", content: [{ type: "file", data: new Uint8Array([1]), mediaType: "image/png" }] }]
+          : [],
+    });
+    expect((await loop.run({ prompt: opts.prompt ?? "How does recovery work?" })).text).toBe("composed");
+    return retry;
+  }
+
+  it("keeps every required passage in the second attempt when the question is very long", async () => {
+    const chunks = Array.from({ length: 7 }, (_, i) => ({
+      content: `passage ${i} ${"y".repeat(3_000)}`,
+      source_url: "u",
+    }));
+    const retry = await secondAttempt({ query: "q".repeat(25_000), result: { chunks } });
+    for (const { content } of chunks) expect(retry).toContain(content);
+    expect(retry).not.toContain("q".repeat(1_001));
+  });
+
+  it("sends the required search once in the second attempt", async () => {
+    const retry = await secondAttempt({});
+    expect(retry.split("https://example.com/doc")).toHaveLength(2);
+  });
+
+  it("tells the second attempt about images it does not get", async () => {
+    expect(await secondAttempt({ image: true })).toContain("say that you could not look at it this time");
+    expect(await secondAttempt({})).not.toContain("Images were attached");
+  });
+
+  it("never cuts a character in half", async () => {
+    for (const shift of ["", "a"]) {
+      const retry = await secondAttempt({
+        prompt: shift + "😀".repeat(5_000),
+        query: shift + "😀".repeat(5_000),
+        result: {
+          chunks: [{ content: `Passage ${shift}${"😀".repeat(20_000)}`, source_url: "https://example.com/doc" }],
+        },
+      });
+      // Half of a character pair, high or low.
+      expect(retry).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    }
   });
 
   it("retains forced knowledge after later tool steps and accounts for a blank compose response", async () => {
