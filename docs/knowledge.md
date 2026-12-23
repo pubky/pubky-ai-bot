@@ -50,7 +50,9 @@ A URL carries credentials when it has a user name, a password or a parameter
 that holds a secret, such as `access_token`, `api_key` or `X-Amz-Signature`.
 The names are in `url-credentials.ts`. Such a URL is refused as an `http` or
 `http-site` location, a `cite_base` or a `nexus` address. A crawl does not
-follow links or redirects to one. Logs, errors and `knowledge_refusals` never
+follow links or redirects to one. Names such as `key`, `code` and `session` are
+ordinary words too. A link where only the value looks generated is not followed
+either, but its page keeps its index and counts as unavailable. Logs, errors and `knowledge_refusals` never
 quote it.
 
 A source that is disabled or not public is not checked, so one whose URL leaked

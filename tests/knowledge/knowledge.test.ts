@@ -1465,7 +1465,7 @@ describe("crawled links and redirects with a credential parameter", () => {
       return page(
         `<h1>Home</h1><p>Text.</p>
          <a href="/plain?page=2">plain</a> <a href="/moved">moved</a>
-         <a href="/signed">signed</a> <a href="/anchor">anchor</a>
+         <a href="/signed">signed</a> <a href="/anchor">anchor</a> <a href="/doc?password=?FAKE51">leading mark</a>
          <a href="/doc?access_token=FAKE51">works</a> <a href="/down?a=1&amp;api_key=FAKE51">fails</a>`,
       );
     });
@@ -1493,6 +1493,81 @@ describe("crawled links and redirects with a credential parameter", () => {
     expect(unavailable).toEqual(["/moved"]);
     expect(inspect([requested, pages], { depth: 6 })).not.toContain("FAKE51");
     expect(logged()).not.toContain("FAKE51");
+  });
+});
+
+describe("a crawled link that only looks like it carries a token", () => {
+  const pool = new pg.Pool({ connectionString: url, max: 2 });
+  const store = new KnowledgeStore(pool);
+
+  beforeAll(async () => {
+    await new DatabaseMigrator(pool).runMigrations();
+  }, 180_000);
+
+  afterEach(() => vi.restoreAllMocks());
+
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it("does not remove the page it leads to, while a plain slug is read as usual", async () => {
+    const site: SourceEntry = {
+      id: "site-unclear",
+      product: "pubky",
+      component: "website",
+      kind: "http-site",
+      location: "https://example.invalid/",
+      include: [],
+      exclude: [],
+      status: "canonical",
+      audience: "user",
+      confidentiality: "public",
+      owner: "test",
+    };
+    const logged = captureLogs();
+    let links = "";
+    const requested: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const target = new URL(String(input instanceof Request ? input.url : input));
+      requested.push(target.href);
+      if (target.pathname === "/robots.txt") return new Response(null, { status: 404 });
+      const body = target.pathname === "/" ? `<h1>Home</h1><p>Text.</p>${links}` : "<h1>Page</h1><p>Text.</p>";
+      return new Response(body, { status: 200, headers: { "content-type": "text/html" } });
+    });
+    const ingest = async (...queries: string[]) => {
+      links = ["/schedule", "/account"].map((page, i) => `<a href="${page}?${queries[i]}">${page}</a>`).join("");
+      const metrics = emptyMetrics();
+      await ingestSource(store, site, zeroEmbedder, { full: false, metrics });
+      return { metrics, paths: (await store.listDocumentPaths(site.id)).sort() };
+    };
+    try {
+      const all = ["/", "/account", "/schedule"];
+      expect(await ingest("session=2026", "code=404")).toMatchObject({ paths: all, metrics: { unavailable: 0 } });
+      const slug = await ingest("session=conference-2026-03-10", "code=iso-8601-date-format");
+      expect(slug).toMatchObject({ paths: all, metrics: { deleted: 0, unavailable: 0 } });
+      // A generated value is neither read nor taken as proof that the page is gone. The run is incomplete.
+      const token = await ingest("session=2026", "code=FAKE51a9B8c7D6e5F4");
+      expect(token).toMatchObject({ paths: all, metrics: { deleted: 0, unavailable: 1 } });
+      expect(inspect(requested)).not.toContain("FAKE51");
+      expect(logged()).not.toContain("FAKE51");
+      // Nor is it when the page itself was read by another link: more pages can hang on the variant.
+      const both = await ingest("session=2026", 'code=404">a</a><a href="/account?code=FAKE51a9B8c7D6e5F4');
+      expect(both).toMatchObject({ paths: all, metrics: { deleted: 0, unavailable: 1 } });
+      // Odd paths do not end the crawl, and a file is no page.
+      const odd = await ingest(
+        "session=2026",
+        'code=404">a</a><a href="https://example.invalid//?session=FAKE51a9B8c7D6e5F4',
+      );
+      expect(odd).toMatchObject({ paths: all, metrics: { deleted: 0, unavailable: 1 } });
+      const file = await ingest("session=2026", 'code=404">a</a><a href="/paper.pdf?key=FAKE51a9B8c7D6e5F4');
+      expect(file).toMatchObject({ paths: all, metrics: { deleted: 0, unavailable: 0 } });
+      // A sure secret is not a page of the site.
+      const secret = await ingest("session=2026", "access_token=FAKE51");
+      expect(secret).toMatchObject({ paths: ["/", "/schedule"], metrics: { deleted: 1, unavailable: 0 } });
+    } finally {
+      vi.restoreAllMocks();
+      await store.deleteSource(site.id);
+    }
   });
 });
 
@@ -1855,8 +1930,14 @@ describe("http sources that cannot be read", () => {
     }
   });
 
-  it.each(["http", "http-site"] as const)("refuses a credential parameter in a %s location", async (kind) => {
-    const location = "https://example.invalid/doc?access_token=FAKE51";
+  it.each([
+    ["http", "access_token=FAKE51"],
+    ["http-site", "access_token=FAKE51"],
+    ["http", "password=?FAKE51"],
+    ["http-site", "password=;FAKE51"],
+    ["http", "id_token_hint=FAKE51"],
+  ] as const)("refuses a credential parameter in a %s location: %s", async (kind, query) => {
+    const location = `https://example.invalid/doc?${query}`;
     const src: SourceEntry = { ...httpSource("http-param", location), kind };
     const logged = captureLogs();
     // Neither a failed read nor a citation can quote it, because nothing is read.

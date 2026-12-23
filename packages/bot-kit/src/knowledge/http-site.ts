@@ -5,7 +5,7 @@ import { extractHref, htmlToText } from "./html.js";
 import { parseRobotsTxt, pathAllowedByRobots, type RobotsRules } from "./robots.js";
 import { httpLocationProblem } from "./manifest.js";
 import type { SourceEntry } from "./types.js";
-import { carriesCredentials } from "./url-credentials.js";
+import { carriesCredentials, urlSecrecy } from "./url-credentials.js";
 
 export const HTTP_SITE_TIMEOUT_MS = 30_000;
 export const HTTP_SITE_MAX_BYTES = 2 * 1024 * 1024;
@@ -198,6 +198,8 @@ export async function crawlHttpSite(
   const queue: URL[] = [origin];
   const seen = new Set<string>();
   const pages: SitePage[] = [];
+  /** Paths of links that may carry a token. They are not read, so what they lead to is unknown. */
+  const unclear = new Set<string>();
   while (queue.length && pages.length < maxPages) {
     const next = queue.shift();
     if (!next) break;
@@ -233,14 +235,28 @@ export async function crawlHttpSite(
     for (const href of extractHref(fetched.text, fetched.url)) {
       href.hash = "";
       // Such a link would be logged when it fails and cited when it works.
-      if (carriesCredentials(href)) continue;
+      const secrecy = urlSecrecy(href);
+      if (secrecy === "secret") continue;
       if (!sameHost(href, origin)) continue;
       const p = canonicalPath(href);
       if (!allowPath(p, allow)) continue;
       if (!pathAllowedByRobots(p, robots)) continue;
+      if (secrecy === "unclear") {
+        // Up to a path parameter, encoded or not, because that can be the secret.
+        const page = p.split(/;|%3b/i, 1)[0] || "/";
+        if (!BINARY_EXTENSIONS.has(page.slice(page.lastIndexOf(".")).toLowerCase())) unclear.add(page);
+        continue;
+      }
       const k = `${href.origin}${p}${href.search}`;
       if (!seen.has(k)) queue.push(href);
     }
+  }
+  // A value that looks generated proves nothing, so pages keep their index: these, and any that only they lead to.
+  if (unclear.size > 0) {
+    const paths = [...unclear];
+    unknown += paths.length;
+    log.warn({ source: entry.id, count: paths.length, paths: paths.slice(0, 5) }, "links may carry a token, not read");
+    for (const path of paths) opts?.onUnavailable?.(path);
   }
   // Every other page is found through the start page, and a source is retired in the manifest.
   if (pages.length === 0 && unknown === 0) unavailable(origin, "start page returned no document");
