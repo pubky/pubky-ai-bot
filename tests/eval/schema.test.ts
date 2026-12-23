@@ -5,6 +5,7 @@ import {
   CATEGORY_TARGETS,
   EVAL_CATEGORIES,
   answerJsonlSchema,
+  evalOutDir,
   evalQuestionSchema,
   loadEvalQuestions,
   questionsDir,
@@ -48,6 +49,16 @@ describe("eval question set", () => {
 
 describe("held-out question set", () => {
   const heldOut = loadEvalQuestions(questionsDir({ JEB_EVAL_QUESTIONS_DIR: "eval/holdout" }));
+
+  it("refuses a folder without questions and keeps the results of each set apart", () => {
+    expect(() => loadEvalQuestions(questionsDir({ JEB_EVAL_QUESTIONS_DIR: "scripts" }))).toThrow(
+      /^no eval questions in /,
+    );
+    const out = path.join(repoRoot(), "eval", "out");
+    expect(evalOutDir({})).toBe(out);
+    expect(evalOutDir({ JEB_EVAL_QUESTIONS_DIR: "eval/questions/" })).toBe(out);
+    expect(evalOutDir({ JEB_EVAL_QUESTIONS_DIR: "eval/holdout" })).toBe(path.join(out, "holdout"));
+  });
 
   it("loads 40 valid items that repeat no id or question of the main set", () => {
     expect(heldOut).toHaveLength(40);

@@ -181,8 +181,12 @@ export function suiteDatabaseUrl(env: NodeJS.ProcessEnv = process.env, root: str
 export function pinSuiteDatabaseEnv(env: NodeJS.ProcessEnv = process.env): string {
   // Config, global setup and workers all pin the suite. Keep only names across
   // rewrites, even when an explicit eval URL masks the original DATABASE_URL.
-  env.JEB_TEST_BOT_DATABASE_NAMES = JSON.stringify([...botDatabaseNames(env)]);
   const originalDb = env.DATABASE_URL?.trim();
+  // A worker pins again for each file. Its own copy is then the only name that must not be protected from it.
+  const ownCopy = workerSuffix(env) && originalDb && databaseName(originalDb) === suiteDatabaseName(env);
+  env.JEB_TEST_BOT_DATABASE_NAMES = JSON.stringify([
+    ...botDatabaseNames(ownCopy ? { ...env, DATABASE_URL: undefined } : env),
+  ]);
   const url = suiteDatabaseUrl(env);
   if (!env.JEB_EVAL_DATABASE_URL?.trim()) {
     if (originalDb && databaseName(originalDb) !== suiteDatabaseName(env)) {
@@ -315,8 +319,8 @@ export async function createWorkerDatabases(
 export async function resetWorkerDatabase(env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const url = suiteDatabaseUrl(env);
   if (!workerSuffix(env)) throw new Error("only a test worker may reset its database");
-  // DATABASE_URL already names this worker's copy here, so only the reserved names can be checked.
-  if (reservedDatabaseNames(env).has(databaseName(url))) {
+  // DATABASE_URL already names this worker's copy here. Every other configured or recorded name is off limits.
+  if (protectedDatabaseNames({ ...env, DATABASE_URL: undefined }).has(databaseName(url))) {
     throw new Error(`refusing to reset ${databaseName(url)}, which is configured as another database`);
   }
   await withAdmin(url, async (admin) => {

@@ -2,15 +2,16 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createBrain } from "@pubky/bot-kit/brain";
-import { answerJsonlSchema, evalConcurrency, mapLimit, repoRoot, type AnswerJsonlRow } from "./eval-lib.js";
+import { answerJsonlSchema, evalConcurrency, evalOutDir, mapLimit, type AnswerJsonlRow } from "./eval-lib.js";
 import { judgeRow, reviewReasons, summarizeJudged, type JudgedRow } from "./eval-judge-lib.js";
 import { judgeConfigFromEnv } from "./eval-judge-config.js";
 
 /** Items without a finding that are still listed, to check the judge by hand. */
 const SPOT_CHECKS = 20;
 
-const outDir = path.join(repoRoot(), "eval", "out");
-const input = path.resolve(process.argv[2] ?? path.join(outDir, "answers.jsonl"));
+const input = path.resolve(process.argv[2] ?? path.join(evalOutDir(), "answers.jsonl"));
+// Next to the answers, so the results of two question sets stay apart.
+const outDir = path.dirname(input);
 // A name per run, so two judges can grade the same answers side by side.
 const base = `${path.basename(input, ".jsonl")}.${new Date().toISOString().slice(0, 19).replace(/[-:]/g, "")}-${process.pid}`;
 const judgedPath = path.join(outDir, `${base}.judged.jsonl`);

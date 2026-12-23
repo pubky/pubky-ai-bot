@@ -1,5 +1,5 @@
 import pg from "pg";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { Store } from "../../apps/jeb/src/db.js";
 import {
   adminDatabaseUrl,
@@ -272,6 +272,19 @@ describe("databases of parallel workers", () => {
     )();
   });
 
+  it("closes the connection of the test run lock when the lock query fails", async () => {
+    const url = rewriteDatabaseName(process.env.DATABASE_URL ?? DEFAULT_SUITE_DATABASE_URL, "jeb_vitest_lock_failed");
+    const end = vi.spyOn(pg.Client.prototype, "end");
+    const client = pg.Client.prototype as unknown as { query(sql: string): Promise<unknown> };
+    vi.spyOn(client, "query").mockRejectedValueOnce(new Error("query failed"));
+    try {
+      await expect(lockSuiteDatabase(url)).rejects.toThrow("query failed");
+      expect(end).toHaveBeenCalledOnce();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
   it("still refuses to copy a protected database", () => {
     const env = worker("1", { JEB_KNOWLEDGE_TEST_DATABASE_URL: `${server}/jeb_eval` });
     expect(() => knowledgeWorkerDatabaseUrl(env)).toThrow(/separate disposable database/);
@@ -314,6 +327,27 @@ describe("databases of parallel workers", () => {
       await expect(resetWorkerDatabase(env)).rejects.toThrow(/only a test worker/);
       const reserved = { ...second, JEB_EVAL_DATABASE_URL: suiteDatabaseUrl(second) };
       await expect(resetWorkerDatabase(reserved)).rejects.toThrow(/refusing to reset/);
+      // A direct call is refused for every configured name, and the database it names stays as it is.
+      const oid = async () =>
+        (await admin.query("SELECT oid FROM pg_database WHERE datname = $1", [databaseName(suiteDatabaseUrl(second))]))
+          .rows;
+      const before = await oid();
+      for (const key of ["JEB_DB_URL_REASON", "JEB_DB_URL_INGEST", "JEB_DB_URL_PUBLISH", "JEB_DATABASE_URL"]) {
+        const collision = { ...second, [key]: suiteDatabaseUrl(second) };
+        await expect(resetWorkerDatabase(collision), key).rejects.toThrow(/refusing to reset/);
+      }
+      const recorded = {
+        ...second,
+        JEB_TEST_BOT_DATABASE_NAMES: JSON.stringify([databaseName(suiteDatabaseUrl(second))]),
+      };
+      await expect(resetWorkerDatabase(recorded)).rejects.toThrow(/refusing to reset/);
+      expect(before).toHaveLength(1);
+      expect(await oid()).toEqual(before);
+      // The worker itself pins its environment again for every file and may still reset its copy.
+      const pinned: NodeJS.ProcessEnv = { ...second };
+      for (let file = 0; file < 2; file += 1) pinSuiteDatabaseEnv(pinned);
+      await resetWorkerDatabase(pinned);
+      expect(await oid()).not.toEqual(before);
       expect(await copies()).not.toEqual([]);
       await remove();
       expect(await copies()).toEqual([]);

@@ -349,6 +349,13 @@ export function questionsDir(env: NodeJS.ProcessEnv = process.env): string {
   return path.resolve(repoRoot(), env.JEB_EVAL_QUESTIONS_DIR?.trim() || path.join("eval", "questions"));
 }
 
+/** Results of the main set go to `eval/out`, those of another set to a folder with its name. */
+export function evalOutDir(env: NodeJS.ProcessEnv = process.env): string {
+  const out = path.join(repoRoot(), "eval", "out");
+  const dir = questionsDir(env);
+  return dir === questionsDir({}) ? out : path.join(out, path.basename(dir));
+}
+
 export function evalDatabaseUrl(): string {
   return (
     process.env.JEB_EVAL_DATABASE_URL?.trim() ||
@@ -365,6 +372,8 @@ export function loadEvalQuestions(dir = questionsDir()): EvalQuestion[] {
     const parsed = evalQuestionsFileSchema.parse(parseYaml(text));
     items.push(...parsed.questions);
   }
+  // A wrong folder must not run as an empty set and replace earlier results.
+  if (items.length === 0) throw new Error(`no eval questions in ${dir}`);
   return items;
 }
 

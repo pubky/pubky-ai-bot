@@ -40,9 +40,12 @@ export function judgeConfigFromEnv(env: NodeJS.ProcessEnv): CreateBrainOptions &
   if (!baseUrl) throw new Error("JEB_JUDGE_BASE_URL is required for an openai-compatible judge");
   // hostnameFromBaseUrl repeats an invalid URL in its message, and that can hold a password.
   if (!URL.canParse(baseUrl)) throw new Error("the judge URL is not valid");
-  hostnameFromBaseUrl(baseUrl);
-  const { username, password } = new URL(baseUrl);
+  const { protocol, username, password, search, hash } = new URL(baseUrl);
+  // Without a scheme, `user:password@host` parses with the user name as the protocol.
+  if (protocol !== "https:" && protocol !== "http:")
+    throw new Error("the judge URL must start with https:// or http://");
   if (username || password) throw new Error("the judge URL must not contain credentials");
+  if (search || hash) throw new Error("the judge URL must not contain a query or fragment");
   const followsJeb = mayReuseKey(baseUrl, jebUrl);
   const model = env.JEB_JUDGE_MODEL?.trim();
   if (!model && !followsJeb) throw new Error("missing env: JEB_JUDGE_MODEL");

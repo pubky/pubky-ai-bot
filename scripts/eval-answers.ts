@@ -17,7 +17,9 @@ import {
   forbiddenAsserted,
   infraLeak,
   isAnswerable,
+  evalOutDir,
   loadEvalQuestions,
+  questionsDir,
   mapLimit,
   repoRoot,
   statusLabelled,
@@ -52,7 +54,10 @@ if (idFilter.size > 0 && questions.length === 0) {
 const cfg = configFromProcessEnv({ requireSecret: false, role: "reason" });
 const nexus = new Nexus(cfg.nexusUrl, cfg.nexusTimeoutMs);
 const botPk = cfg.botPk && /^[a-z0-9]{52}$/.test(cfg.botPk) ? cfg.botPk : EVAL_BOT_PK_FALLBACK;
-const outDir = path.join(repoRoot(), "eval", "out");
+const outDir = evalOutDir();
+console.log(
+  `questions: ${questions.length} from ${path.relative(repoRoot(), questionsDir())}, results in ${path.relative(repoRoot(), outDir)}`,
+);
 fs.mkdirSync(outDir, { recursive: true });
 const jsonlPath = path.join(outDir, idFilter.size ? "answers-subset.jsonl" : "answers.jsonl");
 const reviewPath = path.join(outDir, idFilter.size ? "review-subset.md" : "review.md");
