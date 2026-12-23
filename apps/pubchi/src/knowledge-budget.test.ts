@@ -20,9 +20,11 @@ describe("Pubchi knowledge retrieval budget", () => {
   });
 
   it("locks the owner's knowledge counter on the connection that reserves the slot", async () => {
-    const query = vi.fn<(sql: string, values?: unknown[]) => Promise<{ rows: Array<{ id: string }> }>>(async (sql) => ({
-      rows: sql.includes("INSERT") ? [{ id: "1" }] : [],
-    }));
+    const query = vi.fn<(sql: string, values?: unknown[]) => Promise<{ rows: Array<{ id: string; at: string }> }>>(
+      async (sql) => ({
+        rows: sql.includes("INSERT") ? [{ id: "1", at: "2026-12-23 12:00:00+00" }] : [],
+      }),
+    );
     const release = vi.fn<pg.PoolClient["release"]>();
     const client = Object.assign(new pg.Client(), { query, release });
     const budget = postgresPubchiKnowledgeBudget({ query: unexpectedPoolQuery, connect: async () => client });

@@ -375,7 +375,10 @@ describe("Pubchi web search policy", () => {
 
 describe("postgres Pubchi web budget", () => {
   type BudgetPool = Parameters<typeof postgresPubchiWebBudget>[0];
-  type FakeQuery = (sql: string, values?: unknown[]) => Promise<{ rows: Array<{ n?: string; id?: string }> }>;
+  type FakeQuery = (
+    sql: string,
+    values?: unknown[],
+  ) => Promise<{ rows: Array<{ n?: string; id?: string; at?: string }> }>;
   type FakeClient = { query: FakeQuery; release(destroy?: boolean): void };
   // The budget queries and releases the client it checks out, and listens for a lost connection.
   const fakePool = ({ query, connect }: { query: FakeQuery; connect?: () => Promise<FakeClient> }) => {
@@ -449,7 +452,7 @@ describe("postgres Pubchi web budget", () => {
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ id: "1" }] })
+      .mockResolvedValueOnce({ rows: [{ id: "1", at: "2026-12-23 12:00:00+00" }] })
       .mockResolvedValueOnce({ rows: [] });
     const connect = async () => ({ query, release });
     const budget = postgresPubchiWebBudget(fakePool({ query: vi.fn<FakeQuery>(), connect }));

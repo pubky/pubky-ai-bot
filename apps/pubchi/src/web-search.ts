@@ -10,6 +10,8 @@ import { MOONSHOT_BASE_URL } from "@pubky/bot-kit/brain/egress";
 import type { WebToolsConfig } from "@pubky/bot-kit/web/web-config";
 import {
   AdmissionDeadlineError,
+  RESERVED_SLOT_SQL,
+  type ReservedSlot,
   reservedSlots,
   SCOUT_BUDGET_LOCK_TIMEOUT,
   UTC_DAY_START_SQL,
@@ -263,7 +265,7 @@ export function postgresPubchiWebBudget(
     async allow(owner, remainingMs) {
       const key = ownerBudgetKey(owner);
       const reserve = async (client: pg.PoolClient) => {
-        const reserved = await client.query<{ id: string }>(
+        const reserved = await client.query<ReservedSlot>(
           `INSERT INTO scout_queries (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
            SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
            WHERE (
@@ -274,7 +276,7 @@ export function postgresPubchiWebBudget(
              SELECT count(*) FROM scout_queries
              WHERE tool = $1 AND created_at >= ${UTC_DAY_START_SQL}
            ) < $5
-           RETURNING id`,
+           RETURNING ${RESERVED_SLOT_SQL}`,
           [PUBCHI_WEB_BUDGET_TOOL, "budget-reservation", key, ownerDailyCap, globalDailyCap],
         );
         return reservedSlots(reserved);

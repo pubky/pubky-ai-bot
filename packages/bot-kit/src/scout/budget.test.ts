@@ -6,6 +6,8 @@ import {
   admittedInTime,
   postgresC5ScoutBudget,
   postgresComposedQueryBudget,
+  type ReservedSlot,
+  reservedSlots,
   reserveScoutCall,
   SCOUT_BUDGET_LOCK_TIMEOUT,
   withScoutBudgetLock,
@@ -29,7 +31,10 @@ function failingClient(failures: Partial<Record<Step, unknown>>) {
     const failed = (Object.keys(failures) as Step[]).find((step) => STEPS[step].test(sql));
     if (failed) throw failures[failed];
     if (sql.includes("count(*)")) return { rows: [{ n: "0" }], rowCount: 1 };
-    return { rows: sql.includes("RETURNING") ? [{ id: "1" }] : [], rowCount: sql.includes("INSERT") ? 1 : null };
+    return {
+      rows: sql.includes("RETURNING") ? [{ id: "1", at: "2026-12-23 12:00:00.123456+00" }] : [],
+      rowCount: sql.includes("INSERT") ? 1 : null,
+    };
   };
   const pool = {
     query: () => {
@@ -85,8 +90,7 @@ describe("Scout budget transactions", () => {
   });
 
   const insert = async (client: pg.PoolClient) => {
-    const { rows } = await client.query<{ id: string }>("INSERT INTO scout_queries RETURNING id");
-    return rows.map((row) => row.id);
+    return reservedSlots(await client.query<ReservedSlot>("INSERT INTO scout_queries RETURNING id, at"));
   };
   const admit = (pool: pg.Pool, remainingMs: () => number) =>
     withScoutBudgetLock(pool, "tool", "scope", insert, remainingMs);
@@ -146,14 +150,52 @@ describe("Scout budget transactions", () => {
     ]);
   });
 
-  it("takes the slot back on another connection when the commit's answer is lost", async () => {
+  it("gives up a lost connection before it takes the slot back on another one", async () => {
     const lost = new Error("Connection terminated unexpectedly");
-    const { pool, release } = failingClient({ COMMIT: lost, ROLLBACK: lost });
-    const query = vi.fn<(sql: string, values: unknown[]) => Promise<unknown>>(async () => ({ rows: [] }));
-    Object.assign(pool, { query });
+    const first = failingClient({ COMMIT: lost, ROLLBACK: lost });
+    const second = failingClient({});
+    const connections = [await first.pool.connect(), await second.pool.connect()];
+    // What the lost connection had been told each time a connection was asked for.
+    const releasedBefore: unknown[] = [];
+    const connect = async () => {
+      releasedBefore.push([...first.release.mock.calls]);
+      return connections.shift()!;
+    };
+    const pool = { query: vi.fn<() => never>(), connect } as unknown as pg.Pool;
     await expect(admit(pool, () => 1_000)).rejects.toBe(lost);
-    expect(query.mock.calls).toEqual([[expect.stringMatching(/^DELETE FROM scout_queries WHERE id = ANY/), [["1"]]]]);
-    expect(release.mock.calls).toEqual([[true]]);
+    await vi.waitFor(() => expect(second.release).toHaveBeenCalledOnce());
+    expect(releasedBefore).toEqual([[], [[true]]]);
+    expect(second.statements).toEqual([
+      "BEGIN ISOLATION LEVEL READ COMMITTED",
+      expect.stringMatching(/^SET LOCAL lock_timeout/),
+      expect.stringContaining("pg_advisory_xact_lock"),
+      expect.stringMatching(/^DELETE FROM scout_queries/),
+      "COMMIT",
+    ]);
+    expect(first.release).toHaveBeenCalledOnce();
+    expect(second.release.mock.calls).toEqual([[false]]);
+  });
+
+  it("tries again when the connection that takes the slot back is lost too", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const lost = new Error("Connection terminated unexpectedly");
+      const clients = [
+        failingClient({ COMMIT: lost, ROLLBACK: lost }),
+        failingClient({ BEGIN: lost }),
+        failingClient({ COMMIT: lost }),
+        failingClient({}),
+      ];
+      const connections = await Promise.all(clients.map(({ pool }) => pool.connect()));
+      const pool = { query: vi.fn<() => never>(), connect: async () => connections.shift()! } as unknown as pg.Pool;
+      await expect(admit(pool, () => 60_000)).rejects.toBe(lost);
+      await vi.advanceTimersByTimeAsync(60_000);
+      // The delete is by id, so repeating it is safe.
+      expect(clients.map(({ release }) => release.mock.calls)).toEqual([[[true]], [[true]], [[true]], [[false]]]);
+      expect(clients[3]?.statements).toContain("COMMIT");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("answers at the deadline while the commit is still running, then takes the slot back", async () => {
@@ -176,10 +218,7 @@ describe("Scout budget transactions", () => {
     expect(release).not.toHaveBeenCalled();
     finishCommit();
     await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
-    expect(statements.slice(-2)).toEqual([
-      "COMMIT",
-      expect.stringMatching(/^DELETE FROM scout_queries WHERE id = ANY/),
-    ]);
+    expect(statements.slice(-2)).toEqual(["COMMIT", expect.stringMatching(/^DELETE FROM scout_queries/)]);
   });
 
   it("stops waiting for a busy pool and returns the connection that arrives late", async () => {

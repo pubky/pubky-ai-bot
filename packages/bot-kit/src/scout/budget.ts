@@ -78,16 +78,16 @@ export function postgresC5ScoutBudget(
           [opts.tool, key],
         );
         if (Number(used.rows[0]?.n ?? 0) + queries > opts.ownerDailyCap) return null;
-        const slots: string[] = [];
+        const slots: ReservedSlot[] = [];
         for (let i = 0; i < queries; i += 1) {
-          const inserted = await db.query<{ id: string }>(
+          const inserted = await db.query<ReservedSlot>(
             `INSERT INTO scout_queries
              (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
              VALUES ($1, $2, $3, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $4)
-             RETURNING id`,
+             RETURNING ${RESERVED_SLOT_SQL}`,
             [opts.tool, "budget-reservation", "budget-reservation", key],
           );
-          slots.push(...inserted.rows.map((row) => row.id));
+          slots.push(...inserted.rows);
         }
         return slots;
       };
@@ -153,11 +153,23 @@ function hasTransactions(pool: ScoutBudgetPool): pool is Required<ScoutBudgetPoo
   return pool.connect !== undefined;
 }
 
-/** Ids of the rows an admission wrote, so that a late one can be taken back. Null when the cap is reached. */
-export type ReservedSlots = string[] | null;
+/**
+ * A row that an admission wrote. After a crash the server can hand out an id
+ * again, so the time of the transaction is part of its identity.
+ */
+export interface ReservedSlot {
+  id: string;
+  at: string;
+}
 
-export function reservedSlots(inserted: { rows: Array<{ id: string }> }): ReservedSlots {
-  return inserted.rows.length > 0 ? inserted.rows.map((row) => row.id) : null;
+/** The rows of an admission, so that a late one can be taken back. Null when the cap is reached. */
+export type ReservedSlots = ReservedSlot[] | null;
+
+/** For `RETURNING` in the insert of a reservation. */
+export const RESERVED_SLOT_SQL = "id::text AS id, created_at::text AS at";
+
+export function reservedSlots(inserted: { rows: ReservedSlot[] }): ReservedSlots {
+  return inserted.rows.length > 0 ? inserted.rows : null;
 }
 
 /** Milliseconds for a PostgreSQL timeout setting. It reads 0 as no timeout, so never below 1. */
@@ -229,6 +241,13 @@ async function admit(
     discard = true;
   };
   client.on("error", onError);
+  let released = false;
+  const release = () => {
+    if (released) return;
+    released = true;
+    client.off("error", onError);
+    client.release(discard);
+  };
   try {
     // The count must see the preceding holder's commit, even after a lock wait.
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
@@ -242,20 +261,25 @@ async function admit(
     await client.query("COMMIT");
     committed = true;
     // No timeout covers the commit itself, so a slot can still be written too late.
-    if (clock?.expired()) {
-      await releaseSlots(client, tool, slots);
-      throw new AdmissionDeadlineError();
-    }
-    return slots !== null;
+    if (!clock?.expired()) return slots !== null;
+    if (slots) await deleteSlots(client, tool, slots);
+    slots = null;
+    throw new AdmissionDeadlineError();
   } catch (error) {
     if (!committed) {
       try {
         await client.query("ROLLBACK");
+        slots = null;
       } catch {
         discard = true;
-        // The connection can be lost after the commit and before its answer.
-        await releaseSlots(pool, tool, slots);
       }
+    }
+    if (slots) {
+      // The connection was lost around the commit. Give up its place in the pool before asking for another one.
+      // The caller gets its error now.
+      discard = true;
+      release();
+      void recoverSlots(pool, tool, scope, slots);
     }
     const code = (error as { code?: unknown } | null)?.code;
     if (clock && code === STATEMENT_CANCELED) throw new AdmissionDeadlineError();
@@ -264,19 +288,75 @@ async function admit(
     if (lockWait !== SCOUT_BUDGET_LOCK_TIMEOUT) throw new AdmissionDeadlineError();
     return false;
   } finally {
-    client.off("error", onError);
-    client.release(discard);
+    release();
   }
 }
 
-async function releaseSlots(db: Pick<pg.Pool, "query">, tool: string, slots: ReservedSlots): Promise<void> {
-  if (!slots) return;
+async function deleteSlots(client: pg.PoolClient, tool: string, slots: ReservedSlot[]): Promise<void> {
+  await client.query(
+    `DELETE FROM scout_queries
+     WHERE tool = $1 AND error_code = 'BUDGET_RESERVED'
+       AND (id, created_at) IN (SELECT * FROM unnest($2::bigint[], $3::timestamptz[]))`,
+    [tool, slots.map((slot) => slot.id), slots.map((slot) => slot.at)],
+  );
+}
+
+/**
+ * Waits before each attempt, long enough together for a database restart. One
+ * attempt waits for the lock no longer than an admission does, so it does not
+ * keep a connection from others.
+ */
+const RECOVERY_DELAYS_MS = [0, 1_000, 5_000, 15_000, 30_000];
+
+/** Takes back slots whose commit was not answered. Never rejects. */
+async function recoverSlots(
+  pool: Required<ScoutBudgetPool>,
+  tool: string,
+  scope: string,
+  slots: ReservedSlot[],
+): Promise<void> {
+  let failure: unknown;
+  for (const delay of RECOVERY_DELAYS_MS) {
+    // Not a reason to keep a stopping process alive.
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay).unref());
+    try {
+      await deleteAfterCommit(pool, tool, scope, slots);
+      return;
+    } catch (error) {
+      failure = error;
+    }
+  }
+  log.warn(
+    { event: "scout_budget_release_failed", name: tool, slots: slots.length, err: failure },
+    "lost budget reservation may stay charged",
+  );
+}
+
+/**
+ * The lost transaction holds the lock until it is visible or gone, so this
+ * waits for the lock first. The delete is a statement of its own, which then
+ * sees the outcome.
+ */
+async function deleteAfterCommit(
+  pool: Required<ScoutBudgetPool>,
+  tool: string,
+  scope: string,
+  slots: ReservedSlot[],
+): Promise<void> {
+  const client = await pool.connect();
+  let discard = true;
+  const onError = () => undefined;
+  client.on("error", onError);
   try {
-    await db.query("DELETE FROM scout_queries WHERE id = ANY($1::bigint[]) AND error_code = 'BUDGET_RESERVED'", [
-      slots,
-    ]);
-  } catch (err) {
-    log.warn({ event: "scout_budget_release_failed", name: tool, err }, "late budget reservation stays charged");
+    await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    await client.query(`SET LOCAL lock_timeout = '${SCOUT_BUDGET_LOCK_TIMEOUT}'`);
+    await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [tool, scope]);
+    await deleteSlots(client, tool, slots);
+    await client.query("COMMIT");
+    discard = false;
+  } finally {
+    client.off("error", onError);
+    client.release(discard);
   }
 }
 
@@ -289,7 +369,7 @@ export function postgresComposedQueryBudget(pool: ScoutBudgetPool, opts: Compose
       const reserve = async (client: pg.PoolClient) => {
         // The admission row is the slot. ScoutClient records the execution under
         // the same tool and key, so counting `ok` rows would charge a success twice.
-        const reserved = await client.query<{ id: string }>(
+        const reserved = await client.query<ReservedSlot>(
           `INSERT INTO scout_queries
              (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
            SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
@@ -297,7 +377,7 @@ export function postgresComposedQueryBudget(pool: ScoutBudgetPool, opts: Compose
            WHERE tool = $1 AND created_at >= ${UTC_DAY_START_SQL}
              AND error_code = 'BUDGET_RESERVED'
            HAVING count(*) FILTER (WHERE mention_key = $3) < $4 AND count(*) < $5
-           RETURNING id`,
+           RETURNING ${RESERVED_SLOT_SQL}`,
           [COMPOSED_TOOL, "budget-reservation", key, ownerDailyCap, globalDailyCap],
         );
         return reservedSlots(reserved);
