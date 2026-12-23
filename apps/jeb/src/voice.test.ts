@@ -165,7 +165,19 @@ describe("voice linter: citation cap", () => {
     ["Open www.npmjs.com/package/x now", "Open npmjs.com now"],
     ["请看https://a.co/doc4，然后打开应用。", "请看a.co，然后打开应用。"],
     [`Written by pubky://${key}/pub/x in March`, "Written by 8um71us3… in March"],
-    // A definition goes, and so do the marks that pointed to it.
+    // Tables, tags, emphasis and local addresses.
+    [
+      "| Docs | Guide |\n|---|---|\n|https://a.co/4|Official docs|",
+      "| Docs | Guide |\n|---|---|\n|a.co|Official docs|",
+    ],
+    ["Open http://localhost:15411 there", "Open localhost:15411 there"],
+    ["Try https://bücher.example/x too", "Try bücher.example too"],
+    ["Docs:\n- **https://a.co/4**\nDone", "Docs:\nDone"],
+    // A footnote, or a label with more than an address, is text.
+    ["[^4]: https://a.co/4 explains it.", "[^4]: a.co explains it."],
+    ["[4]: https://a.co/4 - Homeserver guide", "[4]: a.co - Homeserver guide"],
+    // A definition goes, and so do the marks that pointed to it, but not the same marks in code.
+    ["See [d][4] and `rows[0][4]`.\n\n[4]: https://a.co/4", "See d and `rows[0][4]`."],
     ["As [the docs][1] say.\n\n[1]: https://a.co/4", "As the docs say."],
   ])("leaves readable text and no link over the cap: %s", (input, expected) => {
     const r = lintVoice(`${three}\n\n${input}`);
@@ -173,9 +185,29 @@ describe("voice linter: citation cap", () => {
     expect(findCitationLinks(r.text)).toHaveLength(3);
   });
 
-  it("drops the rest of a row of URLs without repeating their host", () => {
-    const list = (n: number) => `Sources: ${urls(n)}`;
-    expect(lintVoice(list(12), { citationCap: SOURCES_MODE_CITATION_CAP }).text).toBe(list(8));
+  it("drops the rest of a list of URLs without repeating their host or its separators", () => {
+    for (const separator of [" ", ", ", "; ", " | "]) {
+      const list = (n: number) => `Sources: ${urls(n).replaceAll(" ", separator)}`;
+      expect(lintVoice(list(12), { citationCap: SOURCES_MODE_CITATION_CAP }).text).toBe(list(8));
+      const alone = (n: number) => urls(n).replaceAll(" ", separator);
+      expect(lintVoice(alone(5)).text).toBe(alone(3));
+    }
+  });
+
+  it("counts every address of a line that starts like a definition", () => {
+    const text = `[1]: https://a.co/1 and ${urls(4)}`;
+    expect(findCitationLinks(lintVoice(text).text)).toHaveLength(3);
+  });
+
+  it("ends an open code block with the quote or list item it is in", () => {
+    for (const open of ["> ```\n> npm i\n\n", "- ```\n  npm i\n\n"]) {
+      expect(findCitationLinks(lintVoice(`${open}Docs: ${urls(5)}`).text), open).toHaveLength(3);
+    }
+  });
+
+  it("leaves an address in an HTML attribute and the words around it alone", () => {
+    const text = `${three} <a href="https://a.co/4">the guide</a> explains it.`;
+    expect(lintVoice(text)).toMatchObject({ text, violations: [] });
   });
 
   it("does not take code for links, also when a fence is not closed", () => {

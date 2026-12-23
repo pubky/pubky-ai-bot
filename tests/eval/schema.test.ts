@@ -58,6 +58,9 @@ describe("held-out question set", () => {
     expect(evalOutDir({})).toBe(out);
     expect(evalOutDir({ JEB_EVAL_QUESTIONS_DIR: "eval/questions/" })).toBe(out);
     expect(evalOutDir({ JEB_EVAL_QUESTIONS_DIR: "eval/holdout" })).toBe(path.join(out, "holdout"));
+    // Two folders with the same last name do not share results.
+    const names = ["a/set", "b/set"].map((dir) => evalOutDir({ JEB_EVAL_QUESTIONS_DIR: dir }));
+    expect(names.map((dir) => path.relative(out, dir))).toEqual(["a-set", "b-set"]);
   });
 
   it("loads 40 valid items that repeat no id or question of the main set", () => {

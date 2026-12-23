@@ -349,11 +349,13 @@ export function questionsDir(env: NodeJS.ProcessEnv = process.env): string {
   return path.resolve(repoRoot(), env.JEB_EVAL_QUESTIONS_DIR?.trim() || path.join("eval", "questions"));
 }
 
-/** Results of the main set go to `eval/out`, those of another set to a folder with its name. */
+/** Results of the main set go to `eval/out`, those of another set to a folder named after its path. */
 export function evalOutDir(env: NodeJS.ProcessEnv = process.env): string {
   const out = path.join(repoRoot(), "eval", "out");
   const dir = questionsDir(env);
-  return dir === questionsDir({}) ? out : path.join(out, path.basename(dir));
+  if (dir === questionsDir({})) return out;
+  const parts = path.relative(path.join(repoRoot(), "eval"), dir).split(path.sep);
+  return path.join(out, parts.filter((part) => part !== "..").join("-"));
 }
 
 export function evalDatabaseUrl(): string {

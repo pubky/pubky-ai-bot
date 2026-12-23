@@ -6,12 +6,15 @@ export function cutText(text: string, max: number): string {
 /** A shorter piece of a passage says too little to cite. */
 const MIN_PASSAGE = 200;
 const ADDRESS = /^(?:https?|pubky):\/\/\S*$/i;
+/** The start of an address at the end of a cut text. */
+const PART_OF_ADDRESS = /\b(?:https?|pubky)(?::[^\s"\\]*)?$/i;
 
 function toJson(value: unknown): string {
   try {
     return JSON.stringify(value) ?? "";
   } catch {
-    return String(value);
+    // A cycle, a BigInt or nesting too deep to read.
+    return "[unreadable result]";
   }
 }
 
@@ -43,7 +46,7 @@ function shortened(value: unknown, max: number): string | undefined {
   for (let json = toJson(copy); json.length > max; json = toJson(copy)) {
     keep -= Math.max(1, Math.ceil((json.length - max) / 6));
     if (keep < MIN_PASSAGE) return undefined;
-    field.holder[field.key] = `${cutText(field.text, keep)}…`;
+    field.holder[field.key] = `${cutText(field.text, keep).replace(PART_OF_ADDRESS, "")}…`;
   }
   return toJson(copy);
 }
@@ -56,34 +59,41 @@ function shortened(value: unknown, max: number): string | undefined {
 export function fitEvidence(value: unknown, max: number): string {
   const whole = toJson(value);
   if (whole.length <= max) return whole;
+  let fitted: string | undefined;
+  try {
+    fitted = fitList(value, max) ?? shortened(value, max);
+  } catch {
+    // Not plain JSON, such as a cycle. Cut as text below.
+  }
+  // Nothing to keep whole. Plain text is cut, but not in the middle of an address.
+  return fitted ?? cutText(whole, max).replace(PART_OF_ADDRESS, "");
+}
 
+/** Fills the longest list of a result with whole items, or nothing when not even part of one fits. */
+function fitList(value: unknown, max: number): string | undefined {
   const holder = (Array.isArray(value) ? { items: value } : value) as Record<string, unknown>;
   const lists = Object.entries(typeof value === "object" && value !== null ? holder : {}).flatMap(([key, list]) =>
     Array.isArray(list) && list.length > 0 ? [{ key, list: list as unknown[], size: toJson(list).length }] : [],
   );
   const main = lists.sort((a, b) => b.size - a.size)[0];
-  if (main) {
-    const frame = toJson({ ...holder, [main.key]: [] });
-    const items: string[] = [];
-    let room = max - frame.length;
-    for (const item of main.list) {
-      const json = toJson(item);
-      const separator = items.length > 0 ? 1 : 0;
-      if (json.length + separator <= room) {
-        items.push(json);
-        room -= json.length + separator;
-        continue;
-      }
+  if (!main) return undefined;
+  const withItems = (items: string[]) =>
+    `{${Object.entries(holder)
+      .filter(([, field]) => field !== undefined)
+      .map(([key, field]) => `${JSON.stringify(key)}:${key === main.key ? `[${items.join(",")}]` : toJson(field)}`)
+      .join(",")}}`;
+  const items: string[] = [];
+  let room = max - withItems([]).length;
+  for (const item of main.list) {
+    const json = toJson(item);
+    const separator = items.length > 0 ? 1 : 0;
+    if (json.length + separator > room) {
       const part = shortened(item, room - separator);
       if (part) items.push(part);
       break;
     }
-    if (items.length > 0) {
-      const empty = `${JSON.stringify(main.key)}:[]`;
-      const at = frame.indexOf(empty) + empty.length - 1;
-      return frame.slice(0, at) + items.join(",") + frame.slice(at);
-    }
+    items.push(json);
+    room -= json.length + separator;
   }
-  // Nothing to keep whole. Plain text is cut, but not in the middle of an address.
-  return shortened(value, max) ?? cutText(whole, max).replace(/\b(?:https?|pubky)(?::[^\s"\\]*)?$/i, "");
+  return items.length > 0 ? withItems(items) : undefined;
 }

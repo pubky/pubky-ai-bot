@@ -227,7 +227,8 @@ function laterEvidence(messages: ModelMessage[]): string {
   const results = messages
     .flatMap((message) => (message.role === "tool" ? message.content : []))
     .filter((part) => !("toolCallId" in part) || part.toolCallId !== REQUIRED_CALL_ID);
-  const share = Math.floor(TOOL_RESULT_TOTAL_CAP / Math.max(1, results.length));
+  // One character of each share is the line break.
+  const share = Math.floor(TOOL_RESULT_TOTAL_CAP / Math.max(1, results.length)) - 1;
   return results
     .map((part) => {
       if (part.type !== "tool-result") return fitEvidence(part, share);
