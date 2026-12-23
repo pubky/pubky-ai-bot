@@ -1,12 +1,12 @@
 import pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { postgresC5ScoutBudget } from "@pubky/bot-kit/scout/budget";
+import { AdmissionDeadlineError, postgresC5ScoutBudget } from "@pubky/bot-kit/scout/budget";
 
 const TOOL = "recovery_test";
 const budgetOn = (pool: pg.Pool) =>
   postgresC5ScoutBudget(pool, { tool: TOOL, ownerKey: (owner) => `${TOOL}:${owner}`, ownerDailyCap: 10 });
 
-describe("a connection lost during the commit of a reservation", () => {
+describe("a commit of a reservation that is lost or late", () => {
   const pools: pg.Pool[] = [];
   const open = (config: pg.PoolConfig) => {
     const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, ...config });
@@ -33,10 +33,10 @@ describe("a connection lost during the commit of a reservation", () => {
       return Object.assign(client, {
         query: (...args: unknown[]) => {
           const answer = query(...args);
-          if (args[0] === "COMMIT" && left > 0) {
-            left -= 1;
+          if (args[0] === "COMMIT") {
             sent();
-            setTimeout(() => socket.destroy(), 20);
+            if (left > 0) setTimeout(() => socket.destroy(), 20);
+            left -= 1;
           }
           return answer;
         },
@@ -115,6 +115,45 @@ describe("a connection lost during the commit of a reservation", () => {
       await vi.waitFor(async () => expect(await ledger(pool)).toEqual([]), { timeout: 8_000, interval: 100 });
     } finally {
       lock.release();
+    }
+  }, 20_000);
+
+  it("frees a late slot before the next request in the queue counts it", async () => {
+    const pool = open({ max: 1, options: "-c commit_delay=100000 -c commit_siblings=0" });
+    const budget = postgresC5ScoutBudget(pool, { tool: TOOL, ownerKey: () => `${TOOL}:alice`, ownerDailyCap: 1 });
+    const started = performance.now();
+    const within = (ms: number) => () => ms - (performance.now() - started);
+    const late = budget.reserve("alice", 1, undefined, within(60));
+    const next = budget.reserve("alice", 1, undefined, within(5_000));
+    await expect(late).rejects.toBeInstanceOf(AdmissionDeadlineError);
+    expect(await next).toBe(true);
+    expect(await ledger(pool)).toHaveLength(1);
+  });
+
+  it("gives the connection back after a late commit, although the table is locked for longer", async () => {
+    const pool = poolThatLoses(1, 0);
+    await pool.query("SELECT 1");
+    const locker = await open({ max: 1 }).connect();
+    try {
+      await locker.query("BEGIN");
+      const deadline = performance.now() + 60;
+      const reservation = budgetOn(pool).reserve("alice", 1, undefined, () => deadline - performance.now());
+      // Queued behind the commit, so it is granted before anything can delete the slot.
+      const locked = pool.committing.then(() => locker.query("LOCK TABLE scout_queries IN ACCESS EXCLUSIVE MODE"));
+      await expect(reservation).rejects.toBeInstanceOf(AdmissionDeadlineError);
+      await locked;
+      // Longer than one attempt may wait for a lock.
+      const started = performance.now();
+      while (performance.now() - started < 3_000) {
+        const asked = performance.now();
+        await pool.query("SELECT 1");
+        expect(performance.now() - asked).toBeLessThan(2_600);
+      }
+      expect((await locker.query("SELECT 1 FROM scout_queries WHERE tool = $1", [TOOL])).rowCount).toBe(1);
+      await locker.query("COMMIT");
+      await vi.waitFor(async () => expect(await ledger(pool)).toEqual([]), { timeout: 8_000, interval: 100 });
+    } finally {
+      locker.release();
     }
   }, 20_000);
 

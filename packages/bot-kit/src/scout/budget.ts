@@ -166,7 +166,7 @@ export interface ReservedSlot {
 export type ReservedSlots = ReservedSlot[] | null;
 
 /** For `RETURNING` in the insert of a reservation. */
-export const RESERVED_SLOT_SQL = "id::text AS id, created_at::text AS at";
+export const RESERVED_SLOT_SQL = "id::text AS id, extract(epoch FROM created_at)::text AS at";
 
 export function reservedSlots(inserted: { rows: ReservedSlot[] }): ReservedSlots {
   return inserted.rows.length > 0 ? inserted.rows : null;
@@ -262,8 +262,6 @@ async function admit(
     committed = true;
     // No timeout covers the commit itself, so a slot can still be written too late.
     if (!clock?.expired()) return slots !== null;
-    if (slots) await deleteSlots(client, tool, slots);
-    slots = null;
     throw new AdmissionDeadlineError();
   } catch (error) {
     if (!committed) {
@@ -274,12 +272,24 @@ async function admit(
         discard = true;
       }
     }
+    // Committed too late. The next request for this connection counts these slots, so they are taken back first. The
+    // timeouts above ended with the transaction, so this one has its own.
+    let delays = RECOVERY_DELAYS_MS;
+    if (slots && !discard) {
+      try {
+        await takeBack(client, tool, scope, slots);
+        slots = null;
+      } catch {
+        discard = true;
+        // Whatever held the lock needs time, and others wait for a connection.
+        delays = delays.slice(1);
+      }
+    }
     if (slots) {
-      // The connection was lost around the commit. Give up its place in the pool before asking for another one.
-      // The caller gets its error now.
-      discard = true;
+      // That failed, or the connection was lost around the commit. Give up its place in the pool before asking for
+      // another one. The caller gets its error now.
       release();
-      void recoverSlots(pool, tool, scope, slots);
+      void recoverSlots(pool, tool, scope, slots, delays);
     }
     const code = (error as { code?: unknown } | null)?.code;
     if (clock && code === STATEMENT_CANCELED) throw new AdmissionDeadlineError();
@@ -292,35 +302,31 @@ async function admit(
   }
 }
 
-async function deleteSlots(client: pg.PoolClient, tool: string, slots: ReservedSlot[]): Promise<void> {
-  await client.query(
-    `DELETE FROM scout_queries
-     WHERE tool = $1 AND error_code = 'BUDGET_RESERVED'
-       AND (id, created_at) IN (SELECT * FROM unnest($2::bigint[], $3::timestamptz[]))`,
-    [tool, slots.map((slot) => slot.id), slots.map((slot) => slot.at)],
-  );
-}
-
 /**
  * Waits before each attempt, long enough together for a database restart. One
  * attempt waits for the lock no longer than an admission does, so it does not
  * keep a connection from others.
  */
-const RECOVERY_DELAYS_MS = [0, 1_000, 5_000, 15_000, 30_000];
+const RECOVERY_DELAYS_MS: readonly number[] = [0, 1_000, 5_000, 15_000, 30_000];
 
-/** Takes back slots whose commit was not answered. Never rejects. */
+/**
+ * Takes back slots that were committed too late or whose commit was not
+ * answered. Never rejects. When every attempt fails, or the pool ends first,
+ * the slots stay charged until the end of the UTC day.
+ */
 async function recoverSlots(
   pool: Required<ScoutBudgetPool>,
   tool: string,
   scope: string,
   slots: ReservedSlot[],
+  delays: readonly number[],
 ): Promise<void> {
   let failure: unknown;
-  for (const delay of RECOVERY_DELAYS_MS) {
+  for (const delay of delays) {
     // Not a reason to keep a stopping process alive.
     if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay).unref());
     try {
-      await deleteAfterCommit(pool, tool, scope, slots);
+      await takeBackOnNewConnection(pool, tool, scope, slots);
       return;
     } catch (error) {
       failure = error;
@@ -328,16 +334,11 @@ async function recoverSlots(
   }
   log.warn(
     { event: "scout_budget_release_failed", name: tool, slots: slots.length, err: failure },
-    "lost budget reservation may stay charged",
+    "late budget reservation may stay charged",
   );
 }
 
-/**
- * The lost transaction holds the lock until it is visible or gone, so this
- * waits for the lock first. The delete is a statement of its own, which then
- * sees the outcome.
- */
-async function deleteAfterCommit(
+async function takeBackOnNewConnection(
   pool: Required<ScoutBudgetPool>,
   tool: string,
   scope: string,
@@ -348,16 +349,30 @@ async function deleteAfterCommit(
   const onError = () => undefined;
   client.on("error", onError);
   try {
-    await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-    await client.query(`SET LOCAL lock_timeout = '${SCOUT_BUDGET_LOCK_TIMEOUT}'`);
-    await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [tool, scope]);
-    await deleteSlots(client, tool, slots);
-    await client.query("COMMIT");
+    await takeBack(client, tool, scope, slots);
     discard = false;
   } finally {
     client.off("error", onError);
     client.release(discard);
   }
+}
+
+/**
+ * A lost transaction holds the lock until it is visible or gone, so this
+ * waits for the lock first. The delete is a statement of its own, which then
+ * sees the outcome.
+ */
+async function takeBack(client: pg.PoolClient, tool: string, scope: string, slots: ReservedSlot[]): Promise<void> {
+  await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+  await client.query(`SET LOCAL lock_timeout = '${SCOUT_BUDGET_LOCK_TIMEOUT}'`);
+  await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [tool, scope]);
+  await client.query(
+    `DELETE FROM scout_queries
+     WHERE tool = $1 AND error_code = 'BUDGET_RESERVED'
+       AND (id, extract(epoch FROM created_at)) IN (SELECT * FROM unnest($2::bigint[], $3::numeric[]))`,
+    [tool, slots.map((slot) => slot.id), slots.map((slot) => slot.at)],
+  );
+  await client.query("COMMIT");
 }
 
 export function postgresComposedQueryBudget(pool: ScoutBudgetPool, opts: ComposedBudgetOptions): ComposedQueryBudget {

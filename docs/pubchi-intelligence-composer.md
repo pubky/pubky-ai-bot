@@ -44,6 +44,11 @@ cancelled: 60 per owner per UTC day and 2,000 globally per UTC day. The
 Postgres budget counts its `BUDGET_RESERVED` rows in `scout_queries`. `ScoutCallMeter` caps a request at 10 calls and 20,000
 cumulative Scout milliseconds.
 
+A slot committed after the deadline of its request is deleted again. If that
+fails for about a minute, the service logs `scout_budget_release_failed` and the
+slot stays charged until the end of the UTC day. It also stays charged when the
+process stops before the delete.
+
 ## Telemetry and server enforcement
 
 `composerTelemetry` emits only the result code, SHA-256 query hash,

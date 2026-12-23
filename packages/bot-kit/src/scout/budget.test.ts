@@ -138,14 +138,17 @@ describe("Scout budget transactions", () => {
       const outcome = await admit(pool, () => (reads++ < step ? 50 : 0)).catch((error: Error) => error.name);
       // Zero would turn a PostgreSQL timeout off.
       expect(statements.join("\n"), `step ${step}`).not.toMatch(/timeout = '(?:0|-)/);
-      const last = statements.at(-1)?.split(" ")[0] ?? "nothing sent";
+      await new Promise((resolve) => setImmediate(resolve));
+      const last = statements.some((sql) => sql.startsWith("DELETE"))
+        ? "DELETE and COMMIT"
+        : (statements.at(-1)?.split(" ")[0] ?? "nothing sent");
       seen.add(`${outcome}, ${statements.includes("COMMIT") ? "committed" : "not committed"}, ends with ${last}`);
     }
-    // What was committed too late is deleted again. Everything else late never commits.
+    // What was committed too late is deleted again, in a transaction of its own. Everything else late never commits.
     expect([...seen]).toEqual([
       "AdmissionDeadlineError, not committed, ends with nothing sent",
       "AdmissionDeadlineError, not committed, ends with ROLLBACK",
-      "AdmissionDeadlineError, committed, ends with DELETE",
+      "AdmissionDeadlineError, committed, ends with DELETE and COMMIT",
       "true, committed, ends with COMMIT",
     ]);
   });
@@ -208,7 +211,9 @@ describe("Scout budget transactions", () => {
         ...client,
         release,
         query: async (sql: string) => {
-          if (sql === "COMMIT") await new Promise<void>((resolve) => (finishCommit = resolve));
+          if (sql === "COMMIT" && !statements.includes("COMMIT")) {
+            await new Promise<void>((resolve) => (finishCommit = resolve));
+          }
           return client.query(sql);
         },
       }),
@@ -217,8 +222,16 @@ describe("Scout budget transactions", () => {
     await expect(admit(slow, () => deadline - performance.now())).rejects.toBeInstanceOf(AdmissionDeadlineError);
     expect(release).not.toHaveBeenCalled();
     finishCommit();
-    await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
-    expect(statements.slice(-2)).toEqual(["COMMIT", expect.stringMatching(/^DELETE FROM scout_queries/)]);
+    // Before the connection goes back, in a transaction that has a lock timeout again.
+    await vi.waitFor(() => expect(release.mock.calls).toEqual([[false]]));
+    expect(statements.slice(statements.indexOf("COMMIT"))).toEqual([
+      "COMMIT",
+      "BEGIN ISOLATION LEVEL READ COMMITTED",
+      expect.stringMatching(/^SET LOCAL lock_timeout/),
+      expect.stringContaining("pg_advisory_xact_lock"),
+      expect.stringMatching(/^DELETE FROM scout_queries/),
+      "COMMIT",
+    ]);
   });
 
   it("stops waiting for a busy pool and returns the connection that arrives late", async () => {
