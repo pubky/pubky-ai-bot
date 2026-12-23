@@ -1106,22 +1106,28 @@ describe("evidence composition retry", () => {
   });
 
   it.each([
-    ["a refused key", 401, ["primary"]],
-    ["a bad request", 400, ["primary"]],
-    ["an outage of both models", 503, ["primary", "fallback"]],
-  ])("does not ask again after the route settled %s", async (_name, status, expected) => {
+    ["a refused key", 401, "fallback", ["primary"]],
+    ["a bad request", 400, "fallback", ["primary"]],
+    ["an outage of both models", 503, "fallback", ["primary", "fallback"]],
+    ["a refused key without a fallback model", 401, null, ["primary"]],
+    ["a bad request without a fallback model", 400, null, ["primary"]],
+    ["a redirect without a fallback model", 302, null, ["primary"]],
+  ])("does not ask again after the route settled %s", async (_name, status, spare, expected) => {
     const composed: unknown[] = [];
     const fake = await startFakeOpenAI({
       handler: (_call, body) => {
         composed.push(body.model);
-        return { status, json: { error: { message: "refused", type: "error" } } };
+        return {
+          status,
+          json: { error: { message: "refused", type: "error" } },
+        };
       },
     });
     try {
       const brain = (model: string) =>
         createOpenAICompatibleBrain({ model, apiKey: "sk-test", baseUrl: fake.url, temperature: 1 });
       const loop = createToolLoop({
-        model: withModelFallback(brain("primary"), brain("fallback"), {
+        model: withModelFallback(brain("primary"), spare === null ? null : brain(spare), {
           primaryTimeoutMs: 60_000,
           stats: new ModelRouteStats(),
         }),
@@ -1185,6 +1191,60 @@ describe("evidence composition retry", () => {
     const kept = [...retry.matchAll(/passage (\d)\.(\d) /g)].map((m) => source(Number(m[1]), Number(m[2])));
     expect(kept.length).toBeGreaterThanOrEqual(9);
     for (const url of kept) expect(retry).toContain(`"${url}"`);
+  });
+
+  it("shows no claim without its source when one step makes far too many searches", async () => {
+    const calls = Array.from({ length: 45 }, (_, n) => ({
+      id: `call-${n}`,
+      type: "function",
+      function: { name: "search_knowledge", arguments: JSON.stringify({ query: `q${n}` }) },
+    }));
+    let retry = "";
+    const fake = await startFakeOpenAI({
+      handler: (_call, body) => {
+        const text = JSON.stringify(body.messages);
+        if (text.includes("Required knowledge evidence")) {
+          retry = (body.messages as Array<{ content: string }>).at(-1)?.content ?? "";
+          return { json: completionJson("composed") };
+        }
+        const asked = text.includes("call-44");
+        return {
+          json: asked ? completionJson("") : completionJson("", { toolCalls: calls }),
+        };
+      },
+    });
+    let searches = 0;
+    try {
+      const loop = createToolLoop({
+        model: createOpenAICompatibleBrain({ model: "m", apiKey: "sk-test", baseUrl: fake.url, temperature: 1 }),
+        tools: {
+          search_knowledge: {
+            description: "knowledge",
+            parameters: z.object({ query: z.string() }),
+            execute: async () => {
+              searches += 1;
+              const source_url = `https://docs.example/${"path/".repeat(33)}${searches}`;
+              return { chunks: [{ content: `claim ${searches} ${"y".repeat(2_240)}`, source_url }] };
+            },
+          },
+        },
+        screen: passthroughScreen,
+        compose: honestCompose,
+        timeouts: { modelTimeoutMs: 5_000 },
+        budgets: { answerBudgetMs: 30_000, toolMaxSteps: 2 },
+        knowledgeFirst: route(false, "How does recovery work?"),
+        knowledgeTool: (name) => name === "search_knowledge",
+      });
+      await loop.run({ prompt: "How does recovery work?" });
+    } finally {
+      await new Promise<void>((resolve) => fake.server.close(() => resolve()));
+    }
+    const later = retry.slice(retry.indexOf("Later evidence"));
+    const claims = [...later.matchAll(/claim (\d+) /g)].map((match) => match[1]);
+    expect(claims.length).toBeGreaterThan(10);
+    for (const n of claims) expect(later).toMatch(new RegExp(`path/${n}"`));
+    expect(later).toMatch(/\d+ more results had no room\.$/);
+    expect(later.length).toBeLessThan(24_200);
   });
 
   it("returns an honest fallback after both compose attempts fail", async () => {

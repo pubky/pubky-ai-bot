@@ -319,7 +319,22 @@ describe("settled model failures", () => {
       responseBody: "{}",
     });
 
-  it("marks fallback-exhausted and non-retryable errors only when a fallback is configured", async () => {
+  it("marks an error that must not be retried also without a fallback, and leaves the others to the caller", async () => {
+    const outcome = (error: unknown) =>
+      runWithModelFallback(
+        { primary: PRIMARY, fallback: null, stats: new ModelRouteStats() },
+        new AbortController().signal,
+        async () => {
+          throw error;
+        },
+      ).catch((e: unknown) => isModelFailureSettled(e));
+    const redirect = new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
+    for (const error of [api(400), api(401), api(403), redirect]) expect(await outcome(error)).toBe(true);
+    const network = new TypeError("fetch failed", { cause: Object.assign(new Error("x"), { code: "ECONNRESET" }) });
+    for (const error of [api(408), api(429), api(500), api(503), network]) expect(await outcome(error)).toBe(false);
+  });
+
+  it("marks fallback-exhausted and non-retryable errors when a fallback is configured", async () => {
     const route = (fallback: string | null) => ({ primary: PRIMARY, fallback, stats: new ModelRouteStats() });
     const signal = new AbortController().signal;
     const exhausted = await runWithModelFallback(route(FALLBACK), signal, async () => {

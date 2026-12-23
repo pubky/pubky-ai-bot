@@ -222,20 +222,23 @@ function messageText(message: ModelMessage | undefined): string {
   return message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 }
 
+/** Less room than this holds no useful part of a passage with its source. */
+const MIN_LATER_RESULT = 1_000;
+
 /** The start of every result after the required search, so each search keeps its best passage. */
 function laterEvidence(messages: ModelMessage[]): string {
   const results = messages
     .flatMap((message) => (message.role === "tool" ? message.content : []))
     .filter((part) => !("toolCallId" in part) || part.toolCallId !== REQUIRED_CALL_ID);
-  // One character of each share is the line break.
-  const share = Math.floor(TOOL_RESULT_TOTAL_CAP / Math.max(1, results.length)) - 1;
-  return results
-    .map((part) => {
-      if (part.type !== "tool-result") return fitEvidence(part, share);
-      const value = "value" in part.output ? part.output.value : part.output;
-      return `${part.toolName}: ${fitEvidence(value, share - part.toolName.length - 2)}`;
-    })
-    .join("\n");
+  const share = Math.max(MIN_LATER_RESULT, Math.floor(TOOL_RESULT_TOTAL_CAP / Math.max(1, results.length)));
+  const shown = results.slice(0, Math.floor(TOOL_RESULT_TOTAL_CAP / share));
+  const lines = shown.map((part) => {
+    if (part.type !== "tool-result") return fitEvidence(part, share - 1);
+    const value = "value" in part.output ? part.output.value : part.output;
+    return `${part.toolName}: ${fitEvidence(value, share - part.toolName.length - 3)}`;
+  });
+  const left = results.length - shown.length;
+  return [...lines, ...(left > 0 ? [`${left} more results had no room.`] : [])].join("\n");
 }
 
 interface RequiredEvidence {

@@ -1,10 +1,15 @@
 /** The first `max` characters, without half of a character pair at the end. */
 export function cutText(text: string, max: number): string {
-  return text.slice(0, max).replace(/[\uD800-\uDBFF]$/, "");
+  return text.slice(0, limitOf(max)).replace(/[\uD800-\uDBFF]$/, "");
 }
+
+/** A limit that is not a number, or below zero, leaves no room. */
+const limitOf = (max: number) => (Number.isFinite(max) ? Math.max(0, Math.floor(max)) : 0);
 
 /** A shorter piece of a passage says too little to cite. */
 const MIN_PASSAGE = 200;
+/** Stands for a result with no room for one whole item. */
+const OMITTED = '{"omitted":"no room"}';
 const ADDRESS = /^(?:https?|pubky):\/\/\S*$/i;
 /** The start of an address at the end of a cut text. */
 const PART_OF_ADDRESS = /\b(?:https?|pubky)(?::[^\s"\\]*)?$/i;
@@ -14,7 +19,7 @@ function toJson(value: unknown): string {
     return JSON.stringify(value) ?? "";
   } catch {
     // A cycle, a BigInt or nesting too deep to read.
-    return "[unreadable result]";
+    return '{"omitted":"unreadable"}';
   }
 }
 
@@ -42,40 +47,26 @@ function shortened(value: unknown, max: number): string | undefined {
   const copy = JSON.parse(toJson(value)) as unknown;
   const field = longestText(copy);
   if (!field) return undefined;
-  let keep = field.text.length;
-  for (let json = toJson(copy); json.length > max; json = toJson(copy)) {
-    keep -= Math.max(1, Math.ceil((json.length - max) / 6));
-    if (keep < MIN_PASSAGE) return undefined;
-    field.holder[field.key] = `${cutText(field.text, keep).replace(PART_OF_ADDRESS, "")}…`;
+  const withText = (text: string) => {
+    field.holder[field.key] = text;
+    return toJson(copy);
+  };
+  // Escapes make the JSON longer than the text, so this can need a few steps.
+  for (let keep = max - withText("").length - 1; keep >= MIN_PASSAGE; keep = Math.floor(keep * 0.9)) {
+    const json = withText(`${cutText(field.text, keep).replace(PART_OF_ADDRESS, "")}…`);
+    if (json.length <= max) return json;
   }
-  return toJson(copy);
+  return undefined;
 }
 
-/**
- * JSON of a tool result in at most `max` characters. A list keeps whole items
- * in their order. The first one that does not fit keeps all its fields and
- * loses the end of its text, so a passage never loses its source URL.
- */
-export function fitEvidence(value: unknown, max: number): string {
-  const whole = toJson(value);
-  if (whole.length <= max) return whole;
-  let fitted: string | undefined;
-  try {
-    fitted = fitList(value, max) ?? shortened(value, max);
-  } catch {
-    // Not plain JSON, such as a cycle. Cut as text below.
-  }
-  // Nothing to keep whole. Plain text is cut, but not in the middle of an address.
-  return fitted ?? cutText(whole, max).replace(PART_OF_ADDRESS, "");
-}
-
-/** Fills the longest list of a result with whole items, or nothing when not even part of one fits. */
-function fitList(value: unknown, max: number): string | undefined {
+/** Fills the longest list of a result with its items in order, or nothing when not even part of one fits. */
+function fitList(value: object, max: number): string | undefined {
   const holder = (Array.isArray(value) ? { items: value } : value) as Record<string, unknown>;
-  const lists = Object.entries(typeof value === "object" && value !== null ? holder : {}).flatMap(([key, list]) =>
-    Array.isArray(list) && list.length > 0 ? [{ key, list: list as unknown[], size: toJson(list).length }] : [],
-  );
-  const main = lists.sort((a, b) => b.size - a.size)[0];
+  const [main] = Object.entries(holder)
+    .flatMap(([key, list]) =>
+      Array.isArray(list) ? [{ key, list: list as unknown[], size: toJson(list).length }] : [],
+    )
+    .sort((a, b) => b.size - a.size);
   if (!main) return undefined;
   const withItems = (items: string[]) =>
     `{${Object.entries(holder)
@@ -86,14 +77,32 @@ function fitList(value: unknown, max: number): string | undefined {
   let room = max - withItems([]).length;
   for (const item of main.list) {
     const json = toJson(item);
-    const separator = items.length > 0 ? 1 : 0;
-    if (json.length + separator > room) {
-      const part = shortened(item, room - separator);
-      if (part) items.push(part);
-      break;
-    }
-    items.push(json);
-    room -= json.length + separator;
+    // The comma before every item but the first.
+    const space = room - (items.length > 0 ? 1 : 0);
+    const fitted = json.length <= space ? json : shortened(item, space);
+    if (!fitted) continue;
+    items.push(fitted);
+    room = space - fitted.length;
   }
   return items.length > 0 ? withItems(items) : undefined;
+}
+
+/**
+ * A tool result in at most `max` characters. A list keeps whole items, and an
+ * item without enough room keeps all its fields and loses the end of its text,
+ * or is left out. So no passage is ever without its source. Only plain text is
+ * cut anywhere.
+ */
+export function fitEvidence(value: unknown, max: number): string {
+  const limit = limitOf(max);
+  const whole = toJson(value);
+  if (whole.length <= limit) return whole;
+  if (typeof value !== "object" || value === null) return cutText(whole, limit).replace(PART_OF_ADDRESS, "");
+  let fitted: string | undefined;
+  try {
+    fitted = fitList(value, limit) ?? shortened(value, limit);
+  } catch {
+    // Not plain JSON, such as a cycle.
+  }
+  return fitted ?? (OMITTED.length <= limit ? OMITTED : "");
 }
