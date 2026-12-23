@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, YAMLParseError } from "yaml";
 import { CONFIDENTIALITY, SOURCE_KINDS, SOURCE_STATUSES, type Manifest, type SourceEntry } from "./types.js";
 
 function parseEnabled(v: unknown, index: number): boolean {
@@ -18,17 +18,21 @@ function asStringArray(v: unknown, field: string): string[] {
 }
 
 /**
- * True when an `http` or `http-site` location carries a user name or password.
- * Such a location is refused before it is stored, fetched or logged.
+ * Why an `http` or `http-site` location cannot be used, or null when it can.
+ * Checked before the location is stored, fetched or logged. The reason never
+ * quotes it, because a malformed URL can carry a password too.
  */
-export function locationHasCredentials(kind: string, location: string): boolean {
-  if (kind !== "http" && kind !== "http-site") return false;
+export function httpLocationProblem(kind: string, location: string): string | null {
+  if (kind !== "http" && kind !== "http-site") return null;
+  let url: URL;
   try {
-    const url = new URL(location);
-    return url.username !== "" || url.password !== "";
+    url = new URL(location);
   } catch {
-    return false;
+    // Not rethrown or kept as a cause: Node puts the whole input on this error.
+    return "must be a valid http or https URL";
   }
+  if (url.username || url.password) return "must not carry credentials";
+  return url.protocol === "http:" || url.protocol === "https:" ? null : "must be a valid http or https URL";
 }
 
 function parseEntry(raw: unknown, index: number): SourceEntry {
@@ -50,7 +54,8 @@ function parseEntry(raw: unknown, index: number): SourceEntry {
     throw new Error(`sources[${index}].kind invalid`);
   }
   if (typeof location !== "string" || !location) throw new Error(`sources[${index}].location required`);
-  if (locationHasCredentials(kind, location)) throw new Error(`sources[${index}].location must not carry credentials`);
+  const locationProblem = httpLocationProblem(kind, location);
+  if (locationProblem) throw new Error(`sources[${index}].location ${locationProblem}`);
   if (typeof status !== "string" || !SOURCE_STATUSES.includes(status as never)) {
     throw new Error(`sources[${index}].status invalid`);
   }
@@ -81,8 +86,18 @@ function parseEntry(raw: unknown, index: number): SourceEntry {
   };
 }
 
+/** YAML errors quote the line they stopped at, which can be a location with a password. Report the position only. */
+function parseManifestYaml(yamlText: string): unknown {
+  try {
+    return parseYaml(yamlText);
+  } catch (error) {
+    const at = error instanceof YAMLParseError ? error.linePos?.[0] : undefined;
+    throw new Error(`manifest is not valid YAML${at ? ` at line ${at.line}, column ${at.col}` : ""}`);
+  }
+}
+
 export function parseManifest(yamlText: string): Manifest {
-  const doc = parseYaml(yamlText) as unknown;
+  const doc = parseManifestYaml(yamlText);
   if (!doc || typeof doc !== "object" || !("sources" in doc)) {
     throw new Error("manifest must have sources");
   }

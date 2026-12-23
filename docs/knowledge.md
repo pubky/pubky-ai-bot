@@ -27,15 +27,15 @@ Setting `enabled: false` or `confidentiality: excluded` in `sources.yaml` remove
 An ingest removes a document only when its source says the document is gone.
 Content that could not be read keeps its indexed copy. Content refused by the
 confidentiality gate is always removed. A site page that could not be read,
-or an indexed file of a listing that matches nothing, is checked against the
+or an indexed file that the listing could not see, is checked against the
 path rules only, because its text is unknown.
 
 | Kind | Removed | Kept |
 | --- | --- | --- |
 | `http-site` | After a crawl in which every page gave a final answer: pages that return 404 or 410, redirect to another host, are not HTML, have no text, exceed 2 MiB, are no longer linked, or fall outside `allow_paths`, robots.txt or `max_pages` | Every indexed page of the source, if any page fails in another way (5xx, 403, 429, timeout, network error, a redirect without a target or in a loop), robots.txt cannot be read (5xx, timeout, network error), or the start page yields no document. A failed page can be the only link to other pages |
 | `pubky-collection` | Items that left the collection, are past the item cap, or that Nexus answers with a final error | Items whose read fails with 5xx, 408, 429, a timeout or a network error |
-| `http` | Nothing. Any 4xx other than 408 and 429, a redirect, a location that is not an http URL or carries credentials, a rejected content type or a body over 2 MiB stops the run with status 1 before later sources | The indexed copy, if the read fails with 5xx, 408, 429, a timeout or a network error |
-| `git`, `local` | Files absent from a listing that still matches at least one file | Every indexed file of the source whose path the rules still allow, if the listing matches nothing |
+| `http` | Nothing. Any 4xx other than 408 and 429, a redirect, a location that is not a valid http or https URL or carries credentials, a rejected content type or a body over 2 MiB stops the run with status 1 before later sources | The indexed copy, if the read fails with 5xx, 408, 429, a timeout or a network error |
+| `git`, `local` | Files absent from a listing that still matches at least one file | Every indexed file whose path the rules still allow, if the listing matches nothing. If a directory cannot be read, only the files indexed below it |
 
 To retire a whole source, set `enabled: false`.
 
@@ -71,7 +71,7 @@ Only public material belongs there: released repositories, public release notes,
 
 `kind: pubky-collection` fetches a collection post from Nexus (`GET {nexus}/v0/post/{author}/{id}`, host-pinned). It reads legacy `long` posts and Social v1 `article` posts, counting each author and post ID once across both paths. Citations use app links (`https://pubky.app/post/{author}/{id}`). Items that left the collection are removed on the next ingest of that source, incremental or full. The item cap is `JEB_COLLECTION_MAX_ITEMS` (default 200).
 
-`kind: http-site` crawls `location` on the same host, respects robots.txt, caps `max_pages` (default 60), 30 s / 2 MiB per page, optional `allow_paths` globs. HTML is reduced to headings and paragraphs. Links to images, PDFs, archives and fonts are not fetched. A robots.txt that answers 4xx, redirects without a valid target, more than five times or to any other host, allows every path. A redirect on the same host, or between its apex and `www` names over the same protocol and port, is followed, and only the first 512 KiB of the file is read. If robots.txt cannot be read (5xx, timeout, network error), the crawl is skipped and the source keeps its index.
+`kind: http-site` crawls `location` on the same host, respects robots.txt, caps `max_pages` (default 60), 30 s / 2 MiB per page, optional `allow_paths` globs. HTML is reduced to headings and paragraphs. Links to images, PDFs, archives and fonts are not fetched. A robots.txt that answers 4xx, redirects without a valid target, more than five times or to any other host, allows every path. A redirect on the same host is followed, and so is one between the apex and `www` names over the same protocol and port for the sites listed in `WWW_ALIAS_SITES` (`http-site.ts`), and only the first 512 KiB of the file is read. If robots.txt cannot be read (5xx, timeout, network error), the crawl is skipped and the source keeps its index.
 
 Embeddings default to **local** `Xenova/bge-small-en-v1.5` (384-d) via `@huggingface/transformers` on CPU. Cache: `JEB_MODEL_CACHE` (repo `.cache/jeb-models`, gitignored). First download is about **141 MiB**. OpenAI-compatible: `JEB_EMBED_PROVIDER=openai-compatible` plus `JEB_EMBED_MODEL`, `JEB_EMBED_API_KEY`, `JEB_EMBED_BASE_URL`. Requests carry at most 64 inputs and time out after 30 s. Each vector is matched to its input by the response `index`. Mixing dimensions is an error.
 

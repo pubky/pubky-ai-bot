@@ -3,6 +3,7 @@ import { BodyTooLargeError, readResponseBodyCapped, readResponseBodyPrefix } fro
 import { BINARY_EXTENSIONS, globToRegExp } from "./glob.js";
 import { extractHref, htmlToText } from "./html.js";
 import { parseRobotsTxt, pathAllowedByRobots, type RobotsRules } from "./robots.js";
+import { httpLocationProblem } from "./manifest.js";
 import type { SourceEntry } from "./types.js";
 
 export const HTTP_SITE_TIMEOUT_MS = 30_000;
@@ -34,15 +35,23 @@ function sameHost(a: URL, b: URL): boolean {
 }
 
 /**
- * The same host, or its apex or `www` name, over the same protocol and port.
- * A robots.txt redirect is followed only this far, so a crawled site cannot
- * point the ingester at an internal or unrelated host.
+ * Sites whose apex and `www` names count as one site. Listed by name, because
+ * removing `www.` from any host turns `www.app` into the single label `app`
+ * and `www.github.io` into the public suffix `github.io`.
+ */
+const WWW_ALIAS_SITES = ["bitkit.to", "pubky.app", "pubky.org", "synonym.to"];
+
+/**
+ * The same host, or the apex and `www` names of a listed site over the same
+ * protocol and port. A robots.txt redirect is followed only this far, so a
+ * crawled site cannot point the ingester at an internal or unrelated host.
  */
 function sameSite(a: URL, b: URL): boolean {
-  if (a.protocol !== "http:" && a.protocol !== "https:") return false;
+  if (sameHost(a, b)) return true;
   if (a.protocol !== b.protocol || a.port !== b.port) return false;
-  const base = (host: string) => host.replace(/^www\./, "");
-  return base(a.hostname) === base(b.hostname);
+  return WWW_ALIAS_SITES.some((site) =>
+    [a, b].every(({ hostname }) => hostname === site || hostname === `www.${site}`),
+  );
 }
 
 class HttpStatusError extends Error {
@@ -73,9 +82,10 @@ async function fetchBounded(
   url: URL,
   origin: URL,
   /**
-   * `anyHost` also follows a redirect between the apex and `www` names (see
-   * `sameSite`), and `prefix` keeps the first `maxBytes` (up to the last full
-   * line) instead of refusing a larger body. robots.txt uses both.
+   * `anyHost` also follows a redirect between the apex and `www` names of a
+   * listed site (see `sameSite`), and `prefix` keeps the first `maxBytes` (up
+   * to the last full line) instead of refusing a larger body. robots.txt uses
+   * both.
    */
   opts: { timeoutMs: number; maxBytes: number; anyHost?: boolean; prefix?: boolean },
   hop = 0,
@@ -126,10 +136,10 @@ async function fetchBounded(
 /**
  * RFC 9309: a 4xx robots.txt, or one behind more than five redirects, is
  * unavailable and allows everything. A file over the cap is parsed up to the
- * cap. Redirects are followed on the same host or between its apex and `www`
- * names, over the same protocol and port. Any other redirect is not followed,
- * to keep the ingester off internal hosts, and allows everything as a missing
- * file would. A robots.txt that cannot be reached (5xx, timeout,
+ * cap. Redirects are followed on the same host, or between the apex and `www`
+ * names of a listed site over the same protocol and port. Any other redirect
+ * is not followed, to keep the ingester off internal hosts, and allows
+ * everything as a missing file would. A robots.txt that cannot be reached (5xx, timeout,
  * network error) allows nothing, so it throws.
  */
 async function loadRobots(origin: URL, timeoutMs: number): Promise<RobotsRules> {
@@ -170,12 +180,9 @@ export async function crawlHttpSite(
   const maxBytes = opts?.maxBytes ?? HTTP_SITE_MAX_BYTES;
   const maxPages = entry.max_pages ?? HTTP_SITE_DEFAULT_MAX_PAGES;
   const allow = entry.allow_paths ?? [];
+  const problem = httpLocationProblem("http-site", entry.location);
+  if (problem) throw new Error(`http-site location ${problem}`);
   const origin = new URL(entry.location);
-  // fetch refuses userinfo, and the error would carry it into the logs.
-  if (origin.username || origin.password) throw new Error("http-site location must not carry credentials");
-  if (origin.protocol !== "http:" && origin.protocol !== "https:") {
-    throw new Error(`http-site invalid location ${entry.location}`);
-  }
   let unknown = 0;
   const unavailable = (url: URL, reason: string) => {
     unknown += 1;

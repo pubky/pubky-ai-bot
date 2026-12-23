@@ -9,10 +9,10 @@ import { log } from "../log.js";
 import { chunkFile, documentIndexHashInput, documentTitle } from "./chunker.js";
 import { assertDimension, type Embedder } from "./embed.js";
 import { evaluateGate as defaultEvaluateGate, logRefusal, type EvaluateGate, type RefusalRule } from "./gate.js";
-import { BINARY_EXTENSIONS, selectedByGlobs } from "./glob.js";
+import { BINARY_EXTENSIONS, maySelectBelow, selectedByGlobs } from "./glob.js";
 import { BodyTooLargeError, readResponseBodyCapped } from "./bounded-body.js";
 import { crawlHttpSite } from "./http-site.js";
-import { locationHasCredentials } from "./manifest.js";
+import { httpLocationProblem } from "./manifest.js";
 import { loadCollectionDocuments } from "./pubky-collection.js";
 import { KnowledgeStore } from "./store.js";
 import type { Chunk, IngestMetrics, SourceEntry } from "./types.js";
@@ -65,13 +65,15 @@ async function embedChunks(embedder: Embedder, chunks: readonly Chunk[]): Promis
   return embeddings;
 }
 
-async function walkDir(root: string): Promise<string[]> {
+/** Lists every file under `root`. `onUnreadable` receives each directory that could not be read. */
+async function walkDir(root: string, onUnreadable?: (dir: string, error: unknown) => void): Promise<string[]> {
   const out: string[] = [];
   async function rec(dir: string): Promise<void> {
     let entries;
     try {
       entries = await fs.readdir(dir, { withFileTypes: true, encoding: "utf8" });
-    } catch {
+    } catch (error) {
+      onUnreadable?.(dir, error);
       return;
     }
     for (const e of entries) {
@@ -131,10 +133,11 @@ export function citeUrl(entry: SourceEntry, relPath: string): string | null {
   return null;
 }
 
-function validateGitLocation(location: string): string {
+function validateGitLocation({ id, location }: SourceEntry): string {
   const url = location.replace(/\.git$/, "").replace(/\/$/, "");
   if (!GIT_SOURCE_URL.test(url)) {
-    throw new Error(`invalid git source url (expected https://github.com/owner/repo): ${location}`);
+    // Not quoted: a rejected location is often one that carries a token.
+    throw new Error(`git source ${id} location must be https://github.com/owner/repo`);
   }
   return url;
 }
@@ -155,7 +158,7 @@ function sparsePaths(include: string[]): string[] {
 }
 
 export async function cloneGitSource(entry: SourceEntry, env?: GitEnvironment): Promise<{ dir: string; sha: string }> {
-  const url = validateGitLocation(entry.location);
+  const url = validateGitLocation(entry);
   const ref = entry.ref?.trim();
   if (!ref) throw new Error(`git source ${entry.id} missing ref`);
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "jeb-git-"));
@@ -183,11 +186,21 @@ export async function cloneGitSource(entry: SourceEntry, env?: GitEnvironment): 
   }
 }
 
-export async function listSourceFiles(entry: SourceEntry): Promise<Array<{ path: string; rel: string }>> {
+/**
+ * Files of a source that its globs select. The listing is incomplete once
+ * `onUnreadable` was called, so a file missing under that directory (relative
+ * to the source, empty for its root) must not be treated as removed.
+ */
+export async function listSourceFiles(
+  entry: SourceEntry,
+  opts?: { onUnreadable?: (relDir: string, error: unknown) => void },
+): Promise<Array<{ path: string; rel: string }>> {
   if (entry.kind === "http") {
     return [{ path: entry.location, rel: entry.location }];
   }
-  const files = await walkDir(entry.location);
+  const files = await walkDir(entry.location, (dir, error) =>
+    opts?.onUnreadable?.(path.relative(entry.location, dir), error),
+  );
   const picked: Array<{ path: string; rel: string }> = [];
   for (const full of files) {
     const rel = path.relative(entry.location, full);
@@ -216,11 +229,9 @@ export async function readSourceFile(
     const timeoutMs = opts?.timeoutMs ?? HTTP_SOURCE_TIMEOUT_MS;
     const maxBytes = opts?.maxBytes ?? HTTP_SOURCE_MAX_BYTES;
     // A bad location is a manifest error, not an outage, so it fails before the fetch.
+    const problem = httpLocationProblem(entry.kind, filePath);
+    if (problem) throw new Error(`http source location ${problem}`);
     const url = new URL(filePath);
-    // fetch refuses userinfo, and the error would carry it into the logs.
-    if (url.username || url.password) throw new Error("http source location must not carry credentials");
-    if (url.protocol !== "http:" && url.protocol !== "https:")
-      throw new Error(`http source invalid location ${filePath}`);
     let res: Response;
     try {
       res = await fetch(url, {
@@ -309,13 +320,13 @@ async function refusedUnreadPaths(
   store: KnowledgeStore,
   opts: IngestOptions,
   catalog: SourceEntry,
-  read: ReadonlySet<string>,
+  unread: (stored: string) => boolean,
   gatePath: (stored: string) => string = (stored) => stored,
 ): Promise<string[]> {
   const evaluate = opts.gate ?? defaultEvaluateGate;
   const refused: string[] = [];
   for (const stored of await store.listDocumentPaths(catalog.id)) {
-    if (read.has(stored)) continue;
+    if (!unread(stored)) continue;
     const pathGate = evaluate(gatePath(stored), null, catalog.confidentiality);
     if (pathGate.ok || !pathGate.rule) continue;
     await recordRefusal(store, opts, catalog.id, gatePath(stored), pathGate.rule);
@@ -331,9 +342,8 @@ export async function ingestSource(
   opts: IngestOptions,
 ): Promise<void> {
   // Checked before anything stores, records or logs the location.
-  if (locationHasCredentials(entry.kind, entry.location)) {
-    throw new Error(`knowledge source ${entry.id} location must not carry credentials`);
-  }
+  const locationProblem = httpLocationProblem(entry.kind, entry.location);
+  if (locationProblem) throw new Error(`knowledge source ${entry.id} location ${locationProblem}`);
   // An explicit manifest revocation also applies to previously indexed chunks.
   // Leave the last successful index intact when a public source is unavailable.
   if (entry.enabled === false || entry.confidentiality === "excluded") {
@@ -507,7 +517,8 @@ async function ingestPreparedDocs(
     opts.metrics.chunks += chunks.length;
   }
   if (!pruneMissing) {
-    refused.push(...(await refusedUnreadPaths(store, opts, catalog, new Set(docs.map((doc) => doc.rel)))));
+    const read = new Set(docs.map((doc) => doc.rel));
+    refused.push(...(await refusedUnreadPaths(store, opts, catalog, (stored) => !read.has(stored))));
   }
   // Refused content always leaves the index, even when the rest of the source is kept.
   opts.metrics.deleted += pruneMissing
@@ -528,16 +539,23 @@ async function ingestResolvedSource(
   const evaluate = opts.gate ?? defaultEvaluateGate;
   await store.upsertSource(catalog, embedder.modelId, embedder.dim);
   opts.metrics.sources += 1;
-  const files = await listSourceFiles(filesRoot);
+  const unreadable: string[] = [];
+  const files = await listSourceFiles(filesRoot, {
+    onUnreadable: (dir, error) => {
+      if (!maySelectBelow(dir, filesRoot.include, filesRoot.exclude)) return;
+      const reason = error instanceof Error ? error.message : String(error);
+      log.warn({ source: catalog.id, path: dir || ".", reason }, "knowledge directory unreadable, keeping its index");
+      unreadable.push(dir);
+    },
+  });
+  // Gate the same absolute path that a listed file is checked against.
+  const gatePath = (rel: string) => path.join(filesRoot.location, rel);
   if (files.length === 0) {
     // An empty listing more often means a wrong glob or an unreadable tree than
     // an emptied source. A source is retired in the manifest.
     log.warn({ source: catalog.id }, "knowledge source matched no files, keeping its index");
     opts.metrics.unavailable += 1;
-    // Gate the same absolute path that a listed file is checked against.
-    const refused = await refusedUnreadPaths(store, opts, catalog, new Set(), (rel) =>
-      path.join(filesRoot.location, rel),
-    );
+    const refused = await refusedUnreadPaths(store, opts, catalog, () => true, gatePath);
     opts.metrics.deleted += await store.deleteDocuments(catalog.id, refused);
     return;
   }
@@ -621,6 +639,16 @@ async function ingestResolvedSource(
     );
     opts.metrics.documents += 1;
     opts.metrics.chunks += chunks.length;
+  }
+  if (unreadable.length > 0) {
+    opts.metrics.unavailable += unreadable.length;
+    // A file the globs no longer select is removed, whether or not it can be read.
+    const hidden = (stored: string) =>
+      unreadable.some((dir) => stored.startsWith(dir + path.sep)) &&
+      selectedByGlobs(stored, filesRoot.include, filesRoot.exclude);
+    const refused = new Set(await refusedUnreadPaths(store, opts, catalog, hidden, gatePath));
+    const stored = await store.listDocumentPaths(catalog.id);
+    kept.push(...stored.filter((rel) => hidden(rel) && !refused.has(rel)));
   }
   opts.metrics.deleted += await store.deleteMissingDocuments(catalog.id, kept);
 }

@@ -61,3 +61,18 @@ export function selectedByGlobs(relPath: string, include: string[], exclude: str
   if (exclude.length > 0 && matchAny(relPath, exclude, { basename: true })) return false;
   return true;
 }
+
+/**
+ * Whether the globs could select a file somewhere below `relDir`. Reads only
+ * the literal start of each include pattern, so it can say yes too often.
+ */
+export function maySelectBelow(relDir: string, include: string[], exclude: string[]): boolean {
+  if (relDir === "") return true;
+  const dir = `${relDir.replaceAll("\\", "/").toLowerCase()}/`;
+  // A pattern that ends in `**` covers everything below a directory it matches.
+  if (exclude.some((p) => p.endsWith("**") && globToRegExp(p).test(dir))) return false;
+  return include.some((p) => {
+    const start = (p.replaceAll("\\", "/").split(/[*?]/)[0] ?? "").toLowerCase();
+    return start.startsWith(dir) || dir.startsWith(start);
+  });
+}
