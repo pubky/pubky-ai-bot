@@ -182,8 +182,7 @@ export class KnowledgeStore {
 
   /**
    * Citation and version can change while path and text stay the same. Nothing
-   * was embedded again, so `ingested_at` and the chunks stay as they are,
-   * except for the address in their metadata: the old one can carry a token.
+   * was embedded again, so `ingested_at` and the chunks stay as they are.
    */
   async refreshDocument(row: {
     sourceId: string;
@@ -192,17 +191,21 @@ export class KnowledgeStore {
     version: string | null;
   }): Promise<void> {
     await this.pool.query(
-      `WITH refreshed AS (
-         UPDATE knowledge_documents SET source_url = $3, version = $4
-         WHERE source_id = $1 AND path = $2
-           AND (source_url, version) IS DISTINCT FROM ($3::text, $4::text)
-         RETURNING id
-       )
-       UPDATE knowledge_chunks c
-       SET metadata = jsonb_set(c.metadata, '{source_url}', COALESCE(to_jsonb($3::text), 'null'))
-       FROM refreshed
-       WHERE c.document_id = refreshed.id AND c.metadata->>'source_url' IS DISTINCT FROM $3::text`,
+      `UPDATE knowledge_documents SET source_url = $3, version = $4
+       WHERE source_id = $1 AND path = $2
+         AND (source_url, version) IS DISTINCT FROM ($3::text, $4::text)`,
       [row.sourceId, row.path, row.sourceUrl, row.version],
+    );
+  }
+
+  /** Copies the address of each document to its chunks. An older one in their metadata can carry a token. */
+  async refreshChunkAddresses(sourceId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE knowledge_chunks c
+       SET metadata = jsonb_set(c.metadata, '{source_url}', COALESCE(to_jsonb(d.source_url), 'null'))
+       FROM knowledge_documents d
+       WHERE d.source_id = $1 AND c.document_id = d.id AND c.metadata->>'source_url' IS DISTINCT FROM d.source_url`,
+      [sourceId],
     );
   }
 

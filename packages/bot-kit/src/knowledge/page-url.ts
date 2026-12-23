@@ -1,8 +1,9 @@
 /** An escaped character, also when the escape itself was escaped again. */
 const escaped = (hex: string) => `%(?:25)*(?:${hex})`;
+const AND = `(?:&|${escaped("23|26")})`;
 const SLASH = `(?:/|${escaped("2f")})`;
-/** Text up to the next slash or escaped mark, so a search stays linear. */
-const rest = (marks: string) => `(?:(?!${escaped(`2f|${marks}`)})[^/])*`;
+/** The `://` of a URL, also with one slash or with more. */
+const SCHEME_END = `(?::|${escaped("3a")})${SLASH}+(?!${SLASH})`;
 
 /**
  * Where something other than the path starts inside it: a parameter or query,
@@ -13,8 +14,8 @@ const END_OF_PATH = new RegExp(
   [
     ";",
     escaped("3b|3f"),
-    `${escaped("23|26")}${rest("23|26")}(?:=|${escaped("3d")})`,
-    `(?::|${escaped("3a")})${SLASH}{2}${rest("40")}(?:@|${escaped("40")})`,
+    `${AND}(?:(?!${AND})[^/])*(?:=|${escaped("3d")})`,
+    `${SCHEME_END}(?:(?!${SCHEME_END})[^/])*(?:@|${escaped("40")})`,
   ].join("|"),
   "i",
 );

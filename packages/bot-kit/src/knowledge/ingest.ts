@@ -13,6 +13,7 @@ import { BINARY_EXTENSIONS, maySelectBelow, selectedByGlobs } from "./glob.js";
 import { BodyTooLargeError, readResponseBodyCapped } from "./bounded-body.js";
 import { crawlHttpSite } from "./http-site.js";
 import { httpLocationProblem, sourceProblem } from "./manifest.js";
+import { pageUrl } from "./page-url.js";
 import { loadCollectionDocuments } from "./pubky-collection.js";
 import { KnowledgeStore } from "./store.js";
 import type { Chunk, IngestMetrics, SourceEntry } from "./types.js";
@@ -344,6 +345,17 @@ export async function ingestSource(
   // Checked before anything stores, records or logs a URL of the source.
   const problem = sourceProblem(entry);
   if (problem) throw new Error(`knowledge source ${entry.id} ${problem}`);
+  await ingestValidSource(store, entry, embedder, opts);
+  // Also after an outage, because an older address in the metadata can carry a token.
+  await store.refreshChunkAddresses(entry.id);
+}
+
+async function ingestValidSource(
+  store: KnowledgeStore,
+  entry: SourceEntry,
+  embedder: Embedder,
+  opts: IngestOptions,
+): Promise<void> {
   // An explicit manifest revocation also applies to previously indexed chunks.
   // Leave the last successful index intact when a public source is unavailable.
   if (entry.enabled === false || entry.confidentiality === "excluded") {
@@ -412,6 +424,14 @@ export async function ingestSource(
       // A page that failed may be the only link to others, so the missing set is unknown.
       unavailable.length === 0,
     );
+    // A path that an earlier version stored with a parameter can hold a token, so it goes after any crawl.
+    const isAddress = (path: string) => {
+      const url = new URL(entry.location);
+      url.pathname = path;
+      return pageUrl(url).pathname === path;
+    };
+    const withParameter = (await store.listDocumentPaths(entry.id)).filter((path) => !isAddress(path));
+    opts.metrics.deleted += await store.deleteDocuments(entry.id, withParameter);
     return;
   }
 

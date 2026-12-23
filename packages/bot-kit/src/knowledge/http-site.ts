@@ -15,6 +15,8 @@ export const HTTP_SITE_DEFAULT_MAX_PAGES = 60;
 export const HTTP_SITE_MAX_REDIRECTS = 5;
 /** A longer address is not a page. It is data or a signed link. */
 const MAX_LINK_LENGTH = 2_048;
+/** Different links that one crawl reads. A site with more is incomplete, so nothing is removed because of it. */
+const MAX_READS = 1_000;
 export const HTTP_SITE_UA = "jeb-knowledge-ingest/1.0";
 
 export interface SitePage {
@@ -183,12 +185,12 @@ export async function crawlHttpSite(
   const problem = httpLocationProblem("http-site", entry.location);
   if (problem) throw new Error(`http-site location ${problem}`);
   const origin = new URL(entry.location);
-  let unknown = 0;
+  const unknown = new Set<string>();
   const unavailable = (url: URL, reason: string) => {
-    unknown += 1;
     const page = pageUrl(url);
     log.warn({ source: entry.id, url: page.href, reason }, "site page unavailable");
-    opts?.onUnavailable?.(page.pathname);
+    if (!unknown.has(page.pathname)) opts?.onUnavailable?.(page.pathname);
+    unknown.add(page.pathname);
   };
   let robots: RobotsRules;
   try {
@@ -197,49 +199,64 @@ export async function crawlHttpSite(
     unavailable(new URL("/robots.txt", origin), e instanceof Error ? e.message : String(e));
     return [];
   }
-  // Links are followed as written, but a page is known by its path alone. Links to a page that is already known are
-  // read last, because they only lead to other pages and must not use up `max_pages`.
-  const queue: URL[] = [origin];
-  const variants: URL[] = [];
-  const known = new Set([pageUrl(origin).pathname]);
-  const seen = new Set<string>();
-  const pages = new Map<string, SitePage>();
-  let reads = 0;
-  for (let next = queue.shift(); next && reads < maxPages; next = queue.shift() ?? variants.shift()) {
-    if (!allowPath(next.pathname, allow)) continue;
-    if (!pathAllowedByRobots(next.pathname, robots)) continue;
+  // Every link is read as it is written, but a page is known by its address. When several links lead to one page, the
+  // smallest gives its text, so the order of the links on a site does not matter.
+  const known = new Set<string>();
+  const unread: Array<{ link: URL; path: string }> = [];
+  let tooMany = false;
+  const add = (link: URL) => {
+    if (known.has(link.href)) return;
+    if (!allowPath(link.pathname, allow) || !pathAllowedByRobots(link.pathname, robots)) return;
     // A linked asset is never a page, so its failure says nothing about the site's pages.
-    if (BINARY_EXTENSIONS.has(next.pathname.slice(next.pathname.lastIndexOf(".")).toLowerCase())) continue;
-    if (seen.has(next.href)) continue;
-    seen.add(next.href);
+    if (BINARY_EXTENSIONS.has(link.pathname.slice(link.pathname.lastIndexOf(".")).toLowerCase())) return;
+    tooMany = known.size >= MAX_READS;
+    if (tooMany) return;
+    known.add(link.href);
+    unread.push({ link, path: pageUrl(link).pathname });
+  };
+  add(origin);
+  /** The smallest link of each page that was read, and what it returned. No page when it was unavailable. */
+  const results = new Map<string, { link: string; page: SitePage | null }>();
+  const pages = () => [...results.values()].flatMap(({ page }) => page ?? []);
+  while (pages().length < maxPages && unread.length > 0) {
+    // New pages first, because the other links must not take their place under `max_pages`.
+    const { path } = unread.find((candidate) => !results.has(candidate.path)) ?? unread[0]!;
+    // More links to a known page only lead to links that would not be added.
+    if (tooMany && results.has(path)) break;
+    const same = unread.filter((candidate) => candidate.path === path);
+    const chosen = same.reduce((a, b) => (b.link.href < a.link.href ? b : a));
+    unread.splice(unread.indexOf(chosen), 1);
+    const next = chosen.link;
+    const settle = (page: SitePage | null) => {
+      const smaller = results.get(path);
+      if (!smaller || next.href < smaller.link) results.set(path, { link: next.href, page });
+    };
     let fetched;
     try {
       fetched = await fetchBounded(next, origin, { timeoutMs, maxBytes });
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
       if (isFinalAnswer(e)) log.info({ source: entry.id, url: pageUrl(next).href, reason }, "skipping site page");
-      else unavailable(next, reason);
+      else {
+        unavailable(next, reason);
+        settle(null);
+      }
       continue;
     }
     const ct = fetched.contentType;
     if (ct && ct !== "text/html" && ct !== "application/xhtml+xml") continue;
     const text = htmlToText(fetched.text);
     if (!text) continue;
-    reads += 1;
-    const path = pageUrl(next).pathname;
-    if (!pages.has(path)) {
-      pages.set(path, { path, url: pageUrl(fetched.url).href, text, version: fetched.etag ?? fetched.lastMod });
-    }
+    settle({ path, url: pageUrl(fetched.url).href, text, version: fetched.etag ?? fetched.lastMod });
+    if (tooMany) continue;
     for (const href of extractHref(fetched.text, fetched.url)) {
       href.hash = "";
       if (href.username || href.password || !sameHost(href, origin) || href.href.length > MAX_LINK_LENGTH) continue;
-      if (seen.has(href.href)) continue;
-      const page = pageUrl(href).pathname;
-      (known.has(page) ? variants : queue).push(href);
-      known.add(page);
+      add(href);
     }
   }
+  if (tooMany && pages().length < maxPages) unavailable(origin, "too many links to read them all");
   // Every other page is found through the start page, and a source is retired in the manifest.
-  if (pages.size === 0 && unknown === 0) unavailable(origin, "start page returned no document");
-  return [...pages.values()];
+  if (pages().length === 0 && unknown.size === 0) unavailable(origin, "start page returned no document");
+  return pages();
 }

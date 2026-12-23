@@ -18,9 +18,20 @@ function asStringArray(v: unknown, field: string): string[] {
   return v as string[];
 }
 
-const NOT_PLAIN = "must not have a user name, query, fragment or path parameter";
-/** Only a plain address is stored, cited and logged as it is written. */
-const isPlain = (url: URL) => pageUrl(url).href === url.href;
+/** Makes a relative path readable. An absolute URL ignores it. */
+const BASE = "https://relative.invalid/";
+
+/**
+ * Why an address cannot be stored, cited and logged as it is written, or null
+ * when it can. This compares the text, because parsing drops `/a;token=x/..`.
+ */
+function addressProblem(address: string): string | null {
+  const url = new URL(address, BASE);
+  const { href } = pageUrl(url);
+  if (href !== url.href) return "must not have a user name, query, fragment or path parameter";
+  if ([address, `${address}/`, BASE + address.replace(/^\//, "")].includes(href)) return null;
+  return `must be written as ${href.replace(BASE, "")}`;
+}
 
 /**
  * Why a source that will be read cannot be used, or null when it can. A source
@@ -33,8 +44,8 @@ export function sourceProblem(entry: SourceEntry): string | null {
   if (problem) return `location ${problem}`;
   for (const field of ["cite_base", "nexus"] as const) {
     try {
-      // The base only makes a relative path readable. An absolute URL ignores it.
-      if (entry[field] && !isPlain(new URL(entry[field], "https://relative.invalid/"))) return `${field} ${NOT_PLAIN}`;
+      const problem = entry[field] ? addressProblem(entry[field]) : null;
+      if (problem) return `${field} ${problem}`;
     } catch {
       return `${field} must be a valid URL`;
     }
@@ -57,7 +68,7 @@ export function httpLocationProblem(kind: string, location: string): string | nu
     return "must be a valid http or https URL";
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return "must be a valid http or https URL";
-  return isPlain(url) ? null : NOT_PLAIN;
+  return addressProblem(location);
 }
 
 function parseEntry(raw: unknown, index: number): SourceEntry {

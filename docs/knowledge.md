@@ -50,9 +50,11 @@ A user name, query, fragment or path parameter (`;jsessionid=`) can carry a
 token, and no list of names finds every one. So an `http` or `http-site`
 location, a `cite_base` and a `nexus` address must not have any of them. A crawl
 follows links as they are written, but stores, cites and logs a page by its path
-alone. Links that differ only in the rest are one page: the first one read is
-kept, and the others only lead to more pages. Links with a user name or over
-2,048 characters are not followed. The rule is in `page-url.ts`.
+alone. When several links lead to one page, the smallest one gives its text. A
+crawl reads at most 1,000 different links. If a site has more before `max_pages`
+is reached, for example because every link gets a new session, the run counts as
+incomplete and removes nothing. Links with a user name or over 2,048
+characters are not followed. The rule is in `page-url.ts`.
 
 A source that is disabled or not public is not checked, so one whose URL leaked
 a token can still be revoked. Its refusal is recorded under the source id. The
