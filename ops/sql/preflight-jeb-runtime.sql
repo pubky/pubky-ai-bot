@@ -149,6 +149,11 @@ public_grants AS (
   UNION ALL
   SELECT FROM pg_default_acl d CROSS JOIN aclexplode(d.defaclacl) a
   WHERE a.grantee = 0 AND NOT (d.defaclnamespace = 0 AND d.defaclobjtype IN ('f', 'T'))
+  UNION ALL
+  -- PostgreSQL grants PUBLIC nothing on tablespaces or server parameters.
+  SELECT FROM pg_tablespace CROSS JOIN aclexplode(spcacl) a WHERE a.grantee = 0
+  UNION ALL
+  SELECT FROM pg_parameter_acl CROSS JOIN aclexplode(paracl) a WHERE a.grantee = 0
 )
 SELECT CASE
   WHEN NOT EXISTS (SELECT FROM login)

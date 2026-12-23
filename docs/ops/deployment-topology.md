@@ -121,8 +121,8 @@ steps on the same Jeb database.
    direct privileges in the public schema. It rejects unsafe logins and
    unexpected grants. That includes `PUBLIC` access to any other schema,
    `PUBLIC` default privileges beyond PostgreSQL's built-in global function
-   and type defaults, and worker privileges on tablespaces or
-   server parameters. An extension or provider schema that `PUBLIC` can use
+   and type defaults, and privileges on tablespaces or server parameters
+   held by a worker or by `PUBLIC`. An extension or provider schema that `PUBLIC` can use
    also stops the script: revoke it with
    `REVOKE ALL ON SCHEMA <name> FROM PUBLIC` or move the extension, then
    run the script again. Use dedicated logins and check any reported drift

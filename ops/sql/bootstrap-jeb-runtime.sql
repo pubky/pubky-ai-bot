@@ -101,6 +101,12 @@ BEGIN
   ) THEN
     RAISE EXCEPTION 'Unexpected PUBLIC access to another schema or PUBLIC default privileges';
   END IF;
+
+  -- PostgreSQL grants PUBLIC nothing on tablespaces or server parameters.
+  IF EXISTS (SELECT FROM pg_tablespace CROSS JOIN aclexplode(spcacl) a WHERE a.grantee = 0)
+    OR EXISTS (SELECT FROM pg_parameter_acl CROSS JOIN aclexplode(paracl) a WHERE a.grantee = 0) THEN
+    RAISE EXCEPTION 'Unexpected PUBLIC privileges on a tablespace or server parameter';
+  END IF;
 END $$;
 
 GRANT CONNECT ON DATABASE :"DBNAME" TO :"ingest_role", :"reason_role", :"publish_role";

@@ -540,6 +540,21 @@ it("runs the keyless job as owner and completes a queue cycle with three restric
         await admin.query(`REVOKE SET ON PARAMETER work_mem FROM ${reason}`);
       }
       await verifyWorkerGrants("ok");
+      // Every login inherits these from PUBLIC, and no direct grant shows it.
+      for (const target of [
+        "CREATE ON TABLESPACE pg_default",
+        "SET ON PARAMETER work_mem",
+        "ALTER SYSTEM ON PARAMETER work_mem",
+      ]) {
+        await admin.query(`GRANT ${target} TO PUBLIC`);
+        try {
+          await verifyWorkerGrants("privilege_excessive");
+          expect(() => grant(), target).toThrow(/PUBLIC privileges on a tablespace or server parameter/);
+        } finally {
+          await admin.query(`REVOKE ${target} FROM PUBLIC`);
+        }
+      }
+      await verifyWorkerGrants("ok");
       await setup.query("GRANT UPDATE ON public.switches TO PUBLIC");
       expect(() => grant()).toThrow(/PUBLIC grants/);
       await setup.query("REVOKE UPDATE ON public.switches FROM PUBLIC");

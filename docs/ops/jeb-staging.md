@@ -156,8 +156,8 @@ can resolve its tables by name and that the table, column, sequence and function
 grants in the public schema match the [worker policy](../../ops/sql/preflight-jeb-runtime.sql).
 It also fails when `PUBLIC` can use another schema, when default privileges
 grant `PUBLIC` more than the global function `EXECUTE` and type `USAGE` that
-PostgreSQL grants by default, or when the login holds a tablespace or server
-parameter privilege. Other databases on the server need the
+PostgreSQL grants by default, or when the login or `PUBLIC` holds a tablespace
+or server parameter privilege. Other databases on the server need the
 [administrator query](deployment-topology.md#separate-jeb-database-roles).
 Reapply missing grants as owner and investigate unexpected privileges before
 proceeding. Keep the operator URL out of the service.
