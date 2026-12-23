@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import { CONFIDENTIALITY, SOURCE_KINDS, SOURCE_STATUSES, type Manifest, type SourceEntry } from "./types.js";
-import { carriesCredentials } from "./url-credentials.js";
+import { pageUrl } from "./page-url.js";
 
 function parseEnabled(v: unknown, index: number): boolean {
   if (v === undefined || v === null) return true;
@@ -18,6 +18,10 @@ function asStringArray(v: unknown, field: string): string[] {
   return v as string[];
 }
 
+const NOT_PLAIN = "must not have a user name, query, fragment or path parameter";
+/** Only a plain address is stored, cited and logged as it is written. */
+const isPlain = (url: URL) => pageUrl(url).href === url.href;
+
 /**
  * Why a source that will be read cannot be used, or null when it can. A source
  * that is disabled or not public is never read, stored or quoted, so nothing
@@ -30,9 +34,7 @@ export function sourceProblem(entry: SourceEntry): string | null {
   for (const field of ["cite_base", "nexus"] as const) {
     try {
       // The base only makes a relative path readable. An absolute URL ignores it.
-      if (entry[field] && carriesCredentials(new URL(entry[field], "https://relative.invalid/"))) {
-        return `${field} must not carry credentials`;
-      }
+      if (entry[field] && !isPlain(new URL(entry[field], "https://relative.invalid/"))) return `${field} ${NOT_PLAIN}`;
     } catch {
       return `${field} must be a valid URL`;
     }
@@ -54,8 +56,8 @@ export function httpLocationProblem(kind: string, location: string): string | nu
     // Not rethrown or kept as a cause: Node puts the whole input on this error.
     return "must be a valid http or https URL";
   }
-  if (carriesCredentials(url)) return "must not carry credentials";
-  return url.protocol === "http:" || url.protocol === "https:" ? null : "must be a valid http or https URL";
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "must be a valid http or https URL";
+  return isPlain(url) ? null : NOT_PLAIN;
 }
 
 function parseEntry(raw: unknown, index: number): SourceEntry {

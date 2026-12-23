@@ -4,8 +4,8 @@ import { BINARY_EXTENSIONS, globToRegExp } from "./glob.js";
 import { extractHref, htmlToText } from "./html.js";
 import { parseRobotsTxt, pathAllowedByRobots, type RobotsRules } from "./robots.js";
 import { httpLocationProblem } from "./manifest.js";
+import { pageUrl } from "./page-url.js";
 import type { SourceEntry } from "./types.js";
-import { carriesCredentials, urlSecrecy } from "./url-credentials.js";
 
 export const HTTP_SITE_TIMEOUT_MS = 30_000;
 export const HTTP_SITE_MAX_BYTES = 2 * 1024 * 1024;
@@ -13,6 +13,8 @@ export const HTTP_SITE_MAX_BYTES = 2 * 1024 * 1024;
 export const HTTP_SITE_ROBOTS_MAX_BYTES = 512 * 1024;
 export const HTTP_SITE_DEFAULT_MAX_PAGES = 60;
 export const HTTP_SITE_MAX_REDIRECTS = 5;
+/** A longer address is not a page. It is data or a signed link. */
+const MAX_LINK_LENGTH = 2_048;
 export const HTTP_SITE_UA = "jeb-knowledge-ingest/1.0";
 
 export interface SitePage {
@@ -60,7 +62,7 @@ class HttpStatusError extends Error {
     readonly status: number,
     url: URL,
   ) {
-    super(`http ${status} ${url.href}`);
+    super(`http ${status} ${pageUrl(url).href}`);
   }
 }
 
@@ -91,7 +93,7 @@ async function fetchBounded(
   opts: { timeoutMs: number; maxBytes: number; anyHost?: boolean; prefix?: boolean },
   hop = 0,
 ): Promise<{ url: URL; text: string; contentType: string; etag: string | null; lastMod: string | null }> {
-  if (hop > HTTP_SITE_MAX_REDIRECTS) throw new BrokenRedirectError(`http-site too many redirects ${url.href}`);
+  if (hop > HTTP_SITE_MAX_REDIRECTS) throw new BrokenRedirectError(`http-site too many redirects ${pageUrl(url).href}`);
   const res = await fetch(url, {
     headers: { "user-agent": HTTP_SITE_UA },
     redirect: "manual",
@@ -99,18 +101,21 @@ async function fetchBounded(
   });
   if (res.status >= 300 && res.status < 400) {
     const loc = res.headers.get("location");
-    if (!loc) throw new BrokenRedirectError(`http-site redirect without location ${url.href}`);
+    if (!loc) throw new BrokenRedirectError(`http-site redirect without location ${pageUrl(url).href}`);
     let next: URL;
     try {
       next = new URL(loc, url);
     } catch {
-      throw new BrokenRedirectError(`http-site redirect with an invalid location ${url.href}`);
+      throw new BrokenRedirectError(`http-site redirect with an invalid location ${pageUrl(url).href}`);
     }
     // Neither message quotes the target, which can be a signed URL.
     if (!sameHost(next, origin) && !(opts.anyHost && sameSite(next, origin))) {
-      throw new CrossHostRedirectError(`http-site redirect to another host refused ${url.href}`);
+      throw new CrossHostRedirectError(`http-site redirect to another host refused ${pageUrl(url).href}`);
     }
-    if (carriesCredentials(next)) throw new BrokenRedirectError(`http-site redirect with credentials ${url.href}`);
+    // fetch refuses such a URL with an error that quotes it.
+    if (next.username || next.password || next.href.length > MAX_LINK_LENGTH) {
+      throw new BrokenRedirectError(`http-site redirect that cannot be followed ${pageUrl(url).href}`);
+    }
     return fetchBounded(next, origin, opts, hop + 1);
   }
   if (!res.ok) throw new HttpStatusError(res.status, url);
@@ -161,10 +166,6 @@ async function loadRobots(origin: URL, timeoutMs: number): Promise<RobotsRules> 
   }
 }
 
-function canonicalPath(u: URL): string {
-  return u.pathname === "" ? "/" : u.pathname;
-}
-
 /**
  * Returns the pages that were read. `onUnavailable` receives every path whose
  * state is unknown after this crawl. Such a page may also be the only link to
@@ -185,8 +186,9 @@ export async function crawlHttpSite(
   let unknown = 0;
   const unavailable = (url: URL, reason: string) => {
     unknown += 1;
-    log.warn({ source: entry.id, url: url.href, reason }, "site page unavailable");
-    opts?.onUnavailable?.(canonicalPath(url));
+    const page = pageUrl(url);
+    log.warn({ source: entry.id, url: page.href, reason }, "site page unavailable");
+    opts?.onUnavailable?.(page.pathname);
   };
   let robots: RobotsRules;
   try {
@@ -195,30 +197,27 @@ export async function crawlHttpSite(
     unavailable(new URL("/robots.txt", origin), e instanceof Error ? e.message : String(e));
     return [];
   }
+  // Links are followed as written, but a page is known by its path alone. Links to a page that is already known are
+  // read last, because they only lead to other pages and must not use up `max_pages`.
   const queue: URL[] = [origin];
+  const variants: URL[] = [];
+  const known = new Set([pageUrl(origin).pathname]);
   const seen = new Set<string>();
-  const pages: SitePage[] = [];
-  /** Paths of links that may carry a token. They are not read, so what they lead to is unknown. */
-  const unclear = new Set<string>();
-  while (queue.length && pages.length < maxPages) {
-    const next = queue.shift();
-    if (!next) break;
-    next.hash = "";
-    if (!sameHost(next, origin)) continue;
-    const path = canonicalPath(next);
-    if (!allowPath(path, allow)) continue;
-    if (!pathAllowedByRobots(path, robots)) continue;
+  const pages = new Map<string, SitePage>();
+  let reads = 0;
+  for (let next = queue.shift(); next && reads < maxPages; next = queue.shift() ?? variants.shift()) {
+    if (!allowPath(next.pathname, allow)) continue;
+    if (!pathAllowedByRobots(next.pathname, robots)) continue;
     // A linked asset is never a page, so its failure says nothing about the site's pages.
-    if (BINARY_EXTENSIONS.has(path.slice(path.lastIndexOf(".")).toLowerCase())) continue;
-    const key = `${next.origin}${path}${next.search}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (BINARY_EXTENSIONS.has(next.pathname.slice(next.pathname.lastIndexOf(".")).toLowerCase())) continue;
+    if (seen.has(next.href)) continue;
+    seen.add(next.href);
     let fetched;
     try {
       fetched = await fetchBounded(next, origin, { timeoutMs, maxBytes });
     } catch (e) {
       const reason = e instanceof Error ? e.message : String(e);
-      if (isFinalAnswer(e)) log.info({ source: entry.id, url: next.href, reason }, "skipping site page");
+      if (isFinalAnswer(e)) log.info({ source: entry.id, url: pageUrl(next).href, reason }, "skipping site page");
       else unavailable(next, reason);
       continue;
     }
@@ -226,39 +225,21 @@ export async function crawlHttpSite(
     if (ct && ct !== "text/html" && ct !== "application/xhtml+xml") continue;
     const text = htmlToText(fetched.text);
     if (!text) continue;
-    pages.push({
-      path,
-      url: fetched.url.href,
-      text,
-      version: fetched.etag ?? fetched.lastMod,
-    });
+    reads += 1;
+    const path = pageUrl(next).pathname;
+    if (!pages.has(path)) {
+      pages.set(path, { path, url: pageUrl(fetched.url).href, text, version: fetched.etag ?? fetched.lastMod });
+    }
     for (const href of extractHref(fetched.text, fetched.url)) {
       href.hash = "";
-      // Such a link would be logged when it fails and cited when it works.
-      const secrecy = urlSecrecy(href);
-      if (secrecy === "secret") continue;
-      if (!sameHost(href, origin)) continue;
-      const p = canonicalPath(href);
-      if (!allowPath(p, allow)) continue;
-      if (!pathAllowedByRobots(p, robots)) continue;
-      if (secrecy === "unclear") {
-        // Up to a path parameter, encoded or not, because that can be the secret.
-        const page = p.split(/;|%3b/i, 1)[0] || "/";
-        if (!BINARY_EXTENSIONS.has(page.slice(page.lastIndexOf(".")).toLowerCase())) unclear.add(page);
-        continue;
-      }
-      const k = `${href.origin}${p}${href.search}`;
-      if (!seen.has(k)) queue.push(href);
+      if (href.username || href.password || !sameHost(href, origin) || href.href.length > MAX_LINK_LENGTH) continue;
+      if (seen.has(href.href)) continue;
+      const page = pageUrl(href).pathname;
+      (known.has(page) ? variants : queue).push(href);
+      known.add(page);
     }
   }
-  // A value that looks generated proves nothing, so pages keep their index: these, and any that only they lead to.
-  if (unclear.size > 0) {
-    const paths = [...unclear];
-    unknown += paths.length;
-    log.warn({ source: entry.id, count: paths.length, paths: paths.slice(0, 5) }, "links may carry a token, not read");
-    for (const path of paths) opts?.onUnavailable?.(path);
-  }
   // Every other page is found through the start page, and a source is retired in the manifest.
-  if (pages.length === 0 && unknown === 0) unavailable(origin, "start page returned no document");
-  return pages;
+  if (pages.size === 0 && unknown === 0) unavailable(origin, "start page returned no document");
+  return [...pages.values()];
 }
