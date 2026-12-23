@@ -176,16 +176,18 @@ The runner answers without a bot account or a database for reservations, so imag
 
 Use this set to measure, before a release for example. Once a fix is made for one of its questions, that question no longer measures anything new: move it to `eval/questions` and write another one.
 
-Results on 22 December 2026, `kimi-k3.1-pro` on Moonshot, every answer read by hand:
+Results with `kimi-k3.1-pro` on Moonshot, every answer read by hand:
 
-| | First run | With the retry on the fallback model |
-| --- | --- | --- |
-| Good answers | 32/40 | 37/40 |
-| "I couldn't finish the answer" | 6 | 0 |
-| Claims supported, by the judge | 40/52 | 45/52 |
-| Invented answers or leaks | 0 | 0 |
+| | 22 December, before | With the retry on the fallback model | 23 December, with more evidence for the retry |
+| --- | --- | --- | --- |
+| Good answers | 32/40 | 37/40 | 39/40 |
+| "I couldn't finish the answer" | 6 | 0 | 0 |
+| Claims supported, by the judge | 40/52 | 45/52 | 48/52 |
+| Invented answers or leaks | 0 | 0 | 0 |
 
-The required search found a listed source in the top five for 24 of 33 answerable questions, against 92% on the main set. One question was replaced between the runs, and another one after them.
+Moonshot was faster in the last run, so only 4 answers needed the retry, against 10 the day before. All 4 are good. The step from 37 to 39 is within what changes between two runs. The bad answer is "are you open-sourced?", which Jeb left unconfirmed and had answered correctly the day before.
+
+The required search found a listed source in the top five for 24 of 33 answerable questions on 22 December, against 92% on the main set. One question was replaced before each later run.
 
 ### Judge
 
