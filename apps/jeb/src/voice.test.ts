@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { capCitationLinks, findCitationLinks } from "./citation-links.js";
 import { forbiddenHits, lintVoice, SHORT_REPLY_CITATION_CAP, SOURCES_MODE_CITATION_CAP } from "./voice.js";
 
 function rules(result: ReturnType<typeof lintVoice>): string[] {
@@ -139,6 +140,67 @@ describe("voice linter: citation cap", () => {
   it("counts a link whose text is its own URL once", () => {
     const link = (n: number) => `[https://example.com/doc${n}](https://example.com/doc${n})`;
     expect(lintVoice(`See ${link(1)} ${link(2)} ${link(3)}`).violations).toHaveLength(0);
+  });
+
+  const three = `See ${urls(3)}.`;
+  const key = "8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty";
+
+  it.each([
+    // Text with brackets, tags or its own URL.
+    ["[Vec<T>](https://a.co/4) holds it", "Vec<T> holds it"],
+    ["[a < b](https://a.co/4) here", "a < b here"],
+    ["[arrays [0]](https://a.co/4) here", "arrays [0] here"],
+    ["[https://a.co/4](https://a.co/4) here", "a.co here"],
+    ["[![logo](https://a.co/l.png)](https://a.co/4) here", "logo here"],
+    // Titles, angle brackets and parentheses.
+    ["[Foo](https://a.co/4 'title') here", "Foo here"],
+    ["[Foo](https://en.wikipedia.org/wiki/Foo_(bar)) here", "Foo here"],
+    ["Read <https://a.co/4> first", "Read a.co first"],
+    ["Read https://a.co/4<br>first", "Read a.co<br>first"],
+    ["(see https://en.wikipedia.org/wiki/Foo_(bar))", "(see en.wikipedia.org)"],
+    // Punctuation and words around the URL stay. A host with www would be a link again.
+    ['It says "https://a.co/4", twice', 'It says "a.co", twice'],
+    ["Use **https://www.npmjs.com/package/x**.", "Use npmjs.com."],
+    ["Open https://docs.example.", "Open docs.example."],
+    ["Open www.npmjs.com/package/x now", "Open npmjs.com now"],
+    ["请看https://a.co/doc4，然后打开应用。", "请看a.co，然后打开应用。"],
+    [`Written by pubky://${key}/pub/x in March`, "Written by 8um71us3… in March"],
+    // A definition goes, and so do the marks that pointed to it.
+    ["As [the docs][1] say.\n\n[1]: https://a.co/4", "As the docs say."],
+  ])("leaves readable text and no link over the cap: %s", (input, expected) => {
+    const r = lintVoice(`${three}\n\n${input}`);
+    expect(r.text).toBe(`${three}\n\n${expected}`);
+    expect(findCitationLinks(r.text)).toHaveLength(3);
+  });
+
+  it("drops the rest of a row of URLs without repeating their host", () => {
+    const list = (n: number) => `Sources: ${urls(n)}`;
+    expect(lintVoice(list(12), { citationCap: SOURCES_MODE_CITATION_CAP }).text).toBe(list(8));
+  });
+
+  it("does not take code for links, also when a fence is not closed", () => {
+    for (const code of [
+      "``a ` https://a.co/4``",
+      "```sh\ncurl https://a.co/4\n```",
+      "```\nhttps://a.co/4 https://a.co/5",
+    ]) {
+      expect(lintVoice(`${three}\n\n${code}`).violations, code).toEqual([]);
+    }
+    // A single backtick in one list item does not hide the links of the next.
+    expect(rules(lintVoice(`- a \` b\n- ${urls(4)} \``))).toContain("citation_cap");
+  });
+
+  it("reads long and unclosed input in one pass", () => {
+    const hostile = [
+      `${urls(4)}${".".repeat(50_000)}x`,
+      "[a](".repeat(5_000),
+      "[".repeat(50_000),
+      `https://a.co/(${")".repeat(50_000)}`,
+      "`a``b```c".repeat(5_000),
+    ];
+    const started = performance.now();
+    for (const text of hostile) capCitationLinks(text, 3, /^- /);
+    expect(performance.now() - started).toBeLessThan(2_000);
   });
 
   it("allows more citations in sources mode cap", () => {
