@@ -2,6 +2,7 @@ import { afterEach, beforeEach, assert, describe, expect, it, vi } from "vitest"
 import { z } from "zod";
 import { INTENT_REGEX_TABLES } from "@pubky/bot-kit/nlq/intent-tables";
 import { log } from "@pubky/bot-kit/log";
+import { AdmissionDeadlineError } from "@pubky/bot-kit/scout/budget";
 import { queryNlq } from "@pubky/bot-kit/nlq/service";
 import { loadGoldenScoutGraph } from "@pubky/bot-kit/scout/schema-model";
 import { resetScoutBreakerForTests } from "@pubky/bot-kit/scout/circuit";
@@ -659,6 +660,7 @@ describe("planner failure copies reach the answer", () => {
 
   it.each([
     ["a dropped connection", new Error("connection terminated")],
+    ["the end of the request", new AdmissionDeadlineError()],
     [
       "an admin shutdown",
       Object.assign(new Error("terminating connection due to administrator command"), { code: "57P01" }),
@@ -691,7 +693,7 @@ describe("planner failure copies reach the answer", () => {
     });
     // A budget that could not be read is an outage, not a planner denial answered with HTTP 200.
     expect(out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE" });
-    expect(allow).toHaveBeenCalledWith(TEST_OWNER);
+    expect(allow).toHaveBeenCalledWith(TEST_OWNER, expect.any(Function));
     expect(scout.calls).toHaveLength(0);
   });
 

@@ -434,7 +434,7 @@ describe("C5 tag suggestion route", () => {
     call.scout.scout_get_thread.execute.mockResolvedValueOnce({ posts: [] });
     const out = await runAsk(call);
     expectAnswer(out);
-    expect(call.scoutBudget.reserve).toHaveBeenCalledWith(TEST_OWNER, 2, expect.any(Date));
+    expect(call.scoutBudget.reserve).toHaveBeenCalledWith(TEST_OWNER, 2, expect.any(Date), expect.any(Function));
     expect(call.scout.scout_get_thread.execute).not.toHaveBeenCalled();
     expect(call.nexus.hotTags).toHaveBeenCalled();
     expect(call.nexus.userTags).toHaveBeenCalled();

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import type pg from "pg";
 import { ownerBudgetKey } from "./env.js";
 import { screenAskUntrusted } from "./screen.js";
 import { assertBraveUrl, braveWebSearch } from "@pubky/bot-kit/web/brave";
@@ -8,9 +9,11 @@ import { kimiWebSearch, KIMI_SEARCH_API_TIMEOUT_SECONDS, KIMI_SEARCH_COST_USD } 
 import { MOONSHOT_BASE_URL } from "@pubky/bot-kit/brain/egress";
 import type { WebToolsConfig } from "@pubky/bot-kit/web/web-config";
 import {
+  AdmissionDeadlineError,
   SCOUT_BUDGET_LOCK_TIMEOUT,
   UTC_DAY_START_SQL,
   withScoutBudgetLock,
+  type RemainingMs,
   type ScoutBudgetPool,
 } from "@pubky/bot-kit/scout/budget";
 import { hashMentionKeyForLog } from "@pubky/bot-kit/scout/tools";
@@ -34,7 +37,7 @@ export type PubchiWebResult = {
 export type PubchiWebOutcome = PubchiWebResult | { error: PubchiWebError };
 
 export type PubchiWebBudget = {
-  allow(owner: string): Promise<boolean>;
+  allow(owner: string, remainingMs?: RemainingMs): Promise<boolean>;
 };
 
 export type PubchiWebTelemetry = {
@@ -138,7 +141,7 @@ function timed<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
 }
 
 export function createPubchiWebSearch(opts: PubchiWebSearchOptions): {
-  search(query: string, k?: number): Promise<PubchiWebOutcome>;
+  search(query: string, k?: number, remainingMs?: RemainingMs): Promise<PubchiWebOutcome>;
 } {
   const providerConfig = assertWebSearchConfig(opts.providerConfig);
   const provider = providerConfig.webProvider;
@@ -162,7 +165,7 @@ export function createPubchiWebSearch(opts: PubchiWebSearchOptions): {
   };
 
   return {
-    async search(query, k = PUBCHI_WEB_MAX_RESULTS): Promise<PubchiWebOutcome> {
+    async search(query, k = PUBCHI_WEB_MAX_RESULTS, remainingMs?: RemainingMs): Promise<PubchiWebOutcome> {
       const started = clock();
       const emitOutcome = async (resultCount: number, costUsd = 0): Promise<void> => {
         if (provider === "off") return;
@@ -180,8 +183,10 @@ export function createPubchiWebSearch(opts: PubchiWebSearchOptions): {
       if (k < 1 || k > PUBCHI_WEB_MAX_RESULTS) return { error: "WEB_UNAVAILABLE" };
       let reserved = false;
       try {
-        reserved = await opts.budget.allow(opts.owner);
-      } catch {
+        reserved = await opts.budget.allow(opts.owner, remainingMs);
+      } catch (error) {
+        // The caller is out of time. Answering that search is unavailable would hide it.
+        if (error instanceof AdmissionDeadlineError) throw error;
         reserved = false;
       }
       if (!reserved) {
@@ -254,28 +259,36 @@ export function postgresPubchiWebBudget(
   const ownerDailyCap = opts.ownerDailyCap ?? PUBCHI_WEB_OWNER_DAILY_CAP_DEFAULT;
   const globalDailyCap = opts.globalDailyCap ?? PUBCHI_WEB_GLOBAL_DAILY_CAP_DEFAULT;
   return {
-    async allow(owner) {
+    async allow(owner, remainingMs) {
       const key = ownerBudgetKey(owner);
+      const reserve = async (client: pg.PoolClient) => {
+        const reserved = await client.query(
+          `INSERT INTO scout_queries (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
+           SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
+           WHERE (
+             SELECT count(*) FROM scout_queries
+             WHERE tool = $1 AND mention_key = $3 AND created_at >= ${UTC_DAY_START_SQL}
+           ) < $4
+           AND (
+             SELECT count(*) FROM scout_queries
+             WHERE tool = $1 AND created_at >= ${UTC_DAY_START_SQL}
+           ) < $5
+           RETURNING id`,
+          [PUBCHI_WEB_BUDGET_TOOL, "budget-reservation", key, ownerDailyCap, globalDailyCap],
+        );
+        return reserved.rows.length === 1;
+      };
       try {
         // Without a transaction the helper denies: an unlocked count would over-admit across owners.
-        return await withScoutBudgetLock(pool, PUBCHI_WEB_BUDGET_TOOL, PUBCHI_WEB_GLOBAL_LOCK_KEY, async (client) => {
-          const reserved = await client.query(
-            `INSERT INTO scout_queries (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
-             SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
-             WHERE (
-               SELECT count(*) FROM scout_queries
-               WHERE tool = $1 AND mention_key = $3 AND created_at >= ${UTC_DAY_START_SQL}
-             ) < $4
-             AND (
-               SELECT count(*) FROM scout_queries
-               WHERE tool = $1 AND created_at >= ${UTC_DAY_START_SQL}
-             ) < $5
-             RETURNING id`,
-            [PUBCHI_WEB_BUDGET_TOOL, "budget-reservation", key, ownerDailyCap, globalDailyCap],
-          );
-          return reserved.rows.length === 1;
-        });
-      } catch {
+        return await withScoutBudgetLock(
+          pool,
+          PUBCHI_WEB_BUDGET_TOOL,
+          PUBCHI_WEB_GLOBAL_LOCK_KEY,
+          reserve,
+          remainingMs,
+        );
+      } catch (error) {
+        if (error instanceof AdmissionDeadlineError) throw error;
         // Fail closed: any connection or statement error denies the call.
         return false;
       }

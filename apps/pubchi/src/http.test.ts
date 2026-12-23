@@ -146,7 +146,7 @@ describe("C5 production Scout wiring", () => {
       }),
     );
     expect(out.status).toBe(200);
-    expect(reserve).toHaveBeenCalledWith(TEST_OWNER, 2, expect.any(Date));
+    expect(reserve).toHaveBeenCalledWith(TEST_OWNER, 2, expect.any(Date), expect.any(Function));
     expect(events).toEqual(["reserve", "scout-query", "scout-query"]);
     expect(
       (out.body as { tag_suggestions?: Array<{ label: string }> }).tag_suggestions?.map((item) => item.label),

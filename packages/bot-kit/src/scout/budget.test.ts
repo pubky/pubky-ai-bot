@@ -2,6 +2,8 @@ import type pg from "pg";
 import { describe, expect, it, vi } from "vitest";
 import { createScoutTools } from "./tools.js";
 import {
+  AdmissionDeadlineError,
+  admittedInTime,
   postgresC5ScoutBudget,
   postgresComposedQueryBudget,
   reserveScoutCall,
@@ -80,6 +82,81 @@ describe("Scout budget transactions", () => {
       "ROLLBACK",
     ]);
     expect(release.mock.calls).toEqual([[false]]);
+  });
+
+  const admit = (pool: pg.Pool, remainingMs: () => number, reserve = async (_client: pg.PoolClient) => true) =>
+    withScoutBudgetLock(pool, "tool", "scope", reserve, remainingMs);
+
+  it("ends a request with no time left before it checks out a connection", async () => {
+    const connect = vi.fn<() => Promise<never>>();
+    const pool = { query: vi.fn<() => never>(), connect } as unknown as pg.Pool;
+    await expect(admit(pool, () => 0)).rejects.toBeInstanceOf(AdmissionDeadlineError);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [60.9, "60ms"],
+    [5_000, SCOUT_BUDGET_LOCK_TIMEOUT],
+  ])("waits for the lock no longer than the %s ms left", async (left, timeout) => {
+    const { pool, statements } = failingClient({});
+    expect(await admit(pool, () => left)).toBe(true);
+    expect(statements[1]).toBe(`SET LOCAL lock_timeout = '${timeout}'`);
+    expect(statements.at(-1)).toBe("COMMIT");
+  });
+
+  it("tells a wait that ended with the request from a contended lock", async () => {
+    const timeout = Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" });
+    const { pool, statements } = failingClient({ pg_advisory_xact_lock: timeout });
+    await expect(admit(pool, () => 60)).rejects.toBeInstanceOf(AdmissionDeadlineError);
+    expect(statements.at(-1)).toBe("ROLLBACK");
+    expect(await admit(pool, () => 5_000)).toBe(false);
+  });
+
+  it("never turns the lock timeout off when the time runs out on the way", async () => {
+    const { pool, statements } = failingClient({});
+    const left = [50, 50, 0];
+    await expect(admit(pool, () => left.shift() ?? 0)).rejects.toBeInstanceOf(AdmissionDeadlineError);
+    expect(statements[1]).toBe("SET LOCAL lock_timeout = '1ms'");
+    expect(statements.at(-1)).toBe("ROLLBACK");
+  });
+
+  it.each([
+    ["the lock was granted", "pg_advisory_xact_lock", 0],
+    ["the slot was written", "INSERT", 1],
+  ] as const)("rolls back when the time ran out before %s", async (_name, step, reservations) => {
+    const { pool, statements, release } = failingClient({});
+    const left = () => (statements.some((sql) => STEPS[step].test(sql)) ? 0 : 1_000);
+    const reserve = vi.fn<(client: pg.PoolClient) => Promise<boolean>>(async (client) => {
+      await client.query("INSERT INTO scout_queries");
+      return true;
+    });
+    await expect(admit(pool, left, reserve)).rejects.toBeInstanceOf(AdmissionDeadlineError);
+    expect(reserve).toHaveBeenCalledTimes(reservations);
+    expect(statements).not.toContain("COMMIT");
+    expect(statements.at(-1)).toBe("ROLLBACK");
+    expect(release.mock.calls).toEqual([[false]]);
+  });
+
+  it("stops waiting for a busy pool and returns the connection that arrives late", async () => {
+    const { pool, statements, release } = failingClient({});
+    const client = await pool.connect();
+    let arrive = (_client: pg.PoolClient) => {};
+    const busy = {
+      query: vi.fn<() => never>(),
+      connect: () => new Promise<pg.PoolClient>((resolve) => (arrive = resolve)),
+    } as unknown as pg.Pool;
+    await expect(admit(busy, () => 20)).rejects.toBeInstanceOf(AdmissionDeadlineError);
+    expect(release).not.toHaveBeenCalled();
+    arrive(client);
+    await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+    expect(statements).toEqual([]);
+  });
+
+  it("lets an optional read treat only a passed deadline as not admitted", async () => {
+    expect(await admittedInTime(Promise.resolve(true))).toBe(true);
+    expect(await admittedInTime(Promise.reject(new AdmissionDeadlineError()))).toBe(false);
+    const outage = new Error("connection terminated");
+    await expect(admittedInTime(Promise.reject(outage))).rejects.toBe(outage);
   });
 
   it("commits a denial and returns the connection", async () => {

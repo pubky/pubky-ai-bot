@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { executeConversationalPlan, executeTrendingFallback } from "./plan-executor.js";
-import { ScoutCallBudgetError, ScoutCallMeter } from "@pubky/bot-kit/scout/budget";
+import { AdmissionDeadlineError, ScoutCallBudgetError, ScoutCallMeter } from "@pubky/bot-kit/scout/budget";
 import type { RemoteKnowledgePayload } from "@pubky/bot-kit/knowledge/remote-client";
 import { ScoutToolError } from "@pubky/bot-kit/scout/client";
 import { renderExecutionWindow } from "./execution-scope.js";
@@ -250,6 +250,69 @@ describe("typed plan executor", () => {
     expect(result.kind).toBe("cypher");
     expect(result.failureCode).toBe("COMPOSER_DISABLED");
     expect(result.message).toBe("I couldn't make a safe read-only query for that request. I did not run it.");
+  });
+
+  it("hands every budget the time the ask has left", async () => {
+    const remainingMs = () => 1_234;
+    const allow = vi.fn<(owner: string, left?: () => number) => Promise<boolean>>(async () => false);
+    const search = vi.fn<(query: string, k?: number, left?: () => number) => Promise<unknown>>(async () => ({
+      error: "WEB_BUDGET",
+    }));
+    const run = (plan: Record<string, unknown>) =>
+      executeConversationalPlan({
+        owner: firstUser,
+        nowMs: scope.window.until_ms,
+        meter: meter(),
+        composedCypherEnabled: true,
+        composedQueryBudget: { allow },
+        knowledgeBudget: { allow },
+        knowledge: { search: vi.fn<() => never>() } as never,
+        webSearch: { search },
+        remainingMs,
+        tools: {},
+        plan,
+      });
+    const query = "MATCH (u:User {id:$owner}) RETURN u.id LIMIT 1";
+    expect(await run({ kind: "cypher", query, params: {}, rationale: "test", scope })).toMatchObject({
+      failureCode: "COMPOSER_COST",
+    });
+    expect(await run({ kind: "knowledge", query: "what is pubky" })).toMatchObject({ failureCode: "KNOWLEDGE_BUDGET" });
+    expect(await run({ kind: "web", query: "bitcoin news" })).toMatchObject({ failureCode: "WEB_BUDGET" });
+    expect(allow.mock.calls).toEqual([
+      [firstUser, remainingMs],
+      [firstUser, remainingMs],
+    ]);
+    expect(search).toHaveBeenCalledExactlyOnceWith("bitcoin news", 5, remainingMs);
+  });
+
+  it("reports an upstream failure when the time runs out during admission", async () => {
+    // Not "too broad" and not "sources unavailable": the ask itself is over.
+    const late = async (): Promise<never> => {
+      throw new AdmissionDeadlineError();
+    };
+    const run = (plan: Record<string, unknown>) =>
+      executeConversationalPlan({
+        owner: firstUser,
+        nowMs: scope.window.until_ms,
+        meter: meter(),
+        composedCypherEnabled: true,
+        composedQueryBudget: { allow: late },
+        knowledgeBudget: { allow: late },
+        knowledge: { search: vi.fn<() => never>() } as never,
+        webSearch: { search: late },
+        tools: {},
+        plan,
+      });
+    const query = "MATCH (u:User {id:$owner}) RETURN u.id LIMIT 1";
+    for (const plan of [
+      { kind: "cypher", query, params: {}, rationale: "test", scope },
+      { kind: "knowledge", query: "what is pubky" },
+      { kind: "web", query: "bitcoin news" },
+    ]) {
+      const failed = await run(plan);
+      expect(failed, plan.kind).toMatchObject({ complete: false, results: [], failureCode: "upstream_error" });
+      expect(failed.message, plan.kind).toBeUndefined();
+    }
   });
 
   it("separates a spent composed budget from a budget that could not be read", async () => {

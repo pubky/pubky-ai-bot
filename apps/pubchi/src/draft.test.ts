@@ -1,21 +1,46 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { setTimeout as sleep } from "node:timers/promises";
+import pg from "pg";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { completionJson, startFakeOpenAI, type FakeOpenAIHandler } from "../../../tests/fake-openai.js";
 import { C6_LONG_CONTENT_MAX, PHASE0_BRAIN, PHASE0_BUDGETS, PubchiAnswerV1Schema } from "@pubky/pubchi-schemas";
 import { log } from "@pubky/bot-kit/log";
+import { postgresC5ScoutBudget } from "@pubky/bot-kit/scout/budget";
 import { runAsk } from "./ask.js";
 import { createPubchiDeploymentBrain } from "./brain-fallback.js";
 import { createPubchiBrainServe } from "./brain-serve.js";
 import { remainingAskWallMs } from "./deadline.js";
 import { isDraftPostQuestion, c6BrainDeadlineMs, runDraftPost } from "./draft.js";
+import { C5_SCOUT_BUDGET, ownerBudgetKey } from "./env.js";
+import { postgresPubchiKnowledgeBudget } from "./knowledge-budget.js";
 import { createLoggedPubchiWebSearch } from "./process.js";
 import type { C5Nexus, C5Scout } from "./tags.js";
 import { countingBrain, dummyNlqOpts, testTenant, TEST_BOT, TEST_FAKE, TEST_NOW, TEST_OWNER } from "./test-helpers.js";
-import { memoryPubchiWebBudget, type PubchiWebSearchOptions } from "./web-search.js";
+import {
+  memoryPubchiWebBudget,
+  postgresPubchiWebBudget,
+  PUBCHI_WEB_BUDGET_TOOL,
+  PUBCHI_WEB_GLOBAL_LOCK_KEY,
+  type PubchiWebSearchOptions,
+} from "./web-search.js";
 
 type AskOptions = Required<Parameters<typeof runAsk>[0]>;
+const KIMI_WEB_CONFIG: PubchiWebSearchOptions["providerConfig"] = {
+  webProvider: "kimi",
+  webEnabled: true,
+  modelBaseUrl: "https://api.moonshot.ai/v1",
+  modelApiKey: "test-key",
+  webTimeoutMs: 7_500,
+  webPerMentionCap: 1,
+  webDailyCeiling: 500,
+  webAllowedAuthorities: new Set(["S", "A", "B"]),
+  webFetchMaxChars: 12_000,
+  webPriceBasicUsd: 0.002,
+  webPriceProUsd: 0.003,
+  webPriceFetchUsd: 0.002,
+};
 type KimiProvider = NonNullable<Required<PubchiWebSearchOptions>["providers"]["kimi"]>;
 
 const MNEMONIC = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -359,6 +384,91 @@ describe("C6 draft post planner", () => {
       expect(allow).not.toHaveBeenCalled();
       expect(search).not.toHaveBeenCalled();
       expect(call.brainState.calls).toBe(0);
+    });
+  });
+
+  describe("while another request holds the budget lock", () => {
+    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
+    afterAll(async () => {
+      await pool.end();
+    });
+
+    // The lock outlasts the wall by far, and the wall is far below the fixed 2 s lock timeout.
+    const WALL_MS = 100;
+    const HELD_MS = 1_200;
+    const read = async () => ({});
+    const ownerKey = ownerBudgetKey(TEST_OWNER);
+    const scoutKey = C5_SCOUT_BUDGET.ownerKey(TEST_OWNER);
+    const budgets = {
+      Scout: {
+        key: scoutKey,
+        lock: [C5_SCOUT_BUDGET.tool, scoutKey],
+        input: () => ({
+          scout: { get_identity_summary: { execute: read }, scout_get_thread: { execute: read } } as never,
+          scoutBudget: postgresC5ScoutBudget(pool, C5_SCOUT_BUDGET),
+        }),
+      },
+      knowledge: {
+        key: ownerKey,
+        lock: ["knowledge_search", ownerKey],
+        input: () => ({
+          knowledge: { search: async () => ({ chunks: [], truncated: false }) } as never,
+          knowledgeBudget: postgresPubchiKnowledgeBudget(pool),
+        }),
+      },
+      web: {
+        key: ownerKey,
+        lock: [PUBCHI_WEB_BUDGET_TOOL, PUBCHI_WEB_GLOBAL_LOCK_KEY],
+        input: () => ({
+          webSearch: createLoggedPubchiWebSearch({
+            providerConfig: KIMI_WEB_CONFIG,
+            owner: TEST_OWNER,
+            budget: postgresPubchiWebBudget(pool),
+            providers: { kimi: async () => ({ sources: [] }) },
+          }),
+        }),
+      },
+    };
+
+    it.each(Object.entries(budgets))("ends at the wall and never charges the %s slot", async (_name, budget) => {
+      const lock = "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))";
+      const charged = async () =>
+        (await pool.query("SELECT id FROM scout_queries WHERE mention_key = $1", [budget.key])).rows.length;
+      const holder = await pool.connect();
+      try {
+        expect(await charged()).toBe(0);
+        await holder.query("BEGIN");
+        await holder.query(lock, budget.lock);
+        const released = sleep(HELD_MS).then(() => holder.query("COMMIT"));
+        const call = opts("draft a post about bitcoin");
+        Object.assign(call.tenant.budgets, { per_tenant_web_calls: 1 });
+        const started = performance.now();
+        const deadline = started + WALL_MS;
+        await runDraftPost({
+          tenant: call.tenant,
+          question: "draft a post about bitcoin",
+          now: TEST_NOW,
+          runId: "c6-contended",
+          brain: call.brain,
+          reader: call.reader,
+          remainingMs: () => Math.max(0, deadline - performance.now()),
+          ...budget.input(),
+        });
+        // The outcome is not asserted: the lock can time out a millisecond early and leave the brain time to answer.
+        const elapsed = performance.now() - started;
+        expect(elapsed).toBeGreaterThan(WALL_MS / 2);
+        expect(elapsed).toBeLessThan(HELD_MS - 200);
+        await released;
+        // Queue behind any reservation still waiting, so that one committed late would show in the ledger.
+        await holder.query("BEGIN");
+        await holder.query(lock, budget.lock);
+        await holder.query("COMMIT");
+        expect(await charged()).toBe(0);
+      } finally {
+        await holder.query("ROLLBACK").catch(() => undefined);
+        holder.release();
+        await pool.query("DELETE FROM scout_queries WHERE mention_key = $1", [budget.key]);
+      }
     });
   });
 
@@ -757,20 +867,7 @@ describe("C6 draft post planner", () => {
       cost_usd: 0.002,
     }));
     const webSearch = createLoggedPubchiWebSearch({
-      providerConfig: {
-        webProvider: "kimi",
-        webEnabled: true,
-        modelBaseUrl: "https://api.moonshot.ai/v1",
-        modelApiKey: "test-key",
-        webTimeoutMs: 7_500,
-        webPerMentionCap: 1,
-        webDailyCeiling: 500,
-        webAllowedAuthorities: new Set(["S", "A", "B"]),
-        webFetchMaxChars: 12_000,
-        webPriceBasicUsd: 0.002,
-        webPriceProUsd: 0.003,
-        webPriceFetchUsd: 0.002,
-      },
+      providerConfig: KIMI_WEB_CONFIG,
       owner: TEST_OWNER,
       budget,
       providers: { kimi: provider },

@@ -10,12 +10,33 @@ export interface BudgetGate {
   reason?: string;
 }
 
+/** Time the request behind a reservation has left. Read again at every step, so it must be live. */
+export type RemainingMs = () => number;
+
+/** The request ran out of time while it waited for admission. Not a denial: the cap may still have room. */
+export class AdmissionDeadlineError extends Error {
+  constructor() {
+    super("request deadline passed before admission");
+    this.name = "AdmissionDeadlineError";
+  }
+}
+
+/** For a read the caller can do without: too late counts as not admitted. */
+export async function admittedInTime(admission: Promise<boolean>): Promise<boolean> {
+  try {
+    return await admission;
+  } catch (error) {
+    if (error instanceof AdmissionDeadlineError) return false;
+    throw error;
+  }
+}
+
 export type ComposedQueryBudget = {
-  allow(owner: string): Promise<boolean>;
+  allow(owner: string, remainingMs?: RemainingMs): Promise<boolean>;
 };
 
 export type C5ScoutBudget = {
-  reserve(owner: string, queries: number, now?: Date): Promise<boolean>;
+  reserve(owner: string, queries: number, now?: Date, remainingMs?: RemainingMs): Promise<boolean>;
 };
 
 type OwnerBudgetOptions = {
@@ -45,7 +66,7 @@ export function postgresC5ScoutBudget(
   opts: OwnerBudgetOptions & { tool: string },
 ): C5ScoutBudget {
   return {
-    async reserve(owner, queries) {
+    async reserve(owner, queries, _now, remainingMs) {
       if (!Number.isInteger(queries) || queries < 1) return false;
       const key = opts.ownerKey(owner);
       const reserve = async (db: Pick<pg.Pool, "query">) => {
@@ -67,7 +88,7 @@ export function postgresC5ScoutBudget(
         return true;
       };
       // A query-only pool cannot hold a transaction, so it reserves unlocked.
-      return pool.connect ? withScoutBudgetLock(pool, opts.tool, key, reserve) : reserve(pool);
+      return pool.connect ? withScoutBudgetLock(pool, opts.tool, key, reserve, remainingMs) : reserve(pool);
     },
   };
 }
@@ -118,27 +139,78 @@ export type ScoutBudgetPool = Pick<pg.Pool, "query"> & Partial<Pick<pg.Pool, "co
  * queue pool connections behind it. `reserveScoutCall` waits without a bound.
  */
 export const SCOUT_BUDGET_LOCK_TIMEOUT = "2s";
+const SCOUT_BUDGET_LOCK_TIMEOUT_MS = 2_000;
 const LOCK_NOT_AVAILABLE = "55P03";
+
+/** The shorter of the fixed timeout and the time left. PostgreSQL reads 0 as no timeout, so never below 1 ms. */
+function lockTimeout(remainingMs: RemainingMs | undefined): string {
+  const left = remainingMs ? Math.floor(remainingMs()) : SCOUT_BUDGET_LOCK_TIMEOUT_MS;
+  return left >= SCOUT_BUDGET_LOCK_TIMEOUT_MS ? SCOUT_BUDGET_LOCK_TIMEOUT : `${Math.max(1, left)}ms`;
+}
+
+function hasTransactions(pool: ScoutBudgetPool): pool is Required<ScoutBudgetPool> {
+  return pool.connect !== undefined;
+}
+
+/** Checks out a connection, or returns null once the time is up. */
+async function connectWithin(
+  pool: Required<ScoutBudgetPool>,
+  remainingMs: RemainingMs | undefined,
+): Promise<pg.PoolClient | null> {
+  const pending = pool.connect();
+  if (!remainingMs) return pending;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), remainingMs());
+  });
+  try {
+    const client = await Promise.race([pending, expired]);
+    // A checkout cannot be cancelled, so hand a late connection straight back.
+    if (!client) {
+      pending.then(
+        (late) => late.release(),
+        () => undefined,
+      );
+    }
+    return client;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Serialize reservations that share a ceiling on one checked-out connection.
  * A lock that stays contended past the timeout is a denial, not an error.
+ *
+ * `remainingMs` bounds the wait for the connection and for the lock by the
+ * caller's deadline. A request that expires on the way is rolled back, so it is
+ * not charged for reads it can no longer make, and ends in an
+ * `AdmissionDeadlineError`. Racing the returned promise instead would let the
+ * reservation commit later.
  */
 export async function withScoutBudgetLock(
   pool: ScoutBudgetPool,
   tool: string,
   scope: string,
   reserve: (client: pg.PoolClient) => Promise<boolean>,
+  remainingMs?: RemainingMs,
 ): Promise<boolean> {
-  if (!pool.connect) return false;
-  const client = await pool.connect();
+  const expired = () => remainingMs !== undefined && remainingMs() < 1;
+  if (!hasTransactions(pool)) return false;
+  if (expired()) throw new AdmissionDeadlineError();
+  const client = await connectWithin(pool, remainingMs);
+  if (!client) throw new AdmissionDeadlineError();
+  let lockWait = SCOUT_BUDGET_LOCK_TIMEOUT;
   let discard = false;
   try {
     // The count must see the preceding holder's commit, even after a lock wait.
     await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
-    await client.query(`SET LOCAL lock_timeout = '${SCOUT_BUDGET_LOCK_TIMEOUT}'`);
+    lockWait = lockTimeout(remainingMs);
+    await client.query(`SET LOCAL lock_timeout = '${lockWait}'`);
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))", [tool, scope]);
+    if (expired()) throw new AdmissionDeadlineError();
     const allowed = await reserve(client);
+    if (expired()) throw new AdmissionDeadlineError();
     await client.query("COMMIT");
     return allowed;
   } catch (error) {
@@ -147,8 +219,10 @@ export async function withScoutBudgetLock(
     } catch {
       discard = true;
     }
-    if ((error as { code?: unknown } | null)?.code === LOCK_NOT_AVAILABLE) return false;
-    throw error;
+    if ((error as { code?: unknown } | null)?.code !== LOCK_NOT_AVAILABLE) throw error;
+    // A shortened wait ended with the request. The full wait is a contended lock.
+    if (lockWait !== SCOUT_BUDGET_LOCK_TIMEOUT) throw new AdmissionDeadlineError();
+    return false;
   } finally {
     client.release(discard);
   }
@@ -157,10 +231,10 @@ export async function withScoutBudgetLock(
 export function postgresComposedQueryBudget(pool: ScoutBudgetPool, opts: ComposedBudgetOptions): ComposedQueryBudget {
   const { ownerDailyCap, globalDailyCap } = opts;
   return {
-    async allow(owner) {
+    async allow(owner, remainingMs) {
       const key = opts.ownerKey(owner);
       // Every owner competes for the same global slots.
-      return withScoutBudgetLock(pool, COMPOSED_TOOL, "global", async (client) => {
+      const reserve = async (client: pg.PoolClient) => {
         // The admission row is the slot. ScoutClient records the execution under
         // the same tool and key, so counting `ok` rows would charge a success twice.
         const reserved = await client.query(
@@ -174,7 +248,8 @@ export function postgresComposedQueryBudget(pool: ScoutBudgetPool, opts: Compose
           [COMPOSED_TOOL, "budget-reservation", key, ownerDailyCap, globalDailyCap],
         );
         return reserved.rowCount === 1;
-      });
+      };
+      return withScoutBudgetLock(pool, COMPOSED_TOOL, "global", reserve, remainingMs);
     },
   };
 }

@@ -18,6 +18,7 @@ import { estimateBrainTokens, generationTokens } from "@pubky/bot-kit/brain/usag
 import { canonicalNexusPostUri, type Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { evaluateC5Candidate, taintField, type TaintedField } from "./tags-policy.js";
 import { log } from "@pubky/bot-kit/log";
+import { admittedInTime, type C5ScoutBudget } from "@pubky/bot-kit/scout/budget";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
 
 const C5_PHRASE = /^(?:suggest|recommend)(?: up to \d+)? tags? for this (post|user)[?!.]*$/i;
@@ -189,7 +190,7 @@ export async function runTagSuggestions(input: {
   readPublicTargetSnapshot: NonNullable<PublicHomeserverReader["readPublicTargetSnapshot"]>;
   scout?: C5Scout;
   brain?: Brain;
-  scoutBudget?: { reserve(owner: string, queries: number, now?: Date): Promise<boolean> };
+  scoutBudget?: C5ScoutBudget;
   signer?: string;
   now: number;
   runId: string;
@@ -248,10 +249,13 @@ export async function runTagSuggestions(input: {
   const scoutAllowed =
     scoutAvailable &&
     scoutBudget !== undefined &&
-    (await scoutBudget.reserve(
-      input.tenant.owner,
-      scoutQueries,
-      new Date(input.now > 100_000_000_000 ? input.now : input.now * 1000),
+    (await admittedInTime(
+      scoutBudget.reserve(
+        input.tenant.owner,
+        scoutQueries,
+        new Date(input.now > 100_000_000_000 ? input.now : input.now * 1000),
+        remainingWall,
+      ),
     ));
   const seed = baseTags.find((tag) => !tag.tainted)?.value;
   const optional: Array<{ source: string; request: Promise<unknown> }> = [

@@ -1,8 +1,14 @@
+import type pg from "pg";
 import { ownerBudgetKey } from "./env.js";
-import { type ScoutBudgetPool, UTC_DAY_START_SQL, withScoutBudgetLock } from "@pubky/bot-kit/scout/budget";
+import {
+  type RemainingMs,
+  type ScoutBudgetPool,
+  UTC_DAY_START_SQL,
+  withScoutBudgetLock,
+} from "@pubky/bot-kit/scout/budget";
 
 export type PubchiKnowledgeBudget = {
-  allow(owner: string): Promise<boolean>;
+  allow(owner: string, remainingMs?: RemainingMs): Promise<boolean>;
 };
 
 export function memoryPubchiKnowledgeBudget(
@@ -32,9 +38,9 @@ export function postgresPubchiKnowledgeBudget(
 ): PubchiKnowledgeBudget {
   const cap = opts.ownerDailyCap ?? 40;
   return {
-    async allow(owner) {
+    async allow(owner, remainingMs) {
       const key = ownerBudgetKey(owner);
-      return withScoutBudgetLock(pool, KNOWLEDGE_TOOL, key, async (client) => {
+      const reserve = async (client: pg.PoolClient) => {
         const reserved = await client.query(
           `INSERT INTO scout_queries (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
            SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
@@ -44,7 +50,8 @@ export function postgresPubchiKnowledgeBudget(
           [KNOWLEDGE_TOOL, "budget-reservation", key, cap],
         );
         return reserved.rowCount === 1;
-      });
+      };
+      return withScoutBudgetLock(pool, KNOWLEDGE_TOOL, key, reserve, remainingMs);
     },
   };
 }

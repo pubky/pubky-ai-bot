@@ -24,6 +24,8 @@ import { canonicalNexusPostUri } from "@pubky/bot-kit/nexus/nexus";
 import { log } from "@pubky/bot-kit/log";
 import type { ServiceErrorCode } from "./codes.js";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
+import { admittedInTime, type C5ScoutBudget, type RemainingMs } from "@pubky/bot-kit/scout/budget";
+import type { PubchiKnowledgeBudget } from "./knowledge-budget.js";
 import { screenAskUntrusted } from "./screen.js";
 import type { C5Scout } from "./tags.js";
 
@@ -314,8 +316,8 @@ async function optionalCitations(input: {
   topic: string;
   tenant: TenantV1;
   knowledge?: RemoteKnowledgeClient;
-  knowledgeBudget?: { allow(owner: string): Promise<boolean> };
-  webSearch?: { search(query: string, k?: number): Promise<unknown> };
+  knowledgeBudget?: PubchiKnowledgeBudget;
+  webSearch?: { search(query: string, k?: number, remainingMs?: RemainingMs): Promise<unknown> };
   remainingMs: () => number;
 }): Promise<{ citations: PubchiCitation[]; tools: string[]; truncated: boolean; allowedUrls: Set<string> }> {
   const citations: PubchiCitation[] = [];
@@ -325,7 +327,7 @@ async function optionalCitations(input: {
   if (input.knowledge && input.knowledgeBudget) {
     try {
       // A spent wall fails the read before it starts, so it must not charge a slot.
-      const allowed = input.remainingMs() >= 1 && (await input.knowledgeBudget.allow(input.owner));
+      const allowed = input.remainingMs() >= 1 && (await input.knowledgeBudget.allow(input.owner, input.remainingMs));
       if (allowed) {
         tools.push("knowledge");
         const knowledge = input.knowledge;
@@ -354,7 +356,7 @@ async function optionalCitations(input: {
       tools.push("web");
       const webSearch = input.webSearch;
       const payload = await withDeadline(input.remainingMs(), () =>
-        webSearch.search(screenText(input.topic, "c6_web_query"), 3),
+        webSearch.search(screenText(input.topic, "c6_web_query"), 3, input.remainingMs),
       );
       const results =
         payload &&
@@ -389,11 +391,11 @@ export async function runDraftPost(input: {
   runId: string;
   brain?: Brain;
   knowledge?: RemoteKnowledgeClient;
-  knowledgeBudget?: { allow(owner: string): Promise<boolean> };
-  webSearch?: { search(query: string, k?: number): Promise<unknown> };
+  knowledgeBudget?: PubchiKnowledgeBudget;
+  webSearch?: { search(query: string, k?: number, remainingMs?: RemainingMs): Promise<unknown> };
   reader?: PublicHomeserverReader;
   scout?: C5Scout;
-  scoutBudget?: { reserve(owner: string, queries: number, now?: Date): Promise<boolean> };
+  scoutBudget?: C5ScoutBudget;
   signer?: string;
   remainingMs?: () => number;
 }): Promise<DraftAskOutcome> {
@@ -421,7 +423,7 @@ export async function runDraftPost(input: {
     Boolean(input.scout) &&
     input.scoutBudget !== undefined &&
     remainingWall() >= 1 &&
-    (await input.scoutBudget.reserve(input.tenant.owner, scoutQueries, nowDate));
+    (await admittedInTime(input.scoutBudget.reserve(input.tenant.owner, scoutQueries, nowDate, remainingWall)));
   if (scoutAllowed && input.scout) {
     try {
       const scout = input.scout;
