@@ -4,11 +4,13 @@
  * and every use of a reference. The words of a dropped link stay.
  */
 
-import type { Nodes } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { visit } from "unist-util-visit";
+
+type Tree = ReturnType<typeof fromMarkdown>;
+type Nodes = Tree | Tree["children"][number];
 
 interface CitationLink {
   start: number;
