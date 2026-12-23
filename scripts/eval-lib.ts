@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -349,13 +350,14 @@ export function questionsDir(env: NodeJS.ProcessEnv = process.env): string {
   return path.resolve(repoRoot(), env.JEB_EVAL_QUESTIONS_DIR?.trim() || path.join("eval", "questions"));
 }
 
-/** Results of the main set go to `eval/out`, those of another set to a folder named after its path. */
+/** Results of the main set go to `eval/out`, of the held-out set to `eval/out/holdout`, of others to a folder of their own. */
 export function evalOutDir(env: NodeJS.ProcessEnv = process.env): string {
   const out = path.join(repoRoot(), "eval", "out");
-  const dir = questionsDir(env);
-  if (dir === questionsDir({})) return out;
-  const parts = path.relative(path.join(repoRoot(), "eval"), dir).split(path.sep);
-  return path.join(out, parts.filter((part) => part !== "..").join("-"));
+  const set = path.relative(repoRoot(), questionsDir(env)).split(path.sep).join("/");
+  if (set === "eval/questions") return out;
+  if (set === "eval/holdout") return path.join(out, "holdout");
+  // The digest of the whole path, because `a/set` and `a-set` must not replace each other's results.
+  return path.join(out, `${path.basename(set)}-${createHash("sha256").update(set).digest("hex").slice(0, 12)}`);
 }
 
 export function evalDatabaseUrl(): string {

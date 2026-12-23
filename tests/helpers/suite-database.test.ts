@@ -332,7 +332,13 @@ describe("databases of parallel workers", () => {
         (await admin.query("SELECT oid FROM pg_database WHERE datname = $1", [databaseName(suiteDatabaseUrl(second))]))
           .rows;
       const before = await oid();
-      for (const key of ["JEB_DB_URL_REASON", "JEB_DB_URL_INGEST", "JEB_DB_URL_PUBLISH", "JEB_DATABASE_URL"]) {
+      for (const key of [
+        "JEB_DB_URL_REASON",
+        "JEB_DB_URL_INGEST",
+        "JEB_DB_URL_PUBLISH",
+        "JEB_DATABASE_URL",
+        "JEB_KNOWLEDGE_TEST_DATABASE_URL",
+      ]) {
         const collision = { ...second, [key]: suiteDatabaseUrl(second) };
         await expect(resetWorkerDatabase(collision), key).rejects.toThrow(/refusing to reset/);
       }

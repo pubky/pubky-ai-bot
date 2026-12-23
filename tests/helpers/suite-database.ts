@@ -63,6 +63,7 @@ function reservedDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
     "JEB_EVAL_DATABASE_URL",
     "JEB_SUITE_DATABASE_URL",
     "JEB_DATABASE_URL",
+    "KNOWLEDGE_DATABASE_URL",
     "PUBCHI_RUNTIME_DATABASE_URL",
     "PUBCHI_MIGRATOR_DATABASE_URL",
   ]) {
@@ -320,7 +321,10 @@ export async function resetWorkerDatabase(env: NodeJS.ProcessEnv = process.env):
   const url = suiteDatabaseUrl(env);
   if (!workerSuffix(env)) throw new Error("only a test worker may reset its database");
   // DATABASE_URL already names this worker's copy here. Every other configured or recorded name is off limits.
-  if (protectedDatabaseNames({ ...env, DATABASE_URL: undefined }).has(databaseName(url))) {
+  const taken = protectedDatabaseNames({ ...env, DATABASE_URL: undefined });
+  const knowledge = env[KNOWLEDGE_URL_KEY]?.trim();
+  if (knowledge) taken.add(databaseName(knowledge));
+  if (taken.has(databaseName(url))) {
     throw new Error(`refusing to reset ${databaseName(url)}, which is configured as another database`);
   }
   await withAdmin(url, async (admin) => {

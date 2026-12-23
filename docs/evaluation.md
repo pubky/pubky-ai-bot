@@ -170,7 +170,7 @@ For items with `status_label: historical`, the runner reports how often the top 
 
 `eval/holdout` has 40 questions that Jeb was never tuned on: 18 adapted from public posts, 10 on documentation the main set does not cover and 12 hard cases, such as false premises. Seven have no published answer. Two checkers answered them from the corpus before they saw the expected answers.
 
-Run them with `JEB_EVAL_QUESTIONS_DIR=eval/holdout`, which `eval:answers` and `eval:retrieval` both read. Results go to `eval/out/holdout`, apart from those of the main set. A new run replaces the earlier files there.
+Run them with `JEB_EVAL_QUESTIONS_DIR=eval/holdout`, which `eval:answers` and `eval:retrieval` both read. Results go to `eval/out/holdout`, apart from those of the main set. Any other set gets a folder of its own, `eval/out/<name>-<digest>`. A new run replaces the earlier files there.
 
 The runner answers without a bot account or a database for reservations, so images stay off and no question may ask about them.
 
