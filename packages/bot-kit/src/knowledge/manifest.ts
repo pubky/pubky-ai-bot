@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import { CONFIDENTIALITY, SOURCE_KINDS, SOURCE_STATUSES, type Manifest, type SourceEntry } from "./types.js";
+import { carriesCredentials } from "./url-credentials.js";
 
 function parseEnabled(v: unknown, index: number): boolean {
   if (v === undefined || v === null) return true;
@@ -18,6 +19,28 @@ function asStringArray(v: unknown, field: string): string[] {
 }
 
 /**
+ * Why a source that will be read cannot be used, or null when it can. A source
+ * that is disabled or not public is never read, stored or quoted, so nothing
+ * is wrong with it: revoking one whose URL leaked a token has to work.
+ */
+export function sourceProblem(entry: SourceEntry): string | null {
+  if (entry.enabled === false || entry.confidentiality !== "public") return null;
+  const problem = httpLocationProblem(entry.kind, entry.location);
+  if (problem) return `location ${problem}`;
+  for (const field of ["cite_base", "nexus"] as const) {
+    try {
+      // The base only makes a relative path readable. An absolute URL ignores it.
+      if (entry[field] && carriesCredentials(new URL(entry[field], "https://relative.invalid/"))) {
+        return `${field} must not carry credentials`;
+      }
+    } catch {
+      return `${field} must be a valid URL`;
+    }
+  }
+  return null;
+}
+
+/**
  * Why an `http` or `http-site` location cannot be used, or null when it can.
  * Checked before the location is stored, fetched or logged. The reason never
  * quotes it, because a malformed URL can carry a password too.
@@ -31,7 +54,7 @@ export function httpLocationProblem(kind: string, location: string): string | nu
     // Not rethrown or kept as a cause: Node puts the whole input on this error.
     return "must be a valid http or https URL";
   }
-  if (url.username || url.password) return "must not carry credentials";
+  if (carriesCredentials(url)) return "must not carry credentials";
   return url.protocol === "http:" || url.protocol === "https:" ? null : "must be a valid http or https URL";
 }
 
@@ -54,8 +77,6 @@ function parseEntry(raw: unknown, index: number): SourceEntry {
     throw new Error(`sources[${index}].kind invalid`);
   }
   if (typeof location !== "string" || !location) throw new Error(`sources[${index}].location required`);
-  const locationProblem = httpLocationProblem(kind, location);
-  if (locationProblem) throw new Error(`sources[${index}].location ${locationProblem}`);
   if (typeof status !== "string" || !SOURCE_STATUSES.includes(status as never)) {
     throw new Error(`sources[${index}].status invalid`);
   }
@@ -64,7 +85,7 @@ function parseEntry(raw: unknown, index: number): SourceEntry {
     throw new Error(`sources[${index}].confidentiality invalid`);
   }
   if (typeof owner !== "string" || !owner) throw new Error(`sources[${index}].owner required`);
-  return {
+  const entry: SourceEntry = {
     id,
     product,
     component,
@@ -84,12 +105,19 @@ function parseEntry(raw: unknown, index: number): SourceEntry {
     allow_paths:
       o.allow_paths === undefined ? undefined : asStringArray(o.allow_paths, `sources[${index}].allow_paths`),
   };
+  const problem = sourceProblem(entry);
+  if (problem) throw new Error(`sources[${index}].${problem}`);
+  return entry;
 }
 
-/** YAML errors quote the line they stopped at, which can be a location with a password. Report the position only. */
+/**
+ * YAML errors and warnings quote the line they are about, which can be a
+ * location with a password. Report the position of an error only, and keep the
+ * parser from printing warnings itself.
+ */
 function parseManifestYaml(yamlText: string): unknown {
   try {
-    return parseYaml(yamlText);
+    return parseYaml(yamlText, { logLevel: "error" });
   } catch (error) {
     const at = error instanceof YAMLParseError ? error.linePos?.[0] : undefined;
     throw new Error(`manifest is not valid YAML${at ? ` at line ${at.line}, column ${at.col}` : ""}`);

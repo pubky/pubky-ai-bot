@@ -34,7 +34,7 @@ path rules only, because its text is unknown.
 | --- | --- | --- |
 | `http-site` | After a crawl in which every page gave a final answer: pages that return 404 or 410, redirect to another host, are not HTML, have no text, exceed 2 MiB, are no longer linked, or fall outside `allow_paths`, robots.txt or `max_pages` | Every indexed page of the source, if any page fails in another way (5xx, 403, 429, timeout, network error, a redirect without a target or in a loop), robots.txt cannot be read (5xx, timeout, network error), or the start page yields no document. A failed page can be the only link to other pages |
 | `pubky-collection` | Items that left the collection, are past the item cap, or that Nexus answers with a final error | Items whose read fails with 5xx, 408, 429, a timeout or a network error |
-| `http` | Nothing. Any 4xx other than 408 and 429, a redirect, a location that is not a valid http or https URL or carries credentials, a rejected content type or a body over 2 MiB stops the run with status 1 before later sources | The indexed copy, if the read fails with 5xx, 408, 429, a timeout or a network error |
+| `http` | Nothing. Any 4xx other than 408 and 429, a redirect, a location that is not a valid http or https URL or [carries credentials](#credentials-in-source-urls), a rejected content type or a body over 2 MiB stops the run with status 1 before later sources | The indexed copy, if the read fails with 5xx, 408, 429, a timeout or a network error |
 | `git`, `local` | Files absent from a listing that still matches at least one file | Every indexed file whose path the rules still allow, if the listing matches nothing. If a directory cannot be read, only the files indexed below it |
 
 To retire a whole source, set `enabled: false`.
@@ -43,6 +43,20 @@ The report counts removed documents in `ingest.deleted` and unread content in
 `ingest.unavailable`. A run with unavailable content prints the report, logs
 each unavailable page or item, and exits with status 2. Run it again once the
 source recovers. A run that fails exits with status 1.
+
+### Credentials in source URLs
+
+A URL carries credentials when it has a user name, a password or a parameter
+that holds a secret, such as `access_token`, `api_key` or `X-Amz-Signature`.
+The names are in `url-credentials.ts`. Such a URL is refused as an `http` or
+`http-site` location, a `cite_base` or a `nexus` address. A crawl does not
+follow links or redirects to one. Logs, errors and `knowledge_refusals` never
+quote it.
+
+A source that is disabled or not public is not checked, so one whose URL leaked
+a token can still be revoked. Its refusal is recorded under the source id. After
+removing a token from a `cite_base`, run the source with `--full` to clear it
+from the chunk metadata too.
 
 ### Retrying an interrupted import
 

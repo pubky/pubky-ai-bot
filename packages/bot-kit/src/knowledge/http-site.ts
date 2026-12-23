@@ -5,6 +5,7 @@ import { extractHref, htmlToText } from "./html.js";
 import { parseRobotsTxt, pathAllowedByRobots, type RobotsRules } from "./robots.js";
 import { httpLocationProblem } from "./manifest.js";
 import type { SourceEntry } from "./types.js";
+import { carriesCredentials } from "./url-credentials.js";
 
 export const HTTP_SITE_TIMEOUT_MS = 30_000;
 export const HTTP_SITE_MAX_BYTES = 2 * 1024 * 1024;
@@ -105,13 +106,11 @@ async function fetchBounded(
     } catch {
       throw new BrokenRedirectError(`http-site redirect with an invalid location ${url.href}`);
     }
-    // fetch refuses userinfo, and its error would carry it into the logs.
-    if (next.username || next.password)
-      throw new BrokenRedirectError(`http-site redirect with credentials ${url.href}`);
-    if (opts.anyHost && sameSite(next, origin)) return fetchBounded(next, origin, opts, hop + 1);
-    if (!sameHost(next, origin)) {
-      throw new CrossHostRedirectError(`http-site cross-host redirect refused ${next.href}`);
+    // Neither message quotes the target, which can be a signed URL.
+    if (!sameHost(next, origin) && !(opts.anyHost && sameSite(next, origin))) {
+      throw new CrossHostRedirectError(`http-site redirect to another host refused ${url.href}`);
     }
+    if (carriesCredentials(next)) throw new BrokenRedirectError(`http-site redirect with credentials ${url.href}`);
     return fetchBounded(next, origin, opts, hop + 1);
   }
   if (!res.ok) throw new HttpStatusError(res.status, url);
@@ -233,8 +232,8 @@ export async function crawlHttpSite(
     });
     for (const href of extractHref(fetched.text, fetched.url)) {
       href.hash = "";
-      // fetch refuses userinfo, so such a link could never be read.
-      if (href.username || href.password) continue;
+      // Such a link would be logged when it fails and cited when it works.
+      if (carriesCredentials(href)) continue;
       if (!sameHost(href, origin)) continue;
       const p = canonicalPath(href);
       if (!allowPath(p, allow)) continue;

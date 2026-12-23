@@ -63,16 +63,22 @@ export function selectedByGlobs(relPath: string, include: string[], exclude: str
 }
 
 /**
- * Whether the globs could select a file somewhere below `relDir`. Reads only
- * the literal start of each include pattern, so it can say yes too often.
+ * Whether the globs could select a file somewhere below `relDir`. Compares the
+ * directory with the leading segments of each include pattern, using the same
+ * matching as `selectedByGlobs`. From a `**` on, anything can match.
  */
 export function maySelectBelow(relDir: string, include: string[], exclude: string[]): boolean {
-  if (relDir === "") return true;
-  const dir = `${relDir.replaceAll("\\", "/").toLowerCase()}/`;
+  const dir = relDir.replaceAll("\\", "/");
+  if (dir === "") return true;
   // A pattern that ends in `**` covers everything below a directory it matches.
-  if (exclude.some((p) => p.endsWith("**") && globToRegExp(p).test(dir))) return false;
+  if (exclude.some((p) => p.endsWith("**") && globToRegExp(p).test(`${dir}/`))) return false;
+  const depth = dir.split("/").length;
   return include.some((p) => {
-    const start = (p.replaceAll("\\", "/").split(/[*?]/)[0] ?? "").toLowerCase();
-    return start.startsWith(dir) || dir.startsWith(start);
+    const segments = p.replaceAll("\\", "/").split("/");
+    const open = segments.findIndex((segment) => segment.includes("**"));
+    const fixed = Math.min(depth, open === -1 ? segments.length : open);
+    if (open === -1 && segments.length <= depth) return false;
+    const head = dir.split("/").slice(0, fixed).join("/");
+    return globToRegExp(segments.slice(0, fixed).join("/")).test(head);
   });
 }

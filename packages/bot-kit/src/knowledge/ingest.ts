@@ -12,7 +12,7 @@ import { evaluateGate as defaultEvaluateGate, logRefusal, type EvaluateGate, typ
 import { BINARY_EXTENSIONS, maySelectBelow, selectedByGlobs } from "./glob.js";
 import { BodyTooLargeError, readResponseBodyCapped } from "./bounded-body.js";
 import { crawlHttpSite } from "./http-site.js";
-import { httpLocationProblem } from "./manifest.js";
+import { httpLocationProblem, sourceProblem } from "./manifest.js";
 import { loadCollectionDocuments } from "./pubky-collection.js";
 import { KnowledgeStore } from "./store.js";
 import type { Chunk, IngestMetrics, SourceEntry } from "./types.js";
@@ -341,9 +341,9 @@ export async function ingestSource(
   embedder: Embedder,
   opts: IngestOptions,
 ): Promise<void> {
-  // Checked before anything stores, records or logs the location.
-  const locationProblem = httpLocationProblem(entry.kind, entry.location);
-  if (locationProblem) throw new Error(`knowledge source ${entry.id} location ${locationProblem}`);
+  // Checked before anything stores, records or logs a URL of the source.
+  const problem = sourceProblem(entry);
+  if (problem) throw new Error(`knowledge source ${entry.id} ${problem}`);
   // An explicit manifest revocation also applies to previously indexed chunks.
   // Leave the last successful index intact when a public source is unavailable.
   if (entry.enabled === false || entry.confidentiality === "excluded") {
@@ -354,7 +354,8 @@ export async function ingestSource(
     return;
   }
   if (entry.confidentiality !== "public") {
-    await recordRefusal(store, opts, entry.id, entry.location, "confidentiality-excluded");
+    // The location of such a source is not validated, so name the source instead.
+    await recordRefusal(store, opts, entry.id, entry.id, "confidentiality-excluded");
     return;
   }
 
@@ -364,7 +365,8 @@ export async function ingestSource(
     return;
   }
   if (entry.kind === "local" && !(await localPathExists(entry.location))) {
-    log.warn({ source: entry.id, path: entry.location }, "skipping missing local knowledge source");
+    // The location is not quoted: it can be a URL with a token under the wrong kind.
+    log.warn({ source: entry.id }, "skipping missing local knowledge source");
     opts.metrics.skippedMissingLocal += 1;
     return;
   }
@@ -539,13 +541,12 @@ async function ingestResolvedSource(
   const evaluate = opts.gate ?? defaultEvaluateGate;
   await store.upsertSource(catalog, embedder.modelId, embedder.dim);
   opts.metrics.sources += 1;
-  const unreadable: string[] = [];
+  const failedDirs: string[] = [];
   const files = await listSourceFiles(filesRoot, {
     onUnreadable: (dir, error) => {
-      if (!maySelectBelow(dir, filesRoot.include, filesRoot.exclude)) return;
       const reason = error instanceof Error ? error.message : String(error);
       log.warn({ source: catalog.id, path: dir || ".", reason }, "knowledge directory unreadable, keeping its index");
-      unreadable.push(dir);
+      failedDirs.push(dir);
     },
   });
   // Gate the same absolute path that a listed file is checked against.
@@ -640,14 +641,17 @@ async function ingestResolvedSource(
     opts.metrics.documents += 1;
     opts.metrics.chunks += chunks.length;
   }
-  if (unreadable.length > 0) {
-    opts.metrics.unavailable += unreadable.length;
+  if (failedDirs.length > 0) {
     // A file the globs no longer select is removed, whether or not it can be read.
-    const hidden = (stored: string) =>
-      unreadable.some((dir) => stored.startsWith(dir + path.sep)) &&
-      selectedByGlobs(stored, filesRoot.include, filesRoot.exclude);
-    const refused = new Set(await refusedUnreadPaths(store, opts, catalog, hidden, gatePath));
+    const hiddenBy = (dir: string, stored: string) =>
+      stored.startsWith(dir + path.sep) && selectedByGlobs(stored, filesRoot.include, filesRoot.exclude);
+    const hidden = (stored: string) => failedDirs.some((dir) => hiddenBy(dir, stored));
     const stored = await store.listDocumentPaths(catalog.id);
+    // Not an outage when nothing below the directory is indexed or could be selected.
+    opts.metrics.unavailable += failedDirs.filter(
+      (dir) => maySelectBelow(dir, filesRoot.include, filesRoot.exclude) || stored.some((rel) => hiddenBy(dir, rel)),
+    ).length;
+    const refused = new Set(await refusedUnreadPaths(store, opts, catalog, hidden, gatePath));
     kept.push(...stored.filter((rel) => hidden(rel) && !refused.has(rel)));
   }
   opts.metrics.deleted += await store.deleteMissingDocuments(catalog.id, kept);

@@ -40,6 +40,16 @@ const zeroEmbedder: Embedder = {
   embed: async (texts) => texts.map(() => Array<number>(384).fill(0)),
 };
 
+/** Records every log call of the ingester until the test restores its mocks. */
+function captureLogs() {
+  const spies = (["debug", "info", "warn", "error"] as const).map((level) => vi.spyOn(log, level));
+  return () =>
+    inspect(
+      spies.map((spy) => spy.mock.calls),
+      { depth: 8 },
+    );
+}
+
 describe("manifest parsing", () => {
   it("loads sources.yaml", () => {
     const text = fs.readFileSync(path.join(here, "../../sources.yaml"), "utf8");
@@ -1429,6 +1439,63 @@ describe("http-site crawl (local stub)", () => {
   });
 });
 
+describe("crawled links and redirects with a credential parameter", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("are not requested, cited or logged", async () => {
+    const logged = captureLogs();
+    const requested: string[] = [];
+    const page = (body: string) => new Response(body, { status: 200, headers: { "content-type": "text/html" } });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const target = new URL(String(input instanceof Request ? input.url : input));
+      requested.push(target.href);
+      if (target.pathname === "/robots.txt") return new Response(null, { status: 404 });
+      if (target.pathname === "/moved") {
+        return new Response(null, { status: 302, headers: { location: "/doc?access_token=FAKE51" } });
+      }
+      if (target.pathname === "/signed") {
+        const location = "https://bucket.invalid/file.pdf?X-Amz-Signature=FAKE51";
+        return new Response(null, { status: 302, headers: { location } });
+      }
+      if (target.pathname === "/anchor") {
+        return new Response(null, { status: 302, headers: { location: "/guide#authorization" } });
+      }
+      if (target.pathname === "/down") return new Response("down", { status: 503 });
+      if (target.pathname !== "/") return page("<h1>Doc</h1><p>Text.</p>");
+      return page(
+        `<h1>Home</h1><p>Text.</p>
+         <a href="/plain?page=2">plain</a> <a href="/moved">moved</a>
+         <a href="/signed">signed</a> <a href="/anchor">anchor</a>
+         <a href="/doc?access_token=FAKE51">works</a> <a href="/down?a=1&amp;api_key=FAKE51">fails</a>`,
+      );
+    });
+    const unavailable: string[] = [];
+    const site: SourceEntry = {
+      id: "site-params",
+      product: "pubky",
+      component: "website",
+      kind: "http-site",
+      location: "https://example.invalid/",
+      include: [],
+      exclude: [],
+      status: "canonical",
+      audience: "user",
+      confidentiality: "public",
+      owner: "test",
+    };
+    const pages = await crawlHttpSite(site, { onUnavailable: (p) => unavailable.push(p) });
+    expect(pages.map((p) => p.url)).toEqual([
+      "https://example.invalid/",
+      "https://example.invalid/plain?page=2",
+      "https://example.invalid/guide#authorization",
+    ]);
+    // The signed file on another host is a final answer, so it does not hold up the removal of old pages.
+    expect(unavailable).toEqual(["/moved"]);
+    expect(inspect([requested, pages], { depth: 6 })).not.toContain("FAKE51");
+    expect(logged()).not.toContain("FAKE51");
+  });
+});
+
 describe("sources that resolve to nothing", () => {
   const pool = new pg.Pool({ connectionString: url, max: 4 });
   const store = new KnowledgeStore(pool);
@@ -1770,11 +1837,144 @@ describe("http sources that cannot be read", () => {
     },
   );
 
+  it("does not let the YAML parser print the line of an unknown tag", () => {
+    // The value itself is refused. The parser would warn about the tag first, with the whole line.
+    const warned = vi.spyOn(process, "emitWarning").mockImplementation(() => {});
+    const printed = [vi.spyOn(console, "warn"), vi.spyOn(process.stderr, "write")];
+    try {
+      const location = "!env https://u:FAKE51@example.invalid:bad/doc";
+      expect(() =>
+        parseManifest(
+          `sources:\n  - id: a\n    product: p\n    component: c\n    kind: http\n    location: ${location}\n    status: canonical\n    audience: user\n    confidentiality: public\n    owner: o\n`,
+        ),
+      ).toThrow(/^sources\[0\]\.location must be a valid http or https URL$/);
+      expect(warned).not.toHaveBeenCalled();
+      expect(inspect(printed.map((spy) => spy.mock.calls))).not.toContain("FAKE51");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it.each(["http", "http-site"] as const)("refuses a credential parameter in a %s location", async (kind) => {
+    const location = "https://example.invalid/doc?access_token=FAKE51";
+    const src: SourceEntry = { ...httpSource("http-param", location), kind };
+    const logged = captureLogs();
+    // Neither a failed read nor a citation can quote it, because nothing is read.
+    const fetched = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("down", { status: 503 }));
+    try {
+      const refused = /location must not carry credentials$/;
+      await expect(ingestSource(store, src, zeroEmbedder, { full: false, metrics: emptyMetrics() })).rejects.toThrow(
+        refused,
+      );
+      await expect(kind === "http" ? readSourceFile(src, location) : crawlHttpSite(src)).rejects.toThrow(refused);
+      expect(() =>
+        parseManifest(
+          `sources:\n  - id: a\n    product: p\n    component: c\n    kind: ${kind}\n    location: ${location}\n    status: canonical\n    audience: user\n    confidentiality: public\n    owner: o\n`,
+        ),
+      ).toThrow(refused);
+      expect(fetched).not.toHaveBeenCalled();
+      expect((await pool.query("SELECT 1 FROM knowledge_sources WHERE id = $1", [src.id])).rows).toEqual([]);
+      expect(logged()).not.toContain("FAKE51");
+    } finally {
+      vi.restoreAllMocks();
+      await store.deleteSource(src.id);
+    }
+  });
+
+  it.each([
+    ["cite_base", "https://FAKE51@github.com/owner/repo/blob/main"],
+    ["nexus", "https://nexus.example.invalid/?api_key=FAKE51"],
+  ] as const)("refuses credentials in %s, which would reach every citation or request", async (field, value) => {
+    const src: SourceEntry = {
+      ...httpSource("http-cite", "https://example.invalid/doc"),
+      kind: "local",
+      [field]: value,
+    };
+    const error = await ingestSource(store, src, zeroEmbedder, { full: false, metrics: emptyMetrics() }).catch(
+      (e: unknown) => e,
+    );
+    expect(error).toMatchObject({ message: `knowledge source http-cite ${field} must not carry credentials` });
+    expect(() =>
+      parseManifest(
+        `sources:\n  - id: a\n    product: p\n    component: c\n    kind: local\n    location: docs\n    ${field}: ${value}\n    status: canonical\n    audience: user\n    confidentiality: public\n    owner: o\n`,
+      ),
+    ).toThrow(new RegExp(`^sources\\[0\\]\\.${field} must not carry credentials$`));
+  });
+
+  it.each([
+    [
+      "a disabled http source whose location leaked a token",
+      { location: "https://a.invalid/x?access_token=FAKE51", enabled: false },
+    ],
+    [
+      "a disabled http source with a malformed location",
+      { location: "https://u:FAKE51@a.invalid:bad/x", enabled: false },
+    ],
+    ["a disabled source with a token in cite_base", { cite_base: "https://FAKE51@github.com/o/r", enabled: false }],
+    [
+      "an excluded source with a token in nexus",
+      { nexus: "https://a.invalid/?api_key=FAKE51", confidentiality: "excluded" },
+    ],
+  ] as const)("still revokes %s", async (_name, change) => {
+    const id = "revoked-leak";
+    const src: SourceEntry = { ...httpSource(id, "https://a.invalid/x"), ...change };
+    await store.upsertSource({ ...src, location: "https://a.invalid/x" }, "test", 384);
+    await store.replaceDocument({ sourceId: id, path: "a.md", sourceUrl: null, version: null, contentHash: "x" }, []);
+    const logged = captureLogs();
+    try {
+      const fields = Object.entries(src).map(([key, value]) => `    ${key}: ${JSON.stringify(value)}`);
+      const [parsed] = parseManifest(`sources:\n  - ${fields.join("\n").trimStart()}\n`).sources;
+      const metrics = emptyMetrics();
+      await ingestSource(store, parsed!, zeroEmbedder, { full: false, metrics });
+      expect(metrics.deleted).toBe(1);
+      expect(await store.listDocumentPaths(id)).toEqual([]);
+      const refusals = await pool.query("SELECT path FROM knowledge_refusals WHERE source_id = $1", [id]);
+      expect(inspect(refusals.rows) + logged()).not.toContain("FAKE51");
+    } finally {
+      vi.restoreAllMocks();
+      await pool.query("DELETE FROM knowledge_refusals WHERE source_id = $1", [id]);
+      await store.deleteSource(id);
+    }
+  });
+
+  it("accepts a cite_base that is a path", () => {
+    const yaml = `sources:\n  - id: a\n    product: p\n    component: c\n    kind: local\n    location: docs\n    cite_base: /articles/pubky\n    status: canonical\n    audience: user\n    confidentiality: public\n    owner: o\n`;
+    expect(parseManifest(yaml).sources[0]?.cite_base).toBe("/articles/pubky");
+  });
+
+  it("revokes an excluded source without recording or logging its location", async () => {
+    const id = "excluded-token";
+    const location = "https://FAKE51@github.com/owner/repo";
+    const src: SourceEntry = { ...httpSource(id, location), kind: "git", confidentiality: "excluded" };
+    await store.upsertSource({ ...src, location: "https://github.com/owner/repo" }, "test", 384);
+    await store.replaceDocument({ sourceId: id, path: "a.md", sourceUrl: null, version: null, contentHash: "x" }, []);
+    const logged = captureLogs();
+    try {
+      const metrics = emptyMetrics();
+      await ingestSource(store, src, zeroEmbedder, { full: false, metrics });
+      expect(metrics).toMatchObject({ deleted: 1, refused: 1 });
+      expect(await store.listDocumentPaths(id)).toEqual([]);
+      const refusals = await pool.query("SELECT path, rule FROM knowledge_refusals WHERE source_id = $1", [id]);
+      expect(refusals.rows).toEqual([{ path: id, rule: "confidentiality-excluded" }]);
+
+      // The same URL pasted under the wrong kind only names the source.
+      const wrongKind: SourceEntry = { ...src, kind: "local", confidentiality: "public" };
+      await ingestSource(store, wrongKind, zeroEmbedder, { full: false, metrics });
+      expect(metrics.skippedMissingLocal).toBe(1);
+      expect(logged()).toContain(id);
+      expect(logged()).not.toContain("FAKE51");
+    } finally {
+      vi.restoreAllMocks();
+      await pool.query("DELETE FROM knowledge_refusals WHERE source_id = $1", [id]);
+      await store.deleteSource(id);
+    }
+  });
+
   it.each(["http", "http-site"] as const)("never stores or logs a malformed %s location", async (kind) => {
     // Node cannot parse the port, so the user name and password are only visible in the raw text.
     const location = "https://u:FAKE51@example.invalid:bad/doc";
     const src: SourceEntry = { ...httpSource("http-malformed", location), kind };
-    const logged = (["debug", "info", "warn", "error"] as const).map((level) => vi.spyOn(log, level));
+    const logged = captureLogs();
     try {
       const attempts = [
         () => ingestSource(store, src, zeroEmbedder, { full: false, metrics: emptyMetrics() }),
@@ -1795,14 +1995,9 @@ describe("http sources that cannot be read", () => {
       }
       const rows = await pool.query("SELECT location FROM knowledge_sources WHERE id = $1", [src.id]);
       expect(rows.rows).toEqual([]);
-      expect(
-        inspect(
-          logged.map((spy) => spy.mock.calls),
-          { depth: 6 },
-        ),
-      ).not.toContain("FAKE51");
+      expect(logged()).not.toContain("FAKE51");
     } finally {
-      for (const spy of logged) spy.mockRestore();
+      vi.restoreAllMocks();
       await store.deleteSource(src.id);
     }
   });
@@ -1910,10 +2105,29 @@ describe("ingest run report", () => {
         report: { ingest: { deleted: 0, unavailable: 1 }, db: { documents: 1 } },
       });
 
+      // The include pattern and the directory differ once lowercased (final sigma), but they match.
+      const oslo = path.join(docs, "ΟΣΛΟ");
+      fs.mkdirSync(oslo);
+      fs.writeFileSync(path.join(oslo, "nested.md"), "# Nested\n\nBody.\n");
+      writeManifest('a.md", "ΟΣ*/*.md');
+      expect(await run(false)).toMatchObject({ ok: true, exitCode: 0, report: { db: { documents: 2 } } });
+      const readdir = fs.promises.readdir.bind(fs.promises) as (...args: unknown[]) => Promise<never>;
+      vi.spyOn(fs.promises, "readdir").mockImplementation(async (target, ...rest: unknown[]) => {
+        if (target === oslo) throw Object.assign(new Error("permission denied"), { code: "EACCES" });
+        return readdir(target, ...rest);
+      });
+      expect(await run(false)).toMatchObject({
+        ok: true,
+        exitCode: INGEST_INCOMPLETE_EXIT_CODE,
+        report: { ingest: { deleted: 0, unavailable: 1 }, db: { documents: 2 } },
+      });
+      vi.restoreAllMocks();
+
       fs.writeFileSync(manifestPath, "sources: []\n");
       expect(await run(true)).toMatchObject({ ok: false, error: expect.stringMatching(/lists no sources/) });
       expect(await store.getDocumentHash("run-report", "a.md")).toBeTruthy();
     } finally {
+      vi.restoreAllMocks();
       fs.rmSync(dir, { recursive: true, force: true });
       await store.deleteSource("run-report");
     }
