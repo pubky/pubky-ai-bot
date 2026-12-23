@@ -353,6 +353,31 @@ describe("C6 draft post planner", () => {
       }
     });
 
+    it("charges the thread read only when it can still start", async () => {
+      let left = 1_000;
+      const reserve = vi.fn<AskOptions["scoutBudget"]["reserve"]>(async () => true);
+      const thread = vi.fn<C5Scout["scout_get_thread"]["execute"]>(never);
+      const call = opts("draft a post about bitcoin");
+      const draft = () =>
+        runDraftPost({
+          tenant: call.tenant,
+          question: `draft a post about bitcoin ${parent}`,
+          now: TEST_NOW,
+          runId: "c6-thread-slot",
+          brain: call.brain,
+          reader: call.reader,
+          scout: {
+            get_identity_summary: { execute: async () => void (left = 0) },
+            scout_get_thread: { execute: thread },
+          } as never,
+          scoutBudget: { reserve },
+          remainingMs: () => left,
+        });
+      await draft();
+      expect(reserve.mock.calls.map(([, slots]) => slots)).toEqual([1]);
+      expect(thread).not.toHaveBeenCalled();
+    });
+
     it("charges no Scout or knowledge slot once a pre-read spent the wall", async () => {
       let left = 1_000;
       const reader = {
@@ -396,6 +421,7 @@ describe("C6 draft post planner", () => {
     // The lock outlasts the wall by far, and the wall is far below the fixed 2 s lock timeout.
     const WALL_MS = 100;
     const HELD_MS = 1_200;
+    const ADVISORY_LOCK = "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))";
     const read = async () => ({});
     const ownerKey = ownerBudgetKey(TEST_OWNER);
     const scoutKey = C5_SCOUT_BUDGET.ownerKey(TEST_OWNER);
@@ -403,71 +429,145 @@ describe("C6 draft post planner", () => {
       Scout: {
         key: scoutKey,
         lock: [C5_SCOUT_BUDGET.tool, scoutKey],
-        input: () => ({
+        input: (from: pg.Pool) => ({
           scout: { get_identity_summary: { execute: read }, scout_get_thread: { execute: read } } as never,
-          scoutBudget: postgresC5ScoutBudget(pool, C5_SCOUT_BUDGET),
+          scoutBudget: postgresC5ScoutBudget(from, C5_SCOUT_BUDGET),
         }),
       },
       knowledge: {
         key: ownerKey,
         lock: ["knowledge_search", ownerKey],
-        input: () => ({
+        input: (from: pg.Pool) => ({
           knowledge: { search: async () => ({ chunks: [], truncated: false }) } as never,
-          knowledgeBudget: postgresPubchiKnowledgeBudget(pool),
+          knowledgeBudget: postgresPubchiKnowledgeBudget(from),
         }),
       },
       web: {
         key: ownerKey,
         lock: [PUBCHI_WEB_BUDGET_TOOL, PUBCHI_WEB_GLOBAL_LOCK_KEY],
-        input: () => ({
+        input: (from: pg.Pool) => ({
           webSearch: createLoggedPubchiWebSearch({
             providerConfig: KIMI_WEB_CONFIG,
             owner: TEST_OWNER,
-            budget: postgresPubchiWebBudget(pool),
+            budget: postgresPubchiWebBudget(from),
             providers: { kimi: async () => ({ sources: [] }) },
           }),
         }),
       },
     };
 
+    type Budget = (typeof budgets)[keyof typeof budgets];
+
+    const charged = async (budget: Budget) =>
+      (await pool.query("SELECT id FROM scout_queries WHERE mention_key = $1", [budget.key])).rows.length;
+
+    /** Drafts with one budget from `from` under a wall of `wallMs` and returns how long it took. */
+    async function draftWithin(wallMs: number, budget: Budget, from = pool): Promise<number> {
+      const call = opts("draft a post about bitcoin");
+      Object.assign(call.tenant.budgets, { per_tenant_web_calls: 1 });
+      const started = performance.now();
+      const deadline = started + wallMs;
+      await runDraftPost({
+        tenant: call.tenant,
+        question: "draft a post about bitcoin",
+        now: TEST_NOW,
+        runId: "c6-contended",
+        brain: call.brain,
+        reader: call.reader,
+        remainingMs: () => Math.max(0, deadline - performance.now()),
+        ...budget.input(from),
+      });
+      // The outcome is not asserted: the lock can time out a millisecond early and leave the brain time to answer.
+      return performance.now() - started;
+    }
+
+    const cleanUp = (budget: Budget) => pool.query("DELETE FROM scout_queries WHERE mention_key = $1", [budget.key]);
+
     it.each(Object.entries(budgets))("ends at the wall and never charges the %s slot", async (_name, budget) => {
-      const lock = "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))";
-      const charged = async () =>
-        (await pool.query("SELECT id FROM scout_queries WHERE mention_key = $1", [budget.key])).rows.length;
       const holder = await pool.connect();
       try {
-        expect(await charged()).toBe(0);
+        expect(await charged(budget)).toBe(0);
         await holder.query("BEGIN");
-        await holder.query(lock, budget.lock);
+        await holder.query(ADVISORY_LOCK, budget.lock);
         const released = sleep(HELD_MS).then(() => holder.query("COMMIT"));
-        const call = opts("draft a post about bitcoin");
-        Object.assign(call.tenant.budgets, { per_tenant_web_calls: 1 });
-        const started = performance.now();
-        const deadline = started + WALL_MS;
-        await runDraftPost({
-          tenant: call.tenant,
-          question: "draft a post about bitcoin",
-          now: TEST_NOW,
-          runId: "c6-contended",
-          brain: call.brain,
-          reader: call.reader,
-          remainingMs: () => Math.max(0, deadline - performance.now()),
-          ...budget.input(),
-        });
-        // The outcome is not asserted: the lock can time out a millisecond early and leave the brain time to answer.
-        const elapsed = performance.now() - started;
+        const elapsed = await draftWithin(WALL_MS, budget);
         expect(elapsed).toBeGreaterThan(WALL_MS / 2);
         expect(elapsed).toBeLessThan(HELD_MS - 200);
         await released;
         // Queue behind any reservation still waiting, so that one committed late would show in the ledger.
         await holder.query("BEGIN");
-        await holder.query(lock, budget.lock);
+        await holder.query(ADVISORY_LOCK, budget.lock);
         await holder.query("COMMIT");
-        expect(await charged()).toBe(0);
+        expect(await charged(budget)).toBe(0);
       } finally {
         await holder.query("ROLLBACK").catch(() => undefined);
         holder.release();
-        await pool.query("DELETE FROM scout_queries WHERE mention_key = $1", [budget.key]);
+        await cleanUp(budget);
+      }
+    });
+
+    it.each(Object.entries(budgets))("counts one wait after another against one %s deadline", async (_name, budget) => {
+      const advisory = await pool.connect();
+      const table = await pool.connect();
+      try {
+        await advisory.query("BEGIN");
+        await advisory.query(ADVISORY_LOCK, budget.lock);
+        await table.query("BEGIN");
+        await table.query("LOCK TABLE scout_queries IN ACCESS EXCLUSIVE MODE");
+        // The first lock is granted just before the wall. The second would add most of a wall again.
+        const first = sleep(350).then(() => advisory.query("COMMIT"));
+        const elapsed = await draftWithin(400, budget);
+        expect(elapsed).toBeGreaterThan(300);
+        expect(elapsed).toBeLessThan(600);
+        await first;
+        await table.query("COMMIT");
+        await advisory.query("BEGIN");
+        await advisory.query(ADVISORY_LOCK, budget.lock);
+        await advisory.query("COMMIT");
+        expect(await charged(budget)).toBe(0);
+      } finally {
+        for (const client of [advisory, table]) {
+          await client.query("ROLLBACK").catch(() => undefined);
+          client.release();
+        }
+        await cleanUp(budget);
+      }
+    });
+
+    it.each(Object.entries(budgets))("takes back a %s slot whose commit came too late", async (_name, budget) => {
+      const COMMIT_MS = 600;
+      const statements: string[] = [];
+      let settled = 0;
+      // The row is written on time, but the client learns of the commit only after the wall.
+      const slow = {
+        query: pool.query.bind(pool),
+        connect: async () => {
+          const client = await pool.connect();
+          return {
+            on: client.on.bind(client),
+            off: client.off.bind(client),
+            query: async (sql: string, values?: unknown[]) => {
+              const result = await client.query(sql, values);
+              statements.push(sql);
+              if (sql === "COMMIT") await sleep(COMMIT_MS);
+              return result;
+            },
+            release: (destroy?: boolean) => {
+              client.release(destroy);
+              settled += 1;
+            },
+          };
+        },
+      } as unknown as pg.Pool;
+      try {
+        const elapsed = await draftWithin(150, budget, slow);
+        expect(elapsed).toBeLessThan(COMMIT_MS - 100);
+        expect(statements.at(-1)).toBe("COMMIT");
+        expect(await charged(budget)).toBeGreaterThan(0);
+        await vi.waitFor(() => expect(settled).toBe(1), { timeout: 5_000 });
+        expect(await charged(budget)).toBe(0);
+      } finally {
+        await cleanUp(budget);
       }
     });
   });

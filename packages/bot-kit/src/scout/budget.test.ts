@@ -35,7 +35,7 @@ function failingClient(failures: Partial<Record<Step, unknown>>) {
     query: () => {
       throw new Error("expected a transaction");
     },
-    connect: async () => ({ query, release }),
+    connect: async () => ({ query, release, on: vi.fn<() => void>(), off: vi.fn<() => void>() }),
   } as unknown as pg.Pool;
   return { pool, statements, release };
 }
@@ -84,8 +84,12 @@ describe("Scout budget transactions", () => {
     expect(release.mock.calls).toEqual([[false]]);
   });
 
-  const admit = (pool: pg.Pool, remainingMs: () => number, reserve = async (_client: pg.PoolClient) => true) =>
-    withScoutBudgetLock(pool, "tool", "scope", reserve, remainingMs);
+  const insert = async (client: pg.PoolClient) => {
+    const { rows } = await client.query<{ id: string }>("INSERT INTO scout_queries RETURNING id");
+    return rows.map((row) => row.id);
+  };
+  const admit = (pool: pg.Pool, remainingMs: () => number) =>
+    withScoutBudgetLock(pool, "tool", "scope", insert, remainingMs);
 
   it("ends a request with no time left before it checks out a connection", async () => {
     const connect = vi.fn<() => Promise<never>>();
@@ -95,12 +99,15 @@ describe("Scout budget transactions", () => {
   });
 
   it.each([
-    [60.9, "60ms"],
-    [5_000, SCOUT_BUDGET_LOCK_TIMEOUT],
-  ])("waits for the lock no longer than the %s ms left", async (left, timeout) => {
+    [60.9, "60ms", "60ms"],
+    [5_000, SCOUT_BUDGET_LOCK_TIMEOUT, "5000ms"],
+  ])("bounds the locks and the reservation by the %s ms left", async (left, lock, statement) => {
     const { pool, statements } = failingClient({});
     expect(await admit(pool, () => left)).toBe(true);
-    expect(statements[1]).toBe(`SET LOCAL lock_timeout = '${timeout}'`);
+    expect(statements.filter((sql) => sql.startsWith("SET LOCAL"))).toEqual([
+      `SET LOCAL lock_timeout = '${lock}'`,
+      `SET LOCAL statement_timeout = '${statement}'`,
+    ]);
     expect(statements.at(-1)).toBe("COMMIT");
   });
 
@@ -112,29 +119,67 @@ describe("Scout budget transactions", () => {
     expect(await admit(pool, () => 5_000)).toBe(false);
   });
 
-  it("never turns the lock timeout off when the time runs out on the way", async () => {
-    const { pool, statements } = failingClient({});
-    const left = [50, 50, 0];
-    await expect(admit(pool, () => left.shift() ?? 0)).rejects.toBeInstanceOf(AdmissionDeadlineError);
-    expect(statements[1]).toBe("SET LOCAL lock_timeout = '1ms'");
+  it("ends a reservation that the server cancelled as out of time", async () => {
+    const canceled = Object.assign(new Error("canceling statement due to statement timeout"), { code: "57014" });
+    const { pool, statements } = failingClient({ INSERT: canceled });
+    await expect(admit(pool, () => 60)).rejects.toBeInstanceOf(AdmissionDeadlineError);
     expect(statements.at(-1)).toBe("ROLLBACK");
   });
 
-  it.each([
-    ["the lock was granted", "pg_advisory_xact_lock", 0],
-    ["the slot was written", "INSERT", 1],
-  ] as const)("rolls back when the time ran out before %s", async (_name, step, reservations) => {
+  it("charges nothing at whichever step the time runs out", async () => {
+    const seen = new Set<string>();
+    for (let step = 0; step < 14; step += 1) {
+      const { pool, statements } = failingClient({});
+      let reads = 0;
+      const outcome = await admit(pool, () => (reads++ < step ? 50 : 0)).catch((error: Error) => error.name);
+      // Zero would turn a PostgreSQL timeout off.
+      expect(statements.join("\n"), `step ${step}`).not.toMatch(/timeout = '(?:0|-)/);
+      const last = statements.at(-1)?.split(" ")[0] ?? "nothing sent";
+      seen.add(`${outcome}, ${statements.includes("COMMIT") ? "committed" : "not committed"}, ends with ${last}`);
+    }
+    // What was committed too late is deleted again. Everything else late never commits.
+    expect([...seen]).toEqual([
+      "AdmissionDeadlineError, not committed, ends with nothing sent",
+      "AdmissionDeadlineError, not committed, ends with ROLLBACK",
+      "AdmissionDeadlineError, committed, ends with DELETE",
+      "true, committed, ends with COMMIT",
+    ]);
+  });
+
+  it("takes the slot back on another connection when the commit's answer is lost", async () => {
+    const lost = new Error("Connection terminated unexpectedly");
+    const { pool, release } = failingClient({ COMMIT: lost, ROLLBACK: lost });
+    const query = vi.fn<(sql: string, values: unknown[]) => Promise<unknown>>(async () => ({ rows: [] }));
+    Object.assign(pool, { query });
+    await expect(admit(pool, () => 1_000)).rejects.toBe(lost);
+    expect(query.mock.calls).toEqual([[expect.stringMatching(/^DELETE FROM scout_queries WHERE id = ANY/), [["1"]]]]);
+    expect(release.mock.calls).toEqual([[true]]);
+  });
+
+  it("answers at the deadline while the commit is still running, then takes the slot back", async () => {
     const { pool, statements, release } = failingClient({});
-    const left = () => (statements.some((sql) => STEPS[step].test(sql)) ? 0 : 1_000);
-    const reserve = vi.fn<(client: pg.PoolClient) => Promise<boolean>>(async (client) => {
-      await client.query("INSERT INTO scout_queries");
-      return true;
-    });
-    await expect(admit(pool, left, reserve)).rejects.toBeInstanceOf(AdmissionDeadlineError);
-    expect(reserve).toHaveBeenCalledTimes(reservations);
-    expect(statements).not.toContain("COMMIT");
-    expect(statements.at(-1)).toBe("ROLLBACK");
-    expect(release.mock.calls).toEqual([[false]]);
+    const client = await pool.connect();
+    let finishCommit = () => {};
+    const slow = {
+      query: vi.fn<() => never>(),
+      connect: async () => ({
+        ...client,
+        release,
+        query: async (sql: string) => {
+          if (sql === "COMMIT") await new Promise<void>((resolve) => (finishCommit = resolve));
+          return client.query(sql);
+        },
+      }),
+    } as unknown as pg.Pool;
+    const deadline = performance.now() + 30;
+    await expect(admit(slow, () => deadline - performance.now())).rejects.toBeInstanceOf(AdmissionDeadlineError);
+    expect(release).not.toHaveBeenCalled();
+    finishCommit();
+    await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+    expect(statements.slice(-2)).toEqual([
+      "COMMIT",
+      expect.stringMatching(/^DELETE FROM scout_queries WHERE id = ANY/),
+    ]);
   });
 
   it("stops waiting for a busy pool and returns the connection that arrives late", async () => {
@@ -161,7 +206,7 @@ describe("Scout budget transactions", () => {
 
   it("commits a denial and returns the connection", async () => {
     const { pool, statements, release } = failingClient({});
-    expect(await withScoutBudgetLock(pool, "tool", "scope", async () => false)).toBe(false);
+    expect(await withScoutBudgetLock(pool, "tool", "scope", async () => null)).toBe(false);
     expect(statements.at(-1)).toBe("COMMIT");
     expect(release.mock.calls).toEqual([[false]]);
   });

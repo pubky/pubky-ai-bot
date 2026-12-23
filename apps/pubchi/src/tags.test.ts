@@ -4,6 +4,7 @@ import type { Brain } from "@pubky/bot-kit/brain/types";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
 import { log } from "@pubky/bot-kit/log";
 import { runAsk, type AskNlqFn, type AskOk, type AskOutcome } from "./ask.js";
+import { AdmissionDeadlineError } from "@pubky/bot-kit/scout/budget";
 import { runTagSuggestions, type C5Nexus, type C5Scout } from "./tags.js";
 import { countingBrain, testTenant, TEST_BOT, TEST_FAKE, TEST_OWNER, TEST_NOW } from "./test-helpers.js";
 
@@ -439,6 +440,37 @@ describe("C5 tag suggestion route", () => {
     expect(call.nexus.hotTags).toHaveBeenCalled();
     expect(call.nexus.userTags).toHaveBeenCalled();
     expect(out.result.scope?.complete).toBe(false);
+  });
+
+  it("starts no optional read once admission used up the time", async () => {
+    const call = opts("Suggest tags for this post", { kind: "post", uri: post });
+    let left = 1_000;
+    call.scoutBudget.reserve.mockImplementation(async () => {
+      left = 0;
+      throw new AdmissionDeadlineError();
+    });
+    const out = await runTagSuggestions({
+      tenant: call.tenant,
+      target: { kind: "post", uri: post, author: TEST_OWNER, postId: "0035NV17R994G" },
+      nexus: call.nexus,
+      readPublicTargetSnapshot: call.reader.readPublicTargetSnapshot,
+      scout: call.scout,
+      scoutBudget: call.scoutBudget,
+      now: TEST_NOW,
+      runId: "c5-spent",
+      remainingMs: () => left,
+    });
+    const { userTags, hotTags, searchTags } = call.nexus;
+    const { scout_get_thread: thread, get_identity_summary: identity } = call.scout;
+    for (const read of [userTags, hotTags, searchTags, thread.execute, identity.execute]) {
+      expect(read).not.toHaveBeenCalled();
+    }
+    expect(out.ok && out.result.tool_trace_summary.tools).toEqual(["get_post"]);
+    // The tags already on the post still make a partial answer.
+    if (!out.ok) throw new Error(out.cause);
+    expect(out.result.scope?.complete).toBe(false);
+    expect(out.result.tool_trace_summary.truncated).toBe(true);
+    expect(PubchiAnswerV1Schema.safeParse(out.result).success).toBe(true);
   });
 
   it("skips Scout and returns an incomplete answer without a Scout budget", async () => {

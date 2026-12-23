@@ -315,6 +315,35 @@ describe("typed plan executor", () => {
     }
   });
 
+  it("starts no further step of a chain once the time is spent", async () => {
+    let left = 1_000;
+    const execute = vi.fn<() => Promise<unknown>>(async () => ({ topics: ["bitcoin"] }));
+    const result = await executeConversationalPlan({
+      owner: firstUser,
+      nowMs: scope.window.until_ms,
+      meter: meter(),
+      knowledgeBudget: { allow: async () => true },
+      knowledge: {
+        search: async () => {
+          left = 0;
+          return { chunks: [{ title: "Pubky", url: "https://example.com", snippet: "Text" }], truncated: false };
+        },
+      } as never,
+      remainingMs: () => left,
+      tools: { rank_users: { parameters: { safeParse: (data) => ({ success: true, data }) }, execute } },
+      plan: {
+        kind: "chain",
+        steps: [
+          { id: "s1", action: { kind: "knowledge", query: "what is pubky", k: 1 } },
+          { id: "s2", action: { kind: "template", tool: "rank_users", params: { metric: "tags_applied" }, scope } },
+        ],
+        scope,
+      },
+    });
+    expect(result).toMatchObject({ complete: false, failedStep: "s2", failureCode: "upstream_error" });
+    expect(execute).not.toHaveBeenCalled();
+  });
+
   it("separates a spent composed budget from a budget that could not be read", async () => {
     const run = (allow: () => Promise<boolean>) =>
       executeConversationalPlan({

@@ -417,16 +417,14 @@ export async function runDraftPost(input: {
   let droppedParent = false;
   const tools: string[] = [];
   const nowDate = new Date(input.now > 100_000_000_000 ? input.now : input.now * 1000);
-  const scoutQueries = (questionUris.length ? 1 : 0) + 1;
-  // Reserve only while the reads can still start; a spent wall fails them unrun.
-  const scoutAllowed =
-    Boolean(input.scout) &&
+  const scout = input.scout;
+  // One slot right before each read, so that a read the wall no longer allows is not charged.
+  const scoutAllowed = async () =>
     input.scoutBudget !== undefined &&
     remainingWall() >= 1 &&
-    (await admittedInTime(input.scoutBudget.reserve(input.tenant.owner, scoutQueries, nowDate, remainingWall)));
-  if (scoutAllowed && input.scout) {
+    (await admittedInTime(input.scoutBudget.reserve(input.tenant.owner, 1, nowDate, remainingWall)));
+  if (scout && (await scoutAllowed())) {
     try {
-      const scout = input.scout;
       await withDeadline(remainingWall(), () =>
         scout.get_identity_summary.execute({
           pubky: input.tenant.owner,
@@ -438,18 +436,21 @@ export async function runDraftPost(input: {
     } catch {
       ownerInGraph = false;
     }
-    if (questionUris[0]) {
+  }
+  const linked = questionUris[0];
+  if (linked) {
+    droppedParent = true;
+    if (scout && (await scoutAllowed())) {
       try {
-        const scout = input.scout;
-        const uri = questionUris[0];
-        const thread = await withDeadline(remainingWall(), () => scout.scout_get_thread.execute({ uri, depth: 2 }));
+        const thread = await withDeadline(remainingWall(), () =>
+          scout.scout_get_thread.execute({ uri: linked, depth: 2 }),
+        );
         for (const uri of urisFromThread(thread)) graphUris.add(uri);
+        droppedParent = false;
       } catch {
-        droppedParent = true;
+        // The draft goes on without its parent post.
       }
     }
-  } else if (questionUris.length) {
-    droppedParent = true;
   }
 
   const topic = topicFrom(input.question);

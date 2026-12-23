@@ -6,6 +6,7 @@ import {
   type ComposeOk,
 } from "@pubky/bot-kit/scout/composer";
 import {
+  AdmissionDeadlineError,
   ScoutCallBudgetError,
   type ComposedQueryBudget,
   type RemainingMs,
@@ -248,6 +249,8 @@ async function executeAction(
   opts: PlanExecutorOptions,
   outputs: Map<string, unknown>,
 ): Promise<{ result: unknown; executed: Executed }> {
+  // An admission or an earlier step can use up the ask. No read starts after that.
+  if (opts.remainingMs && opts.remainingMs() < 1) throw new AdmissionDeadlineError();
   if (action.kind === "knowledge") {
     if (!opts.knowledge) throw new PlanStepError("KNOWLEDGE_UNAVAILABLE");
     if (queryLeaksOwnerContext(action.query, opts.ownerContext, opts.userText ?? ""))

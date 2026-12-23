@@ -20,8 +20,8 @@ describe("Pubchi knowledge retrieval budget", () => {
   });
 
   it("locks the owner's knowledge counter on the connection that reserves the slot", async () => {
-    const query = vi.fn<(sql: string, values?: unknown[]) => Promise<{ rowCount: number | null }>>(async (sql) => ({
-      rowCount: sql.includes("INSERT") ? 1 : null,
+    const query = vi.fn<(sql: string, values?: unknown[]) => Promise<{ rows: Array<{ id: string }> }>>(async (sql) => ({
+      rows: sql.includes("INSERT") ? [{ id: "1" }] : [],
     }));
     const release = vi.fn<pg.PoolClient["release"]>();
     const client = Object.assign(new pg.Client(), { query, release });

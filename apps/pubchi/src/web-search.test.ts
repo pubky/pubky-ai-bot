@@ -377,8 +377,14 @@ describe("postgres Pubchi web budget", () => {
   type BudgetPool = Parameters<typeof postgresPubchiWebBudget>[0];
   type FakeQuery = (sql: string, values?: unknown[]) => Promise<{ rows: Array<{ n?: string; id?: string }> }>;
   type FakeClient = { query: FakeQuery; release(destroy?: boolean): void };
-  // The budget only calls `query` and `release` on the client it checks out.
-  const fakePool = (fake: { query: FakeQuery; connect?: () => Promise<FakeClient> }) => fake as unknown as BudgetPool;
+  // The budget queries and releases the client it checks out, and listens for a lost connection.
+  const fakePool = ({ query, connect }: { query: FakeQuery; connect?: () => Promise<FakeClient> }) => {
+    const events = { on: () => undefined, off: () => undefined };
+    return {
+      query,
+      ...(connect ? { connect: async () => ({ ...(await connect()), ...events }) } : {}),
+    } as unknown as BudgetPool;
+  };
   const pgUrl = process.env.DATABASE_URL?.trim();
   if (!pgUrl) throw new Error("DATABASE_URL must be set by the vitest suite harness");
   const pool = new pg.Pool({ connectionString: pgUrl, max: 8 });

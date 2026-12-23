@@ -2,6 +2,7 @@ import type pg from "pg";
 import { ownerBudgetKey } from "./env.js";
 import {
   type RemainingMs,
+  reservedSlots,
   type ScoutBudgetPool,
   UTC_DAY_START_SQL,
   withScoutBudgetLock,
@@ -41,15 +42,16 @@ export function postgresPubchiKnowledgeBudget(
     async allow(owner, remainingMs) {
       const key = ownerBudgetKey(owner);
       const reserve = async (client: pg.PoolClient) => {
-        const reserved = await client.query(
+        const reserved = await client.query<{ id: string }>(
           `INSERT INTO scout_queries (tool, cypher_hash, params_hash, rows, truncated, duration_ms, ok, error_code, mention_key)
            SELECT $1, $2, $2, 0, FALSE, 0, FALSE, 'BUDGET_RESERVED', $3
            FROM scout_queries
            WHERE tool = $1 AND mention_key = $3 AND created_at >= ${UTC_DAY_START_SQL}
-           HAVING count(*) < $4`,
+           HAVING count(*) < $4
+           RETURNING id`,
           [KNOWLEDGE_TOOL, "budget-reservation", key, cap],
         );
-        return reserved.rowCount === 1;
+        return reservedSlots(reserved);
       };
       return withScoutBudgetLock(pool, KNOWLEDGE_TOOL, key, reserve, remainingMs);
     },
