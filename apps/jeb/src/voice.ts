@@ -157,17 +157,6 @@ export function lintVoice(
     return "";
   });
 
-  const cap = opts?.citationCap ?? SHORT_REPLY_CITATION_CAP;
-  const capped = capCitationLinks(out, cap, new RegExp(`^${LINE_MARKS}`));
-  out = capped.text;
-  for (const [i, link] of capped.dropped.entries()) {
-    violations.push({ rule: "citation_cap", detail: `dropped citation ${cap + i + 1} (cap ${cap}): ${link.trim()}` });
-  }
-  // A list item that held only a dropped URL.
-  if (capped.dropped.length > 0) {
-    out = out.replace(new RegExp(String.raw`^[ \t]*${LINE_MARKS}(?:\n|$)`, "gm"), "");
-  }
-
   if (!opts?.allowMarkdown) {
     out = stripMarkdownEmphasis(out, violations);
     out = makeMarkdownRenderSafe(out, violations);
@@ -184,6 +173,11 @@ export function lintVoice(
   out = tidyWhitespace(out);
   if (strippedOpener) out = capitalizeFirst(out);
 
+  // Last, because the steps above can form a link: `**https**://a.co` becomes one without its marks.
+  const capped = capCitations(out, opts?.citationCap ?? SHORT_REPLY_CITATION_CAP);
+  out = capped.text;
+  violations.push(...capped.violations);
+
   const target = opts?.lengthTarget;
   if (target) {
     const n = out.length;
@@ -196,6 +190,16 @@ export function lintVoice(
   }
 
   return { text: out, violations };
+}
+
+/** Keeps the first `cap` links. For the final text, because a later change can form a link. */
+export function capCitations(text: string, cap: number): VoiceLintResult {
+  const capped = capCitationLinks(text, cap);
+  const violations = capped.dropped.map((link, i): VoiceViolation => ({
+    rule: "citation_cap",
+    detail: `dropped citation ${cap + i + 1} (cap ${cap}): ${link}`,
+  }));
+  return { text: capped.text, violations };
 }
 
 function stripMarkdownEmphasis(text: string, violations: VoiceViolation[]): string {

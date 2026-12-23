@@ -55,7 +55,7 @@ for the source and How I work links.
 - Cite posts as `https://pubky.app/post/<pubkey>/<postId>` and profiles as
   `https://pubky.app/profile/<pubkey>` (origin from `JEB_APP_URL`). **Never**
   emit raw `pubky://` URIs.
-- Public https URLs stay as they are. At most 3 citations per short reply.
+- Public https URLs stay as they are. At most 3 citations per short reply, counted on the final text as Pubky App renders it. A link over the cap keeps its words or address as text.
 - `sources` mode lifts the cap to 8 and appends a `Sources:` block.
 - Never invent a URI. If there is no public source, say so (see examples).
 - Graph evidence cites the posts/tags it relied on (as app links) and says

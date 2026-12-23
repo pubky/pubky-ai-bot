@@ -23,11 +23,14 @@ const workspacePackages = new Map(
 const common = ["@pubky/bot-kit", "pg", "pino"];
 const model = ["@ai-sdk/openai", "@types/json-schema", "ai", "pubky-app-specs"];
 const social = ["@synonymdev/pubky", "bip39", "pubky-social-specs"];
+// The parser that Pubky App renders posts with.
+const markdown = ["mdast-util-from-markdown", "mdast-util-gfm", "micromark-extension-gfm", "unist-util-visit"];
 const allowedDependencies = {
   jeb: [
     ...common,
     ...model,
     ...social,
+    ...markdown,
     "@pubky/jeb",
     "@huggingface/transformers",
     "@prometheus-io/client",

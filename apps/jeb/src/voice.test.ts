@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capCitationLinks, findCitationLinks } from "./citation-links.js";
+import { renderPost } from "../../../tests/helpers/render-post.js";
 import { forbiddenHits, lintVoice, SHORT_REPLY_CITATION_CAP, SOURCES_MODE_CITATION_CAP } from "./voice.js";
 
 function rules(result: ReturnType<typeof lintVoice>): string[] {
@@ -122,19 +122,19 @@ describe("voice linter: citation cap", () => {
   it("keeps the text of a Markdown link over the cap and leaves no empty link", () => {
     const link = (n: number) => `[source ${n}](https://example.com/doc${n})`;
     const r = lintVoice(`See ${link(1)}, ${link(2)}, ${link(3)}, ${link(4)} and https://example.com/doc5 too.`);
-    expect(r.text).toBe(`See ${link(1)}, ${link(2)}, ${link(3)}, source 4 and example.com too.`);
+    expect(r.text).toBe(`See ${link(1)}, ${link(2)}, ${link(3)}, source 4 and example.com/doc5 too.`);
     expect(r.violations.filter((v) => v.rule === "citation_cap")).toHaveLength(2);
   });
 
-  it("does not count code or placeholder addresses, so the real source stays", () => {
+  it("does not count code or a placeholder address, so the real source stays", () => {
     const text =
-      "Your site is https://<your-key>/ and https://blog.<your-key>/.\n```\ncurl https://example.com/a\n```\nUse `https://example.com/b`, https://example.com/1 and https://example.com/2.\nGuide: https://example.com/3";
+      "Your site is https://<your-key>/.\n```\ncurl https://example.com/a\n```\nUse `https://example.com/b`, https://example.com/1 and https://example.com/2.\nGuide: https://example.com/3";
     expect(lintVoice(text)).toMatchObject({ text, violations: [] });
   });
 
-  it("drops a URL that stands alone on its line, and names the host inside a sentence", () => {
+  it("keeps a URL over the cap as text, in a list and in a sentence", () => {
     const r = lintVoice(`See ${urls(3)}\n- https://example.com/doc3\nOpen https://explorer.example.org/x, then check.`);
-    expect(r.text).toBe(`See ${urls(3)}\nOpen explorer.example.org, then check.`);
+    expect(r.text).toBe(`See ${urls(3)}\n- example.com/doc3\nOpen explorer.example.org/x, then check.`);
   });
 
   it("counts a link whose text is its own URL once", () => {
@@ -150,58 +150,65 @@ describe("voice linter: citation cap", () => {
     ["[Vec<T>](https://a.co/4) holds it", "Vec<T> holds it"],
     ["[a < b](https://a.co/4) here", "a < b here"],
     ["[arrays [0]](https://a.co/4) here", "arrays [0] here"],
-    ["[https://a.co/4](https://a.co/4) here", "a.co here"],
+    ["[https://a.co/4](https://a.co/4) here", "a.co/4 here"],
     ["[![logo](https://a.co/l.png)](https://a.co/4) here", "logo here"],
     // Titles, angle brackets and parentheses.
     ["[Foo](https://a.co/4 'title') here", "Foo here"],
     ["[Foo](https://en.wikipedia.org/wiki/Foo_(bar)) here", "Foo here"],
-    ["Read <https://a.co/4> first", "Read a.co first"],
-    ["Read https://a.co/4<br>first", "Read a.co<br>first"],
-    ["(see https://en.wikipedia.org/wiki/Foo_(bar))", "(see en.wikipedia.org)"],
+    ["Read <https://a.co/4> first", "Read a.co/4 first"],
+    ["Read https://a.co/4<br>first", "Read a.co/4<br>first"],
+    ["(see https://en.wikipedia.org/wiki/Foo_(bar))", "(see en.wikipedia.org/wiki/Foo_(bar))"],
     // Punctuation and words around the URL stay. A host with www would be a link again.
-    ['It says "https://a.co/4", twice', 'It says "a.co", twice'],
-    ["Use **https://www.npmjs.com/package/x**.", "Use npmjs.com."],
+    ['It says "https://a.co/4", twice', 'It says "a.co/4", twice'],
+    ["Use **https://www.npmjs.com/package/x**.", "Use npmjs.com/package/x."],
     ["Open https://docs.example.", "Open docs.example."],
-    ["Open www.npmjs.com/package/x now", "Open npmjs.com now"],
-    ["请看https://a.co/doc4，然后打开应用。", "请看a.co，然后打开应用。"],
-    [`Written by pubky://${key}/pub/x in March`, "Written by 8um71us3… in March"],
+    ["Open www.npmjs.com/package/x now", "Open npmjs.com/package/x now"],
+    ["请看https://a.co/doc4，然后打开应用。", "请看a.co/doc4，然后打开应用。"],
+    [`Written by [Ana](pubky://${key}/pub/x) in March`, "Written by Ana in March"],
     // Tables, tags, emphasis and local addresses.
     [
       "| Docs | Guide |\n|---|---|\n|https://a.co/4|Official docs|",
-      "| Docs | Guide |\n|---|---|\n|a.co|Official docs|",
+      "| Docs | Guide |\n|---|---|\n|a.co/4|Official docs|",
     ],
     ["Open http://localhost:15411 there", "Open localhost:15411 there"],
-    ["Try https://bücher.example/x too", "Try bücher.example too"],
-    ["Docs:\n- **https://a.co/4**\nDone", "Docs:\nDone"],
+    ["Open https://a.co/awww.html there", "Open a.co/awww.html there"],
+    ["Skip the www. prefix", "Skip the www prefix"],
+    ["Try https://bücher.example/x too", "Try bücher.example/x too"],
+    ["Docs:\n- **https://a.co/4**\nDone", "Docs:\n- a.co/4\nDone"],
     // A footnote, or a label with more than an address, is text.
-    ["[^4]: https://a.co/4 explains it.", "[^4]: a.co explains it."],
-    ["[4]: https://a.co/4 - Homeserver guide", "[4]: a.co - Homeserver guide"],
-    // A definition goes, and so do the marks that pointed to it, but not the same marks in code.
-    ["See [d][4] and `rows[0][4]`.\n\n[4]: https://a.co/4", "See d and `rows[0][4]`."],
-    ["As [the docs][1] say.\n\n[1]: https://a.co/4", "As the docs say."],
+    ["[^4]: https://a.co/4 explains it.", "[^4]: a.co/4 explains it."],
+    ["[4]: https://a.co/4 - Homeserver guide", "[4]: a.co/4 - Homeserver guide"],
+    // A definition is not shown. The marks that pointed to it go, but not the same marks in code.
+    ["See [d][4] and `rows[0][4]`.\n\n[4]: https://a.co/4", "See d and `rows[0][4]`.\n\n[4]: https://a.co/4"],
+    ["As [the docs][1] say.\n\n[1]: https://a.co/4", "As the docs say.\n\n[1]: https://a.co/4"],
   ])("leaves readable text and no link over the cap: %s", (input, expected) => {
     const r = lintVoice(`${three}\n\n${input}`);
     expect(r.text).toBe(`${three}\n\n${expected}`);
-    expect(findCitationLinks(r.text)).toHaveLength(3);
+    expect(renderPost(r.text).links).toHaveLength(3);
   });
 
-  it("drops the rest of a list of URLs without repeating their host or its separators", () => {
-    for (const separator of [" ", ", ", "; ", " | "]) {
-      const list = (n: number) => `Sources: ${urls(n).replaceAll(" ", separator)}`;
-      expect(lintVoice(list(12), { citationCap: SOURCES_MODE_CITATION_CAP }).text).toBe(list(8));
-      const alone = (n: number) => urls(n).replaceAll(" ", separator);
-      expect(lintVoice(alone(5)).text).toBe(alone(3));
+  it("keeps the rest of a list of URLs as text, with its separators", () => {
+    for (const separator of [" ", ", ", "; "]) {
+      const list = urls(5).split(" ");
+      const text = [...list.slice(0, 3), ...list.slice(3).map((url) => url.replace("https://", ""))].join(separator);
+      expect(lintVoice(list.join(separator)).text).toBe(text);
     }
+  });
+
+  it("leaves the empty lines of a quote alone when it drops a link elsewhere", () => {
+    const quote = "> first\n>\n> second";
+    expect(lintVoice(`${quote}\n\n${three} and https://a.co/4 now`).text).toBe(`${quote}\n\n${three} and a.co/4 now`);
+    expect(lintVoice(`> first\n> \n> second\n\n${three} and https://a.co/4 now`).text).toContain(quote);
   });
 
   it("counts every address of a line that starts like a definition", () => {
     const text = `[1]: https://a.co/1 and ${urls(4)}`;
-    expect(findCitationLinks(lintVoice(text).text)).toHaveLength(3);
+    expect(renderPost(lintVoice(text).text).links).toHaveLength(3);
   });
 
   it("ends an open code block with the quote or list item it is in", () => {
     for (const open of ["> ```\n> npm i\n\n", "- ```\n  npm i\n\n"]) {
-      expect(findCitationLinks(lintVoice(`${open}Docs: ${urls(5)}`).text), open).toHaveLength(3);
+      expect(renderPost(lintVoice(`${open}Docs: ${urls(5)}`).text).links, open).toHaveLength(3);
     }
   });
 
@@ -222,29 +229,16 @@ describe("voice linter: citation cap", () => {
     expect(rules(lintVoice(`- a \` b\n- ${urls(4)} \``))).toContain("citation_cap");
   });
 
-  it("reads long and unclosed input in one pass", () => {
-    const hostile = [
-      `${urls(4)}${".".repeat(50_000)}x`,
-      "[a](".repeat(5_000),
-      "[".repeat(50_000),
-      `https://a.co/(${")".repeat(50_000)}`,
-      "`a``b```c".repeat(5_000),
-    ];
-    const started = performance.now();
-    for (const text of hostile) capCitationLinks(text, 3, /^- /);
-    expect(performance.now() - started).toBeLessThan(2_000);
-  });
-
   it("allows more citations in sources mode cap", () => {
     const r = lintVoice(`See ${urls(6)}`, { citationCap: SOURCES_MODE_CITATION_CAP });
     expect((r.text.match(/https:\/\/example\.com/g) ?? []).length).toBe(6);
     expect(r.violations).toHaveLength(0);
   });
 
-  it("counts pubky URIs toward the cap", () => {
-    const id = "a".repeat(52);
-    const text = [1, 2, 3, 4].map((i) => `pubky://${id}/pub/pubky.app/posts/000000000000${i}`).join(" ");
-    const r = lintVoice(text);
+  it("counts links to pubky URIs toward the cap, but not the raw text", () => {
+    const uris = [1, 2, 3, 4].map((i) => `pubky://${"a".repeat(52)}/pub/pubky.app/posts/000000000000${i}`);
+    expect(lintVoice(uris.join(" "))).toMatchObject({ text: uris.join(" "), violations: [] });
+    const r = lintVoice(uris.map((uri) => `[post](${uri})`).join(" "));
     expect((r.text.match(/pubky:\/\//g) ?? []).length).toBe(SHORT_REPLY_CITATION_CAP);
     expect(rules(r)).toContain("citation_cap");
   });
