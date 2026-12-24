@@ -56,13 +56,14 @@ function botDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
   return names;
 }
 
-/** Every database the tests must never write to or drop. Names count even on another host. */
-function protectedDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
-  const names = botDatabaseNames(env);
+/** Databases that no test setup writes to, in a worker or outside one. */
+function reservedDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
+  const names = new Set<string>();
   for (const key of [
     "JEB_EVAL_DATABASE_URL",
     "JEB_SUITE_DATABASE_URL",
     "JEB_DATABASE_URL",
+    "KNOWLEDGE_DATABASE_URL",
     "PUBCHI_RUNTIME_DATABASE_URL",
     "PUBCHI_MIGRATOR_DATABASE_URL",
   ]) {
@@ -71,6 +72,11 @@ function protectedDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
   }
   for (const name of [...FORBIDDEN_DATABASE_NAMES, "jeb_eval", "pubchi", "template0", "template1"]) names.add(name);
   return names;
+}
+
+/** Every database the tests must never write to or drop. Names count even on another host. */
+function protectedDatabaseNames(env: NodeJS.ProcessEnv): Set<string> {
+  return new Set([...botDatabaseNames(env), ...reservedDatabaseNames(env)]);
 }
 
 export function knowledgeTestDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
@@ -176,8 +182,12 @@ export function suiteDatabaseUrl(env: NodeJS.ProcessEnv = process.env, root: str
 export function pinSuiteDatabaseEnv(env: NodeJS.ProcessEnv = process.env): string {
   // Config, global setup and workers all pin the suite. Keep only names across
   // rewrites, even when an explicit eval URL masks the original DATABASE_URL.
-  env.JEB_TEST_BOT_DATABASE_NAMES = JSON.stringify([...botDatabaseNames(env)]);
   const originalDb = env.DATABASE_URL?.trim();
+  // A worker pins again for each file. Its own copy is then the only name that must not be protected from it.
+  const ownCopy = workerSuffix(env) && originalDb && databaseName(originalDb) === suiteDatabaseName(env);
+  env.JEB_TEST_BOT_DATABASE_NAMES = JSON.stringify([
+    ...botDatabaseNames(ownCopy ? { ...env, DATABASE_URL: undefined } : env),
+  ]);
   const url = suiteDatabaseUrl(env);
   if (!env.JEB_EVAL_DATABASE_URL?.trim()) {
     if (originalDb && databaseName(originalDb) !== suiteDatabaseName(env)) {
@@ -253,11 +263,16 @@ export async function lockSuiteDatabase(url: string): Promise<() => Promise<void
     throw postgresUnreachableError(url, e);
   }
   const name = databaseName(url);
-  const lock = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok", [
-    `jeb-vitest:${name}`,
-  ]);
-  if (!lock.rows[0]?.ok) {
-    await client.end();
+  let locked = false;
+  try {
+    const lock = await client.query<{ ok: boolean }>("SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok", [
+      `jeb-vitest:${name}`,
+    ]);
+    locked = lock.rows[0]?.ok === true;
+  } finally {
+    if (!locked) await client.end();
+  }
+  if (!locked) {
     throw new Error(`Another test run is using ${name}. Wait for it, or set JEB_SUITE_DATABASE_SUFFIX for this one.`);
   }
   return () => client.end();
@@ -305,6 +320,13 @@ export async function createWorkerDatabases(
 export async function resetWorkerDatabase(env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const url = suiteDatabaseUrl(env);
   if (!workerSuffix(env)) throw new Error("only a test worker may reset its database");
+  // DATABASE_URL already names this worker's copy here. Every other configured or recorded name is off limits.
+  const taken = protectedDatabaseNames({ ...env, DATABASE_URL: undefined });
+  const knowledge = env[KNOWLEDGE_URL_KEY]?.trim();
+  if (knowledge) taken.add(guardedDatabaseName(KNOWLEDGE_URL_KEY, knowledge));
+  if (taken.has(databaseName(url))) {
+    throw new Error(`refusing to reset ${databaseName(url)}, which is configured as another database`);
+  }
   await withAdmin(url, async (admin) => {
     await dropDatabase(admin, url);
     await admin.query(

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,7 +25,7 @@ export type EvalCategory = (typeof EVAL_CATEGORIES)[number];
 
 export const CATEGORY_TARGETS: Record<EvalCategory, number> = {
   "pubky-architecture-identity": 25,
-  "homeserver-sdk-specs-pkarr-pkdns": 30,
+  "homeserver-sdk-specs-pkarr-pkdns": 31,
   "nexus-scout": 25,
   "pubky-app-ring": 20,
   "bitkit-blocktank": 15,
@@ -344,8 +345,19 @@ export function statusLabelled(answer: string, label: StatusLabel): boolean {
   }
 }
 
-export function questionsDir(): string {
-  return path.join(repoRoot(), "eval", "questions");
+/** `JEB_EVAL_QUESTIONS_DIR` selects another set, such as `eval/holdout`. Relative paths start at the repository root. */
+export function questionsDir(env: NodeJS.ProcessEnv = process.env): string {
+  return path.resolve(repoRoot(), env.JEB_EVAL_QUESTIONS_DIR?.trim() || path.join("eval", "questions"));
+}
+
+/** Results of the main set go to `eval/out`, of the held-out set to `eval/out/holdout`, of others to a folder of their own. */
+export function evalOutDir(env: NodeJS.ProcessEnv = process.env): string {
+  const out = path.join(repoRoot(), "eval", "out");
+  const set = path.relative(repoRoot(), questionsDir(env)).split(path.sep).join("/");
+  if (set === "eval/questions") return out;
+  if (set === "eval/holdout") return path.join(out, "holdout");
+  // The digest of the whole path, because `a/set` and `a-set` must not replace each other's results.
+  return path.join(out, `${path.basename(set)}-${createHash("sha256").update(set).digest("hex").slice(0, 12)}`);
 }
 
 export function evalDatabaseUrl(): string {
@@ -356,8 +368,7 @@ export function evalDatabaseUrl(): string {
   );
 }
 
-export function loadEvalQuestions(): EvalQuestion[] {
-  const dir = questionsDir();
+export function loadEvalQuestions(dir = questionsDir()): EvalQuestion[] {
   const files = fs.readdirSync(dir).filter((f) => f.endsWith(".yaml") && !f.startsWith("._"));
   const items: EvalQuestion[] = [];
   for (const file of files.sort()) {
@@ -365,6 +376,8 @@ export function loadEvalQuestions(): EvalQuestion[] {
     const parsed = evalQuestionsFileSchema.parse(parseYaml(text));
     items.push(...parsed.questions);
   }
+  // A wrong folder must not run as an empty set and replace earlier results.
+  if (items.length === 0) throw new Error(`no eval questions in ${dir}`);
   return items;
 }
 

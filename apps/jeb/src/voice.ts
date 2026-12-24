@@ -5,6 +5,8 @@
  * violations recorded in the evidence bundle.
  */
 
+import { capCitationLinks } from "./citation-links.js";
+
 export const VOICE_RULES = [
   "forbidden_opener",
   "ai_disclaimer",
@@ -94,8 +96,6 @@ const STRIP_PHRASES: Array<{ rule: VoiceRule; rx: RegExp }> = [
 
 const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200D|\u20E3|\uFE0E|\uFE0F/gu;
 
-const CITATION = /\b(?:pubky:\/\/[a-z0-9]{52}[^\s)]*|https?:\/\/[^\s)]+)/gi;
-
 export function lintVoice(
   text: string,
   opts?: {
@@ -157,17 +157,6 @@ export function lintVoice(
     return "";
   });
 
-  const cap = opts?.citationCap ?? SHORT_REPLY_CITATION_CAP;
-  let cited = 0;
-  out = out.replace(CITATION, (m) => {
-    cited += 1;
-    if (cited > cap) {
-      violations.push({ rule: "citation_cap", detail: `dropped citation ${cited} (cap ${cap}): ${m}` });
-      return "";
-    }
-    return m;
-  });
-
   if (!opts?.allowMarkdown) {
     out = stripMarkdownEmphasis(out, violations);
     out = makeMarkdownRenderSafe(out, violations);
@@ -184,6 +173,11 @@ export function lintVoice(
   out = tidyWhitespace(out);
   if (strippedOpener) out = capitalizeFirst(out);
 
+  // Last, because the steps above can form a link: `**https**://a.co` becomes one without its marks.
+  const capped = capCitations(out, opts?.citationCap ?? SHORT_REPLY_CITATION_CAP);
+  out = capped.text;
+  violations.push(...capped.violations);
+
   const target = opts?.lengthTarget;
   if (target) {
     const n = out.length;
@@ -196,6 +190,16 @@ export function lintVoice(
   }
 
   return { text: out, violations };
+}
+
+/** Keeps the first `cap` links. For the final text, because a later change can form a link. */
+export function capCitations(text: string, cap: number): VoiceLintResult {
+  const capped = capCitationLinks(text, cap);
+  const violations = capped.dropped.map((link, i): VoiceViolation => ({
+    rule: "citation_cap",
+    detail: `dropped citation ${cap + i + 1} (cap ${cap}): ${link}`,
+  }));
+  return { text: capped.text, violations };
 }
 
 function stripMarkdownEmphasis(text: string, violations: VoiceViolation[]): string {

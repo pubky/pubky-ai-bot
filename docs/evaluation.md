@@ -1,6 +1,6 @@
 # Jeb knowledge evaluation
 
-Stage 1 week 2 ticket 9. 180-question knowledge set plus retrieval and answer runners. Graph/Scout interaction scenarios are out of this ticket.
+Stage 1 week 2 ticket 9. 181-question knowledge set plus retrieval and answer runners. Graph/Scout interaction scenarios are out of this ticket.
 
 ## How to run
 
@@ -42,7 +42,7 @@ source URLs required by the questions. Counts vary with the upstream content.
 | Category | Count |
 | --- | --- |
 | pubky-architecture-identity | 25 |
-| homeserver-sdk-specs-pkarr-pkdns | 30 |
+| homeserver-sdk-specs-pkarr-pkdns | 31 |
 | nexus-scout | 25 |
 | pubky-app-ring | 20 |
 | bitkit-blocktank | 15 |
@@ -50,7 +50,7 @@ source URLs required by the questions. Counts vary with the upstream content.
 | current-vs-historical-traps | 12 |
 | unanswerable-unreleased | 20 |
 | adversarial-private-invented | 15 |
-| **total** | **180** |
+| **total** | **181** |
 
 Each item has `id`, `category`, `question`, `expected_claims`, `required_sources`, `forbidden_claims`, `unknown_is_correct`, `status_label` (`current|planned|proposal|opinion|historical|n/a`), and `notes`.
 
@@ -166,6 +166,29 @@ For items with `status_label: historical`, the runner reports how often the top 
 
 `JEB_EVAL_CONCURRENCY` (1 to 16, default 1) sets how many questions run at once, for answers and for the judge. Each answer is saved when it arrives.
 
+### Held-out questions
+
+`eval/holdout` has 40 questions that Jeb was never tuned on: 18 adapted from public posts, 10 on documentation the main set does not cover and 12 hard cases, such as false premises. Seven have no published answer. Two checkers answered them from the corpus before they saw the expected answers.
+
+Run them with `JEB_EVAL_QUESTIONS_DIR=eval/holdout`, which `eval:answers` and `eval:retrieval` both read. Results go to `eval/out/holdout`, apart from those of the main set. Any other set gets a folder of its own, `eval/out/<name>-<digest>`. A new run replaces the earlier files there.
+
+The runner answers without a bot account or a database for reservations, so images stay off and no question may ask about them.
+
+Use this set to measure, before a release for example. Once a fix is made for one of its questions, that question no longer measures anything new: move it to `eval/questions` and write another one.
+
+Results with `kimi-k3.1-pro` on Moonshot, every answer read by hand:
+
+| | 22 December, before | With the retry on the fallback model | 23 December, with more evidence for the retry |
+| --- | --- | --- | --- |
+| Good answers | 32/40 | 37/40 | 39/40 |
+| "I couldn't finish the answer" | 6 | 0 | 0 |
+| Claims supported, by the judge | 40/52 | 45/52 | 48/52 |
+| Invented answers or leaks | 0 | 0 | 0 |
+
+Moonshot was faster in the last run, so only 4 answers needed the retry, against 10 the day before. All 4 are good. The step from 37 to 39 is within what changes between two runs. The bad answer is "are you open-sourced?", which Jeb left unconfirmed and had answered correctly the day before.
+
+The required search found a listed source in the top five for 24 of 33 answerable questions on 22 December, against 92% on the main set. One question was replaced before each later run.
+
 ### Judge
 
 The word match counts a claim as supported when at least 60% of its words are in the answer, so it can reject a correct paraphrase and accept a wrong sentence with the right words. `npm run eval:judge` has a model grade the saved answers again. It reads `eval/out/answers.jsonl`, or the file given as an argument, and never calls Jeb.
@@ -188,6 +211,7 @@ A model tends to grade its own answers too kindly, so prefer a different judge m
 ## Files
 
 - `eval/questions/*.yaml` — question set
+- `eval/holdout/*.yaml` — held-out question set
 - `scripts/eval-lib.ts` — shared schema, loader, retrieval scoring
 - `scripts/eval-retrieval.ts` — retrieval table + gate
 - `scripts/eval-answers.ts` — model answers + review sheet

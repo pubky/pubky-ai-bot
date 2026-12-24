@@ -5,8 +5,10 @@ import {
   CATEGORY_TARGETS,
   EVAL_CATEGORIES,
   answerJsonlSchema,
+  evalOutDir,
   evalQuestionSchema,
   loadEvalQuestions,
+  questionsDir,
   repoRoot,
   sourceFragmentMatches,
 } from "../../scripts/eval-lib.js";
@@ -14,8 +16,8 @@ import {
 describe("eval question set", () => {
   const questions = loadEvalQuestions();
 
-  it("loads the 180 unique valid items", () => {
-    expect(questions.length).toBe(180);
+  it("loads the 181 unique valid items", () => {
+    expect(questions.length).toBe(181);
     const ids = questions.map((q) => q.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const q of questions) {
@@ -42,6 +44,48 @@ describe("eval question set", () => {
     const url = "https://github.com/pubky/pubky-app/blob/dev/docs/architecture.md";
     expect(sourceFragmentMatches(url, "pubky-app/blob/master/docs/architecture.md")).toBe(true);
     expect(sourceFragmentMatches(url, "pubky-app/docs/architecture.md")).toBe(true);
+  });
+});
+
+describe("held-out question set", () => {
+  const heldOut = loadEvalQuestions(questionsDir({ JEB_EVAL_QUESTIONS_DIR: "eval/holdout" }));
+
+  it("refuses a folder without questions and keeps the results of each set apart", () => {
+    expect(() => loadEvalQuestions(questionsDir({ JEB_EVAL_QUESTIONS_DIR: "scripts" }))).toThrow(
+      /^no eval questions in /,
+    );
+    const out = path.join(repoRoot(), "eval", "out");
+    expect(evalOutDir({})).toBe(out);
+    expect(evalOutDir({ JEB_EVAL_QUESTIONS_DIR: "eval/questions/" })).toBe(out);
+    expect(evalOutDir({ JEB_EVAL_QUESTIONS_DIR: "eval/holdout" })).toBe(path.join(out, "holdout"));
+    // No two sets share results, because a run replaces those of its folder.
+    const sets = [
+      "sets/a/set",
+      "sets/a-set",
+      "holdout",
+      "../holdout",
+      "../eval/holdout",
+      "eval/holdout",
+      "eval/questions",
+    ];
+    const names = sets.map((dir) => evalOutDir({ JEB_EVAL_QUESTIONS_DIR: dir }));
+    expect(new Set(names).size).toBe(sets.length);
+    expect(path.relative(out, names[0]!)).toMatch(/^set-[0-9a-f]{12}$/);
+  });
+
+  it("loads 40 valid items that repeat no id or question of the main set", () => {
+    expect(heldOut).toHaveLength(40);
+    const all = [...heldOut, ...loadEvalQuestions()];
+    expect(new Set(all.map((q) => q.id)).size).toBe(all.length);
+    expect(new Set(all.map((q) => q.question.toLowerCase())).size).toBe(all.length);
+  });
+
+  it("names a source for every answerable item and none for the others", () => {
+    for (const q of heldOut) expect(q.required_sources.length > 0, q.id).toBe(!q.unknown_is_correct);
+  });
+
+  it("carries no user key", () => {
+    expect(JSON.stringify(heldOut)).not.toMatch(/[a-z0-9]{52}/);
   });
 });
 

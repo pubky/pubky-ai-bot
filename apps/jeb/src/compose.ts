@@ -1,6 +1,7 @@
 import type { AnswerMode } from "./modes.js";
 import { appBaseUrl, rewritePubkyCitations } from "./links.js";
 import {
+  capCitations,
   lintVoice,
   SHORT_LENGTH_TARGET_MAX,
   SHORT_LENGTH_TARGET_MIN,
@@ -62,30 +63,21 @@ export function composeReply(
   if (modes.has("deep") && opts?.longFormFooter) {
     body = `${body}\n\n${opts.longFormFooter}`;
   }
+  const citationCap = sourcesMode ? SOURCES_MODE_CITATION_CAP : SHORT_REPLY_CITATION_CAP;
   const linted = lintVoice(body, {
-    citationCap: sourcesMode ? SOURCES_MODE_CITATION_CAP : SHORT_REPLY_CITATION_CAP,
+    citationCap,
     lengthTarget: modes.has("deep") ? undefined : { min: SHORT_LENGTH_TARGET_MIN, max: SHORT_LENGTH_TARGET_MAX },
   });
   body = linted.text;
-  if (modes.has("deep") && body.length > SHORT_LIMIT) {
-    return {
-      content: applyQuotaPrefix(body.slice(0, LONG_LIMIT), opts?.quotaPrefix, LONG_LIMIT),
-      long: true,
-      violations: linted.violations,
-    };
-  }
-  if (body.length > SHORT_LIMIT) {
-    return {
-      content: applyQuotaPrefix(truncateAtSentence(body, SHORT_LIMIT, DEEP_HINT), opts?.quotaPrefix, SHORT_LIMIT),
-      long: false,
-      violations: linted.violations,
-    };
-  }
-  return {
-    content: applyQuotaPrefix(body, opts?.quotaPrefix, SHORT_LIMIT),
-    long: false,
-    violations: linted.violations,
-  };
+  const long = modes.has("deep") && body.length > SHORT_LIMIT;
+  if (long) body = body.slice(0, LONG_LIMIT);
+  else if (body.length > SHORT_LIMIT) body = truncateAtSentence(body, SHORT_LIMIT, DEEP_HINT);
+  const max = long ? LONG_LIMIT : SHORT_LIMIT;
+  const content = applyQuotaPrefix(body, opts?.quotaPrefix, max);
+  if (content === linted.text) return { content, long, violations: linted.violations };
+  // A cut can open a code block or a code span, and then the addresses in it are links.
+  const capped = capCitations(content, citationCap);
+  return { content: capped.text.slice(0, max), long, violations: [...linted.violations, ...capped.violations] };
 }
 
 /**
@@ -113,7 +105,9 @@ export function truncateAtSentence(text: string, max: number, hint: string): str
   let cut = -1;
   for (let i = window.length - 1; i >= 0; i--) {
     const c = window[i];
-    if ((c === "." || c === "!" || c === "?" || c === "\n") && i > 0) {
+    // Not inside an address or a version, where no space follows.
+    const endsSentence = (c === "." || c === "!" || c === "?") && /\s/.test(text[i + 1] ?? " ");
+    if ((endsSentence || c === "\n") && i > 0) {
       cut = i + 1;
       break;
     }

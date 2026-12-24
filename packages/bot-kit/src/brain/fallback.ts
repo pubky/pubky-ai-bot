@@ -208,8 +208,8 @@ const SETTLED = new WeakSet<object>();
  * True when the model layer already made its retry decision for this error:
  * the fallback was tried and failed, or the error is one that must never be
  * retried (4xx other than 408/429, refused redirect). Callers with their own
- * whole-answer retry skip it for these. Only errors from a route with a
- * configured fallback are marked; unclassified primary errors are not.
+ * whole-answer retry skip it for these. Without a fallback, 408, 429, 5xx and
+ * transport errors stay unmarked, and so do unclassified errors.
  */
 export function isModelFailureSettled(error: unknown): boolean {
   return typeof error === "object" && error !== null && SETTLED.has(error);
@@ -259,6 +259,7 @@ async function runRoute<T>(
   route: ModelRoute,
   callerSignal: AbortSignal,
   call: (attempt: ModelAttempt) => Promise<T>,
+  start: ModelRole = "primary",
 ): Promise<T> {
   const stats = route.stats ?? modelRouteStats;
   const emit = (event: ModelFallbackEvent) => {
@@ -270,6 +271,19 @@ async function runRoute<T>(
   const timeoutSignal = fallback && timeoutMs !== undefined ? AbortSignal.timeout(timeoutMs) : undefined;
   const primarySignal = timeoutSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : callerSignal;
   const maxRetries = fallback ? 0 : undefined;
+  const runFallback = async (model: string): Promise<T> => {
+    try {
+      const out = await call({ model, role: "fallback", abortSignal: callerSignal, maxRetries });
+      emit({ kind: "answered", model, role: "fallback" });
+      log.info({ model, role: "fallback", primary }, "model answered via fallback");
+      return out;
+    } catch (fallbackError) {
+      emit({ kind: "failed", model, role: "fallback" });
+      log.warn({ model, primary }, "model fallback failed");
+      throw callerSignal.aborted ? fallbackError : settle(fallbackError);
+    }
+  };
+  if (start === "fallback" && fallback) return runFallback(fallback);
   try {
     const out = await call({ model: primary, role: "primary", abortSignal: primarySignal, maxRetries });
     emit({ kind: "answered", model: primary, role: "primary" });
@@ -282,7 +296,7 @@ async function runRoute<T>(
         : null;
     if (!classified || !fallback) {
       emit({ kind: "failed", model: primary, role: "primary" });
-      throw fallback && !callerSignal.aborted && refusesRetry(error) ? settle(error) : error;
+      throw !callerSignal.aborted && refusesRetry(error) ? settle(error) : error;
     }
     emit({ kind: "failed", model: primary, role: "primary", reason: classified.reason, status: classified.status });
     emit({ kind: "fallback", from: primary, to: fallback, reason: classified.reason, status: classified.status });
@@ -290,16 +304,7 @@ async function runRoute<T>(
       { from: primary, to: fallback, reason: classified.reason, status: classified.status ?? null },
       "model fallback: primary failed, retrying on fallback",
     );
-    try {
-      const out = await call({ model: fallback, role: "fallback", abortSignal: callerSignal, maxRetries });
-      emit({ kind: "answered", model: fallback, role: "fallback" });
-      log.info({ model: fallback, role: "fallback", primary }, "model answered via fallback");
-      return out;
-    } catch (fallbackError) {
-      emit({ kind: "failed", model: fallback, role: "fallback" });
-      log.warn({ model: fallback, primary }, "model fallback failed");
-      throw callerSignal.aborted ? fallbackError : settle(fallbackError);
-    }
+    return runFallback(fallback);
   }
 }
 
@@ -338,6 +343,14 @@ export function withModelFallback(primary: Brain, fallback: Brain | null, opts: 
   const primaryOnlyRoute: ModelRoute = { ...route, fallback: null };
   const generate: ToolLoopGenerate = (args) => {
     if (args.primaryOnly) return runRoute(primaryOnlyRoute, args.abortSignal, () => primary.generate(args));
+    if (args.fallbackOnly) {
+      return runRoute(
+        route,
+        args.abortSignal,
+        ({ abortSignal }) => fallback.generate({ ...args, abortSignal }),
+        "fallback",
+      );
+    }
     let primaryMayHaveSpent = false;
     return runRoute(route, args.abortSignal, async ({ role, abortSignal }) => {
       if (role === "primary") {

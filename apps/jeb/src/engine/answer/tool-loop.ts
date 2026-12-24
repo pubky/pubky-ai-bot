@@ -2,8 +2,11 @@ import { tool, zodSchema, type ModelMessage, type FilePart, type ImagePart, type
 import { z } from "zod";
 import type { ToolLoopModel } from "@pubky/bot-kit/brain/types";
 export type { ToolLoopGenerate, ToolLoopGenerateResult, ToolLoopModel } from "@pubky/bot-kit/brain/types";
+import { isModelFailureSettled } from "@pubky/bot-kit/brain";
 import { isTokenCount } from "@pubky/bot-kit/brain/usage";
-import type { ScreenFlag } from "@pubky/bot-kit/security/tool-screen";
+import { TOOL_RESULT_TOTAL_CAP, type ScreenFlag } from "@pubky/bot-kit/security/tool-screen";
+
+import { cutText, fitEvidence } from "./fit-evidence.js";
 
 export type ToolLoopIdentity = {
   /** System prompt body supplied by Jeb. */
@@ -112,6 +115,8 @@ export type ToolLoop = {
   run: (input: ToolLoopRunInput) => Promise<ToolLoopResult>;
 };
 
+/** The search that runs before the model. */
+const REQUIRED_CALL_ID = "knowledge-first";
 const DEFAULT_FATAL = ["generation switch on", "token budget exceeded"] as const;
 
 /** Same join as Jeb `answer.ts` before the step-10 move. Empty addenda stay empty (extra spaces). */
@@ -210,30 +215,60 @@ export function messagesContainImages(messages: ModelMessage[]): boolean {
   return messages.some((message) => Array.isArray(message.content) && message.content.some(isImagePart));
 }
 
-function boundedJson(value: unknown, max: number): string {
-  try {
-    return JSON.stringify(value).slice(0, max);
-  } catch {
-    return String(value).slice(0, max);
-  }
+/** The words of a message. Image data would fill the space and mean nothing as text. */
+function messageText(message: ModelMessage | undefined): string {
+  if (!message) return "";
+  if (typeof message.content === "string") return message.content;
+  return message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n");
 }
 
+/** Less room than this holds no useful part of a passage with its source. */
+const MIN_LATER_RESULT = 1_000;
+
+/** The start of every result after the required search, so each search keeps its best passage. */
+function laterEvidence(messages: ModelMessage[]): string {
+  const results = messages
+    .flatMap((message) => (message.role === "tool" ? message.content : []))
+    .filter((part) => !("toolCallId" in part) || part.toolCallId !== REQUIRED_CALL_ID);
+  // The line about the results without room counts too.
+  const room = TOOL_RESULT_TOTAL_CAP - 40;
+  const share = Math.max(MIN_LATER_RESULT, Math.floor(room / Math.max(1, results.length)));
+  const shown = results.slice(0, Math.floor(room / share));
+  const lines = shown.map((part) => {
+    if (part.type !== "tool-result") return fitEvidence(part, share - 1);
+    const value = "value" in part.output ? part.output.value : part.output;
+    return `${part.toolName}: ${fitEvidence(value, share - part.toolName.length - 3)}`;
+  });
+  const left = results.length - shown.length;
+  return [...lines, ...(left > 0 ? [`${left} more results had no room.`] : [])].join("\n");
+}
+
+interface RequiredEvidence {
+  args: unknown;
+  result: unknown;
+}
+
+/** A shorter request for the second attempt: the whole required search and a part of each later one. */
 function trimmedComposeMessages(
   messages: ModelMessage[],
   prompt: string,
-  forcedKnowledgeEvidence: unknown,
+  required: RequiredEvidence | undefined,
+  imagesLeftOut: boolean,
 ): ModelMessage[] {
   const systemMessage = messages.find((message) => message.role === "system");
   const userMessage = messages.find((message) => message.role === "user");
-  const evidence = messages.filter((message) => message.role === "tool" || message.role === "assistant");
-  const request = boundedJson(userMessage?.content ?? "", 4_000);
-  const knowledgeText = boundedJson(forcedKnowledgeEvidence, 8_000);
-  const evidenceText = boundedJson(evidence.slice(-8), 8_000);
+  const request = cutText(messageText(userMessage), 4_000);
+  // The query has its own limit. A long one must not push passages out of the result.
+  const query = fitEvidence(required?.args, 1_000);
+  const knowledgeText = fitEvidence(required?.result, TOOL_RESULT_TOTAL_CAP);
+  const imageNote = imagesLeftOut
+    ? "\n\nImages were attached, but there is no time left to look at them. If the answer depends on one, say that you could not look at it this time."
+    : "";
   return [
     ...(systemMessage ? [systemMessage] : []),
     {
       role: "user",
-      content: `${prompt}\n\nOriginal request:\n${request}\n\nRequired knowledge evidence:\n${knowledgeText}\n\nRecent bounded evidence:\n${evidenceText}`,
+      content: `${prompt}${imageNote}\n\nOriginal request:\n${request}\n\nRequired knowledge search: ${query}\nRequired knowledge evidence:\n${knowledgeText}\n\nLater evidence, each result cut short:\n${laterEvidence(messages)}`,
     },
   ];
 }
@@ -367,7 +402,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
     };
 
     let firstModelStep = 0;
-    let forcedKnowledgeEvidence: unknown;
+    let requiredEvidence: RequiredEvidence | undefined;
     const route = opts.knowledgeFirst;
     if (route) {
       if (input.abortSignal?.aborted) throw abortError();
@@ -376,7 +411,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       // The required call is step 0 of the answer budget: without room for it the model must not answer ungrounded.
       if (opts.budgets.toolMaxSteps < 1 || remaining() <= reserve) return stoppedWithoutEvidence("budget");
       firstModelStep = 1;
-      const toolCallId = "knowledge-first";
+      const toolCallId = REQUIRED_CALL_ID;
       // Resolves to undefined when the step deadline ends the call.
       const requiredSearch = async () => {
         const stepMs = Math.min(opts.timeouts.modelTimeoutMs, Math.max(1, remaining() - reserve));
@@ -408,7 +443,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       }
       hasEvidence = true;
       madeProgress = true;
-      forcedKnowledgeEvidence = { tool: route.tool, args: route.args, result: value };
+      requiredEvidence = { args: route.args, result: value };
       messages = [
         ...messages,
         {
@@ -429,7 +464,12 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       ];
     }
 
-    const generate = async (stepMessages: ModelMessage[], stepTools: ToolSet | undefined, signal: AbortSignal) => {
+    const generate = async (
+      stepMessages: ModelMessage[],
+      stepTools: ToolSet | undefined,
+      signal: AbortSignal,
+      fallbackOnly = false,
+    ) => {
       const boundedMessages =
         (await opts.beforeModel?.({
           messages: stepMessages,
@@ -444,6 +484,7 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
           temperature: opts.model.temperature,
           abortSignal: signal,
           maxOutputTokens: opts.maxOutputTokens,
+          ...(fallbackOnly ? { fallbackOnly } : {}),
         });
         const used = out.usage?.totalTokens;
         if (!isTokenCount(used)) {
@@ -558,10 +599,17 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       const attemptMessages =
         attempt === 0
           ? composeMessages
-          : trimmedComposeMessages(messages, opts.compose.fromEvidencePrompt, forcedKnowledgeEvidence);
+          : trimmedComposeMessages(
+              messages,
+              opts.compose.fromEvidencePrompt,
+              requiredEvidence,
+              messagesContainImages(composeMessages),
+            );
       try {
         const out = await runWithStepTimeout(composeMs, input.abortSignal, (signal) =>
-          generate(attemptMessages, undefined, signal),
+          // The fallback window is often longer than this attempt, so a slow
+          // primary would use up both. The retry goes to the fallback model.
+          generate(attemptMessages, undefined, signal, attempt > 0),
         );
         if (!out.text.trim()) {
           composeFailure = "empty";
@@ -575,6 +623,8 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
         const msg = e instanceof Error ? e.message : String(e);
         if (fatal.has(msg)) throw e;
         composeFailure = isAbort(e) ? "timeout" : "error";
+        // The model route already used its fallback or refused to. Another request would go past that decision.
+        if (isModelFailureSettled(e)) break;
       }
     }
     if (!composeSucceeded) {

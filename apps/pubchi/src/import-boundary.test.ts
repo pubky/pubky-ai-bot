@@ -43,6 +43,7 @@ const sharedTestFiles = new Set([
   resolve("tests/helpers/probe-persona.ts"),
   resolve("tests/helpers/suite-database.ts"),
 ]);
+const jebTestFiles = new Set([resolve("tests/helpers/knowledge-search.ts"), resolve("tests/helpers/render-post.ts")]);
 
 async function sourceFiles(directory: string): Promise<string[]> {
   const entries = await readdir(directory, { withFileTypes: true });
@@ -96,7 +97,7 @@ function violatesPackageBoundary(file: string, spec: string): boolean {
   const realTarget = sourceTarget(target) ?? target;
   if (test) {
     if (sharedTestFiles.has(realTarget)) return false;
-    if (ownSource === jebSource && realTarget === resolve("tests/helpers/knowledge-search.ts")) return false;
+    if (ownSource === jebSource && jebTestFiles.has(realTarget)) return false;
     // Only Jeb and the root CLI have tests for the repository's operator scripts.
     if (ownSource === rootSource || ownSource === jebSource) {
       if (realTarget.startsWith(resolve("scripts") + sep)) return false;
@@ -119,7 +120,7 @@ describe("package import boundaries", () => {
     ).toBe(true);
   });
 
-  it("allows the knowledge search helper only in Jeb tests", () => {
+  it("allows the helpers for Jeb only in its tests", () => {
     const helper = "../../../tests/helpers/knowledge-search.ts";
     expect(violatesPackageBoundary(join(jebSource, "search.test.ts"), helper)).toBe(false);
     expect(violatesPackageBoundary(join(jebSource, "search.ts"), helper)).toBe(true);
