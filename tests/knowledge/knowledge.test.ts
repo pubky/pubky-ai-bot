@@ -21,6 +21,7 @@ import {
 } from "../../apps/jeb/src/knowledge/ingest.js";
 import { parseManifest } from "../../apps/jeb/src/knowledge/manifest.js";
 import { retrieveKnowledge } from "../../apps/jeb/src/knowledge/retrieve.js";
+import { publicRetrievalPayload } from "../../packages/bot-kit/src/knowledge/retrieve.js";
 import { INGEST_INCOMPLETE_EXIT_CODE, runKnowledgeIngest } from "../../apps/jeb/src/knowledge/run-ingest.js";
 import { KnowledgeStore } from "../../apps/jeb/src/knowledge/store.js";
 import { searchKnowledgeParameters } from "../../apps/jeb/src/tools.js";
@@ -2079,6 +2080,39 @@ describe("http sources that cannot be read", () => {
       vi.restoreAllMocks();
       await pool.query("DELETE FROM knowledge_refusals WHERE source_id = $1", [id]);
       await store.deleteSource(id);
+    }
+  });
+
+  it.each([
+    "https://example.invalid/a;jsessionid=FAKE51/../doc",
+    "https://example.invalid/a%253Bjsessionid%253DFAKE51/%2e%2e/doc",
+  ])("removes a document that an earlier version stored as %s, also during an outage", async (old) => {
+    const src = httpSource("http-old-address", "https://example.invalid/doc");
+    const answer = vi.spyOn(globalThis, "fetch");
+    answer.mockImplementation(async () => new Response("# Doc\n\nHomeserver text.\n", { status: 200 }));
+    const logged = captureLogs();
+    try {
+      await ingestSource(store, src, zeroEmbedder, { full: false, metrics: emptyMetrics() });
+      await pool.query("UPDATE knowledge_documents SET path = $2, source_url = $2 WHERE source_id = $1", [src.id, old]);
+      await pool.query(
+        `UPDATE knowledge_chunks SET metadata = metadata || jsonb_build_object('source_url', $2::text, 'path', $2::text)
+           WHERE document_id IN (SELECT id FROM knowledge_documents WHERE source_id = $1)`,
+        [src.id, old],
+      );
+      const search = async () =>
+        JSON.stringify(
+          publicRetrievalPayload(await retrieveKnowledge(store, zeroEmbedder, "homeserver text", { k: 8 })),
+        );
+      expect(await search()).toContain("FAKE51");
+      answer.mockImplementation(async () => new Response("down", { status: 503 }));
+      const metrics = emptyMetrics();
+      await ingestSource(store, src, zeroEmbedder, { full: false, metrics });
+      expect(metrics).toMatchObject({ deleted: 1, unavailable: 1 });
+      expect(await search()).not.toContain("FAKE51");
+      expect(logged()).not.toContain("FAKE51");
+    } finally {
+      vi.restoreAllMocks();
+      await store.deleteSource(src.id);
     }
   });
 

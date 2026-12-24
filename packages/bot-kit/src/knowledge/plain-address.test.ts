@@ -10,6 +10,7 @@ describe("isPlainAddress", () => {
     "/docs/C%23/intro",
     "/wiki/What_is_Pubky%3F",
     "/web/2026/https://other.invalid/doc",
+    "/.well-known/a..b/.../v1.2.",
   ])("accepts %s", (path) => {
     expect(isPlainAddress(`https://example.invalid:8443${path}`)).toBe(true);
   });
@@ -28,6 +29,10 @@ describe("isPlainAddress", () => {
     "https://example.invalid/proxy/https://user:x@other.invalid/",
     "https://example.invalid/proxy/https:%2F%2Fuser:x%2Fy%40other.invalid",
     "https://user:x y@example.invalid:bad/",
+    "https://example.invalid/a;jsessionid=x/../doc",
+    "https://example.invalid/a%253Bjsessionid%253Dx/%2e%2e/doc",
+    "https://example.invalid/x/../doc",
+    "https://example.invalid/x/.%2E",
   ])("refuses %s", (url) => {
     expect(isPlainAddress(url)).toBe(false);
   });
