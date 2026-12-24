@@ -31,13 +31,14 @@ const ADDRESS = new RegExp(
 );
 const WIDE_PUNCTUATION = /[\u3000-\u303f\uff00-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/;
 /**
- * The parser can take quadratic time, so a text over either limit keeps all its links. A line break counts as a mark,
- * because many short lines after a quote are slow too. The longest of 700 measured answers has 1,800 characters.
+ * The parser can take quadratic time, so a text over either limit keeps all its links. A line break of any kind counts
+ * as a mark, because many short lines after a quote are slow too. The longest of 700 measured answers has 1,800
+ * characters.
  */
 const MAX_LENGTH = 10_000;
 const MAX_MARKS = 1_200;
 const isTooHeavy = (source: string) =>
-  source.length > MAX_LENGTH || (source.match(/[\n!-/:-@[-`{-~]/g)?.length ?? 0) > MAX_MARKS;
+  source.length > MAX_LENGTH || (source.match(/\r\n|[\r\n!-/:-@[-`{-~]/g)?.length ?? 0) > MAX_MARKS;
 
 /** An address as text. The App links only what starts with one of these, and a mark such as `/_/` would format it. */
 const START = new RegExp(`(?<![a-z])(?:https?${COLON}${SLASH}*|www${DOT})`, "gi");
