@@ -49,6 +49,8 @@ export interface ChunkRecord {
   confidentiality: Confidentiality;
   version: string | null;
   score: number;
+  /** Added by the `nearest` search option after the ranked passages. */
+  nearest?: true;
 }
 
 export interface RetrievalResult {

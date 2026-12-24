@@ -87,7 +87,7 @@ describe("manifest parsing", () => {
     );
   });
 
-  it("excludes Paykit and PubkyNoise from the knowledge-base corpus and keeps sibling docs", () => {
+  it("excludes outdated and fork-specific pages from the knowledge-base corpus and keeps sibling docs", () => {
     const text = fs.readFileSync(path.join(here, "../../sources.yaml"), "utf8");
     const kb = parseManifest(text).sources.find((s) => s.id === "pubky-knowledge-base");
     expect(kb).toBeDefined();
@@ -97,9 +97,17 @@ describe("manifest parsing", () => {
     expect(selectedByGlobs("Explore/Technologies/PubkyNoise.md", include, exclude)).toBe(false);
     expect(selectedByGlobs("index.md", include, exclude)).toBe(true);
     expect(selectedByGlobs("Architecture.md", include, exclude)).toBe(true);
-    expect(selectedByGlobs("Explore/PubkyCore/Homeserver.md", include, exclude)).toBe(true);
+    expect(selectedByGlobs("Explore/PubkyCore/Homeserver.md", include, exclude)).toBe(false);
+    expect(selectedByGlobs("Explore/PubkyCore/SecurityModel.md", include, exclude)).toBe(true);
     expect(selectedByGlobs("Explore/Technologies/Homegate.md", include, exclude)).toBe(true);
     expect(selectedByGlobs("personas/satoshi-nakamoto/whitepaper.md", include, exclude)).toBe(false);
+  });
+
+  it("keeps drawing files out of the Nexus docs", () => {
+    const text = fs.readFileSync(path.join(here, "../../sources.yaml"), "utf8");
+    const nexus = parseManifest(text).sources.find((s) => s.id === "pubky-nexus-docs")!;
+    expect(selectedByGlobs("docs/files/pubky-nexus.tldr", nexus.include, nexus.exclude)).toBe(false);
+    expect(selectedByGlobs("docs/guides/versioning.md", nexus.include, nexus.exclude)).toBe(true);
   });
 
   it("builds GitHub blob citation URLs for root and nested knowledge-base paths", () => {
@@ -645,6 +653,121 @@ describe("postgres knowledge", () => {
     // The shared pool must not be ended by the tool.
     const ping = await pool.query("SELECT 1 AS ok");
     expect(ping.rows[0].ok).toBe(1);
+  }, 180_000);
+
+  it("a repeated search_knowledge call returns passages the answer has not seen", async () => {
+    const { createSearchKnowledgeExecute } = await import("../../apps/jeb/src/knowledge/tool.js");
+    const { execute, binder } = createSearchKnowledgeExecute({ pool });
+    const ids = async () => {
+      await execute({ query: "zxqwv credible exit anchor", k: 1 });
+      return binder.take()!.chunks.map((chunk) => chunk.id);
+    };
+    const first = await ids();
+    const second = await ids();
+    expect(first.length).toBeGreaterThan(1);
+    expect(second.length).toBeGreaterThan(0);
+    expect(second.filter((id) => first.includes(id))).toEqual([]);
+  }, 180_000);
+
+  it("returns the same passages again when saving the evidence failed", async () => {
+    const { createSearchKnowledgeExecute } = await import("../../apps/jeb/src/knowledge/tool.js");
+    let failures = 1;
+    const flaky = {
+      query: (text: string, params?: unknown[]) =>
+        /insert|update/i.test(text) && failures-- > 0
+          ? Promise.reject(new Error("connection reset"))
+          : pool.query(text, params),
+    } as unknown as pg.Pool;
+    const { execute, binder } = createSearchKnowledgeExecute({
+      pool: flaky,
+      mentionKey: "pubky://test/pub/pubky.app/posts/AAAAAAAAAAAAA",
+    });
+    const ids = () => binder.take()!.chunks.map((chunk) => chunk.id);
+    const args = { query: "zxqwv credible exit anchor", k: 2 };
+    await expect(execute(args)).rejects.toThrow("connection reset");
+    const lost = ids();
+    await execute(args);
+    expect(ids()).toEqual(lost);
+  }, 180_000);
+
+  it("gives searches that run at the same time different passages", async () => {
+    const { createSearchKnowledgeExecute } = await import("../../apps/jeb/src/knowledge/tool.js");
+    const { execute } = createSearchKnowledgeExecute({ pool });
+    const args = { query: "zxqwv credible exit anchor", k: 1 };
+    const [a, b] = (await Promise.all([execute(args), execute(args)])) as Array<{ chunks: Array<{ content: string }> }>;
+    const first = a.chunks.map((chunk) => chunk.content);
+    expect(first.length).toBeGreaterThan(0);
+    expect(b.chunks.length).toBeGreaterThan(0);
+    expect(b.chunks.filter((chunk) => first.includes(chunk.content))).toEqual([]);
+  }, 180_000);
+
+  it("finds a passage behind more than 50 already returned ones", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-many-passages-"));
+    for (let i = 0; i < 60; i++)
+      fs.writeFileSync(path.join(dir, `n${i}.md`), `# Note ${i}\n\nwvqkz passage number ${i}.\n`);
+    await ingestSource(store, fixtureSource("many-passages", "canonical", dir), embedder, {
+      full: true,
+      metrics: emptyMetrics(),
+    });
+    const all = await pool.query<{ id: string }>(
+      `SELECT c.id FROM knowledge_chunks c JOIN knowledge_documents d ON d.id = c.document_id
+       WHERE d.source_id = 'many-passages' ORDER BY c.id`,
+    );
+    const ids = all.rows.map((row) => Number(row.id));
+    expect(ids.length).toBeGreaterThanOrEqual(60);
+    const seen = new Set<number>();
+    for (let round = 0; round < 8; round++) {
+      const found = await retrieveKnowledge(store, embedder, "wvqkz passage number", {
+        k: 20,
+        nearest: 2,
+        excludeChunkIds: seen,
+      });
+      for (const chunk of found.chunks) seen.add(chunk.id);
+    }
+    expect(ids.filter((id) => !seen.has(id))).toEqual([]);
+    await pool.query("DELETE FROM knowledge_documents WHERE source_id = 'many-passages'");
+    fs.rmSync(dir, { recursive: true });
+  }, 180_000);
+
+  it("keeps the nearest passages when the result is too long, and offers the dropped ones again", async () => {
+    const { createSearchKnowledgeExecute } = await import("../../apps/jeb/src/knowledge/tool.js");
+    const { screenToolResult } = await import("@pubky/bot-kit/security/tool-screen");
+    const { InjectionDetector } = await import("@pubky/bot-kit/security/injection-detector");
+    const passage = (id: number, doc: string) => ({
+      id: String(id),
+      content: `${id} ${"word ".repeat(500)}`,
+      source_url: `https://example.com/${doc}`,
+      source_id: doc,
+      product: "pubky",
+      component: "docs",
+      status: "canonical",
+      confidentiality: "public",
+      version: "1",
+      kind: "git",
+      suspect: false,
+    });
+    const ranked = Array.from({ length: 10 }, (_, i) => passage(i + 1, `doc${i + 1}`));
+    const nearest = [passage(101, "doc1"), passage(102, "doc2")];
+    const long = {
+      query: async (text: string, params: unknown[]) => {
+        const excluded = params.at(-1) as number[];
+        const rows = text.includes("ts_rank_cd") ? ranked : [...nearest, ...ranked];
+        return { rows: rows.filter((row) => !excluded.includes(Number(row.id))) };
+      },
+    } as unknown as pg.Pool;
+    const { execute, binder } = createSearchKnowledgeExecute({ pool: long });
+    const run = async () => {
+      const value = await execute({ query: "words", k: 10 });
+      const screened = screenToolResult(new InjectionDetector(), value).value as { chunks: Array<{ content: string }> };
+      const reached = screened.chunks.map((chunk) => Number(chunk.content.split(" ")[0]));
+      expect(reached).toEqual(binder.take()!.chunks.map((chunk) => chunk.id));
+      return reached;
+    };
+    const first = await run();
+    expect(first.length).toBeLessThan(12);
+    expect(first).toEqual(expect.arrayContaining([101, 102]));
+    const second = await run();
+    expect([...first, ...second].sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 101, 102]);
   }, 180_000);
 
   it("errors on dimension mismatch", () => {

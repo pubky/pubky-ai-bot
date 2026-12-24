@@ -339,7 +339,8 @@ export async function answerMention(
     search_posts_by_tag: asSpec(catalog.search_posts_by_tag),
     get_post_replies: asSpec(catalog.get_post_replies),
     search_knowledge: {
-      description: "Search the versioned public Pubky/Synonym knowledge index and return citable URLs",
+      description:
+        "Search the versioned public Pubky/Synonym knowledge index and return passages with citable URLs. Ask in plain words; site: and other search operators do not work. A repeated search returns only passages you have not seen.",
       parameters: searchKnowledgeParameters,
       execute: createSearchKnowledgeExecute({
         pool: scout?.pool,

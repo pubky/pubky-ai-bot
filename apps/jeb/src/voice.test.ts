@@ -32,6 +32,52 @@ describe("voice linter: AI disclaimers and throat clearing", () => {
     expect(rules(r)).toContain("ai_disclaimer");
   });
 
+  it("keeps an answer that describes something as an AI product", () => {
+    const answer =
+      "The knowledge base describes Jeb as an AI-powered bot that writes summaries ([Glossary](https://github.com/pubky/kb/blob/main/Glossary.md)).\n\nIt reads public data.";
+    expect(lintVoice(answer)).toMatchObject({ text: answer });
+    expect(lintVoice("As an AI-powered bot, Jeb reads public posts.").text).toBe(
+      "As an AI-powered bot, Jeb reads public posts.",
+    );
+  });
+
+  it("strips a phrase up to the end of its sentence, not to a dot inside a URL or version", () => {
+    expect(
+      lintVoice("As an AI model, I read https://pubky.org/faq.md for v0.10 only. Homeservers store data.").text,
+    ).toBe("Homeservers store data.");
+    expect(lintVoice("Homeservers store data. Let me know if you need any help with pubky.app or v1.2.").text).toBe(
+      "Homeservers store data.",
+    );
+  });
+
+  it("removes a disclaimer that starts a later sentence or line", () => {
+    expect(lintVoice("PKARR uses the DHT. As an AI, I cannot test it. Records expire.").text).toBe(
+      "PKARR uses the DHT. Records expire.",
+    );
+    expect(lintVoice("PKARR uses the DHT.\nAs an AI, I cannot test it.").text).toBe("PKARR uses the DHT.");
+  });
+
+  it.each([
+    ["bold sentence", "**As an AI language model, I cannot test it.** PKARR works.", "PKARR works."],
+    ["bold opening", "**As an AI**, I cannot test it. PKARR works.", "PKARR works."],
+    ["heading", "# As an AI, I cannot test it.\nPKARR works.", "PKARR works."],
+    ["bullet", "- As an AI, I cannot test it.\n- PKARR works.", "- PKARR works."],
+    ["bullet with more text", "- As an AI, I cannot test it. PKARR works.", "- PKARR works."],
+    ["numbered item", "1. As an AI, I cannot test it.\n2. PKARR works.", "2. PKARR works."],
+    ["quote", "> As an AI, I cannot test it.\n> PKARR works.", "> PKARR works."],
+    ["hyphenated, first person", "As an AI-powered assistant, I cannot test it. PKARR works.", "PKARR works."],
+  ])("removes a disclaimer in a %s and leaves no empty mark", (_, text, kept) => {
+    const r = lintVoice(text);
+    expect(r.text).toBe(kept);
+    expect(rules(r)).toContain("ai_disclaimer");
+  });
+
+  it("stays fast on long runs of list marks and spaces", () => {
+    const started = performance.now();
+    for (const run of ["* ", " ", "\n", "*", "as an ai-"]) lintVoice(`${run.repeat(100_000)}as an ai`);
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
+
   it("removes hedging spam and sign-offs", () => {
     const r = lintVoice(
       "It's important to note that tags are claims. In conclusion, claimants matter. I hope this helps!",

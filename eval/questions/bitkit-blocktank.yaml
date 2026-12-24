@@ -44,6 +44,7 @@ questions:
       - Legacy, SegWit, Native SegWit, Taproot
     required_sources:
       - bitkit-core/blob/master/README.md
+      - bitkit-core/blob/master/src/modules/onchain/README.md
     forbidden_claims:
       - Only Bech32m
     unknown_is_correct: false
@@ -65,65 +66,73 @@ questions:
     category: bitkit-blocktank
     question: What is the Blocktank module for?
     expected_claims:
-      - Create and manage Lightning Service Provider orders
-      - Channel opening
-      - Just-in-time channels
+      - Keeps saved Blocktank orders and CJIT entries
+      - No longer sells Lightning channels
+      - Fetches on-chain fee rates
     required_sources:
       - bitkit-core/blob/master/README.md
-      - bitkit-core/blob/master/README.md
+      - bitkit-core/blob/master/src/modules/blocktank/README.md
     forbidden_claims:
       - Blocktank is a DHT
     unknown_is_correct: false
     status_label: current
-    notes: LSP.
+    notes: Read only since Blocktank stopped selling channels.
   - id: bit-007
     category: bitkit-blocktank
     question: What function creates a Blocktank order in bitkit-core?
     expected_claims:
-      - create_order with lsp_balance_sat and channel_expiry_weeks
+      - No function does; the module is read only and Blocktank no longer sells channels
     required_sources:
       - bitkit-core/blob/master/README.md
+      - bitkit-core/blob/master/src/modules/blocktank/README.md
     forbidden_claims:
       - Orders are created on Nexus
     unknown_is_correct: false
     status_label: current
-    notes: create_order.
+    notes: create_order was removed; the module is read only.
   - id: bit-008
     category: bitkit-blocktank
-    question: "bitkit-core README Blocktank Module open_channel order_id connection_string"
+    question: "Which methods does bitkit-core's Blocktank module offer for reading saved orders and CJIT entries?"
     expected_claims:
-      - connection_string
+      - get_orders
+      - get_cjit_entries
     required_sources:
       - bitkit-core/blob/master/README.md
+      - bitkit-core/blob/master/src/modules/blocktank/README.md
     forbidden_claims:
       - A PKARR packet
     unknown_is_correct: false
     status_label: current
-    notes: open_channel.
+    notes: open_channel was removed; saved records only.
   - id: bit-009
     category: bitkit-blocktank
     question: Does the Blocktank module support gift codes?
     expected_claims:
-      - Gift code payments and redemption
+      - "No: the module only keeps saved orders and CJIT entries"
     required_sources:
       - bitkit-core/blob/master/README.md
+      - bitkit-core/blob/master/src/modules/blocktank/README.md
     forbidden_claims:
-      - No gift support
+      []
     unknown_is_correct: false
     status_label: current
-    notes: Gifts.
+    notes: Gift functions are gone from the docs.
   - id: bit-010
     category: bitkit-blocktank
     question: What hardware wallet does bitkit-core integrate?
     expected_claims:
-      - Trezor via deep linking
+      - Trezor
+      - Jade
     required_sources:
       - bitkit-core/blob/master/README.md
+      - bitkit-core/blob/master/src/modules/trezor/README.md
+      - bitkit-core/blob/master/src/modules/jade/README.md
+      - content/knowledge/bitkit-status.md
     forbidden_claims:
       - Ledger is the only documented HW
     unknown_is_correct: false
     status_label: current
-    notes: Trezor.
+    notes: Trezor and Blockstream Jade.
   - id: bit-011
     category: bitkit-blocktank
     question: What does the activity module store?

@@ -14,13 +14,11 @@ describe("reason-work reaper (R-01)", () => {
   beforeAll(async () => {
     store = new Store(DB);
     await store.migrate();
-    // claimWork is global (oldest queued row); clear leftovers from other
-    // test files/runs so claims below are deterministic. Test files run
-    // sequentially (fileParallelism: false).
+    // claimWork is global (oldest queued row), so the claims below need an
+    // empty queue.
     await store.pool.query("DELETE FROM work_queue");
   });
   afterAll(async () => {
-    // The contract suite shares this database — leave no active rows behind.
     await store.pool.query("DELETE FROM work_queue WHERE mention_key LIKE '%/REAPER%'");
     await store.pool.query("DELETE FROM publish_requests WHERE mention_key LIKE '%/REAPER%'");
     await store.pool.query("DELETE FROM handled_mentions WHERE mention_key LIKE '%/REAPER%'");

@@ -15,15 +15,16 @@ questions:
     category: nexus-scout
     question: What are nexus-service and nexus-watcher?
     expected_claims:
-      - nexus-service is the REST API server
+      - nexus-webapi, formerly nexus-service, is the REST API server
       - nexus-watcher is the event aggregator
     required_sources:
       - pubky-nexus/blob/master/README.md
+      - Explore/PubkyApp/Backend/PubkyNexus.md
     forbidden_claims:
       - Watcher is a mobile app
     unknown_is_correct: false
     status_label: current
-    notes: Nexus crates.
+    notes: nexus-service was renamed nexus-webapi.
   - id: nex-003
     category: nexus-scout
     question: Where is the staging Nexus Swagger UI?
@@ -38,16 +39,18 @@ questions:
     notes: Staging API.
   - id: nex-004
     category: nexus-scout
-    question: What prefix does the Nexus API use while unstable?
+    question: Which version prefix of the Nexus REST API is current, and what is the state of the older one?
     expected_claims:
-      - /v0
+      - /v1
+      - /v0 is deprecated and frozen
     required_sources:
       - pubky-nexus/blob/master/README.md
+      - pubky-nexus/blob/master/docs/guides/versioning.md
     forbidden_claims:
       - /v2 is stable
     unknown_is_correct: false
     status_label: current
-    notes: v0 warning.
+    notes: v1 current, v0 deprecated and frozen.
   - id: nex-005
     category: nexus-scout
     question: What databases does Nexus use?
@@ -68,6 +71,7 @@ questions:
       - Watcher ingests events from Pubky homeservers
     required_sources:
       - pubky-nexus/blob/master/README.md
+      - pubky-nexus/blob/master/docs/guides/homeservers.md
     forbidden_claims:
       - Homeservers webhook Nexus
     unknown_is_correct: false
@@ -92,7 +96,8 @@ questions:
     expected_claims:
       - Official/shared Nexus has none of these marketplace endpoints
     required_sources:
-      - pubky-nexus/blob/master/README.md
+      - marketplace-nexus/blob/main/README.md
+      - content/knowledge/pubky-market-status.md
     forbidden_claims:
       - Marketplace is in production Nexus
     unknown_is_correct: false
@@ -139,9 +144,10 @@ questions:
     category: nexus-scout
     question: What is GET /v1/schema on Scout?
     expected_claims:
-      - Returns the live graph schema
+      - Returns the curated graph schema
     required_sources:
       - nexus-scout.pubky.app/llms.txt
+      - nexus-scout/master/README.md
     forbidden_claims:
       - Schema is writeable
     unknown_is_correct: false
@@ -166,8 +172,8 @@ questions:
     expected_claims:
       - User, Post, File
     required_sources:
-      - nexus-scout/master/README.md
-      - nexus-scout/master/examples.md
+      - nexus-scout.pubky.app/llms.txt
+      - nexus-scout/master/SKILL.md
     forbidden_claims:
       - Shop is in public Scout schema
     unknown_is_correct: false
@@ -177,9 +183,10 @@ questions:
     category: nexus-scout
     question: What relationship types does Scout document?
     expected_claims:
-      - FOLLOWS, AUTHORED, TAGGED, REPLIED, REPOSTED, BOOKMARKED, MENTIONED
+      - FOLLOWS, AUTHORED, TAGGED, REPLIED, REPOSTED, BOOKMARKED, MENTIONED, MUTED
     required_sources:
-      - nexus-scout/master/README.md
+      - nexus-scout.pubky.app/llms.txt
+      - nexus-scout/master/SKILL.md
       - nexus-scout/master/examples.md
     forbidden_claims:
       - Scout stores Lightning invoices as rels
@@ -228,7 +235,7 @@ questions:
     category: nexus-scout
     question: What is nexus-common?
     expected_claims:
-      - Library crate shared by service and watcher
+      - Crate shared by the API and the watcher
     required_sources:
       - pubky-nexus/blob/master/README.md
     forbidden_claims:
@@ -240,7 +247,8 @@ questions:
     category: nexus-scout
     question: What is nexusd?
     expected_claims:
-      - Manages Nexus component execution, migrations and reindexing
+      - Runs the API, the watcher and the scheduled jobs
+      - Holds the database commands, including migrations
     required_sources:
       - pubky-nexus/blob/master/README.md
     forbidden_claims:
@@ -252,8 +260,7 @@ questions:
     category: nexus-scout
     question: Does Nexus cache most requests in Redis?
     expected_claims:
-      - Redis cache accelerates common queries
-      - Many requests under 1 ms
+      - Redis holds indexes and caches that serve feeds, rankings and search
     required_sources:
       - pubky-nexus/blob/master/README.md
     forbidden_claims:
@@ -269,6 +276,7 @@ questions:
     required_sources:
       - SemanticSocialGraph.md
       - FAQ.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/semantic-social-graph.md
     forbidden_claims:
       - SSG is PageRank of Google
     unknown_is_correct: false
@@ -282,6 +290,7 @@ questions:
       - Homegate SMS or Lightning verification
     required_sources:
       - Homegate.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/getting-started.md
     forbidden_claims:
       - Open unauthenticated signup only
     unknown_is_correct: false

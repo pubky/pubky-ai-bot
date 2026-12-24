@@ -157,7 +157,7 @@
         "type": "function",
         "function": {
           "name": "search_knowledge",
-          "description": "Search the versioned public Pubky/Synonym knowledge index and return citable URLs",
+          "description": "Search the versioned public Pubky/Synonym knowledge index and return passages with citable URLs. Ask in plain words; site: and other search operators do not work. A repeated search returns only passages you have not seen.",
           "parameters": {
             "type": "object",
             "properties": {
@@ -345,7 +345,7 @@
         "type": "function",
         "function": {
           "name": "search_knowledge",
-          "description": "Search the versioned public Pubky/Synonym knowledge index and return citable URLs",
+          "description": "Search the versioned public Pubky/Synonym knowledge index and return passages with citable URLs. Ask in plain words; site: and other search operators do not work. A repeated search returns only passages you have not seen.",
           "parameters": {
             "type": "object",
             "properties": {

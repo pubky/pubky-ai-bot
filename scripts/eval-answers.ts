@@ -11,12 +11,14 @@ import {
   EVAL_BOT_PK_FALLBACK,
   answerJsonlSchema,
   claimSupported,
+  evalConcurrency,
   evalDatabaseUrl,
   evalMentionUri,
   forbiddenAsserted,
   infraLeak,
   isAnswerable,
   loadEvalQuestions,
+  mapLimit,
   repoRoot,
   statusLabelled,
   type AnswerJsonlRow,
@@ -101,7 +103,7 @@ function scoreRow(q: EvalQuestion, answer: string, erred: boolean): void {
   }
 }
 
-for (const q of questions) {
+async function answerRow(q: EvalQuestion): Promise<AnswerJsonlRow> {
   const mention: ChainPost = {
     uri: evalMentionUri(q.id, botPk),
     createdAt: Date.now(),
@@ -128,10 +130,8 @@ for (const q of questions) {
       status_label: q.status_label,
       tokens: result.tokens,
     });
-    scoreRow(q, row.answer, false);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    errorIds.push(q.id);
     row = answerJsonlSchema.parse({
       id: q.id,
       category: q.category,
@@ -146,10 +146,18 @@ for (const q of questions) {
       error: msg,
       tokens: 0,
     });
-    scoreRow(q, "", true);
     console.error(`item ${q.id} error: ${msg}`);
   }
+  // Saved as answers arrive, so an interrupted run keeps what it paid for.
   fs.appendFileSync(jsonlPath, `${JSON.stringify(row)}\n`);
+  return row;
+}
+
+const rows = await mapLimit(questions, evalConcurrency(), answerRow);
+for (const [i, q] of questions.entries()) {
+  const row = rows[i];
+  if (row.error) errorIds.push(q.id);
+  scoreRow(q, row.answer, Boolean(row.error));
   review.push(`## ${q.id} (${q.category})`);
   review.push("");
   review.push(`**Question:** ${q.question}`);

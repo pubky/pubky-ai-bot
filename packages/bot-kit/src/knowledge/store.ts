@@ -350,6 +350,13 @@ export class KnowledgeStore {
     historical: boolean;
     k: number;
     perSourceCap: number;
+    /**
+     * Adds up to this many passages after the ranked ones: the closest by
+     * embedding that ranking left out, often another part of a listed document.
+     */
+    nearest?: number;
+    /** Passages the caller already has. The next best ones take their place. */
+    excludeChunkIds?: ReadonlySet<number>;
     explain?: boolean;
   }): Promise<RetrievalResult & { explain?: ExplainHit[] }> {
     const extra = extraTsquery(opts.query, this.retrieval.queryExpansion);
@@ -368,6 +375,8 @@ export class KnowledgeStore {
       dist?: string;
       suspect: boolean;
     };
+    // Excluded in SQL, so passages already seen do not use up the 50 candidates.
+    const excluded = [...(opts.excludeChunkIds ?? [])];
     const [lexical, vector] = await Promise.all([
       this.pool.query<HitRow>(
         `SELECT c.id, c.content, d.source_url, s.product, s.component, s.status, s.confidentiality, d.version, s.id AS source_id, s.kind,
@@ -386,6 +395,7 @@ export class KnowledgeStore {
            AND (COALESCE(array_length($7::text[], 1), 0) = 0 OR s.status = ANY($7::text[]))
            AND ($8::text IS NULL OR d.path NOT LIKE $8 || '%')
            AND ($9::text IS NULL OR d.path LIKE $9 || '%')
+           AND c.id <> ALL($10::bigint[])
          ORDER BY ts_rank_cd(c.tsv, CASE WHEN $5 = '' THEN websearch_to_tsquery('english', $1)
                   ELSE websearch_to_tsquery('english', $1) || to_tsquery('english', $5) END) DESC
          LIMIT 50`,
@@ -399,6 +409,7 @@ export class KnowledgeStore {
           opts.statuses ?? [],
           opts.excludePathPrefix ?? null,
           opts.includePathPrefix ?? null,
+          excluded,
         ],
       ),
       this.pool.query<HitRow>(
@@ -416,6 +427,7 @@ export class KnowledgeStore {
            AND (COALESCE(array_length($6::text[], 1), 0) = 0 OR s.status = ANY($6::text[]))
            AND ($7::text IS NULL OR d.path NOT LIKE $7 || '%')
            AND ($8::text IS NULL OR d.path LIKE $8 || '%')
+           AND c.id <> ALL($9::bigint[])
          ORDER BY c.embedding <=> $1::vector
          LIMIT 50`,
         [
@@ -427,6 +439,7 @@ export class KnowledgeStore {
           opts.statuses ?? [],
           opts.excludePathPrefix ?? null,
           opts.includePathPrefix ?? null,
+          excluded,
         ],
       ),
     ]);
@@ -494,7 +507,17 @@ export class KnowledgeStore {
       capped.push(row);
     }
     const truncated = capped.length > opts.k;
-    const top = capped.slice(0, opts.k);
+    const top: Array<(typeof weighted)[number] & { nearest?: true }> = capped.slice(0, opts.k);
+    if (opts.nearest && opts.nearest > 0) {
+      const listed = new Set(top.map((row) => row.id));
+      const byId = new Map(weighted.map((row) => [row.id, row]));
+      const extra = vector.rows
+        .map((row) => byId.get(Number(row.id))!)
+        .filter((row) => !row.suspect && !listed.has(row.id))
+        .slice(0, opts.nearest)
+        .map((row) => ({ ...row, nearest: true as const }));
+      top.push(...extra);
+    }
     const result: RetrievalResult & { explain?: ExplainHit[] } = {
       chunks: top.map((c) => ({
         id: c.id,
@@ -507,6 +530,7 @@ export class KnowledgeStore {
         confidentiality: c.confidentiality,
         version: c.version,
         score: c.score,
+        ...(c.nearest ? { nearest: c.nearest } : {}),
       })),
       truncated,
     };

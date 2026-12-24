@@ -5,11 +5,15 @@ import {
   adminDatabaseUrl,
   assertSuiteDatabaseIdle,
   collisionError,
+  createWorkerDatabases,
   databaseName,
   defaultSuiteDatabaseSuffix,
   DEFAULT_SUITE_DATABASE_URL,
   knowledgeTestDatabaseUrl,
+  knowledgeWorkerDatabaseUrl,
+  lockSuiteDatabase,
   pinSuiteDatabaseEnv,
+  resetWorkerDatabase,
   rewriteDatabaseName,
   SUITE_DATABASE_NAME,
   suiteDatabaseName,
@@ -178,6 +182,143 @@ describe("knowledge test database URL", () => {
     expect(() => knowledgeTestDatabaseUrl({ JEB_EVAL_DATABASE_URL: "postgres://user:secret@db:bad/db" })).toThrow(
       /^Cannot verify JEB_EVAL_DATABASE_URL[^:]*$/,
     );
+  });
+});
+
+describe("databases of parallel workers", () => {
+  const server = "postgres://tester:pw@db:5433";
+  const worker = (id: string, env: NodeJS.ProcessEnv = {}) => ({
+    JEB_SUITE_DATABASE_URL: `${server}/anything`,
+    JEB_SUITE_DATABASE_SUFFIX: "abc",
+    VITEST_POOL_ID: id,
+    ...env,
+  });
+
+  it("gives each worker its own suite and knowledge database", () => {
+    expect(suiteDatabaseUrl(worker("1"))).toBe(`${server}/jeb_vitest_abc_w1`);
+    expect(suiteDatabaseUrl(worker("2"))).toBe(`${server}/jeb_vitest_abc_w2`);
+    const knowledge = { JEB_KNOWLEDGE_TEST_DATABASE_URL: "postgres://kb/disposable?sslmode=disable" };
+    expect(knowledgeWorkerDatabaseUrl(worker("2", knowledge))).toEqual({
+      template: "postgres://kb/disposable?sslmode=disable",
+      url: "postgres://kb/disposable_abc_w2?sslmode=disable",
+    });
+  });
+
+  it("keeps knowledge tests on the suite server when no knowledge database is set", () => {
+    expect(knowledgeWorkerDatabaseUrl(worker("1")).url).toBe(`${server}/jeb_knowledge_unit_abc_w1`);
+  });
+
+  it("does not rename a database twice", () => {
+    const { url } = knowledgeWorkerDatabaseUrl(worker("1"));
+    expect(knowledgeWorkerDatabaseUrl(worker("1", { JEB_KNOWLEDGE_TEST_DATABASE_URL: url })).url).toBe(url);
+  });
+
+  it("keeps an uppercase or hyphenated knowledge database name", () => {
+    const env = worker("1", { JEB_KNOWLEDGE_TEST_DATABASE_URL: `${server}/My-Kb` });
+    expect(databaseName(knowledgeWorkerDatabaseUrl(env).url)).toBe("My-Kb_abc_w1");
+  });
+
+  describe("before anything is dropped", () => {
+    const template = process.env.DATABASE_URL ?? DEFAULT_SUITE_DATABASE_URL;
+    const suffix = `p${Date.now().toString(36)}`;
+    const url = (name: string) => rewriteDatabaseName(template, name);
+    const env = (extra: NodeJS.ProcessEnv) => ({
+      JEB_SUITE_DATABASE_URL: template,
+      JEB_SUITE_DATABASE_SUFFIX: suffix,
+      ...extra,
+    });
+
+    it.each<[string, string, (name: string) => NodeJS.ProcessEnv]>([
+      [
+        "the eval database",
+        `kb_${suffix}_w1`,
+        (n) => ({ JEB_KNOWLEDGE_TEST_DATABASE_URL: url("kb"), JEB_EVAL_DATABASE_URL: url(n) }),
+      ],
+      [
+        "the eval database with no knowledge URL",
+        `jeb_knowledge_unit_${suffix}_w2`,
+        (n) => ({ JEB_EVAL_DATABASE_URL: url(n) }),
+      ],
+      ["a suite copy", `jeb_vitest_${suffix}_w1`, (n) => ({ JEB_EVAL_DATABASE_URL: url(n) })],
+      ["the suite template", `jeb_vitest_${suffix}_template`, (n) => ({ PUBCHI_RUNTIME_DATABASE_URL: url(n) })],
+      ["the knowledge source itself", `mine_${suffix}_w1`, (n) => ({ JEB_KNOWLEDGE_TEST_DATABASE_URL: url(n) })],
+    ])("refuses a run that would drop %s", async (_, name, extra) => {
+      const admin = new pg.Client({ connectionString: adminDatabaseUrl(template) });
+      await admin.connect();
+      try {
+        await admin.query(`CREATE DATABASE ${name}`);
+        await expect(createWorkerDatabases(2, env(extra(name)))).rejects.toThrow(`Tests would drop ${name}`);
+        const found = await admin.query("SELECT 1 FROM pg_database WHERE datname = $1", [name]);
+        expect(found.rowCount).toBe(1);
+      } finally {
+        await admin.query(`DROP DATABASE IF EXISTS ${name}`);
+        await admin.end();
+      }
+    });
+  });
+
+  it("admits one run at a time and the next one after it ends", async () => {
+    const url = rewriteDatabaseName(
+      process.env.DATABASE_URL ?? DEFAULT_SUITE_DATABASE_URL,
+      `jeb_vitest_lock_${Date.now()}`,
+    );
+    const attempts = await Promise.allSettled([lockSuiteDatabase(url), lockSuiteDatabase(url)]);
+    const held = attempts.filter((a) => a.status === "fulfilled");
+    expect(held).toHaveLength(1);
+    await expect(lockSuiteDatabase(url)).rejects.toThrow(/Another test run is using jeb_vitest_lock_/);
+    await held[0].value();
+    await (
+      await lockSuiteDatabase(url)
+    )();
+  });
+
+  it("still refuses to copy a protected database", () => {
+    const env = worker("1", { JEB_KNOWLEDGE_TEST_DATABASE_URL: `${server}/jeb_eval` });
+    expect(() => knowledgeWorkerDatabaseUrl(env)).toThrow(/separate disposable database/);
+  });
+
+  it("starts each file from the migrated schema and removes the copies", async () => {
+    const template = process.env.DATABASE_URL ?? DEFAULT_SUITE_DATABASE_URL;
+    const env = { JEB_SUITE_DATABASE_URL: template, JEB_SUITE_DATABASE_SUFFIX: `t${Date.now().toString(36)}` };
+    const base = suiteDatabaseUrl(env);
+    const admin = new pg.Client({ connectionString: adminDatabaseUrl(template) });
+    await admin.connect();
+    const copies = async () =>
+      (
+        await admin.query<{ datname: string }>("SELECT datname FROM pg_database WHERE datname LIKE $1 ORDER BY 1", [
+          `%${env.JEB_SUITE_DATABASE_SUFFIX}\\_%`,
+        ])
+      ).rows.map((row) => row.datname);
+    try {
+      await admin.query(`CREATE DATABASE ${databaseName(base)}`);
+      const setup = new pg.Client({ connectionString: base });
+      await setup.connect();
+      await setup.query("CREATE TABLE migrated (id int)");
+      await setup.end();
+
+      const remove = await createWorkerDatabases(2, env);
+      const second = { ...env, VITEST_POOL_ID: "2" };
+      const rows = async (sql: string) => {
+        const copy = new pg.Client({ connectionString: suiteDatabaseUrl(second) });
+        await copy.connect();
+        try {
+          return (await copy.query(sql)).rows;
+        } finally {
+          await copy.end();
+        }
+      };
+      await resetWorkerDatabase(second);
+      await rows("INSERT INTO migrated VALUES (1)");
+      await resetWorkerDatabase(second);
+      expect(await rows("SELECT * FROM migrated")).toEqual([]);
+      await expect(resetWorkerDatabase(env)).rejects.toThrow(/only a test worker/);
+      expect(await copies()).not.toEqual([]);
+      await remove();
+      expect(await copies()).toEqual([]);
+    } finally {
+      await admin.query(`DROP DATABASE IF EXISTS ${databaseName(base)} WITH (FORCE)`);
+      await admin.end();
+    }
   });
 });
 

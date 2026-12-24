@@ -43,7 +43,7 @@ questions:
       - Local-first architecture documented for Dexie/IndexedDB
     required_sources:
       - pubky-app/blob/master/docs/local-first.md
-      - pubky-app/blob/master/README.md
+      - PubkyApp/Client/PubkyApp.md
     forbidden_claims:
       - Writes go to Nexus first
     unknown_is_correct: false
@@ -85,7 +85,7 @@ questions:
       - React Native
     required_sources:
       - PubkyRing.md
-      - pubky-ring/blob/master/README.md
+      - pubky-ring/blob/main/docs/development.md
     forbidden_claims:
       - Ring is a Qt desktop app
     unknown_is_correct: false
@@ -99,6 +99,8 @@ questions:
       - Secure Enclave when available
     required_sources:
       - PubkyRing.md
+      - pubky-ring/blob/main/docs/security.md
+      - pubky-ring/blob/main/docs/passkey-provider/MVP.md
     forbidden_claims:
       - Keys in iCloud Drive plaintext
     unknown_is_correct: false
@@ -106,11 +108,13 @@ questions:
     notes: iOS keychain.
   - id: app-009
     category: pubky-app-ring
-    question: "Pubky Ring Identity Manager Android: EncryptedSharedPreferences with hardware-backed keystore"
+    question: "Pubky Ring Identity Manager Android: how does Ring store secrets on the device?"
     expected_claims:
-      - EncryptedSharedPreferences with hardware-backed keystore
+      - Android Keystore with AES-GCM encryption
+      - Prefers StrongBox, with TEE fallback
     required_sources:
       - PubkyRing.md
+      - pubky-ring/blob/main/docs/security.md
     forbidden_claims:
       - Android keys in /sdcard
     unknown_is_correct: false
@@ -124,6 +128,9 @@ questions:
       - Revoke access and manage sessions
     required_sources:
       - PubkyRing.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pubky-ring.md
+      - pubky.org/pubky-ring/
+      - pubky-ring/blob/main/README.md
     forbidden_claims:
       - Sessions cannot be revoked
     unknown_is_correct: false
@@ -133,9 +140,11 @@ questions:
     category: pubky-app-ring
     question: How does Ring sync identities across devices?
     expected_claims:
-      - Encrypted sync using homeserver storage
+      - Transfer keys between devices using migration QR codes
+      - Restore from a recovery phrase or password-protected backup file
     required_sources:
-      - PubkyRing.md
+      - pubky-ring/blob/main/README.md
+      - pubky-ring/blob/main/docs/security.md
     forbidden_claims:
       - Ring uses iCloud Keychain only
     unknown_is_correct: false
@@ -148,6 +157,8 @@ questions:
       - Tags as claims in the semantic social graph
     required_sources:
       - Tags.md
+      - 0035J0NX92A6G
+      - 0035RDS6DMPZ0
     forbidden_claims:
       - Tags are blockchain NFTs
     unknown_is_correct: false
@@ -157,9 +168,11 @@ questions:
     category: pubky-app-ring
     question: "Pubky App Client Features Perspectives.md: viewing the graph from a trust or tag vantage"
     expected_claims:
-      - A way to view the graph from a trust/tag vantage
+      - Saved views of a feed that combine filters and layout settings
     required_sources:
       - Perspectives.md
+      - pubky-knowledge-base-v2/blob/main/src/content/docs/pubky-app.md
+      - pubky.org/pubky-app/
     forbidden_claims:
       - Perspectives are private DMs
     unknown_is_correct: false
@@ -196,6 +209,7 @@ questions:
       - Feed configuration object for tags, reach, layout, sort
     required_sources:
       - SPEC.md
+      - pubky-social-specs/blob/main/docs/SPEC_V0.md
     forbidden_claims:
       - Feeds are emails
     unknown_is_correct: false
@@ -205,10 +219,11 @@ questions:
     category: pubky-app-ring
     question: What is the profile URI for a Pubky user?
     expected_claims:
-      - /pub/pubky.app/profile.json
+      - /pub/social/v1/profile.json in the 1.x data model
+      - /pub/pubky.app/profile.json in 0.x
     required_sources:
-      - SPEC.md
-      - PubkyApp/Introduction.md
+      - pubky-social-specs/blob/main/SPEC.md
+      - pubky-social-specs/blob/main/README.md
     forbidden_claims:
       - profile.xml
     unknown_is_correct: false
@@ -234,6 +249,7 @@ questions:
       - Fingerprint/face unlock on Android
     required_sources:
       - PubkyRing.md
+      - pubky-ring/blob/main/docs/security.md
     forbidden_claims:
       - Biometrics are forbidden
     unknown_is_correct: false

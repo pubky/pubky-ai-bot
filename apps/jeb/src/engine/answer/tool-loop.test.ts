@@ -1086,8 +1086,40 @@ describe("evidence composition retry", () => {
     const out = await loop.run({ prompt: "How does recovery work?" });
     expect(modelCalls).toBe(2);
     expect(out.text).toBe(honestCompose.deterministicText);
+    expect(out.toolTrace).toContainEqual({ compose_failed: "timeout" });
     expect(out.text).not.toContain("graph evidence");
     expect(out.text).not.toContain("narrower cut");
+  });
+
+  it.each([
+    ["error", () => Promise.reject(new Error("insufficient credits"))],
+    ["empty", () => Promise.resolve(textResult(" "))],
+  ] as const)("records why composing failed without the provider's message: %s", async (reason, compose) => {
+    const generate: ToolLoopGenerate = async ({ tools }) => {
+      if (!tools) return compose();
+      return toolTurn("later", await executeTool(tools, "later", { step: 1 }), { step: 1 });
+    };
+    const loop = createToolLoop({
+      model: { generate, temperature: 1 },
+      tools: {
+        search_knowledge: knowledgeSpec([]),
+        later: {
+          description: "later",
+          parameters: z.object({ step: z.number() }),
+          execute: async () => ({ ok: true }),
+        },
+      },
+      screen: passthroughScreen,
+      compose: honestCompose,
+      timeouts: { modelTimeoutMs: 100 },
+      budgets: { answerBudgetMs: 2_000, toolMaxSteps: 1 },
+      knowledgeFirst: route(false, "How does recovery work?"),
+    });
+
+    const out = await loop.run({ prompt: "How does recovery work?" });
+    expect(out.text).toBe(honestCompose.deterministicText);
+    expect(out.toolTrace).toContainEqual({ compose_failed: reason });
+    expect(JSON.stringify(out.toolTrace)).not.toContain("credits");
   });
 
   it("retains forced knowledge after later tool steps and accounts for a blank compose response", async () => {

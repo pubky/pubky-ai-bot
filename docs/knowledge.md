@@ -104,13 +104,12 @@ The document hash covers the path, the text and any embedding model other than t
 | Database | Env | Purpose |
 | --- | --- | --- |
 | `jeb_vitest_<suffix>` | Suite URL selected by [Vitest setup](test-database.md) | Bot, Scout and database tests. By default the suffix depends on the worktree. |
-| `jeb_knowledge_unit` | Set `JEB_KNOWLEDGE_TEST_DATABASE_URL` explicitly | Knowledge tests **delete data**. Give each concurrent run a separate disposable database. |
+| `jeb_knowledge_unit_<suffix>_w<n>` | Created per [test worker](test-database.md#parallel-workers), on the server of `JEB_KNOWLEDGE_TEST_DATABASE_URL` or the suite | Knowledge tests **delete data**, so they only use these copies. |
 | `jeb_eval` | Set `JEB_EVAL_DATABASE_URL` explicitly | Ingested public corpus for retrieval and answer evaluation. Keep separate from both test databases. |
 | production | `DATABASE_URL` | Live bot. Never use for tests. |
 
-On the disposable server, create the knowledge test database before running tests.
-For example, use `createdb jeb_knowledge_unit` with a local test role. Check the
-destination of each connection before running the [evaluation setup](evaluation.md#how-to-run).
+Check the destination of each connection before running the
+[evaluation setup](evaluation.md#how-to-run).
 
 Ingest and eval still take `DATABASE_URL` (or `JEB_EVAL_DATABASE_URL` for eval). Historical proof below used `jeb_knowledge_test`; the eval corpus now lives in `jeb_eval`.
 
@@ -159,12 +158,12 @@ Command: `JEB_SOURCES_SKIP_LOCAL=1 DATABASE_URL=postgres://127.0.0.1:5432/jeb_co
 | Refused this run | 2 (`confidential-marker`) |
 | Database size | 33068723 bytes (~32 MiB) |
 
-The proof totals above are historical pre-cleanup measurements and are not a post-cleanup corpus claim. Reindexing is pending after the manifest exclusions.
+The proof totals above are historical pre-cleanup measurements and are not a post-cleanup corpus claim. A full ingest on 2026-12-22 gave 336 documents and 4,614 chunks from 27 sources.
 
 ## Retrieval ranking
 
-Hybrid search (`websearch_to_tsquery` + pgvector cosine → RRF k=40, lexical weight 1.2) then multiplies **status**, **kind** (git/http/local ≫ http-site and pubky-collection), and a **path boost** when the question names the document leaf (`FAQ`, `Glossary`, `PubkyRing`, …). Markdown chunks store `filename` + heading path + body; document hashes use `index-v2-title` so re-ingest re-embeds. Alias OR-expansion covers homeserver, pkarr/pkdns, z32, and WoT. Cap one hit per URL and at most two site-crawl hits.
+Hybrid search (`websearch_to_tsquery` + pgvector cosine → RRF k=40, lexical weight 1.2) then multiplies **status**, **kind** (git/http/local ≫ http-site and pubky-collection), and a **path boost** when the question names the document leaf (`FAQ`, `Glossary`, `PubkyRing`, …). Markdown chunks store `filename` + heading path + body; document hashes use `index-v2-title` so re-ingest re-embeds. Alias OR-expansion covers homeserver, pkarr/pkdns, z32, and WoT. Cap one hit per URL and at most two site-crawl hits. Jeb's `search_knowledge` then adds the two passages closest to the question by embedding that ranking left out, because the answer is often in another part of a listed document. Within one answer a repeated search skips passages already returned. The Knowledge service keeps the ranked list only.
 
 `scripts/eval-retrieval.ts --explain <id>` prints top-10 lexical/vector/RRF/status/kind and where required sources rank. `--latency` averages warm retrieval over answerable questions.
 
-Historical pre-cleanup measurement (2026-09-04, `jeb_container_test`): **91.1%** answerable top-5 (144/158), every category ≥ 80%, historical top-status 100% (5/5). Warm `search_knowledge` **11.3 ms** average (n=158). Post-cleanup reindex and retrieval metrics are pending.
+Historical pre-cleanup measurement (2026-09-04, `jeb_container_test`): **91.1%** answerable top-5 (144/158), every category ≥ 80%, historical top-status 100% (5/5). Warm `search_knowledge` **11.3 ms** average (n=158). Current rates are in [evaluation](evaluation.md#current-corpus-2026-12-22).
