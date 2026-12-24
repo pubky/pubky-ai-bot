@@ -146,6 +146,14 @@ describe("links of a composed reply", () => {
     expect(renderPost(reply(`${three} https://a.example/4 ${text}`)).links).toHaveLength(3);
   });
 
+  it("does not parse thousands of short lines", () => {
+    const text = `${three} [https://b.example](https://b.example)\n> a\n${"a\n".repeat(4_900)}x`;
+    expect(text.length).toBeLessThan(10_000);
+    // The fourth link stays, so nothing was parsed. A short reply is parsed after its cut.
+    expect(composeReply(text, new Set(["deep"]), []).content).toBe(text);
+    expect(renderPost(reply(text)).links).toHaveLength(3);
+  });
+
   it("caps repeated prefixes and a long run of dots", () => {
     for (const prefix of ["https://", "https\\://", "www.", "www\\."]) {
       expect(renderPost(reply(`${three} ${prefix.repeat(8)}a.co`)).links, prefix).toHaveLength(3);
@@ -373,7 +381,7 @@ describe("links of a random reply", () => {
         const quotaPrefix = random(3) === 0 ? "This is my last reply today." : undefined;
         const { content } = composeReply(text, modes, sources, { quotaPrefix });
         const at = JSON.stringify({ modes: [...modes], quotaPrefix, links: renderPost(content).links, content, text });
-        const isTooHeavy = content.length > 10_000 || content.replace(/[^!-/:-@[-`{-~]/g, "").length > 1_200;
+        const isTooHeavy = content.length > 10_000 || content.replace(/[^\n!-/:-@[-`{-~]/g, "").length > 1_200;
         const cap = isTooHeavy ? Infinity : modes.has("sources") ? 8 : 3;
         expect(renderPost(content).links.length, at).toBeLessThanOrEqual(cap);
         expect(content.length, at).toBeLessThanOrEqual(modes.has("deep") ? 50_000 : 2_000);
