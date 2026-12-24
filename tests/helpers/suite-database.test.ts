@@ -342,6 +342,12 @@ describe("databases of parallel workers", () => {
         const collision = { ...second, [key]: suiteDatabaseUrl(second) };
         await expect(resetWorkerDatabase(collision), key).rejects.toThrow(/refusing to reset/);
       }
+      // Without a path PostgreSQL uses the user name, and a parameter can name another database.
+      const worker = databaseName(suiteDatabaseUrl(second));
+      for (const unclear of [`postgres://${worker}@127.0.0.1:5432`, `postgres://127.0.0.1/other?dbname=${worker}`]) {
+        const hidden = { ...second, JEB_KNOWLEDGE_TEST_DATABASE_URL: unclear };
+        await expect(resetWorkerDatabase(hidden), unclear).rejects.toThrow(/JEB_KNOWLEDGE_TEST_DATABASE_URL/);
+      }
       const recorded = {
         ...second,
         JEB_TEST_BOT_DATABASE_NAMES: JSON.stringify([databaseName(suiteDatabaseUrl(second))]),

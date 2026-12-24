@@ -323,7 +323,7 @@ export async function resetWorkerDatabase(env: NodeJS.ProcessEnv = process.env):
   // DATABASE_URL already names this worker's copy here. Every other configured or recorded name is off limits.
   const taken = protectedDatabaseNames({ ...env, DATABASE_URL: undefined });
   const knowledge = env[KNOWLEDGE_URL_KEY]?.trim();
-  if (knowledge) taken.add(databaseName(knowledge));
+  if (knowledge) taken.add(guardedDatabaseName(KNOWLEDGE_URL_KEY, knowledge));
   if (taken.has(databaseName(url))) {
     throw new Error(`refusing to reset ${databaseName(url)}, which is configured as another database`);
   }
