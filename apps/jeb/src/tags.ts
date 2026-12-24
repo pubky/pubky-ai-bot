@@ -4,7 +4,6 @@ import { assertSigningKeyMatchesBotPk, openTransport } from "./homeserver.js";
 import { log } from "./log.js";
 import { revokePostTag } from "./publish.js";
 import { applyTags, isArtifactTagLabel } from "./reply-tags.js";
-import { envSwitchOn } from "./switches.js";
 import { parsePostUri } from "./types.js";
 
 export { ARTIFACT_TAG_VOCAB, ARTIFACT_TAG_MEANINGS, REPLY_TAG_VOCABULARY, REPLY_TAG_MEANINGS } from "./reply-tags.js";
@@ -56,10 +55,7 @@ export async function runTagsCli(cfg: Config, argv = process.argv): Promise<{ ok
       await revokePostTag(store, transport, { postUri, label, approvedBy: by });
       return { ok: true, lines: ["revoked"] };
     }
-    const { inserted } = await applyTags(
-      { targetUri: postUri, labels: [label], mode: "artifact", approvedBy: by },
-      { store, cfg, envSwitchOn },
-    );
+    const { inserted } = await applyTags({ targetUri: postUri, labels: [label], approvedBy: by }, { store });
     log.info({ uri: postUri, label }, "artifact tag queued");
     return { ok: true, lines: [inserted ? "queued" : "already queued or published"] };
   } finally {

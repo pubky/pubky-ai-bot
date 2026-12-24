@@ -21,6 +21,9 @@ export interface KnowledgeIngestReport {
   };
 }
 
+/** The run finished, but some content could not be read. Its indexed copies were kept. */
+export const INGEST_INCOMPLETE_EXIT_CODE = 2;
+
 export function defaultManifestPath(): string {
   const fromEnv = process.env.JEB_SOURCES_YAML?.trim();
   if (fromEnv) return fromEnv;
@@ -34,7 +37,7 @@ export async function runKnowledgeIngest(opts: {
   full: boolean;
   sourceFilter?: string;
   manifestPath?: string;
-}): Promise<{ ok: true; report: KnowledgeIngestReport } | { ok: false; error: string }> {
+}): Promise<{ ok: true; report: KnowledgeIngestReport; exitCode: number } | { ok: false; error: string }> {
   const started = Date.now();
   const manifestPath = opts.manifestPath ?? defaultManifestPath();
   let entries;
@@ -47,6 +50,8 @@ export async function runKnowledgeIngest(opts: {
   if (opts.sourceFilter && entries.length === 0) {
     return { ok: false, error: `unknown source ${opts.sourceFilter}` };
   }
+  // With --full an empty list would remove every indexed source below.
+  if (entries.length === 0) return { ok: false, error: `manifest ${manifestPath} lists no sources` };
 
   const pool = new pg.Pool({ connectionString: opts.databaseUrl, max: 8 });
   try {
@@ -59,7 +64,11 @@ export async function runKnowledgeIngest(opts: {
     }
     if (opts.full && !opts.sourceFilter) {
       const ids = entries.map((e) => e.id);
-      await pool.query("DELETE FROM knowledge_sources WHERE NOT (id = ANY($1::text[]))", [ids]);
+      const stale = await pool.query<{ id: string }>(
+        "SELECT id FROM knowledge_sources WHERE NOT (id = ANY($1::text[]))",
+        [ids],
+      );
+      for (const { id } of stale.rows) metrics.deleted += await store.deleteSource(id);
     }
     const counts = await pool.query<{
       sources: string;
@@ -89,7 +98,7 @@ export async function runKnowledgeIngest(opts: {
         size_bytes: Number(size.rows[0].bytes),
       },
     };
-    return { ok: true, report };
+    return { ok: true, report, exitCode: metrics.unavailable > 0 ? INGEST_INCOMPLETE_EXIT_CODE : 0 };
   } catch (e) {
     return { ok: false, error: String(e) };
   } finally {

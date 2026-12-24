@@ -167,6 +167,48 @@ export class KnowledgeStore {
     return r.rows[0]?.content_hash ?? null;
   }
 
+  /** The stored hash, citation and version, so ingest can skip an unchanged document in one query. */
+  async getDocumentState(
+    sourceId: string,
+    path: string,
+  ): Promise<{ contentHash: string; sourceUrl: string | null; version: string | null } | null> {
+    const r = await this.pool.query<{ content_hash: string; source_url: string | null; version: string | null }>(
+      "SELECT content_hash, source_url, version FROM knowledge_documents WHERE source_id = $1 AND path = $2",
+      [sourceId, path],
+    );
+    const row = r.rows[0];
+    return row ? { contentHash: row.content_hash, sourceUrl: row.source_url, version: row.version } : null;
+  }
+
+  /**
+   * Citation and version can change while path and text stay the same. Nothing
+   * was embedded again, so `ingested_at` and the chunks stay as they are.
+   */
+  async refreshDocument(row: {
+    sourceId: string;
+    path: string;
+    sourceUrl: string | null;
+    version: string | null;
+  }): Promise<void> {
+    await this.pool.query(
+      `UPDATE knowledge_documents SET source_url = $3, version = $4
+       WHERE source_id = $1 AND path = $2
+         AND (source_url, version) IS DISTINCT FROM ($3::text, $4::text)`,
+      [row.sourceId, row.path, row.sourceUrl, row.version],
+    );
+  }
+
+  /** Copies the address of each document to its chunks. An older one in their metadata can carry a token. */
+  async refreshChunkAddresses(sourceId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE knowledge_chunks c
+       SET metadata = jsonb_set(c.metadata, '{source_url}', COALESCE(to_jsonb(d.source_url), 'null'))
+       FROM knowledge_documents d
+       WHERE d.source_id = $1 AND c.document_id = d.id AND c.metadata->>'source_url' IS DISTINCT FROM d.source_url`,
+      [sourceId],
+    );
+  }
+
   /** A matching hash lets incremental ingest skip the document, so commit it with every chunk. */
   async replaceDocument(
     row: {
@@ -255,6 +297,21 @@ export class KnowledgeStore {
        WHERE source_id = $1 AND NOT (path = ANY($2::text[]))`,
       [sourceId, keepPaths],
     );
+    return r.rowCount ?? 0;
+  }
+
+  async listDocumentPaths(sourceId: string): Promise<string[]> {
+    const r = await this.pool.query<{ path: string }>("SELECT path FROM knowledge_documents WHERE source_id = $1", [
+      sourceId,
+    ]);
+    return r.rows.map((row) => row.path);
+  }
+
+  async deleteDocuments(sourceId: string, paths: string[]): Promise<number> {
+    const r = await this.pool.query("DELETE FROM knowledge_documents WHERE source_id = $1 AND path = ANY($2::text[])", [
+      sourceId,
+      paths,
+    ]);
     return r.rowCount ?? 0;
   }
 

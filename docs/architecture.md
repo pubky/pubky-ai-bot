@@ -17,10 +17,18 @@ covers process configuration, database permissions and network access.
 | Index and search the corpus | Jeb and the optional [Knowledge reader](ops/knowledge.md) | Jeb ingests documents and searches its own tables. Knowledge uses a dedicated read-only login and exposes public results through an authenticated private HTTP endpoint. Pubchi can use that endpoint without access to Jeb's database. |
 
 Jeb and Pubchi own separate migration histories and separate databases.
-The Knowledge reader uses Jeb's database. Only a publisher may use the bot
-signing key. When Jeb runs under the supervisor, the parent passes that key
-only to the publisher child. See the [handover runbook](ops/infra-handoff.md)
-before moving an identity between deployments.
+The Knowledge reader uses Jeb's database.
+
+Of Jeb's three workers, the publisher alone signs with the bot key. Under the
+supervisor (`--role all`) the parent process reads the key as well: it checks
+it against `JEB_BOT_PK` and passes it to the publish child. Ingest and reason
+receive no key material and refuse to start if any is present. Operator
+commands that write as the bot also read the key: the standalone `--role tags`
+command, [`scripts/post.ts`](../scripts/post.ts) and
+[`scripts/profile.ts`](../scripts/profile.ts). The
+[`jeb-main.ts`](../apps/jeb/src/jeb-main.ts) entry point decides which roles
+load it. See the [handover runbook](ops/infra-handoff.md) before moving an
+identity between deployments.
 
 ## Where does a change belong?
 

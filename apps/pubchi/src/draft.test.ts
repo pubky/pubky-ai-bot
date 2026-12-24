@@ -1,20 +1,46 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { setTimeout as sleep } from "node:timers/promises";
+import pg from "pg";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { completionJson, startFakeOpenAI, type FakeOpenAIHandler } from "../../../tests/fake-openai.js";
 import { C6_LONG_CONTENT_MAX, PHASE0_BRAIN, PHASE0_BUDGETS, PubchiAnswerV1Schema } from "@pubky/pubchi-schemas";
 import { log } from "@pubky/bot-kit/log";
+import { postgresC5ScoutBudget } from "@pubky/bot-kit/scout/budget";
 import { runAsk } from "./ask.js";
 import { createPubchiDeploymentBrain } from "./brain-fallback.js";
 import { createPubchiBrainServe } from "./brain-serve.js";
-import { isDraftPostQuestion, remainingAskWallMs, c6BrainDeadlineMs, runDraftPost } from "./draft.js";
+import { remainingAskWallMs } from "./deadline.js";
+import { isDraftPostQuestion, c6BrainDeadlineMs, runDraftPost } from "./draft.js";
+import { C5_SCOUT_BUDGET, ownerBudgetKey } from "./env.js";
+import { postgresPubchiKnowledgeBudget } from "./knowledge-budget.js";
 import { createLoggedPubchiWebSearch } from "./process.js";
 import type { C5Nexus, C5Scout } from "./tags.js";
 import { countingBrain, dummyNlqOpts, testTenant, TEST_BOT, TEST_FAKE, TEST_NOW, TEST_OWNER } from "./test-helpers.js";
-import { memoryPubchiWebBudget, type PubchiWebSearchOptions } from "./web-search.js";
+import {
+  memoryPubchiWebBudget,
+  postgresPubchiWebBudget,
+  PUBCHI_WEB_BUDGET_TOOL,
+  PUBCHI_WEB_GLOBAL_LOCK_KEY,
+  type PubchiWebSearchOptions,
+} from "./web-search.js";
 
 type AskOptions = Required<Parameters<typeof runAsk>[0]>;
+const KIMI_WEB_CONFIG: PubchiWebSearchOptions["providerConfig"] = {
+  webProvider: "kimi",
+  webEnabled: true,
+  modelBaseUrl: "https://api.moonshot.ai/v1",
+  modelApiKey: "test-key",
+  webTimeoutMs: 7_500,
+  webPerMentionCap: 1,
+  webDailyCeiling: 500,
+  webAllowedAuthorities: new Set(["S", "A", "B"]),
+  webFetchMaxChars: 12_000,
+  webPriceBasicUsd: 0.002,
+  webPriceProUsd: 0.003,
+  webPriceFetchUsd: 0.002,
+};
 type KimiProvider = NonNullable<Required<PubchiWebSearchOptions>["providers"]["kimi"]>;
 
 const MNEMONIC = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
@@ -202,7 +228,9 @@ describe("C6 draft post planner", () => {
     const draft = readFileSync(join(here, "draft.ts"), "utf8");
     const ask = readFileSync(join(here, "ask.ts"), "utf8");
     expect(ask).toMatch(/const deadline = started \+ opts\.tenant\.budgets\.per_request_wall_clock_ms/);
-    expect(ask).toMatch(/remainingMs:\s*remaining/);
+    // Both the C5 and the C6 route run on the ask's own clock.
+    expect(ask).toMatch(/runTagSuggestions\(\{[^}]*remainingMs:\s*remaining,/);
+    expect(ask).toMatch(/runDraftPost\(\{[^}]*remainingMs:\s*remaining,/);
     expect(draft).toMatch(/c6BrainDeadlineMs\(remainingWall\(\)\)/);
     expect(draft).not.toMatch(/\b1_200\b|\b1200\b/);
     const literals = [...draft.matchAll(/(?:setTimeout\([^,]+,\s*|AbortSignal\.timeout\()(\d[\d_]*)/g)];
@@ -240,6 +268,308 @@ describe("C6 draft post planner", () => {
       remainingMs: () => 40,
     });
     expect(out).toMatchObject({ ok: false, code: "BRAIN_UNAVAILABLE", cause: "C6_BRAIN_TIMEOUT" });
+  });
+
+  describe("pre-reads under the ask wall-clock deadline", () => {
+    const never = () => new Promise<never>(() => {});
+    const webTenant = () => {
+      const tenant = testTenant({ bot: TEST_BOT, budgets: { ...PHASE0_BUDGETS } });
+      Object.assign(tenant.budgets, { per_tenant_web_calls: 1 });
+      return tenant;
+    };
+    // A run that ignores the wall stays unsettled instead of failing at the test timeout.
+    async function settledAfter<T>(ms: number, out: Promise<T>): Promise<T> {
+      let settled = false;
+      void out.finally(() => {
+        settled = true;
+      });
+      await vi.advanceTimersByTimeAsync(ms);
+      expect(settled).toBe(true);
+      return out;
+    }
+    const run = (extra: Partial<Parameters<typeof runDraftPost>[0]>) => {
+      const call = opts("draft a post about bitcoin");
+      const deadline = performance.now() + 60;
+      return {
+        call,
+        out: runDraftPost({
+          tenant: call.tenant,
+          question: "draft a post about bitcoin",
+          now: TEST_NOW,
+          runId: "c6-pre-read",
+          brain: call.brain,
+          reader: call.reader,
+          remainingMs: () => Math.max(0, deadline - performance.now()),
+          ...extra,
+        }),
+      };
+    };
+
+    it("fails closed when the owner profile read outlasts the wall", async () => {
+      const { out, call } = run({ reader: { getJson: never } as never });
+      expect(await out).toMatchObject({ ok: false, code: "UPSTREAM_UNAVAILABLE", cause: "C6_PROFILE_REQUIRED" });
+      expect(call.brainState.calls).toBe(0);
+    });
+
+    it.each([
+      ["Scout", { scout: { get_identity_summary: { execute: never }, scout_get_thread: { execute: never } } }],
+      ["knowledge", { knowledge: { search: never }, knowledgeBudget: { allow: async () => true } }],
+      ["web", { webSearch: { search: never }, tenant: webTenant() }],
+    ])("stops waiting for a %s read that outlasts the wall", async (_name, extra) => {
+      // A real timer can fire a few milliseconds before `performance.now` reaches the wall,
+      // which leaves the instant test brain time to answer. One fake clock drives both.
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        const { out, call } = run({ scoutBudget: { reserve: async () => true }, ...extra } as never);
+        expect(await settledAfter(60, out)).toMatchObject({
+          ok: false,
+          code: "BRAIN_UNAVAILABLE",
+          cause: "C6_BRAIN_UNAVAILABLE",
+        });
+        expect(call.brainState.calls).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stops waiting for a Scout thread read that outlasts the wall", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        const thread = vi.fn<C5Scout["scout_get_thread"]["execute"]>(never);
+        const { out, call } = run({
+          question: `draft a post about bitcoin ${parent}`,
+          scout: { get_identity_summary: { execute: async () => ({}) }, scout_get_thread: { execute: thread } },
+          scoutBudget: { reserve: async () => true },
+        } as never);
+        expect(await settledAfter(60, out)).toMatchObject({
+          ok: false,
+          code: "BRAIN_UNAVAILABLE",
+          cause: "C6_BRAIN_UNAVAILABLE",
+        });
+        expect(thread).toHaveBeenCalledOnce();
+        expect(call.brainState.calls).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("charges the thread read only when it can still start", async () => {
+      let left = 1_000;
+      const reserve = vi.fn<AskOptions["scoutBudget"]["reserve"]>(async () => true);
+      const thread = vi.fn<C5Scout["scout_get_thread"]["execute"]>(never);
+      const call = opts("draft a post about bitcoin");
+      const draft = () =>
+        runDraftPost({
+          tenant: call.tenant,
+          question: `draft a post about bitcoin ${parent}`,
+          now: TEST_NOW,
+          runId: "c6-thread-slot",
+          brain: call.brain,
+          reader: call.reader,
+          scout: {
+            get_identity_summary: { execute: async () => void (left = 0) },
+            scout_get_thread: { execute: thread },
+          } as never,
+          scoutBudget: { reserve },
+          remainingMs: () => left,
+        });
+      await draft();
+      expect(reserve.mock.calls.map(([, slots]) => slots)).toEqual([1]);
+      expect(thread).not.toHaveBeenCalled();
+    });
+
+    it("charges no Scout or knowledge slot once a pre-read spent the wall", async () => {
+      let left = 1_000;
+      const reader = {
+        getJson: vi.fn<AskOptions["reader"]["getJson"]>(async () => {
+          left = 0;
+          return { status: 200, body: { name: "Alice", bio: "Builder" } };
+        }),
+      };
+      const reserve = vi.fn<(owner: string, queries: number, now?: Date) => Promise<boolean>>(async () => true);
+      const allow = vi.fn<(owner: string) => Promise<boolean>>(async () => true);
+      const search = vi.fn<(query: string, k?: number) => Promise<never>>(never);
+      const call = opts("draft a post about bitcoin");
+      const out = await runDraftPost({
+        tenant: call.tenant,
+        question: `draft a post about bitcoin ${parent}`,
+        now: TEST_NOW,
+        runId: "c6-spent-wall",
+        brain: call.brain,
+        reader,
+        scout: { get_identity_summary: { execute: never }, scout_get_thread: { execute: never } } as never,
+        scoutBudget: { reserve },
+        knowledge: { search } as never,
+        knowledgeBudget: { allow },
+        remainingMs: () => left,
+      });
+      expect(out).toMatchObject({ ok: false, code: "BRAIN_UNAVAILABLE", cause: "C6_BRAIN_UNAVAILABLE" });
+      expect(reader.getJson).toHaveBeenCalledOnce();
+      expect(reserve).not.toHaveBeenCalled();
+      expect(allow).not.toHaveBeenCalled();
+      expect(search).not.toHaveBeenCalled();
+      expect(call.brainState.calls).toBe(0);
+    });
+  });
+
+  describe("while another request holds the budget lock", () => {
+    const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 4 });
+    afterAll(async () => {
+      await pool.end();
+    });
+
+    // The lock outlasts the wall by far, and the wall is far below the fixed 2 s lock timeout.
+    const WALL_MS = 100;
+    const HELD_MS = 1_200;
+    const ADVISORY_LOCK = "SELECT pg_advisory_xact_lock(hashtext($1), hashtext($2))";
+    const read = async () => ({});
+    const ownerKey = ownerBudgetKey(TEST_OWNER);
+    const scoutKey = C5_SCOUT_BUDGET.ownerKey(TEST_OWNER);
+    const budgets = {
+      Scout: {
+        key: scoutKey,
+        lock: [C5_SCOUT_BUDGET.tool, scoutKey],
+        input: (from: pg.Pool) => ({
+          scout: { get_identity_summary: { execute: read }, scout_get_thread: { execute: read } } as never,
+          scoutBudget: postgresC5ScoutBudget(from, C5_SCOUT_BUDGET),
+        }),
+      },
+      knowledge: {
+        key: ownerKey,
+        lock: ["knowledge_search", ownerKey],
+        input: (from: pg.Pool) => ({
+          knowledge: { search: async () => ({ chunks: [], truncated: false }) } as never,
+          knowledgeBudget: postgresPubchiKnowledgeBudget(from),
+        }),
+      },
+      web: {
+        key: ownerKey,
+        lock: [PUBCHI_WEB_BUDGET_TOOL, PUBCHI_WEB_GLOBAL_LOCK_KEY],
+        input: (from: pg.Pool) => ({
+          webSearch: createLoggedPubchiWebSearch({
+            providerConfig: KIMI_WEB_CONFIG,
+            owner: TEST_OWNER,
+            budget: postgresPubchiWebBudget(from),
+            providers: { kimi: async () => ({ sources: [] }) },
+          }),
+        }),
+      },
+    };
+
+    type Budget = (typeof budgets)[keyof typeof budgets];
+
+    const charged = async (budget: Budget) =>
+      (await pool.query("SELECT id FROM scout_queries WHERE mention_key = $1", [budget.key])).rows.length;
+
+    /** Drafts with one budget from `from` under a wall of `wallMs` and returns how long it took. */
+    async function draftWithin(wallMs: number, budget: Budget, from = pool): Promise<number> {
+      const call = opts("draft a post about bitcoin");
+      Object.assign(call.tenant.budgets, { per_tenant_web_calls: 1 });
+      const started = performance.now();
+      const deadline = started + wallMs;
+      await runDraftPost({
+        tenant: call.tenant,
+        question: "draft a post about bitcoin",
+        now: TEST_NOW,
+        runId: "c6-contended",
+        brain: call.brain,
+        reader: call.reader,
+        remainingMs: () => Math.max(0, deadline - performance.now()),
+        ...budget.input(from),
+      });
+      // The outcome is not asserted: the lock can time out a millisecond early and leave the brain time to answer.
+      return performance.now() - started;
+    }
+
+    const cleanUp = (budget: Budget) => pool.query("DELETE FROM scout_queries WHERE mention_key = $1", [budget.key]);
+
+    it.each(Object.entries(budgets))("ends at the wall and never charges the %s slot", async (_name, budget) => {
+      const holder = await pool.connect();
+      try {
+        expect(await charged(budget)).toBe(0);
+        await holder.query("BEGIN");
+        await holder.query(ADVISORY_LOCK, budget.lock);
+        const released = sleep(HELD_MS).then(() => holder.query("COMMIT"));
+        const elapsed = await draftWithin(WALL_MS, budget);
+        expect(elapsed).toBeGreaterThan(WALL_MS / 2);
+        expect(elapsed).toBeLessThan(HELD_MS - 200);
+        await released;
+        // Queue behind any reservation still waiting, so that one committed late would show in the ledger.
+        await holder.query("BEGIN");
+        await holder.query(ADVISORY_LOCK, budget.lock);
+        await holder.query("COMMIT");
+        expect(await charged(budget)).toBe(0);
+      } finally {
+        await holder.query("ROLLBACK").catch(() => undefined);
+        holder.release();
+        await cleanUp(budget);
+      }
+    });
+
+    it.each(Object.entries(budgets))("counts one wait after another against one %s deadline", async (_name, budget) => {
+      const advisory = await pool.connect();
+      const table = await pool.connect();
+      try {
+        await advisory.query("BEGIN");
+        await advisory.query(ADVISORY_LOCK, budget.lock);
+        await table.query("BEGIN");
+        await table.query("LOCK TABLE scout_queries IN ACCESS EXCLUSIVE MODE");
+        // The first lock is granted just before the wall. The second would add most of a wall again.
+        const first = sleep(350).then(() => advisory.query("COMMIT"));
+        const elapsed = await draftWithin(400, budget);
+        expect(elapsed).toBeGreaterThan(300);
+        expect(elapsed).toBeLessThan(600);
+        await first;
+        await table.query("COMMIT");
+        await advisory.query("BEGIN");
+        await advisory.query(ADVISORY_LOCK, budget.lock);
+        await advisory.query("COMMIT");
+        expect(await charged(budget)).toBe(0);
+      } finally {
+        for (const client of [advisory, table]) {
+          await client.query("ROLLBACK").catch(() => undefined);
+          client.release();
+        }
+        await cleanUp(budget);
+      }
+    });
+
+    it.each(Object.entries(budgets))("takes back a %s slot whose commit came too late", async (_name, budget) => {
+      const COMMIT_MS = 600;
+      const statements: string[] = [];
+      let settled = 0;
+      // The row is written on time, but the client learns of the commit only after the wall.
+      const slow = {
+        query: pool.query.bind(pool),
+        connect: async () => {
+          const client = await pool.connect();
+          return {
+            on: client.on.bind(client),
+            off: client.off.bind(client),
+            query: async (sql: string, values?: unknown[]) => {
+              const result = await client.query(sql, values);
+              statements.push(sql);
+              if (sql === "COMMIT") await sleep(COMMIT_MS);
+              return result;
+            },
+            release: (destroy?: boolean) => {
+              client.release(destroy);
+              settled += 1;
+            },
+          };
+        },
+      } as unknown as pg.Pool;
+      try {
+        const elapsed = await draftWithin(150, budget, slow);
+        expect(elapsed).toBeLessThan(COMMIT_MS - 100);
+        expect(statements.at(-1)).toBe("COMMIT");
+        expect(await charged(budget)).toBeGreaterThan(0);
+        await vi.waitFor(() => expect(settled).toBe(1), { timeout: 5_000 });
+        expect(await charged(budget)).toBe(0);
+      } finally {
+        await cleanUp(budget);
+      }
+    });
   });
 
   describe("on the hosted deployment brain with a model fallback", () => {
@@ -637,20 +967,7 @@ describe("C6 draft post planner", () => {
       cost_usd: 0.002,
     }));
     const webSearch = createLoggedPubchiWebSearch({
-      providerConfig: {
-        webProvider: "kimi",
-        webEnabled: true,
-        modelBaseUrl: "https://api.moonshot.ai/v1",
-        modelApiKey: "test-key",
-        webTimeoutMs: 7_500,
-        webPerMentionCap: 1,
-        webDailyCeiling: 500,
-        webAllowedAuthorities: new Set(["S", "A", "B"]),
-        webFetchMaxChars: 12_000,
-        webPriceBasicUsd: 0.002,
-        webPriceProUsd: 0.003,
-        webPriceFetchUsd: 0.002,
-      },
+      providerConfig: KIMI_WEB_CONFIG,
       owner: TEST_OWNER,
       budget,
       providers: { kimi: provider },

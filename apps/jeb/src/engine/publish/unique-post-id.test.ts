@@ -38,7 +38,6 @@ function stubStore(): PublishStore & { ids: string[] } {
     markArtifactTagRetry: async () => undefined,
     markArtifactTagDeferUnanswered: async () => undefined,
     markArtifactTagFailed: async () => undefined,
-    getArtifactTag: async () => null,
     withArtifactTag: async (_uri, _label, run) => run(null),
     markArtifactTagRevoked: async () => undefined,
     mergeEvidencePhaseMs: async () => undefined,

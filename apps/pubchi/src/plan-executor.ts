@@ -5,7 +5,13 @@ import {
   type ComposeInput,
   type ComposeOk,
 } from "@pubky/bot-kit/scout/composer";
-import { ScoutCallBudgetError, type ComposedQueryBudget, type ScoutCallMeter } from "@pubky/bot-kit/scout/budget";
+import {
+  AdmissionDeadlineError,
+  ScoutCallBudgetError,
+  type ComposedQueryBudget,
+  type RemainingMs,
+  type ScoutCallMeter,
+} from "@pubky/bot-kit/scout/budget";
 import type { ExecutionScope, PlanExecution, PlanExecutorTool } from "@pubky/bot-kit/nlq/plan-port";
 import { executionScope, mergeExecutionScopes, scopeForNoLookup } from "./execution-scope.js";
 import { parseConversationalPlanForPubchi } from "./conversational-plan.js";
@@ -33,8 +39,10 @@ export type PlanExecutorOptions = {
   nowMs: number;
   untrustedTexts?: string[];
   knowledge?: RemoteKnowledgeClient;
-  webSearch?: { search(query: string, k?: number): Promise<unknown> };
+  webSearch?: { search(query: string, k?: number, remainingMs?: RemainingMs): Promise<unknown> };
   knowledgeBudget?: PubchiKnowledgeBudget;
+  /** Time the ask has left. A budget slot is not charged once it is spent. */
+  remainingMs?: RemainingMs;
   ownerContext?: string;
   userText?: string;
 };
@@ -241,11 +249,13 @@ async function executeAction(
   opts: PlanExecutorOptions,
   outputs: Map<string, unknown>,
 ): Promise<{ result: unknown; executed: Executed }> {
+  // An admission or an earlier step can use up the ask. No read starts after that.
+  if (opts.remainingMs && opts.remainingMs() < 1) throw new AdmissionDeadlineError();
   if (action.kind === "knowledge") {
     if (!opts.knowledge) throw new PlanStepError("KNOWLEDGE_UNAVAILABLE");
     if (queryLeaksOwnerContext(action.query, opts.ownerContext, opts.userText ?? ""))
       throw new PlanStepError("OWNER_CONTEXT_SEARCH");
-    if (opts.knowledgeBudget && !(await opts.knowledgeBudget.allow(opts.owner)))
+    if (opts.knowledgeBudget && !(await opts.knowledgeBudget.allow(opts.owner, opts.remainingMs)))
       throw new PlanStepError("KNOWLEDGE_BUDGET");
     try {
       const result = await opts.knowledge.search(String(screenAskUntrusted(action.query)), action.k ?? 6);
@@ -258,7 +268,11 @@ async function executeAction(
     if (!opts.webSearch) throw new PlanStepError("WEB_DISABLED");
     if (queryLeaksOwnerContext(action.query, opts.ownerContext, opts.userText ?? ""))
       throw new PlanStepError("OWNER_CONTEXT_SEARCH");
-    const result = await opts.webSearch.search(String(screenAskUntrusted(action.query)), action.k ?? 5);
+    const result = await opts.webSearch.search(
+      String(screenAskUntrusted(action.query)),
+      action.k ?? 5,
+      opts.remainingMs,
+    );
     const failure = publicToolErrorCode(result);
     if (failure) throw new PlanStepError(failure);
     return { result, executed: { tool: "web", args: { k: action.k ?? 5 }, label: "live web" } };
@@ -406,11 +420,16 @@ export async function executeConversationalPlan(opts: PlanExecutorOptions): Prom
       ...(message ? { message } : {}),
     });
     if (plan.kind === "cypher" && !composedCypherEnabled) return denied(COMPOSER_DENIED_COPY, "COMPOSER_DISABLED");
-    if (plan.kind === "cypher" && opts.composedQueryBudget && !(await opts.composedQueryBudget.allow(opts.owner))) {
-      return denied(COMPOSER_COST_COPY, "COMPOSER_COST");
-    }
     let executedStep: { result: unknown; executed: Executed };
     try {
+      // Inside the try: a failed budget read is an upstream failure, not a planner denial.
+      if (
+        plan.kind === "cypher" &&
+        opts.composedQueryBudget &&
+        !(await opts.composedQueryBudget.allow(opts.owner, opts.remainingMs))
+      ) {
+        return denied(COMPOSER_COST_COPY, "COMPOSER_COST");
+      }
       executedStep = await executeAction(plan, opts, new Map());
       opts.meter.assertBudget();
     } catch (error) {
@@ -448,7 +467,11 @@ export async function executeConversationalPlan(opts: PlanExecutorOptions): Prom
       const action = step.action;
       if (ownerContextBlocked && action.kind === "answer") continue;
       if (action.kind === "cypher" && !composedCypherEnabled) return denial(COMPOSER_DENIED_COPY, "COMPOSER_DISABLED");
-      if (action.kind === "cypher" && opts.composedQueryBudget && !(await opts.composedQueryBudget.allow(opts.owner))) {
+      if (
+        action.kind === "cypher" &&
+        opts.composedQueryBudget &&
+        !(await opts.composedQueryBudget.allow(opts.owner, opts.remainingMs))
+      ) {
         return denial(COMPOSER_COST_COPY, "COMPOSER_COST");
       }
       const { result, executed } = await executeAction(action, opts, outputs);

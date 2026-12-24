@@ -16,3 +16,8 @@ export async function withDeadline<T>(ms: number, run: (signal: AbortSignal) => 
     clearTimeout(timer);
   }
 }
+
+/** Remaining ask-path wall, same formula as `ask.ts` (`started + tenant.budgets.per_request_wall_clock_ms`). */
+export function remainingAskWallMs(deadlineAt: number, now = performance.now()): number {
+  return Math.max(0, Math.floor(deadlineAt - now));
+}

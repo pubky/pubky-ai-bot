@@ -73,7 +73,9 @@ is valid. Restore the normal restart policy after registration.
    `--role ingest-knowledge --full`, the owner `DATABASE_URL`, public bot
    key and access to the [sources](../../sources.yaml). Leave
    `JEB_SKIP_MIGRATIONS` unset. Omit the signing key and signup token.
-   Inspect the report for indexed documents, chunks and refusals.
+   Inspect the report for indexed documents, chunks and refusals. Exit
+   status 2 means some content could not be read and kept its indexed
+   copy. Run the command again before starting Jeb.
 6. Start one service with the default command, the same database,
    `JEB_MODEL_API_KEY` and the [staging signing key](../../README.md#jeb-signing-key).
    Supply secrets through the deployment environment. Keep probes private.
@@ -152,6 +154,11 @@ Require a pass for each worker login. Preflight connects to the same database
 using each worker login. It checks that the session can write, that the worker
 can resolve its tables by name and that the table, column, sequence and function
 grants in the public schema match the [worker policy](../../ops/sql/preflight-jeb-runtime.sql).
+It also fails when `PUBLIC` can use another schema, when default privileges
+grant `PUBLIC` more than the global function `EXECUTE` and type `USAGE` that
+PostgreSQL grants by default, or when the login or `PUBLIC` holds a tablespace
+or server parameter privilege. Other databases on the server need the
+[administrator query](deployment-topology.md#separate-jeb-database-roles).
 Reapply missing grants as owner and investigate unexpected privileges before
 proceeding. Keep the operator URL out of the service.
 
@@ -166,7 +173,7 @@ JEB_PUBLISH_HEALTHZ_URL=http://127.0.0.1:8082/healthz \
   scripts/ops/preflight-handoff.sh --jeb-only
 ```
 
-Standalone preflight requires the database check, including schema head 127.
+Standalone preflight requires the database check, including schema head 128.
 Unset all Pubchi and knowledge probe inputs, including model expectations,
 the private host and the token. Optionally pass `JEB_ENV_NAMES_FILE` with
 one variable name per line. During normal operation require

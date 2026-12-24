@@ -3,5 +3,6 @@ import { envSwitchOn } from "../switches.js";
 export * from "@pubky/bot-kit/scout/tools";
 
 export function createScoutTools(opts: Parameters<typeof create>[0]) {
-  return create({ envSwitchOn, ...opts });
+  // A spread would let an explicit `undefined` replace the environment switch.
+  return create({ ...opts, envSwitchOn: opts.envSwitchOn ?? envSwitchOn });
 }

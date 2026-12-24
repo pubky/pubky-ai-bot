@@ -149,9 +149,8 @@ list` and rerun the same revoke command after service resumes. Both post
 addresses work. A completed deletion shows `revoked` and permits reapproval.
 Publishers and operator commands serialize signed tag writes for the same post.
 
-A kit `applyTags` call that includes a transport may PUT an artifact tag
-while leaving the row `queued`. Finalization is the claiming publisher's
-job; Jeb's CLI apply path does not pass a transport.
+`applyTags` only queues an approval. Every tag PUT goes through the
+publisher, which checks the pause switches immediately before the write.
 
 ## Weekly articles (autonomous)
 

@@ -174,9 +174,17 @@ export function ownMediaReference(raw: string, botPk: string): string {
   throw new Error("Expected a public file URI under the bot key");
 }
 
-export async function putMedia(transport: Transport, media: MediaUpload): Promise<void> {
+/** `beforePut` runs before each write, so a pause after the bytes still stops their v0 metadata. */
+export async function putMedia(
+  transport: Transport,
+  media: MediaUpload,
+  beforePut?: () => Promise<void>,
+): Promise<void> {
+  await beforePut?.();
   await transport.putBytes(media.bytesPath, media.bytes);
-  if (media.metadata) await transport.putJson(media.metadata.path, media.metadata.json);
+  if (!media.metadata) return;
+  await beforePut?.();
+  await transport.putJson(media.metadata.path, media.metadata.json);
 }
 
 export function describeMedia(botPk: string, media: MediaUpload): string {

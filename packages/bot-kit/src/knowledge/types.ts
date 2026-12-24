@@ -1,11 +1,4 @@
-export const SOURCE_STATUSES = [
-  "canonical",
-  "released",
-  "proposal",
-  "opinion",
-  "deprecated",
-  "historical",
-] as const;
+export const SOURCE_STATUSES = ["canonical", "released", "proposal", "opinion", "deprecated", "historical"] as const;
 
 export type SourceStatus = (typeof SOURCE_STATUSES)[number];
 
@@ -71,6 +64,8 @@ export interface IngestMetrics {
   skippedMissingLocal: number;
   refused: number;
   deleted: number;
+  /** Pages, items or sources that could not be read. Their indexed copies are kept. */
+  unavailable: number;
   refusedByRule: Record<string, number>;
 }
 

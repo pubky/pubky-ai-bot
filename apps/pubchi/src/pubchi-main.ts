@@ -19,6 +19,8 @@ log.level = process.env.JEB_LOG_LEVEL ?? "info";
 assertPubchiArgs(PUBCHI_RUNTIME_ROLE);
 const cfg = pubchiConfigFromEnv();
 const pool = new pg.Pool({ connectionString: cfg.databaseUrl });
+// Without a listener, an idle connection that the database closes ends the process.
+pool.on("error", () => log.error("Pubchi database connection lost"));
 const migrator = new PubchiMigrator(pool);
 let stopPubchi: () => Promise<void>;
 try {

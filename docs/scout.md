@@ -35,8 +35,12 @@ further restrict which tools Jeb can call.
 
 Pause Scout tools with the database switch `scout` or `JEB_SWITCH_SCOUT=1`.
 Jeb's persona also has a `scout` switch. The budget counts successful queries
-and outstanding `CALL_RESERVED` rows. Failed calls release their reservations.
-The lower fleet and persona limits apply to answers.
+and outstanding `CALL_RESERVED` rows. The raw `query_graph` caps also count
+failed raw queries. Every call releases its reservation when it finishes. A
+reservation that is never released stops counting toward these limits after
+10 minutes. The NLQ daily ceiling counts every row of the UTC day for its key
+and for the `nlq:` prefix, reservations included. The lower
+fleet and persona limits apply to answers.
 
 ## What Jeb sends to Scout (outgoing posture)
 

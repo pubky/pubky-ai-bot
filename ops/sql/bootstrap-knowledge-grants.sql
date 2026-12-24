@@ -21,6 +21,7 @@ DECLARE
     'public.knowledge_documents'::regclass,
     'public.knowledge_chunks'::regclass
   ];
+  offending text;
 BEGIN
   SELECT oid INTO reader_id FROM pg_roles
   WHERE rolname::text = reader AND rolcanlogin
@@ -63,6 +64,34 @@ BEGIN
   ) OR has_schema_privilege(reader_id, 'public', 'CREATE')
     OR has_database_privilege(reader_id, db_id, 'CREATE') THEN
     RAISE EXCEPTION 'knowledge_role grants missing or excessive';
+  END IF;
+
+  -- The ACL check above sees direct grants only. Reject what the login would
+  -- inherit from PUBLIC and the reader refuses at startup: table or column
+  -- writes on the corpus, MAINTAIN, and EXECUTE on a SECURITY DEFINER function.
+  SELECT string_agg(t::text, ', ' ORDER BY t::text) INTO offending
+  FROM unnest(corpus) AS t
+  WHERE has_table_privilege(reader_id, t, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+    OR has_any_column_privilege(reader_id, t, 'INSERT, UPDATE, REFERENCES');
+  IF offending IS NOT NULL THEN
+    RAISE EXCEPTION 'knowledge_role can write the corpus through PUBLIC on %', offending;
+  END IF;
+  -- PostgreSQL 16 rejects the name MAINTAIN, so only a newer server evaluates it.
+  IF current_setting('server_version_num')::int >= 170000 THEN
+    SELECT string_agg(t::text, ', ' ORDER BY t::text) INTO offending
+    FROM unnest(corpus) AS t WHERE has_table_privilege(reader_id, t, 'MAINTAIN');
+    IF offending IS NOT NULL THEN
+      RAISE EXCEPTION 'knowledge_role can maintain the corpus through PUBLIC on %', offending;
+    END IF;
+  END IF;
+  -- A SECURITY DEFINER function runs with its owner's privileges, so EXECUTE on
+  -- one in a user schema is a write path.
+  SELECT string_agg(p.oid::regprocedure::text, ', ' ORDER BY p.oid::regprocedure::text) INTO offending
+  FROM pg_proc AS p JOIN pg_namespace AS n ON n.oid = p.pronamespace
+  WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+    AND p.prosecdef AND has_function_privilege(reader_id, p.oid, 'EXECUTE');
+  IF offending IS NOT NULL THEN
+    RAISE EXCEPTION 'knowledge_role can execute SECURITY DEFINER functions through PUBLIC: %', offending;
   END IF;
 END $$;
 

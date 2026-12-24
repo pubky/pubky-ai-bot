@@ -58,11 +58,13 @@ DECLARE
   db_id oid := (SELECT oid FROM pg_database WHERE datname = current_database());
 BEGIN
   -- PostgreSQL may only warn when another grantor's privileges survive.
-  -- Check for any remaining direct ACL, including grants in other schemas.
+  -- Check for any remaining direct ACL, including grants in other schemas
+  -- and on tablespaces or server parameters (dbid 0). Grants in other
+  -- databases are an operator check, see deployment-topology.md.
   IF EXISTS (
     SELECT FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid
     WHERE d.refclassid = 'pg_authid'::regclass AND d.deptype = 'a'
-      AND (d.dbid = db_id OR (d.classid = 'pg_database'::regclass AND d.objid = db_id))
+      AND (d.dbid = db_id OR (d.dbid = 0 AND (d.classid <> 'pg_database'::regclass OR d.objid = db_id)))
       AND r.rolname IN (current_setting('jeb.ingest_role'), current_setting('jeb.reason_role'),
                         current_setting('jeb.publish_role'))
   ) THEN
@@ -83,6 +85,27 @@ BEGIN
       ))
   ) THEN
     RAISE EXCEPTION 'Unexpected table ownership or PUBLIC grants in the Jeb database';
+  END IF;
+
+  -- PUBLIC also reaches the workers through another schema or through
+  -- default privileges on future objects. Schema USAGE gates every object
+  -- inside, including default EXECUTE on SECURITY DEFINER routines. Global
+  -- function and type defaults only restate the built-in PUBLIC privilege.
+  IF EXISTS (
+    SELECT FROM pg_namespace n
+    WHERE n.nspname NOT IN ('public', 'information_schema') AND n.nspname !~ '^pg_'
+      AND has_schema_privilege('public', n.oid, 'USAGE, CREATE')
+  ) OR EXISTS (
+    SELECT FROM pg_default_acl d CROSS JOIN aclexplode(d.defaclacl) a
+    WHERE a.grantee = 0 AND NOT (d.defaclnamespace = 0 AND d.defaclobjtype IN ('f', 'T'))
+  ) THEN
+    RAISE EXCEPTION 'Unexpected PUBLIC access to another schema or PUBLIC default privileges';
+  END IF;
+
+  -- PostgreSQL grants PUBLIC nothing on tablespaces or server parameters.
+  IF EXISTS (SELECT FROM pg_tablespace CROSS JOIN aclexplode(spcacl) a WHERE a.grantee = 0)
+    OR EXISTS (SELECT FROM pg_parameter_acl CROSS JOIN aclexplode(paracl) a WHERE a.grantee = 0) THEN
+    RAISE EXCEPTION 'Unexpected PUBLIC privileges on a tablespace or server parameter';
   END IF;
 END $$;
 

@@ -1,4 +1,4 @@
-import { withDeadline } from "./deadline.js";
+import { remainingAskWallMs, withDeadline } from "./deadline.js";
 import { createHash } from "node:crypto";
 import { buildUri } from "pubky-social-specs";
 import {
@@ -24,6 +24,8 @@ import { canonicalNexusPostUri } from "@pubky/bot-kit/nexus/nexus";
 import { log } from "@pubky/bot-kit/log";
 import type { ServiceErrorCode } from "./codes.js";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
+import { admittedInTime, type C5ScoutBudget, type RemainingMs } from "@pubky/bot-kit/scout/budget";
+import type { PubchiKnowledgeBudget } from "./knowledge-budget.js";
 import { screenAskUntrusted } from "./screen.js";
 import type { C5Scout } from "./tags.js";
 
@@ -93,11 +95,6 @@ function screened(text: string): boolean {
 export function isDraftPostQuestion(question: string): boolean {
   const trimmed = normalizePubchiCourtesyPrefix(question.trim());
   return DRAFT_POST_COMMAND.test(trimmed) || HELP_ME_POST.test(trimmed);
-}
-
-/** Remaining ask-path wall, same formula as `ask.ts` (`started + tenant.budgets.per_request_wall_clock_ms`). */
-export function remainingAskWallMs(deadlineAt: number, now = performance.now()): number {
-  return Math.max(0, Math.floor(deadlineAt - now));
 }
 
 /** C6 brain race budget. Never shorter than the remaining answer-path wall. */
@@ -267,6 +264,7 @@ function profileSnippet(body: Record<string, unknown>): string {
 async function fetchOwnerProfile(
   reader: PublicHomeserverReader | undefined,
   owner: string,
+  remainingMs: number,
 ): Promise<{ uri: string; body: Record<string, unknown> } | { error: DraftAskOutcome }> {
   const uri = buildUri(owner, "user");
   if (!reader) {
@@ -281,7 +279,7 @@ async function fetchOwnerProfile(
     };
   }
   try {
-    const fetched = await reader.getJson(uri);
+    const fetched = await withDeadline(remainingMs, () => reader.getJson(uri));
     if (
       fetched.status !== 200 ||
       fetched.body === null ||
@@ -318,8 +316,9 @@ async function optionalCitations(input: {
   topic: string;
   tenant: TenantV1;
   knowledge?: RemoteKnowledgeClient;
-  knowledgeBudget?: { allow(owner: string): Promise<boolean> };
-  webSearch?: { search(query: string, k?: number): Promise<unknown> };
+  knowledgeBudget?: PubchiKnowledgeBudget;
+  webSearch?: { search(query: string, k?: number, remainingMs?: RemainingMs): Promise<unknown> };
+  remainingMs: () => number;
 }): Promise<{ citations: PubchiCitation[]; tools: string[]; truncated: boolean; allowedUrls: Set<string> }> {
   const citations: PubchiCitation[] = [];
   const tools: string[] = [];
@@ -327,10 +326,12 @@ async function optionalCitations(input: {
   let truncated = false;
   if (input.knowledge && input.knowledgeBudget) {
     try {
-      const allowed = await input.knowledgeBudget.allow(input.owner);
+      // A spent wall fails the read before it starts, so it must not charge a slot.
+      const allowed = input.remainingMs() >= 1 && (await input.knowledgeBudget.allow(input.owner, input.remainingMs));
       if (allowed) {
         tools.push("knowledge");
-        const payload = await input.knowledge.search(input.topic, 3);
+        const knowledge = input.knowledge;
+        const payload = await withDeadline(input.remainingMs(), () => knowledge.search(input.topic, 3));
         for (const chunk of payload.chunks.slice(0, 3)) {
           if (!chunk.url.startsWith("https://")) continue;
           const snippet = screenText(codePointSlice(chunk.snippet, 240), "c6_knowledge");
@@ -353,7 +354,10 @@ async function optionalCitations(input: {
   if (input.webSearch && input.tenant.budgets.per_tenant_web_calls > 0) {
     try {
       tools.push("web");
-      const payload = await input.webSearch.search(screenText(input.topic, "c6_web_query"), 3);
+      const webSearch = input.webSearch;
+      const payload = await withDeadline(input.remainingMs(), () =>
+        webSearch.search(screenText(input.topic, "c6_web_query"), 3, input.remainingMs),
+      );
       const results =
         payload &&
         typeof payload === "object" &&
@@ -387,11 +391,11 @@ export async function runDraftPost(input: {
   runId: string;
   brain?: Brain;
   knowledge?: RemoteKnowledgeClient;
-  knowledgeBudget?: { allow(owner: string): Promise<boolean> };
-  webSearch?: { search(query: string, k?: number): Promise<unknown> };
+  knowledgeBudget?: PubchiKnowledgeBudget;
+  webSearch?: { search(query: string, k?: number, remainingMs?: RemainingMs): Promise<unknown> };
   reader?: PublicHomeserverReader;
   scout?: C5Scout;
-  scoutBudget?: { reserve(owner: string, queries: number, now?: Date): Promise<boolean> };
+  scoutBudget?: C5ScoutBudget;
   signer?: string;
   remainingMs?: () => number;
 }): Promise<DraftAskOutcome> {
@@ -403,7 +407,8 @@ export async function runDraftPost(input: {
   if (!input.brain) {
     return { ok: false, code: "BRAIN_UNAVAILABLE", stage: "upstream", cause: "C6_BRAIN_REQUIRED", settlementTokens: 1 };
   }
-  const profile = await fetchOwnerProfile(input.reader, input.tenant.owner);
+  // Every pre-read shares the ask wall; one that outlasts it degrades like a failed read.
+  const profile = await fetchOwnerProfile(input.reader, input.tenant.owner, remainingWall());
   if ("error" in profile) return profile.error;
 
   const questionUris = extractPostUris(input.question);
@@ -412,32 +417,40 @@ export async function runDraftPost(input: {
   let droppedParent = false;
   const tools: string[] = [];
   const nowDate = new Date(input.now > 100_000_000_000 ? input.now : input.now * 1000);
-  const scoutQueries = (questionUris.length ? 1 : 0) + 1;
-  const scoutAllowed =
-    Boolean(input.scout) &&
+  const scout = input.scout;
+  // One slot right before each read, so that a read the wall no longer allows is not charged.
+  const scoutAllowed = async () =>
     input.scoutBudget !== undefined &&
-    (await input.scoutBudget.reserve(input.tenant.owner, scoutQueries, nowDate));
-  if (scoutAllowed && input.scout) {
+    remainingWall() >= 1 &&
+    (await admittedInTime(input.scoutBudget.reserve(input.tenant.owner, 1, nowDate, remainingWall)));
+  if (scout && (await scoutAllowed())) {
     try {
-      await input.scout.get_identity_summary.execute({
-        pubky: input.tenant.owner,
-        time_range: { until: nowDate.getTime() },
-      });
+      await withDeadline(remainingWall(), () =>
+        scout.get_identity_summary.execute({
+          pubky: input.tenant.owner,
+          time_range: { until: nowDate.getTime() },
+        }),
+      );
       ownerInGraph = true;
       tools.push("scout");
     } catch {
       ownerInGraph = false;
     }
-    if (questionUris[0]) {
+  }
+  const linked = questionUris[0];
+  if (linked) {
+    droppedParent = true;
+    if (scout && (await scoutAllowed())) {
       try {
-        const thread = await input.scout.scout_get_thread.execute({ uri: questionUris[0], depth: 2 });
+        const thread = await withDeadline(remainingWall(), () =>
+          scout.scout_get_thread.execute({ uri: linked, depth: 2 }),
+        );
         for (const uri of urisFromThread(thread)) graphUris.add(uri);
+        droppedParent = false;
       } catch {
-        droppedParent = true;
+        // The draft goes on without its parent post.
       }
     }
-  } else if (questionUris.length) {
-    droppedParent = true;
   }
 
   const topic = topicFrom(input.question);
@@ -448,6 +461,7 @@ export async function runDraftPost(input: {
     knowledge: input.knowledge,
     knowledgeBudget: input.knowledgeBudget,
     webSearch: input.webSearch,
+    remainingMs: remainingWall,
   });
   const brain = input.brain;
   const brainMs = c6BrainDeadlineMs(remainingWall());

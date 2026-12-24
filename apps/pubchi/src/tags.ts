@@ -1,4 +1,4 @@
-import { withDeadline } from "./deadline.js";
+import { remainingAskWallMs, withDeadline } from "./deadline.js";
 import { createHash } from "node:crypto";
 import {
   parsePubchiAnswerV1,
@@ -18,6 +18,7 @@ import { estimateBrainTokens, generationTokens } from "@pubky/bot-kit/brain/usag
 import { canonicalNexusPostUri, type Nexus } from "@pubky/bot-kit/nexus/nexus";
 import { evaluateC5Candidate, taintField, type TaintedField } from "./tags-policy.js";
 import { log } from "@pubky/bot-kit/log";
+import { admittedInTime, type C5ScoutBudget } from "@pubky/bot-kit/scout/budget";
 import type { PublicHomeserverReader } from "./homeserver-read.js";
 
 const C5_PHRASE = /^(?:suggest|recommend)(?: up to \d+)? tags? for this (post|user)[?!.]*$/i;
@@ -189,36 +190,44 @@ export async function runTagSuggestions(input: {
   readPublicTargetSnapshot: NonNullable<PublicHomeserverReader["readPublicTargetSnapshot"]>;
   scout?: C5Scout;
   brain?: Brain;
-  scoutBudget?: { reserve(owner: string, queries: number, now?: Date): Promise<boolean> };
+  scoutBudget?: C5ScoutBudget;
   signer?: string;
   now: number;
   runId: string;
+  remainingMs?: () => number;
 }): Promise<
   | { ok: true; result: PubchiAnswerV1; settlementTokens: number }
   | { ok: false; code: "UPSTREAM_UNAVAILABLE"; stage: "upstream"; cause: string; settlementTokens: number }
 > {
   const started = performance.now();
+  // Reads and the model call share the ask wall, same formula as `ask.ts`.
+  const deadlineAt = started + input.tenant.budgets.per_request_wall_clock_ms;
+  const remainingWall = () => input.remainingMs?.() ?? remainingAskWallMs(deadlineAt);
   const { target, nexus } = input;
   let post: PostView | null = null;
   let user: UserDetails | null = null;
   let targetTags: unknown = [];
   let snapshotHash: string;
   try {
-    const source = await input.readPublicTargetSnapshot(target);
+    const source = await withDeadline(remainingWall(), () => input.readPublicTargetSnapshot(target));
     if (!source) return { ok: true, result: buildAnswer(input, target, null, [], true), settlementTokens: 1 };
     if (target.kind === "post" && source.kind === "post") {
-      [post, user] = await Promise.all([
-        nexus.post(target.uri),
-        nexus
-          .userDetails(target.author)
-          .then(userSnapshot)
-          .catch(() => null),
-      ]);
+      [post, user] = await withDeadline(remainingWall(), () =>
+        Promise.all([
+          nexus.post(target.uri),
+          nexus
+            .userDetails(target.author)
+            .then(userSnapshot)
+            .catch(() => null),
+        ]),
+      );
       if (!post) return { ok: true, result: buildAnswer(input, target, null, [], true), settlementTokens: 1 };
       // Nexus supplies graph metadata. Its article text may differ from the stored Social object.
       post = { ...post, details: { ...post.details, content: source.content, kind: source.postKind } };
     } else if (target.kind === "user" && source.kind === "user") {
-      const [rawUser, tags] = await Promise.all([nexus.userDetails(target.pubky), nexus.userTags(target.pubky)]);
+      const [rawUser, tags] = await withDeadline(remainingWall(), () =>
+        Promise.all([nexus.userDetails(target.pubky), nexus.userTags(target.pubky)]),
+      );
       if (!rawUser) return { ok: true, result: buildAnswer(input, target, null, [], true), settlementTokens: 1 };
       user = { ...rawUser, name: source.name, bio: source.bio };
       targetTags = tags;
@@ -240,33 +249,51 @@ export async function runTagSuggestions(input: {
   const scoutAllowed =
     scoutAvailable &&
     scoutBudget !== undefined &&
-    (await scoutBudget.reserve(
-      input.tenant.owner,
-      scoutQueries,
-      new Date(input.now > 100_000_000_000 ? input.now : input.now * 1000),
+    (await admittedInTime(
+      scoutBudget.reserve(
+        input.tenant.owner,
+        scoutQueries,
+        new Date(input.now > 100_000_000_000 ? input.now : input.now * 1000),
+        remainingWall,
+      ),
     ));
   const seed = baseTags.find((tag) => !tag.tainted)?.value;
-  const optional: Array<{ source: string; request: Promise<unknown> }> = [
-    ...(target.kind === "post" ? [{ source: "Nexus user tags", request: nexus.userTags(target.author) }] : []),
+  const optional: Array<{ source: string; request: () => Promise<unknown> }> = [
+    ...(target.kind === "post" ? [{ source: "Nexus user tags", request: () => nexus.userTags(target.author) }] : []),
     ...(scoutAllowed && target.kind === "post"
-      ? [{ source: "Scout thread", request: input.scout!.scout_get_thread.execute({ uri: target.uri, depth: 2 }) }]
+      ? [
+          {
+            source: "Scout thread",
+            request: () => input.scout!.scout_get_thread.execute({ uri: target.uri, depth: 2 }),
+          },
+        ]
       : []),
     ...(scoutAllowed && target.kind === "user"
       ? [
           {
             source: "Scout identity",
-            request: input.scout!.get_identity_summary.execute({
-              pubky: target.pubky,
-              time_range: { until: input.now > 100_000_000_000 ? input.now : input.now * 1000 },
-            }),
+            request: () =>
+              input.scout!.get_identity_summary.execute({
+                pubky: target.pubky,
+                time_range: { until: input.now > 100_000_000_000 ? input.now : input.now * 1000 },
+              }),
           },
         ]
       : []),
-    { source: "Nexus hot tags", request: nexus.hotTags(40) },
-    ...(seed ? [{ source: "Nexus tag search", request: nexus.searchTags(seed, 15) }] : []),
+    { source: "Nexus hot tags", request: () => nexus.hotTags(40) },
+    ...(seed ? [{ source: "Nexus tag search", request: () => nexus.searchTags(seed, 15) }] : []),
   ];
   const legStarted = performance.now();
-  const global = await Promise.allSettled(optional.map((item) => item.request));
+  // A source that outlasts the wall counts as unavailable. Once the wall is spent, none of them starts.
+  const startedSources: string[] = [];
+  const global = await Promise.allSettled(
+    optional.map((item) =>
+      withDeadline(remainingWall(), () => {
+        startedSources.push(item.source);
+        return item.request();
+      }),
+    ),
+  );
   const legMs = Math.max(1, Math.round(performance.now() - legStarted));
   const unavailableOptionalSources = global.filter((item) => item.status === "rejected").length;
   const legTruncated = global.some(
@@ -391,7 +418,7 @@ export async function runTagSuggestions(input: {
       },
     ];
     try {
-      const generated = await withDeadline(5_000, (abortSignal) =>
+      const generated = await withDeadline(Math.min(5_000, remainingWall()), (abortSignal) =>
         brain.generate({
           messages,
           temperature: brain.temperature,
@@ -462,7 +489,7 @@ export async function runTagSuggestions(input: {
       owner_hash: sha256(input.tenant.owner),
       signer_hash: sha256(input.signer ?? input.tenant.owner),
       target_uri_hash: sha256(target.uri),
-      attempted_tools: optional.length + 1,
+      attempted_tools: startedSources.length + 1,
       completed_tools: global.filter((item) => item.status === "fulfilled").length,
       leg_ms: legMs,
       leg_rows: rows,
@@ -484,9 +511,7 @@ export async function runTagSuggestions(input: {
       suggestions,
       !scoutAllowed || unavailableOptionalSources > 0 || legTruncated,
       unavailableOptionalSources,
-      target.kind === "post"
-        ? ["get_post", ...optional.map((item) => item.source)]
-        : ["get_user", "get_user_tags", ...optional.map((item) => item.source)],
+      target.kind === "post" ? ["get_post", ...startedSources] : ["get_user", "get_user_tags", ...startedSources],
     ),
     settlementTokens: Math.max(1, brainTokens),
   };

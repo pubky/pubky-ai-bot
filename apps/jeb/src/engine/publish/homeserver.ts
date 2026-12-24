@@ -3,8 +3,7 @@ import { isNotRegistered } from "../security/auth-error.js";
 import { registerDispatchedInvitation } from "@pubky/bot-kit/security/secret-scrub";
 import { log } from "@pubky/bot-kit/log";
 import { parseUri, buildUri, decodeObject } from "pubky-social-specs";
-import type { CollectionLayout, StandalonePostKind } from "./post.js";
-import { PublishReconciliationRequired, writePost, type PostHead } from "./post-write.js";
+import { PublishReconciliationRequired, type PostHead } from "./post-write.js";
 import { isStorageNotFound, resolveWriterEpoch, type WriterEpoch } from "./writer-epoch.js";
 import { POSTS_PREFIX, samePost } from "@pubky/bot-kit/types";
 
@@ -277,15 +276,6 @@ export async function openTransport(opts: {
   });
 }
 
-export async function publishReply(
-  t: Transport,
-  parentUri: string,
-  content: string,
-  replacePostId?: string | null,
-): Promise<Published> {
-  return writePost(t, { type: "reply", parent: parentUri, content, id: replacePostId ?? undefined });
-}
-
 export { getWriterEpoch } from "./writer-epoch.js";
 
 export async function existingReply(
@@ -296,23 +286,4 @@ export async function existingReply(
 ): Promise<string | null> {
   const posts = await t.listPosts({ untilParent: parentUri, epoch, onProgress });
   return posts.find((p) => p.parent === parentUri || (!!p.parent && samePost(p.parent, parentUri)))?.uri ?? null;
-}
-
-export function publishStandalone(
-  t: Transport,
-  content: string,
-  kind: StandalonePostKind,
-  postId: string,
-  attachments: string[] | null,
-  edit = false,
-): Promise<Published> {
-  return writePost(t, { type: "standalone", content, kind, id: postId, attachments, edit });
-}
-
-export function publishCollection(
-  t: Transport,
-  opts: { title: string; description: string; itemUris: string[]; layout?: CollectionLayout },
-  postId: string,
-): Promise<Published> {
-  return writePost(t, { type: "collection", id: postId, collection: opts });
 }

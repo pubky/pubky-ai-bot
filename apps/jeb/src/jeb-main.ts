@@ -101,8 +101,11 @@ if (role === "ingest-knowledge") {
     process.exit(1);
   }
   console.log(JSON.stringify(result.report, null, 2));
-  log.info({ chunks: result.report.db.chunks, wall_ms: result.report.wall_ms }, "ingest-knowledge done");
-  process.exit(0);
+  const { deleted, refused, unavailable } = result.report.ingest;
+  const summary = { chunks: result.report.db.chunks, deleted, refused, unavailable, wall_ms: result.report.wall_ms };
+  if (unavailable > 0) log.warn(summary, "ingest-knowledge incomplete, unavailable content kept its index");
+  else log.info(summary, "ingest-knowledge done");
+  process.exit(result.exitCode);
 }
 
 if (role === "requeue") {

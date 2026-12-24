@@ -2,9 +2,13 @@ import { createServer } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runIngest, type IngestDeps, type IngestStore } from "./engine/ingest.js";
 import { SessionTransport, type Transport } from "./engine/publish/homeserver.js";
+import { prepareWrite } from "./engine/publish/post-write.js";
 import {
   runPublish,
+  PUBLISH_CONFIRM_BACKOFF_MS,
+  PUBLISH_IDLE_MAX_MS,
   PUBLISH_TICK_MS,
+  TICK_FAILURE_LOG_MS,
   type PublishHooks,
   type PublishStore,
   type PublishClaimRow,
@@ -455,6 +459,270 @@ it.each(["epoch probe", "first label"])("stops renewed reply tags if a pause arr
     expect(store.claimPendingArtifactTag).not.toHaveBeenCalled();
   } finally {
     await stop();
+  }
+});
+
+it("logs a failing tick once, without the driver message, and logs its recovery", async () => {
+  const { store, stop, switches } = await startLoop("publish");
+  const error = vi.spyOn(log, "error");
+  const info = vi.spyOn(log, "info");
+  let down = true;
+  store.switchOn = async (name) => {
+    if (down) throw Object.assign(new Error("connect ECONNREFUSED db.private.invalid:5432"), { code: "ECONNREFUSED" });
+    return switches.has(name);
+  };
+  try {
+    for (let tick = 0; tick < 5; tick++) await vi.advanceTimersToNextTimerAsync();
+    expect(error).toHaveBeenCalledExactlyOnceWith(
+      { error: "Error", code: "ECONNREFUSED", failed_ticks: 1 },
+      "publisher tick failed",
+    );
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(error).toHaveBeenLastCalledWith(
+      expect.objectContaining({ error: "Error", code: "ECONNREFUSED" }),
+      "publisher tick failed",
+    );
+    expect(JSON.stringify(error.mock.calls)).not.toContain("db.private.invalid");
+    expect(info).not.toHaveBeenCalledWith(expect.anything(), "publisher tick recovered");
+    down = false;
+    await vi.advanceTimersToNextTimerAsync();
+    expect(info).toHaveBeenCalledWith({ failed_ticks: expect.any(Number) }, "publisher tick recovered");
+    // A flapping database cannot write one line per tick.
+    info.mockClear();
+    for (let tick = 0; tick < 6; tick++) {
+      down = !down;
+      await vi.advanceTimersToNextTimerAsync();
+    }
+    expect(error).toHaveBeenCalledTimes(2);
+    expect(info).not.toHaveBeenCalledWith(expect.anything(), "publisher tick recovered");
+    // A success clears the failures it followed, even when none of them was logged.
+    await vi.advanceTimersByTimeAsync(TICK_FAILURE_LOG_MS);
+    down = true;
+    await vi.advanceTimersToNextTimerAsync();
+    expect(error).toHaveBeenCalledTimes(3);
+    expect(error).toHaveBeenLastCalledWith(
+      { error: "Error", code: "ECONNREFUSED", failed_ticks: 1 },
+      "publisher tick failed",
+    );
+  } finally {
+    await stop();
+  }
+});
+
+it("does not log recovery for a tick that ends paused by the writer epoch", async () => {
+  const { store, transport, stop } = await startLoop("publish");
+  const info = vi.spyOn(log, "info");
+  const warn = vi.spyOn(log, "warn");
+  const error = vi.spyOn(log, "error");
+  let dbDown = true;
+  let epochDown = true;
+  store.switchOn = async () => {
+    if (dbDown) throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" });
+    return false;
+  };
+  const epoch = vi.fn<NonNullable<Transport["writerEpoch"]>>(async () => {
+    if (epochDown) throw new Error("homeserver unreachable");
+    return "v0";
+  });
+  transport.writerEpoch = epoch;
+  try {
+    // The probe is due only after the interval the startup tick set.
+    await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS);
+    expect(error).toHaveBeenCalledWith(
+      { error: "Error", code: "ECONNREFUSED", failed_ticks: 1 },
+      "publisher tick failed",
+    );
+    // The database is back, but the tick stops at the unavailable writer epoch.
+    dbDown = false;
+    await vi.advanceTimersToNextTimerAsync();
+    expect(epoch).toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith(expect.anything(), "writer epoch unavailable; pausing publish and tag queues");
+    expect(info).not.toHaveBeenCalledWith(expect.anything(), "publisher tick recovered");
+    epochDown = false;
+    await vi.advanceTimersToNextTimerAsync();
+    expect(info).toHaveBeenCalledWith("writer epoch confirmed; resuming publish and tag queues");
+    expect(info).toHaveBeenCalledWith({ failed_ticks: expect.any(Number) }, "publisher tick recovered");
+  } finally {
+    await stop();
+  }
+});
+
+it("keeps ticking when the pause read fails while handling an unavailable writer epoch", async () => {
+  const { store, transport, reauth, stop } = await startLoop("publish");
+  const error = vi.spyOn(log, "error");
+  let down = false;
+  store.globalSwitchOn = async () => {
+    if (down) throw new Error("private switch details");
+    return false;
+  };
+  const expired = vi.fn<NonNullable<Transport["writerEpoch"]>>(async () => {
+    down = true;
+    throw Object.assign(new Error("session expired"), { status: 401 });
+  });
+  transport.writerEpoch = expired;
+  const claim = vi.fn<PublishStore["claimPublish"]>().mockResolvedValue(null);
+  try {
+    await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS + PUBLISH_IDLE_MAX_MS);
+    expect(expired).toHaveBeenCalledOnce();
+    expect(reauth).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith({ error: "Error", code: undefined, failed_ticks: 1 }, "publisher tick failed");
+    down = false;
+    transport.writerEpoch = async () => "v0";
+    store.claimPublish = claim;
+    await vi.advanceTimersByTimeAsync(WRITER_EPOCH_PROBE_MS);
+    expect(claim).toHaveBeenCalled();
+  } finally {
+    await stop();
+  }
+});
+
+it("logs a claim release that could not be written and keeps ticking", async () => {
+  const { store, transport, stop, switches, ready } = await startLoop("publish");
+  const warning = vi.spyOn(log, "warn");
+  const error = vi.spyOn(log, "error");
+  // Fail the switch read at the gate after the target is reserved, and the deferral write after it.
+  let down = false;
+  store.switchOn = async (name) => {
+    if (down) throw new Error("private switch details");
+    return switches.has(name);
+  };
+  store.get = async () => ({ status: "processing" }) as HandledMentionRow;
+  store.reserveWriteTarget = async (_id, _attempt, target) => {
+    down = true;
+    return target;
+  };
+  transport.getJson = async () => null;
+  const put = vi.fn<Transport["putJson"]>();
+  transport.putJson = put;
+  const claim = vi
+    .fn<PublishStore["claimPublish"]>()
+    .mockResolvedValueOnce({
+      id: 1,
+      mention_key: parent,
+      parent_uri: parent,
+      content: "reply",
+      attempts: 1,
+      claim_token: 7,
+      check_history: false,
+    } as PublishClaimRow)
+    .mockResolvedValue(null);
+  store.claimPublish = claim;
+  const defer = vi.fn<PublishStore["markPublishDeferred"]>(async () => {
+    down = false;
+    throw new Error("private write details");
+  });
+  store.markPublishDeferred = defer;
+  store.markPublishRetry = vi.fn<PublishStore["markPublishRetry"]>();
+  store.markPublishFailed = vi.fn<PublishStore["markPublishFailed"]>();
+  store.markPublishDone = vi.fn<PublishStore["markPublishDone"]>();
+  try {
+    await vi.advanceTimersToNextTimerAsync();
+    expect(put).not.toHaveBeenCalled();
+    expect(defer).toHaveBeenCalledExactlyOnceWith(1, 1, "Error: publish pause check failed", 7, undefined);
+    expect(warning).toHaveBeenCalledWith({ attempt: 1 }, "deferring publish after failed pause check");
+    expect(warning).toHaveBeenCalledWith(
+      { queue: "publish", id: 1 },
+      "claim release not written; stale recovery will reclaim the row",
+    );
+    expect(JSON.stringify(warning.mock.calls)).not.toContain("private");
+    // The tick finished normally and the next ones claim again. The row is left to stale recovery.
+    expect(error).not.toHaveBeenCalledWith(expect.anything(), "publisher tick failed");
+    expect(await ready()).toBe(true);
+    await vi.advanceTimersToNextTimerAsync();
+    await vi.advanceTimersToNextTimerAsync();
+    expect(claim.mock.calls.length).toBeGreaterThan(1);
+    expect(defer).toHaveBeenCalledOnce();
+    expect(store.markPublishRetry).not.toHaveBeenCalled();
+    expect(store.markPublishFailed).not.toHaveBeenCalled();
+    expect(store.markPublishDone).not.toHaveBeenCalled();
+    expect(put).not.toHaveBeenCalled();
+  } finally {
+    await stop();
+  }
+});
+
+it("checks a paused reservation less often than it retries a paused request", async () => {
+  const { store, transport, stop, switches } = await startLoop("publish");
+  transport.getJson = async () => null;
+  const put = vi.fn<Transport["putJson"]>();
+  transport.putJson = put;
+  const target = await prepareWrite(transport as Transport, { type: "reply", parent, content: "reply" }, "v0");
+  switches.add("replies");
+  store.get = async () => ({ status: "processing" }) as HandledMentionRow;
+  const row = { id: 1, mention_key: parent, parent_uri: parent, content: "reply", attempts: 1, claim_token: 7 };
+  store.claimPublish = vi
+    .fn<PublishStore["claimPublish"]>()
+    .mockResolvedValueOnce({ ...row, write_target: target } as PublishClaimRow)
+    // A pause that lands after the claim. Nothing was reserved, so there is nothing to read.
+    .mockImplementationOnce(async () => {
+      switches.add("replies");
+      return { ...row, id: 2 } as PublishClaimRow;
+    })
+    .mockResolvedValue(null);
+  const defer = vi.fn<PublishStore["markPublishDeferred"]>().mockResolvedValue(1);
+  store.markPublishDeferred = defer;
+  try {
+    await vi.advanceTimersToNextTimerAsync();
+    expect(defer).toHaveBeenLastCalledWith(1, 1, "Error: replies switch on", 7, PUBLISH_CONFIRM_BACKOFF_MS);
+    switches.delete("replies");
+    await vi.advanceTimersToNextTimerAsync();
+    expect(defer).toHaveBeenLastCalledWith(2, 1, "Error: replies switch on", 7, undefined);
+    expect(put).not.toHaveBeenCalled();
+  } finally {
+    await stop();
+  }
+});
+
+it("does not start a first-attempt artifact tag write once shutdown begins during the epoch probe", async () => {
+  const { store, hooks, transport, stop, switches } = await startLoop("publish");
+  switches.delete("proactive");
+  const artifact = {
+    id: 2,
+    post_uri: parent,
+    label: "news",
+    approved_by: "operator",
+    attempts: 1,
+    claim_token: 9,
+    created_at: new Date(),
+  };
+  const defer = vi.fn<PublishStore["markArtifactTagDeferUnanswered"]>().mockResolvedValue(1);
+  store.markArtifactTagDeferUnanswered = defer;
+  vi.mocked(store.claimPendingArtifactTag!).mockResolvedValueOnce(artifact);
+  const done = vi.fn<() => Promise<number>>(async () => 1);
+  store.withArtifactTag = async (_uri, _label, fn) =>
+    fn({
+      ...artifact,
+      source_uris: [],
+      tag_uri: null,
+      status: "publishing",
+      switchOn: async () => false,
+      personaSwitchOn: async () => false,
+      beginRevocation: async () => {},
+      finishRevocation: async () => {},
+      markPublished: done,
+    });
+  hooks.putArtifactTag = putArtifactTag;
+  const put = vi.fn<Transport["putJson"]>().mockResolvedValue(undefined);
+  transport.putJson = put;
+  let stopped: Promise<void> | undefined;
+  transport.writerEpoch = async () => {
+    stopped ??= stop();
+    return "v0";
+  };
+  try {
+    await vi.advanceTimersToNextTimerAsync();
+    expect(put).not.toHaveBeenCalled();
+    expect(done).not.toHaveBeenCalled();
+    expect(defer).toHaveBeenCalledWith(
+      artifact.id,
+      expect.stringContaining("tag publication paused"),
+      artifact.attempts,
+      artifact.claim_token,
+    );
+    expect(store.markArtifactTagRetry).not.toHaveBeenCalled();
+  } finally {
+    await (stopped ?? stop());
   }
 });
 

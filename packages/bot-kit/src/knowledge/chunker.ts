@@ -1,4 +1,4 @@
-import { MAX_CHUNK_CHARS, PROSE_OVERLAP_CHARS, type Chunk } from "./types.js";
+import { LOCAL_EMBED_MODEL, MAX_CHUNK_CHARS, PROSE_OVERLAP_CHARS, type Chunk } from "./types.js";
 
 export const INDEX_TEXT_VERSION = "index-v2-title";
 
@@ -6,11 +6,23 @@ export function documentTitle(filePath: string, text: string): string {
   const h1 = /^#\s+(.+)$/m.exec(text);
   if (h1?.[1]) return h1[1].trim();
   const base = filePath.replaceAll("\\", "/").split("/").pop() ?? filePath;
-  return base.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim() || "untitled";
+  return (
+    base
+      .replace(/\.[^.]+$/, "")
+      .replace(/[-_]+/g, " ")
+      .trim() || "untitled"
+  );
 }
 
-export function documentIndexHashInput(relPath: string, text: string): string {
-  return `${INDEX_TEXT_VERSION}\n${relPath}\n${text}`;
+/**
+ * A matching hash lets ingest skip a document, so it must change with the
+ * model that produced the stored vectors. The local model is left out of the
+ * input, so hashes written before the model was added still match for it. Any
+ * other model re-embeds every document once.
+ */
+export function documentIndexHashInput(relPath: string, text: string, modelId: string = LOCAL_EMBED_MODEL): string {
+  const model = modelId === LOCAL_EMBED_MODEL ? "" : `\n${modelId}`;
+  return `${INDEX_TEXT_VERSION}${model}\n${relPath}\n${text}`;
 }
 
 function headingPath(stack: Array<{ level: number; text: string }>): string {

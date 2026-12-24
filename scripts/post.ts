@@ -18,7 +18,8 @@
  * Specs validation: 2000 chars (short) / 50000 (long) via createPost.
  * Key loading is in src/signing-key.ts. Refuses under JEB_CONTRACT_MODE=1 and under
  * the replies/global kill switches (publish, --edit, and --delete). Publish
- * and --edit also refuse when the proactive switch is on. Voice linter
+ * and --edit also refuse when the proactive switch is on, and read the
+ * switches again directly before each media and post write. Voice linter
  * warnings are printed and do not block.
  */
 import { readFile } from "node:fs/promises";
@@ -96,6 +97,9 @@ function warnVoice(content: string): void {
   }
 }
 
+// Opened on the first database read and reused for the recheck before each write.
+let switchStore: Store | undefined;
+
 async function loadWriteSwitches(): Promise<{ repliesOn: boolean; proactiveOn: boolean }> {
   const envRepliesOn = envSwitchOn("replies");
   const envGlobalOn = envSwitchOn("global");
@@ -104,14 +108,18 @@ async function loadWriteSwitches(): Promise<{ repliesOn: boolean; proactiveOn: b
   let storeProactiveOn = false;
   const dbUrl = process.env.DATABASE_URL?.trim();
   if (dbUrl && ((!envRepliesOn && !envGlobalOn) || !envProactiveOn)) {
-    const store = new Store(dbUrl);
-    try {
-      await store.migrate();
-      if (!envRepliesOn && !envGlobalOn) storeRepliesOn = await store.switchOn("replies");
-      if (!envProactiveOn) storeProactiveOn = await store.switchOn("proactive");
-    } finally {
-      await store.close();
+    if (!switchStore) {
+      const store = new Store(dbUrl);
+      try {
+        await store.migrate();
+      } catch (error) {
+        await store.close();
+        throw error;
+      }
+      switchStore = store;
     }
+    if (!envRepliesOn && !envGlobalOn) storeRepliesOn = await switchStore.switchOn("replies");
+    if (!envProactiveOn) storeProactiveOn = await switchStore.switchOn("proactive");
   }
   return resolvePostPublishSwitches({
     envRepliesOn,
@@ -227,12 +235,17 @@ async function main(): Promise<void> {
     return;
   }
 
-  const { repliesOn, proactiveOn } = await loadWriteSwitches();
-  assertPostPublishAllowed({
-    contractMode: false,
-    repliesSwitchOn: repliesOn,
-    proactiveSwitchOn: proactiveOn,
-  });
+  // An operator can pause during sign-in, the checks below or an upload.
+  // Read the switches again directly before every write, as the publisher does.
+  const assertWritable = async (): Promise<void> => {
+    const { repliesOn, proactiveOn } = await loadWriteSwitches();
+    assertPostPublishAllowed({
+      contractMode: false,
+      repliesSwitchOn: repliesOn,
+      proactiveSwitchOn: proactiveOn,
+    });
+  };
+  await assertWritable();
   if (!secret) throw new Error("key material required to publish the post");
 
   const transport = await openTransport({
@@ -265,16 +278,24 @@ async function main(): Promise<void> {
   const target = await prepareWrite(transport, op, epoch);
   if (expectedHead && target.base !== expectedHead) throw new Error("post changed while preparing the edit");
   for (const upload of uploads) {
-    await putMedia(transport, upload);
+    await putMedia(transport, upload, assertWritable);
     process.stdout.write(`file uri: ${upload.fileUrl}\n`);
   }
-  const post = await writePrepared(transport, op, target);
+  const post = await writePrepared(transport, op, target, false, undefined, undefined, assertWritable);
   const appLink = postAppUrl(botPk, id);
   process.stdout.write(`${post.uri}\n`);
   process.stdout.write(`${appLink}\n`);
 }
 
-main()
+async function run(): Promise<void> {
+  try {
+    await main();
+  } finally {
+    await switchStore?.close().catch(() => {});
+  }
+}
+
+run()
   .then(() => process.exit(0))
   .catch((e) => {
     console.error(e instanceof Error ? e.message : String(e));

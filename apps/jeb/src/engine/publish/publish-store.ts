@@ -204,7 +204,6 @@ export interface PublishStore extends ArtifactTagWriter {
   markArtifactTagRetry(id: number, err: string, attempts: number, claimToken?: number): Promise<void>;
   markArtifactTagDeferUnanswered(id: number, err: string, attempt?: number, claimToken?: number): Promise<number>;
   markArtifactTagFailed(id: number, err: string, claimToken?: number): Promise<void>;
-  getArtifactTag(postUri: string, label: string): Promise<ArtifactTagRow | null>;
   markArtifactTagRevoked(id: number): Promise<void>;
   mergeEvidencePhaseMs(evidenceId: number | null, patch: Record<string, number>): Promise<void>;
   appendEvidenceSecurityEvents(evidenceId: number | null, rules: string[]): Promise<void>;

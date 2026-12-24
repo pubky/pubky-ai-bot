@@ -1,7 +1,7 @@
 import { JEB_PUBKY } from "./weekly/types.js";
 import { describe, expect, it, vi } from "vitest";
 import { buildPost, buildUri, decodeContent, decodeObject, editPost, parseUri, planPublish } from "pubky-social-specs";
-import { existingReply, publishCollection, publishStandalone, type Transport } from "./homeserver.js";
+import { existingReply, type Transport } from "./homeserver.js";
 import { buildV1NewPost, prepareWrite, writePrepared, type PostWrite } from "./engine/publish/post-write.js";
 import type { WriterEpoch } from "./engine/publish/writer-epoch.js";
 
@@ -20,6 +20,11 @@ const replacement = {
 };
 const legacyParent = `pubky://${author}/pub/pubky.app/posts/${postId}`;
 const socialParent = buildUri(author, "post", postId);
+
+// Same two steps as publishOne, without the queue.
+async function write(t: Transport, op: PostWrite) {
+  return writePrepared(t, op, await prepareWrite(t, op, "v1"));
+}
 
 class Home implements Transport {
   botPk = owner;
@@ -503,7 +508,8 @@ describe("Social v1 post publishing", () => {
     });
     home.files.set(original.path, JSON.parse(new TextDecoder().decode(original.body)));
     const collection = { title: "Weekly", description: "Updated", itemUris: [legacyParent, socialParent] };
-    const result = await publishCollection(home, collection, original.id);
+    const op: PostWrite = { type: "collection", id: original.id, collection };
+    const result = await write(home, op);
     expect(result.uri).toBe(buildUri(owner, "post", original.id));
     expect(result.path).not.toBe(original.path);
     const post = decode(result.path, result.json);
@@ -511,7 +517,7 @@ describe("Social v1 post publishing", () => {
       cover_image: "https://example.com/cover",
       items: [{ uri: socialParent, note: "Saved" }],
     });
-    await publishCollection(home, collection, original.id);
+    await write(home, op);
     expect(home.writes).toHaveLength(1);
 
     const stale: PostWrite = {
@@ -554,7 +560,14 @@ describe("Social v1 post publishing", () => {
         return head && { ...head, body: raw.get(head.path)! };
       },
     };
-    const edited = await publishStandalone(signed, "After", "short", existing.id, null, true);
+    const edited = await write(signed, {
+      type: "standalone",
+      content: "After",
+      kind: "short",
+      id: existing.id,
+      attachments: null,
+      edit: true,
+    });
     expect(new TextDecoder().decode(raw.get(edited.path))).toContain('"future_counter":42.0');
   });
 
@@ -562,7 +575,9 @@ describe("Social v1 post publishing", () => {
     const home = new Home();
     const draft = buildPost(owner, { content: "Private", root: "private" });
     home.files.set(draft.path, JSON.parse(new TextDecoder().decode(draft.body)));
-    await expect(publishStandalone(home, "Public", "short", draft.id, null)).rejects.toThrow("private draft");
+    await expect(
+      write(home, { type: "standalone", content: "Public", kind: "short", id: draft.id, attachments: null }),
+    ).rejects.toThrow("private draft");
     expect(home.writes).toEqual([]);
   });
 
@@ -570,9 +585,13 @@ describe("Social v1 post publishing", () => {
     const home = new Home();
     const id = buildPost(owner, { content: "reserved" }).id;
     const media = "https://example.com/image.png";
-    const result = await publishStandalone(home, JSON.stringify({ title: "Weekly", body: "The week" }), "long", id, [
-      media,
-    ]);
+    const result = await write(home, {
+      type: "standalone",
+      content: JSON.stringify({ title: "Weekly", body: "The week" }),
+      kind: "long",
+      id,
+      attachments: [media],
+    });
     const post = decode(result.path, result.json);
     expect(parseUri(result.uri)).toMatchObject({ owner, id });
     expect(decodeContent(post)?.content).toMatchObject({ title: "Weekly", body: "The week" });

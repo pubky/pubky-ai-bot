@@ -1,6 +1,7 @@
 import fs from "node:fs";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, YAMLParseError } from "yaml";
 import { CONFIDENTIALITY, SOURCE_KINDS, SOURCE_STATUSES, type Manifest, type SourceEntry } from "./types.js";
+import { isPlainAddress } from "./plain-address.js";
 
 function parseEnabled(v: unknown, index: number): boolean {
   if (v === undefined || v === null) return true;
@@ -15,6 +16,56 @@ function asStringArray(v: unknown, field: string): string[] {
     throw new Error(`manifest ${field} must be a string array`);
   }
   return v as string[];
+}
+
+/** Makes a relative path readable. An absolute URL ignores it. */
+const BASE = "https://relative.invalid/";
+
+/** Never quotes the address: a typo such as `https:/user:secret@host` hides a password from every check. */
+const NOT_PLAIN =
+  "must be a plain address: no user name, query, fragment, dot segment, `;`, `=` or `@`, in normal form";
+
+/** Compares the text, because parsing drops `/a;token=x/..` before anything can look at it. */
+function isPlain(address: string): boolean {
+  const url = new URL(address, BASE);
+  return isPlainAddress(url) && [address, `${address}/`, BASE + address.replace(/^\//, "")].includes(url.href);
+}
+
+/**
+ * Why a source that will be read cannot be used, or null when it can. A source
+ * that is disabled or not public is never read, stored or quoted, so nothing
+ * is wrong with it: revoking one whose URL leaked a token has to work.
+ */
+export function sourceProblem(entry: SourceEntry): string | null {
+  if (entry.enabled === false || entry.confidentiality !== "public") return null;
+  const problem = httpLocationProblem(entry.kind, entry.location);
+  if (problem) return `location ${problem}`;
+  for (const field of ["cite_base", "nexus"] as const) {
+    try {
+      if (entry[field] && !isPlain(entry[field])) return `${field} ${NOT_PLAIN}`;
+    } catch {
+      return `${field} must be a valid URL`;
+    }
+  }
+  return null;
+}
+
+/**
+ * Why an `http` or `http-site` location cannot be used, or null when it can.
+ * Checked before the location is stored, fetched or logged. The reason never
+ * quotes it, because a malformed URL can carry a password too.
+ */
+export function httpLocationProblem(kind: string, location: string): string | null {
+  if (kind !== "http" && kind !== "http-site") return null;
+  let url: URL;
+  try {
+    url = new URL(location);
+  } catch {
+    // Not rethrown or kept as a cause: Node puts the whole input on this error.
+    return "must be a valid http or https URL";
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return "must be a valid http or https URL";
+  return isPlain(location) ? null : NOT_PLAIN;
 }
 
 function parseEntry(raw: unknown, index: number): SourceEntry {
@@ -44,7 +95,7 @@ function parseEntry(raw: unknown, index: number): SourceEntry {
     throw new Error(`sources[${index}].confidentiality invalid`);
   }
   if (typeof owner !== "string" || !owner) throw new Error(`sources[${index}].owner required`);
-  return {
+  const entry: SourceEntry = {
     id,
     product,
     component,
@@ -61,12 +112,30 @@ function parseEntry(raw: unknown, index: number): SourceEntry {
     enabled: parseEnabled(o.enabled, index),
     nexus: typeof o.nexus === "string" ? o.nexus : undefined,
     max_pages: typeof o.max_pages === "number" && Number.isFinite(o.max_pages) ? o.max_pages : undefined,
-    allow_paths: o.allow_paths === undefined ? undefined : asStringArray(o.allow_paths, `sources[${index}].allow_paths`),
+    allow_paths:
+      o.allow_paths === undefined ? undefined : asStringArray(o.allow_paths, `sources[${index}].allow_paths`),
   };
+  const problem = sourceProblem(entry);
+  if (problem) throw new Error(`sources[${index}].${problem}`);
+  return entry;
+}
+
+/**
+ * YAML errors and warnings quote the line they are about, which can be a
+ * location with a password. Report the position of an error only, and keep the
+ * parser from printing warnings itself.
+ */
+function parseManifestYaml(yamlText: string): unknown {
+  try {
+    return parseYaml(yamlText, { logLevel: "error" });
+  } catch (error) {
+    const at = error instanceof YAMLParseError ? error.linePos?.[0] : undefined;
+    throw new Error(`manifest is not valid YAML${at ? ` at line ${at.line}, column ${at.col}` : ""}`);
+  }
 }
 
 export function parseManifest(yamlText: string): Manifest {
-  const doc = parseYaml(yamlText) as unknown;
+  const doc = parseManifestYaml(yamlText);
   if (!doc || typeof doc !== "object" || !("sources" in doc)) {
     throw new Error("manifest must have sources");
   }

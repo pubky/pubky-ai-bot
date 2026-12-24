@@ -489,7 +489,3 @@ export async function writePrepared(
   }
   return pub;
 }
-
-export async function writePost(t: Transport, op: PostWrite): Promise<Published> {
-  return writePrepared(t, op, await prepareWrite(t, op, await getWriterEpoch(t)));
-}

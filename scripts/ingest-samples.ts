@@ -1,4 +1,6 @@
 import pg from "pg";
+// Applies JEB_LOG_LEVEL to Kit's logger.
+import "../apps/jeb/src/log.js";
 import { embedderFromEnv } from "../apps/jeb/src/knowledge/embed.js";
 import { retrieveKnowledge } from "../apps/jeb/src/knowledge/retrieve.js";
 import { KnowledgeStore } from "../apps/jeb/src/knowledge/store.js";

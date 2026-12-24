@@ -14,6 +14,7 @@ import {
   suggestTags,
   toolsUsedInTrace,
   type ApplyTagsDeps,
+  type ApplyTagsInput,
   type ApplyTagsResult,
 } from "./engine/tags/index.js";
 
@@ -143,15 +144,6 @@ export async function deleteArtifactTag(transport: Transport, postUri: string, l
   return engineDeleteArtifactTag(transport, postUri, label);
 }
 
-export async function applyTags(
-  input: {
-    targetUri: string;
-    labels: string[];
-    mode: "self" | "artifact";
-    approvedBy?: string;
-    personTokens?: string[];
-  },
-  deps: Omit<ApplyTagsDeps, "selfVocab" | "artifactVocab">,
-): Promise<ApplyTagsResult> {
+export async function applyTags(input: ApplyTagsInput, deps: ApplyTagsDeps): Promise<ApplyTagsResult> {
   return engineApplyTags(input, deps);
 }

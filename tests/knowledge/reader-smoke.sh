@@ -66,6 +66,22 @@ for _ in 1 2; do sql < ops/sql/bootstrap-knowledge-grants.sql; done
 if sql -v knowledge_role=postgres < ops/sql/bootstrap-knowledge-grants.sql 2>/dev/null; then
   echo "Grant script accepted a privileged account" >&2; exit 1
 fi
+# The grant script must also reject what the login inherits from PUBLIC and the reader refuses.
+public_writes=(
+  'UPDATE ON knowledge_chunks'
+  'UPDATE (content) ON knowledge_chunks'
+  'INSERT (content), REFERENCES (id) ON knowledge_chunks'
+  'EXECUTE ON FUNCTION enqueue_interaction_tag(text, text, text)'
+)
+if [[ "$major" == 17 ]]; then public_writes+=('MAINTAIN ON knowledge_documents'); fi
+for permission in "${public_writes[@]}"; do
+  sql -c "GRANT $permission TO PUBLIC"
+  if sql < ops/sql/bootstrap-knowledge-grants.sql 2>/dev/null; then
+    echo "Grant script accepted $permission through PUBLIC" >&2; exit 1
+  fi
+  sql -c "REVOKE $permission FROM PUBLIC"
+done
+sql < ops/sql/bootstrap-knowledge-grants.sql
 # Even if a client overrides its transaction default, the ACL must deny writes.
 if docker exec "$db" psql -X -v ON_ERROR_STOP=1 -U knowledge_reader -d jeb \
   -c 'SET default_transaction_read_only = off' -c 'DELETE FROM knowledge_sources WHERE false' 2>/dev/null; then
@@ -137,7 +153,12 @@ check_grant_option 'SELECT ON knowledge_chunks'
 check_grant_option 'SELECT (content) ON knowledge_chunks'
 if [[ "$major" == 17 ]]; then
   check_grant 'MAINTAIN ON knowledge_documents' knowledge_reader
+  check_grant 'MAINTAIN ON knowledge_documents' PUBLIC
 fi
+# A SECURITY DEFINER function runs as its owner. Other functions stay executable through PUBLIC.
+check_grant 'EXECUTE ON FUNCTION trip_scout_switch()' knowledge_reader
+check_grant 'EXECUTE ON FUNCTION enqueue_interaction_tag(text, text, text)' PUBLIC
+check_grant_option 'EXECUTE ON FUNCTION artifact_post_key(text)'
 check_grant 'USAGE ON SEQUENCE knowledge_chunks_id_seq' knowledge_reader
 check_grant 'SELECT ON SEQUENCE knowledge_documents_id_seq' PUBLIC
 check_grant 'UPDATE ON SEQUENCE other.seq' PUBLIC

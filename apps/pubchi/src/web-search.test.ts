@@ -375,6 +375,19 @@ describe("Pubchi web search policy", () => {
 
 describe("postgres Pubchi web budget", () => {
   type BudgetPool = Parameters<typeof postgresPubchiWebBudget>[0];
+  type FakeQuery = (
+    sql: string,
+    values?: unknown[],
+  ) => Promise<{ rows: Array<{ n?: string; id?: string; at?: string }> }>;
+  type FakeClient = { query: FakeQuery; release(destroy?: boolean): void };
+  // The budget queries and releases the client it checks out, and listens for a lost connection.
+  const fakePool = ({ query, connect }: { query: FakeQuery; connect?: () => Promise<FakeClient> }) => {
+    const events = { on: () => undefined, off: () => undefined };
+    return {
+      query,
+      ...(connect ? { connect: async () => ({ ...(await connect()), ...events }) } : {}),
+    } as unknown as BudgetPool;
+  };
   const pgUrl = process.env.DATABASE_URL?.trim();
   if (!pgUrl) throw new Error("DATABASE_URL must be set by the vitest suite harness");
   const pool = new pg.Pool({ connectionString: pgUrl, max: 8 });
@@ -383,49 +396,66 @@ describe("postgres Pubchi web budget", () => {
   });
 
   it("denies when the pool cannot open a transaction", async () => {
-    const query = vi.fn<BudgetPool["query"]>(async () => ({ rows: [{ n: "0" }] }));
-    const budget = postgresPubchiWebBudget({ query });
+    const query = vi.fn<FakeQuery>(async () => ({ rows: [{ n: "0" }] }));
+    const budget = postgresPubchiWebBudget(fakePool({ query }));
     expect(await budget.allow("owner-unlocked")).toBe(false);
     expect(query).not.toHaveBeenCalled();
   });
 
   it("denies when connect throws", async () => {
-    const connect = vi.fn<NonNullable<BudgetPool["connect"]>>().mockRejectedValue(new Error("pool exhausted"));
-    const budget = postgresPubchiWebBudget({ query: vi.fn<BudgetPool["query"]>(), connect });
+    const connect = vi.fn<() => Promise<FakeClient>>().mockRejectedValue(new Error("pool exhausted"));
+    const budget = postgresPubchiWebBudget(fakePool({ query: vi.fn<FakeQuery>(), connect }));
     expect(await budget.allow("owner-connect")).toBe(false);
   });
 
   it("releases the client and denies when the reservation statement fails", async () => {
-    const release = vi.fn<() => void>();
+    const release = vi.fn<(destroy?: boolean) => void>();
     const query = vi
-      .fn<BudgetPool["query"]>()
+      .fn<FakeQuery>()
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockRejectedValueOnce(new Error("insert failed"))
       .mockResolvedValueOnce({ rows: [] });
     const connect = async () => ({ query, release });
-    const budget = postgresPubchiWebBudget({ query: vi.fn<BudgetPool["query"]>(), connect });
+    const budget = postgresPubchiWebBudget(fakePool({ query: vi.fn<FakeQuery>(), connect }));
     expect(await budget.allow("owner-rollback")).toBe(false);
-    expect(query.mock.calls[0]?.[0]).toBe("BEGIN");
+    expect(query.mock.calls[0]?.[0]).toBe("BEGIN ISOLATION LEVEL READ COMMITTED");
     expect(query.mock.calls[1]?.[0]).toContain(`lock_timeout = '${PUBCHI_WEB_LOCK_TIMEOUT}'`);
     const lockCall = query.mock.calls.find((call) => call[0].includes("pg_advisory_xact_lock"));
     expect(lockCall?.[1]).toEqual([PUBCHI_WEB_BUDGET_TOOL, PUBCHI_WEB_GLOBAL_LOCK_KEY]);
     expect(query.mock.calls.at(-1)?.[0]).toBe("ROLLBACK");
-    expect(release).toHaveBeenCalledTimes(1);
+    expect(release.mock.calls).toEqual([[false]]);
+  });
+
+  it("discards the client and denies when the rollback also fails", async () => {
+    const release = vi.fn<(destroy?: boolean) => void>();
+    const query = vi.fn<FakeQuery>(async (sql) => {
+      if (sql.includes("INSERT") || sql === "ROLLBACK") throw new Error("connection lost");
+      return { rows: [] };
+    });
+    const budget = postgresPubchiWebBudget(
+      fakePool({
+        query: vi.fn<FakeQuery>(),
+        connect: async () => ({ query, release }),
+      }),
+    );
+    expect(await budget.allow("owner-broken")).toBe(false);
+    expect(query.mock.calls.at(-1)?.[0]).toBe("ROLLBACK");
+    expect(release.mock.calls).toEqual([[true]]);
   });
 
   it("locks the global web ceiling, not the owner key", async () => {
     const release = vi.fn<() => void>();
     const query = vi
-      .fn<BudgetPool["query"]>()
+      .fn<FakeQuery>()
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({ rows: [] })
-      .mockResolvedValueOnce({ rows: [{ id: "1" }] })
+      .mockResolvedValueOnce({ rows: [{ id: "1", at: "2026-12-23 12:00:00+00" }] })
       .mockResolvedValueOnce({ rows: [] });
     const connect = async () => ({ query, release });
-    const budget = postgresPubchiWebBudget({ query: vi.fn<BudgetPool["query"]>(), connect });
+    const budget = postgresPubchiWebBudget(fakePool({ query: vi.fn<FakeQuery>(), connect }));
     expect(await budget.allow("distinct-owner")).toBe(true);
     const lockCall = query.mock.calls.find((call) => call[0].includes("pg_advisory_xact_lock"));
     expect(lockCall?.[1]).toEqual([PUBCHI_WEB_BUDGET_TOOL, PUBCHI_WEB_GLOBAL_LOCK_KEY]);

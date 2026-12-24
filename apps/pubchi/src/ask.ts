@@ -38,7 +38,7 @@ import { executionScope, renderExecutionScope, renderExecutionWindow, scopeForNo
 import { executeConversationalPlan } from "./plan-executor.js";
 import { hasUnsupportedGraphClaim } from "@pubky/bot-kit/nlq/claim-patterns";
 import { getActiveScoutSchema } from "@pubky/bot-kit/scout/schema-cache";
-import type { ComposedQueryBudget } from "@pubky/bot-kit/scout/budget";
+import type { C5ScoutBudget, ComposedQueryBudget } from "@pubky/bot-kit/scout/budget";
 import type { PostView } from "@pubky/bot-kit/types";
 import { runFeed, type FeedOk } from "./feed.js";
 import {
@@ -1139,7 +1139,7 @@ export async function runAsk(opts: {
   ownerContextRejection?: OwnerContextRejection;
   budgetReserved?: number;
   feedSwitchOn?: () => Promise<boolean>;
-  scoutBudget?: { reserve(owner: string, queries: number, now?: Date): Promise<boolean> };
+  scoutBudget?: C5ScoutBudget;
   composedQueryBudget?: ComposedQueryBudget;
   plannerCohort?: (owner: string) => boolean;
   composerCohort?: (owner: string) => boolean;
@@ -1217,6 +1217,7 @@ export async function runAsk(opts: {
       signer: opts.requestSigner,
       now: opts.now,
       runId: opts.runId,
+      remainingMs: remaining,
     });
   }
   if (isDraftPostQuestion(routingQuestion)) {
@@ -1423,6 +1424,7 @@ export async function runAsk(opts: {
               executeConversationalPlan({
                 ...request,
                 owner: opts.tenant.owner,
+                remainingMs: remaining,
                 ownerContext: renderOwnerContext(opts.ownerContext),
                 userText: [String(screenAskUntrusted(question)), userConversationText].filter(Boolean).join("\n"),
                 schema: getActiveScoutSchema(),

@@ -13,9 +13,9 @@ calls `dist/main.js` before deployment.** Each image accepts its own legacy
 `--role` argument and rejects other roles. The combined local build keeps
 `node dist/main.js --role pubchi` and `--role pubchi-migrate` as aliases.
 
-The root `Dockerfile` defaults to Jeb with `--role all`. Its optional
-`--target pubchi` builds the same runtime as `Dockerfile.pubchi` without
-compiling Jeb or warming an embedding model.
+The root `Dockerfile` builds only Jeb and defaults to `--role all`. It has no
+Pubchi target. A build setting that still passes `--target pubchi` fails, so
+point it at `Dockerfile.pubchi` instead.
 
 `railway.pubchi.toml` and `railway.pubchi-migrator.toml` are legacy/dev
 references. Check the actual service build and startup settings against the

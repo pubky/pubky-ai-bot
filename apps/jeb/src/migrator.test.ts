@@ -641,7 +641,7 @@ describe("DatabaseMigrator advisory lock", () => {
     }
   }, 30_000);
 
-  it("migrates cleanly both fresh (0 -> 127) and staged upgrade (116 -> 122 -> 127) with zero ID collisions", async () => {
+  it("migrates cleanly both fresh (0 -> 128) and staged upgrade (116 -> 122 -> 128) with zero ID collisions", async () => {
     const freshDb = `jeb_migfresh127_${Date.now()}`;
     const upgradeDb = `jeb_migup127_${Date.now()}`;
     const admin = new pg.Client({ connectionString: adminConnection() });
@@ -678,7 +678,7 @@ describe("DatabaseMigrator advisory lock", () => {
       const freshHead = await freshStore.pool.query<{ id: number; filename: string }>(
         "SELECT id, filename FROM public.migrations ORDER BY id DESC LIMIT 1",
       );
-      expect(freshHead.rows[0]).toEqual({ id: 127, filename: "127_interaction_tags.sql" });
+      expect(freshHead.rows[0]).toEqual({ id: 128, filename: "128_interaction_tag_hygiene.sql" });
 
       await new DatabaseMigrator(upgradeStore.pool, dir116).runMigrations();
       expect(
@@ -688,7 +688,7 @@ describe("DatabaseMigrator advisory lock", () => {
 
       // Stage C1 pause-drain + global-pause SQL must work cleanly on a legacy
       // schema-116 DB (before 122_publish_holds.sql adds collection_rules.pending_items),
-      // survive the 116 -> 122 -> 127 migration with its snapshot intact, and restore cleanly.
+      // survive the 116 -> 122 -> 128 migration with its snapshot intact, and restore cleanly.
       const opsSqlDir = path.resolve(process.cwd(), "ops/sql");
       await upgradeStore.pool.query(
         "INSERT INTO public.switches (name, on_flag) VALUES ('proactive', TRUE) ON CONFLICT (name) DO UPDATE SET on_flag = TRUE",
@@ -730,7 +730,7 @@ describe("DatabaseMigrator advisory lock", () => {
       const upHead = await upgradeStore.pool.query<{ id: number; filename: string }>(
         "SELECT id, filename FROM public.migrations ORDER BY id DESC LIMIT 1",
       );
-      expect(upHead.rows[0]).toEqual({ id: 127, filename: "127_interaction_tags.sql" });
+      expect(upHead.rows[0]).toEqual({ id: 128, filename: "128_interaction_tag_hygiene.sql" });
       expect(await upgradeStore.getDebugAncestors()).toEqual([{ uri: "before-upgrade", createdAt: 1 }]);
 
       expect(
@@ -787,6 +787,167 @@ describe("DatabaseMigrator advisory lock", () => {
     }
   }, 30_000);
 
+  // The 116 schema is built from this checkout's files, so this cannot notice
+  // an edited historical migration. It does run every data change from 117
+  // onward against rows shaped like those of a deployed schema-116 database.
+  it("upgrades a populated schema-116 database to the head in one step", async () => {
+    const name = `jeb_mig116_seeded_${Date.now()}`;
+    const admin = new pg.Client({ connectionString: adminConnection() });
+    await admin.connect();
+    try {
+      await admin.query(`CREATE DATABASE ${name}`);
+      created.push(name);
+    } finally {
+      await admin.end();
+    }
+    const migrations = fileURLToPath(new URL("./infrastructure/database/migrations", import.meta.url));
+    const schema116 = fs.mkdtempSync(path.join(os.tmpdir(), "jeb-schema-116-"));
+    fixtureDirectories.push(schema116);
+    for (const file of fs.readdirSync(migrations)) {
+      if (file.endsWith(".sql") && parseInt(file, 10) <= 116) {
+        fs.copyFileSync(path.join(migrations, file), path.join(schema116, file));
+      }
+    }
+    const pool = new pg.Pool({ connectionString: new URL("/" + name, adminConnection()).href });
+    const bot = "a".repeat(52);
+    const legacy = (id: string, author = bot) => `pubky://${author}/pub/pubky.app/posts/${id}`;
+    const social = (id: string, author = bot) => `pubky://${author}/pub/social/v1/posts/${id}`;
+    const previousBotPk = process.env.JEB_BOT_PK;
+    process.env.JEB_BOT_PK = bot;
+    try {
+      await new DatabaseMigrator(pool, schema116).runMigrations();
+      const mention = legacy("0035N8NR4ATE0", "b".repeat(52));
+      await pool.query(
+        `INSERT INTO handled_mentions (mention_key, status, bot_id, reply_uri)
+         VALUES ($1, 'published', $2, $3), ('failed-mention', 'failed', $2, NULL)`,
+        [mention, bot, legacy("0035N8NR4ATE2")],
+      );
+      await pool.query(
+        `INSERT INTO work_queue (mention_key, author, kind, payload, status)
+         VALUES ($1, 'author', 'mention', '{}', 'done'), ('queued-mention', 'author', 'mention', '{}', 'queued')`,
+        [mention],
+      );
+      const {
+        rows: [{ id: answered }],
+      } = await pool.query<{ id: string }>(
+        `INSERT INTO publish_requests (mention_key, parent_uri, content, status, attempts)
+         VALUES ($1, $1, 'answer', 'published', 1), ('retry-mention', 'parent', 'again', 'retry', 2),
+                ('failed-mention', 'parent', 'never', 'failed', 3)
+         RETURNING id`,
+        [mention],
+      );
+      // An article that exists under both addresses, and unlinked history.
+      await pool.query(
+        `INSERT INTO published (uri, post_id, kind, content, publish_request_id)
+         VALUES ($1, '0035N8NR4ATE4', 'long', 'legacy', $3), ($2, '0035N8NR4ATE4', 'long', 'migrated', $3),
+                ($4, '0035N8NR4ATE6', 'short', 'recovered', NULL), ($5, '0035N8NR4ATE8', 'short', 'recovered', NULL)`,
+        [legacy("0035N8NR4ATE4"), social("0035N8NR4ATE4"), answered, legacy("0035N8NR4ATE6"), legacy("0035N8NR4ATE8")],
+      );
+      // The same tag approved under both spellings, and one with padding.
+      await pool.query(
+        `INSERT INTO artifact_tags (post_uri, label, approved_by, status)
+         VALUES ($1, 'news', 'operator', 'queued'), ($2, 'news', 'operator', 'published'),
+                ($3, 'docs', 'jeb-answered', 'queued'), ($4, 'docs', 'operator', 'failed')`,
+        [social("0035N8NR4ATEA"), legacy("0035N8NR4ATEA"), ` ${mention}\n`, mention],
+      );
+      await pool.query(
+        `INSERT INTO feedback_items (post_uri, author_pk, kinds, quote, week_key, source, included_in_post_uri)
+         VALUES ($1, 'author', '{bug}', 'short', '2026-W01', 'tag', $4),
+                ($2, 'author', '{idea}', 'the longer quote', '2026-W02', 'classifier', NULL),
+                ($3, 'author', '{praise}', 'alone', '2026-W02', 'classifier', NULL)`,
+        [legacy("0035N8NR4ATEC"), social("0035N8NR4ATEC"), legacy("0035N8NR4ATEE"), legacy("0035N8NR4ATE4")],
+      );
+      await pool.query("INSERT INTO switches (name, on_flag) VALUES ('proactive', TRUE)");
+
+      const migrator = new DatabaseMigrator(pool);
+      await migrator.runMigrations();
+      await migrator.runMigrations();
+      expect(await migrator.allMigrationsApplied()).toBe(true);
+      const read = async (sql: string) => (await pool.query(sql)).rows;
+
+      // 117 to 119 add columns. Existing mentions and work stay as they were.
+      expect(
+        await read(
+          "SELECT status, reply_uri, source_uri, publisher_tracks_reply FROM handled_mentions ORDER BY status",
+        ),
+      ).toEqual([
+        { status: "failed", reply_uri: null, source_uri: null, publisher_tracks_reply: false },
+        { status: "published", reply_uri: legacy("0035N8NR4ATE2"), source_uri: null, publisher_tracks_reply: false },
+      ]);
+      expect(await read("SELECT mention_key, status FROM work_queue ORDER BY id")).toEqual([
+        { mention_key: mention, status: "done" },
+        { mention_key: "queued-mention", status: "queued" },
+      ]);
+      // 122 holds nothing without a recovery action. 127 must not treat the
+      // mention's reply_uri as a publisher confirmation.
+      expect(
+        await read(
+          `SELECT status, attempts, reserving_claims, write_target, recovery_action, confirmed_reply_uri
+           FROM publish_requests ORDER BY id`,
+        ),
+      ).toEqual(
+        [
+          ["published", 1],
+          ["retry", 2],
+          ["failed", 3],
+        ].map(([status, attempts]) => ({
+          status,
+          attempts,
+          reserving_claims: 0,
+          write_target: null,
+          recovery_action: null,
+          confirmed_reply_uri: null,
+        })),
+      );
+      // 124 credits the request to the v1 address and keeps the history rows.
+      expect(await read("SELECT content, publish_request_id FROM published ORDER BY content, uri")).toEqual([
+        { content: "legacy", publish_request_id: null },
+        { content: "migrated", publish_request_id: answered },
+        { content: "recovered", publish_request_id: null },
+        { content: "recovered", publish_request_id: null },
+      ]);
+      // 120 keeps one active approval for each post and label, the published one first.
+      expect(await read("SELECT post_uri, label, status, post_key FROM artifact_tags ORDER BY id")).toEqual([
+        { post_uri: social("0035N8NR4ATEA"), label: "news", status: "superseded", post_key: legacy("0035N8NR4ATEA") },
+        { post_uri: legacy("0035N8NR4ATEA"), label: "news", status: "published", post_key: legacy("0035N8NR4ATEA") },
+        { post_uri: ` ${mention}\n`, label: "docs", status: "queued", post_key: mention },
+        { post_uri: mention, label: "docs", status: "failed", post_key: mention },
+      ]);
+      // 117 merges the two addresses of one feedback post into the v1 row.
+      expect(
+        await read(
+          `SELECT post_uri, kinds, quote, week_key, source, included_in_post_uri,
+                  jsonb_array_length(prior_sources) AS originals
+           FROM feedback_items ORDER BY id`,
+        ),
+      ).toEqual([
+        {
+          post_uri: social("0035N8NR4ATEC"),
+          kinds: ["bug", "idea"],
+          quote: "the longer quote",
+          week_key: "2026-W01",
+          source: "tag",
+          included_in_post_uri: legacy("0035N8NR4ATE4"),
+          originals: 2,
+        },
+        {
+          post_uri: legacy("0035N8NR4ATEE"),
+          kinds: ["praise"],
+          quote: "alone",
+          week_key: "2026-W02",
+          source: "classifier",
+          included_in_post_uri: null,
+          originals: null,
+        },
+      ]);
+      expect(await read("SELECT name, on_flag FROM switches")).toEqual([{ name: "proactive", on_flag: true }]);
+    } finally {
+      if (previousBotPk === undefined) delete process.env.JEB_BOT_PK;
+      else process.env.JEB_BOT_PK = previousBotPk;
+      await pool.end();
+    }
+  }, 30_000);
+
   it("counts pre-127 interaction targets across aliases and limits concurrent additions", async () => {
     const name = dbName + "_interaction";
     const admin = new pg.Client({ connectionString: adminConnection() });
@@ -812,11 +973,25 @@ describe("DatabaseMigrator advisory lock", () => {
     const sql = "SELECT public.enqueue_interaction_tag($1, $2, $3) AS inserted";
     const enqueue = async (target: string, mention: string, label = "news") =>
       (await pool.query<{ inserted: boolean }>(sql, [target, label, mention])).rows[0]?.inserted;
+    const helper = "public.enqueue_interaction_tag(text,text,text)";
+    const granted = `jeb_tag_reason_${Date.now()}`;
     try {
       await new DatabaseMigrator(pool, legacy).runMigrations();
       expect(await enqueue(post(2), social)).toBe(true);
       await pool.query("UPDATE artifact_tags SET status = 'published'");
+      await pool.query(`CREATE ROLE ${granted} NOLOGIN; GRANT EXECUTE ON FUNCTION ${helper} TO ${granted}`);
       await new DatabaseMigrator(pool).runMigrations();
+      // Migrations 127 and 128 replace the function in place. The grant from
+      // 126 survives, PUBLIC stays out and the search path stays pinned.
+      const replaced = await pool.query(
+        `SELECT has_function_privilege($1, oid, 'EXECUTE') AS granted,
+                has_function_privilege('public', oid, 'EXECUTE') AS public, prosecdef, proconfig
+         FROM pg_proc WHERE oid = $2::regprocedure`,
+        [granted, helper],
+      );
+      expect(replaced.rows).toEqual([
+        { granted: true, public: false, prosecdef: true, proconfig: ["search_path=pg_catalog, public, pg_temp"] },
+      ]);
 
       for (const invalid of ["", "  ", "\t\n\u00a0\ufeff", " " + social, source + "?q=1", social.slice(0, -1) + "D"]) {
         expect(await enqueue(source, invalid)).toBe(false);
@@ -842,11 +1017,12 @@ describe("DatabaseMigrator advisory lock", () => {
       expect(await enqueue(alias, source)).toBe(false);
       expect(await enqueue(alias, source, "homeserver")).toBe(true);
     } finally {
+      await pool.query(`DROP OWNED BY ${granted}; DROP ROLE ${granted}`).catch(() => undefined);
       await pool.end();
     }
   });
 
-  it("head-127 pg_dump -Fc + pg_restore --no-acl strips PUBLIC SELECT grants; bootstrap-jeb-grants.sql and DatabaseMigrator both restore least-privilege ingest access", async () => {
+  it("head-128 pg_dump -Fc + pg_restore --no-acl strips PUBLIC SELECT grants; bootstrap-jeb-grants.sql and DatabaseMigrator both restore least-privilege ingest access", async () => {
     const stamp = Date.now();
     const srcDb = `jeb_noacl_src_${stamp}`;
     const dstDb = `jeb_noacl_dst_${stamp}`;
@@ -875,7 +1051,7 @@ describe("DatabaseMigrator advisory lock", () => {
     const srcStore = new Store(makeUrl(srcDb));
     const dstStore = new Store(makeUrl(dstDb));
     try {
-      // 1. Migrate source DB to head 127 (includes migrations 119 + 123 PUBLIC SELECT grants).
+      // 1. Migrate source DB to head 128 (includes migrations 119 + 123 PUBLIC SELECT grants).
       await new DatabaseMigrator(srcStore.pool).runMigrations();
       await srcStore.pool.query(
         `INSERT INTO public.maintenance_windows (bot_id, nexus_url, started_at_ms, ended_at_ms)
@@ -898,10 +1074,10 @@ describe("DatabaseMigrator advisory lock", () => {
         { stdio: "pipe" },
       );
 
-      // Verify restored ledger is already at head 127 and grant typical least-privilege ingest access
+      // Verify restored ledger is already at head 128 and grant typical least-privilege ingest access
       // (WITHOUT explicit grants on maintenance_windows or publisher_history_cutover).
       const head = await dstStore.pool.query<{ max: number }>("SELECT max(id)::int AS max FROM public.migrations");
-      expect(head.rows[0]?.max).toBe(127);
+      expect(head.rows[0]?.max).toBe(128);
       await dstStore.pool.query(`GRANT USAGE ON SCHEMA public TO ${ingestRole}`);
       await dstStore.pool.query(
         `GRANT SELECT, INSERT, UPDATE ON public.cursor_state, public.handled_mentions, public.work_queue TO ${ingestRole}`,
@@ -928,7 +1104,7 @@ describe("DatabaseMigrator advisory lock", () => {
         }
       };
 
-      // 3. Prove --no-acl stripped BOTH PUBLIC SELECT grants on the restored head-127 DB.
+      // 3. Prove --no-acl stripped BOTH PUBLIC SELECT grants on the restored head-128 DB.
       await assertRoleSelect(denied);
       const publicCanExecute = async () =>
         (
@@ -951,7 +1127,7 @@ describe("DatabaseMigrator advisory lock", () => {
       await dstStore.pool.query(
         "GRANT EXECUTE ON FUNCTION public.trip_scout_switch(), public.enqueue_interaction_tag(text,text,text) TO PUBLIC",
       );
-      // 5. Revoke again (simulating another head-127 --no-acl restore with 0 pending migrations)
+      // 5. Revoke again (simulating another head-128 --no-acl restore with 0 pending migrations)
       //    and prove DatabaseMigrator.runMigrations() also heals BOTH grants independently of the ledger.
       await dstStore.pool.query("REVOKE SELECT ON public.maintenance_windows FROM PUBLIC");
       await dstStore.pool.query("REVOKE SELECT ON public.publisher_history_cutover FROM PUBLIC");

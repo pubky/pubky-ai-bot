@@ -172,9 +172,10 @@ function usableKnowledgeChunk(chunk: unknown): boolean {
 }
 
 // A search with no matches differs from a search whose last passage was lost to screening.
-function knowledgeForModel(value: unknown): { value: unknown; failure?: KnowledgeFailure } {
+// `transient` marks a search that returned no result list at all, which a second call can fix.
+function knowledgeForModel(value: unknown): { value: unknown; failure?: KnowledgeFailure; transient?: boolean } {
   if (!value || typeof value !== "object" || "error" in value || !("chunks" in value) || !Array.isArray(value.chunks)) {
-    return { value, failure: "knowledge_unavailable" };
+    return { value, failure: "knowledge_unavailable", transient: true };
   }
   if (value.chunks.length === 0) {
     return { value, failure: "truncated" in value && value.truncated ? "knowledge_unavailable" : "knowledge_empty" };
@@ -375,21 +376,32 @@ export function createToolLoop(opts: CreateToolLoopOptions): ToolLoop {
       // The required call is step 0 of the answer budget: without room for it the model must not answer ungrounded.
       if (opts.budgets.toolMaxSteps < 1 || remaining() <= reserve) return stoppedWithoutEvidence("budget");
       firstModelStep = 1;
-      const stepMs = Math.min(opts.timeouts.modelTimeoutMs, Math.max(1, remaining() - reserve));
       const toolCallId = "knowledge-first";
-      let screened: unknown;
-      try {
-        screened = await runWithStepTimeout(stepMs, input.abortSignal, (signal) =>
-          wrap(route.tool, spec.execute, signal)(route.args as never),
-        );
-      } catch (e) {
-        if (input.abortSignal?.aborted) throw abortError();
-        if (isAbort(e)) return stoppedWithoutEvidence("deadline");
-        throw e;
-      }
-      if (input.abortSignal?.aborted) throw abortError();
+      // Resolves to undefined when the step deadline ends the call.
+      const requiredSearch = async () => {
+        const stepMs = Math.min(opts.timeouts.modelTimeoutMs, Math.max(1, remaining() - reserve));
+        try {
+          const screened = await runWithStepTimeout(stepMs, input.abortSignal, (signal) =>
+            wrap(route.tool, spec.execute, signal)(route.args as never),
+          );
+          if (input.abortSignal?.aborted) throw abortError();
+          return knowledgeForModel(screened);
+        } catch (e) {
+          if (input.abortSignal?.aborted) throw abortError();
+          if (isAbort(e)) return undefined;
+          throw e;
+        }
+      };
+      let search = await requiredSearch();
+      if (!search) return stoppedWithoutEvidence("deadline");
       trace.push({ toolCalls: [{ name: route.tool, args: route.args }] });
-      const { value, failure } = knowledgeForModel(screened);
+      // A dropped pooled connection fails one call and not the next. Retry once
+      // before the fixed reply; an outage, or a retry that runs out of time, still ends there.
+      if (search.transient && remaining() > reserve) {
+        trace.push({ knowledge_retry: search.failure });
+        search = (await requiredSearch()) ?? search;
+      }
+      const { value, failure } = search;
       if (failure) {
         trace.push({ knowledge: failure });
         return stoppedWithoutEvidence(failure);

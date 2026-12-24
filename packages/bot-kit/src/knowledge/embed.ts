@@ -204,16 +204,18 @@ export function localEmbedder(runtime?: EmbedRuntime): Embedder {
   };
 }
 
+export const HTTP_EMBED_BATCH_SIZE = 64;
+export const HTTP_EMBED_TIMEOUT_MS = 30_000;
+
 export function openaiCompatibleEmbedder(opts: { model?: string; apiKey?: string; baseUrl?: string }): Embedder {
   const model = opts.model?.trim();
   const apiKey = opts.apiKey?.trim();
   const baseUrl = (opts.baseUrl?.trim() || "https://api.openai.com/v1").replace(/\/$/, "");
   if (!model) throw new Error("JEB_EMBED_MODEL required for openai-compatible embeddings");
   if (!apiKey) throw new Error("JEB_EMBED_API_KEY required for openai-compatible embeddings");
-  return {
-    modelId: model,
-    dim: LOCAL_EMBED_DIM,
-    async embed(texts: string[]): Promise<number[][]> {
+  async function embedBatch(texts: string[]): Promise<number[][]> {
+    let body: { data: Array<{ index?: number; embedding: number[] }> };
+    try {
       const res = await fetch(`${baseUrl}/embeddings`, {
         method: "POST",
         headers: {
@@ -221,15 +223,46 @@ export function openaiCompatibleEmbedder(opts: { model?: string; apiKey?: string
           "content-type": "application/json",
         },
         body: JSON.stringify({ model, input: texts.map((t) => t.slice(0, 8000) || " ") }),
+        signal: AbortSignal.timeout(HTTP_EMBED_TIMEOUT_MS),
       });
       if (!res.ok) throw new Error(`embed http ${res.status}`);
-      const body = (await res.json()) as { data: Array<{ embedding: number[] }> };
-      return body.data.map((d) => {
-        if (d.embedding.length !== LOCAL_EMBED_DIM) {
-          throw new Error(`dimension mismatch: model returned ${d.embedding.length}, expected ${LOCAL_EMBED_DIM}`);
-        }
-        return d.embedding;
-      });
+      body = (await res.json()) as typeof body;
+    } catch (e) {
+      // Callers read an abort-like error as their own deadline. This is a failed
+      // provider call, so it must not carry abort wording.
+      if (e instanceof Error && e.name === "TimeoutError") {
+        throw new Error(`embed http timed out after ${HTTP_EMBED_TIMEOUT_MS} ms`);
+      }
+      throw e;
+    }
+    if (body.data.length !== texts.length) {
+      throw new Error(`embedding count mismatch: expected ${texts.length}, got ${body.data.length}`);
+    }
+    // The response order is not guaranteed. Each item names the input it belongs to.
+    // A server that sends no index at all leaves only the position to go by.
+    const positional = body.data.every((d) => d.index === undefined);
+    const out: number[][] = Array.from({ length: texts.length });
+    for (const [position, d] of body.data.entries()) {
+      const i = positional ? position : d.index;
+      if (i === undefined || !Number.isInteger(i) || i < 0 || i >= texts.length || out[i] !== undefined) {
+        throw new Error(`embedding index ${i} is missing, repeated or out of range`);
+      }
+      if (d.embedding.length !== LOCAL_EMBED_DIM) {
+        throw new Error(`dimension mismatch: model returned ${d.embedding.length}, expected ${LOCAL_EMBED_DIM}`);
+      }
+      out[i] = d.embedding;
+    }
+    return out;
+  }
+  return {
+    modelId: model,
+    dim: LOCAL_EMBED_DIM,
+    async embed(texts: string[]): Promise<number[][]> {
+      const out: number[][] = [];
+      for (let offset = 0; offset < texts.length; offset += HTTP_EMBED_BATCH_SIZE) {
+        out.push(...(await embedBatch(texts.slice(offset, offset + HTTP_EMBED_BATCH_SIZE))));
+      }
+      return out;
     },
   };
 }

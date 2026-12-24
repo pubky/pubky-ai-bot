@@ -30,13 +30,11 @@ export {
   artifactTagObject,
   type ApplyTagsDeps,
   type ApplyTagsInput,
-  type ApplyTagsMode,
   type ApplyTagsResult,
 } from "./apply.js";
 export {
   listArtifactTags,
   recordTagEvent,
-  markSelfTagsDone,
   insertArtifactTag,
   getArtifactTag,
   markArtifactTagDone,

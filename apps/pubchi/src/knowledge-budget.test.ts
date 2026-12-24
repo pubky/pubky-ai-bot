@@ -20,15 +20,18 @@ describe("Pubchi knowledge retrieval budget", () => {
   });
 
   it("locks the owner's knowledge counter on the connection that reserves the slot", async () => {
-    const query = vi.fn<(sql: string, values?: unknown[]) => Promise<{ rowCount: number | null }>>(async (sql) => ({
-      rowCount: sql.includes("INSERT") ? 1 : null,
-    }));
+    const query = vi.fn<(sql: string, values?: unknown[]) => Promise<{ rows: Array<{ id: string; at: string }> }>>(
+      async (sql) => ({
+        rows: sql.includes("INSERT") ? [{ id: "1", at: "2026-12-23 12:00:00+00" }] : [],
+      }),
+    );
     const release = vi.fn<pg.PoolClient["release"]>();
     const client = Object.assign(new pg.Client(), { query, release });
     const budget = postgresPubchiKnowledgeBudget({ query: unexpectedPoolQuery, connect: async () => client });
     expect(await budget.allow("owner-a")).toBe(true);
     expect(query.mock.calls).toEqual([
-      [expect.stringContaining("BEGIN")],
+      ["BEGIN ISOLATION LEVEL READ COMMITTED"],
+      [expect.stringContaining("lock_timeout")],
       [expect.stringContaining("pg_advisory_xact_lock"), ["knowledge_search", "pubchi:owner-a"]],
       [
         expect.stringContaining("INSERT INTO scout_queries"),

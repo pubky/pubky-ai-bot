@@ -415,6 +415,150 @@ describe("knowledge-first routing", () => {
     expect(JSON.stringify(result)).not.toMatch(/private failure|budget_exhausted/);
   });
 
+  function sequencedSearch(results: unknown[], calls: { count: number }, delayMs = 0): ToolLoopSpec {
+    return {
+      description: "knowledge",
+      parameters: z.object({ query: z.string() }),
+      execute: async () => {
+        const result = results[Math.min(calls.count, results.length - 1)];
+        calls.count += 1;
+        if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
+        if (result instanceof Error) throw result;
+        return result;
+      },
+    };
+  }
+
+  const usable = { chunks: [{ content: "Paykit routes payments." }] };
+
+  it.each([
+    ["an error payload", { error: "knowledge unavailable", reason: "private failure" }],
+    ["a thrown error", new Error("private failure")],
+    ["a missing payload", null],
+  ])("retries the required search once after %s and answers from the second result", async (_, first) => {
+    const calls = { count: 0 };
+    const requests: string[] = [];
+    const loop = createToolLoop({
+      model: {
+        generate: async ({ messages }) => {
+          requests.push(JSON.stringify(messages));
+          return textResult("grounded");
+        },
+        temperature: 1,
+      },
+      tools: { search_knowledge: sequencedSearch([first, usable], calls) },
+      screen: passthroughScreen,
+      compose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 2 },
+      knowledgeFirst: route(false, "What is Paykit?"),
+    });
+    const result = await loop.run({ prompt: "What is Paykit?" });
+    expect(calls.count).toBe(2);
+    expect(result).toMatchObject({ text: "grounded", hasEvidence: true, outcome: "complete" });
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toContain("Paykit routes payments.");
+    expect(result.toolTrace.slice(0, 2)).toEqual([
+      { toolCalls: [{ name: "search_knowledge", args: { query: "What is Paykit?" } }] },
+      { knowledge_retry: "knowledge_unavailable" },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("private failure");
+  });
+
+  it("keeps the fixed outcome and skips the model when the retry also fails", async () => {
+    const calls = { count: 0 };
+    let modelCalls = 0;
+    const loop = createToolLoop({
+      model: {
+        generate: async () => {
+          modelCalls += 1;
+          return textResult("invented");
+        },
+        temperature: 1,
+      },
+      tools: {
+        search_knowledge: sequencedSearch([{ error: "knowledge unavailable", reason: "private failure" }], calls),
+      },
+      screen: passthroughScreen,
+      compose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 2 },
+      knowledgeFirst: route(true, "Who built Paykit?"),
+    });
+    const result = await loop.run({ prompt: "Who built Paykit?" });
+    expect(calls.count).toBe(2);
+    expect(modelCalls).toBe(0);
+    expect(result).toMatchObject({ text: "", hasEvidence: false, tokens: 0, outcome: "knowledge_unavailable" });
+    expect(result.toolTrace).toEqual([
+      { toolCalls: [{ name: "search_knowledge", args: { query: "Who built Paykit?" } }] },
+      { knowledge_retry: "knowledge_unavailable" },
+      { knowledge: "knowledge_unavailable" },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("private failure");
+  });
+
+  it.each([
+    ["no matches", { chunks: [] }, "knowledge_empty"],
+    ["passages lost to screening", { chunks: [], truncated: true }, "knowledge_unavailable"],
+    ["unusable passages", { chunks: [{ content: "[removed]." }] }, "knowledge_unavailable"],
+  ] as const)("does not repeat a search that returned a result list with %s", async (_, value, outcome) => {
+    const calls = { count: 0 };
+    const loop = createToolLoop({
+      model: { generate: async () => textResult("invented"), temperature: 1 },
+      tools: { search_knowledge: sequencedSearch([value, usable], calls) },
+      screen: passthroughScreen,
+      compose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      budgets: { answerBudgetMs: 30_000, toolMaxSteps: 2 },
+      knowledgeFirst: route(false, "What is Paykit?"),
+    });
+    const result = await loop.run({ prompt: "What is Paykit?" });
+    expect(calls.count).toBe(1);
+    expect(result).toMatchObject({ text: "", hasEvidence: false, outcome });
+    expect(JSON.stringify(result.toolTrace)).not.toContain("knowledge_retry");
+  });
+
+  it("keeps the first failure when the retry runs out of time", async () => {
+    let calls = 0;
+    let modelCalls = 0;
+    const loop = createToolLoop({
+      model: {
+        generate: async () => {
+          modelCalls += 1;
+          return textResult("invented");
+        },
+        temperature: 1,
+      },
+      tools: {
+        search_knowledge: {
+          description: "knowledge",
+          parameters: z.object({ query: z.string() }),
+          execute: async () => {
+            calls += 1;
+            if (calls === 1) return { error: "knowledge unavailable" };
+            return new Promise(() => {});
+          },
+        },
+      },
+      screen: passthroughScreen,
+      compose,
+      timeouts: { modelTimeoutMs: 2_000 },
+      // The compose reserve takes 500 ms of this budget, so the hanging retry is cut off after about 500 ms.
+      budgets: { answerBudgetMs: 1_000, toolMaxSteps: 2 },
+      knowledgeFirst: route(false, "What is Paykit?"),
+    });
+    const result = await loop.run({ prompt: "What is Paykit?" });
+    expect(calls).toBe(2);
+    expect(modelCalls).toBe(0);
+    expect(result).toMatchObject({
+      text: "",
+      hasEvidence: false,
+      tokens: 0,
+      budgetExhausted: false,
+      outcome: "knowledge_unavailable",
+    });
+  });
+
   it("keeps only usable Unicode passages for forced knowledge and the compose retry", async () => {
     const requests: string[] = [];
     const generate: ToolLoopGenerate = async ({ messages }) => {

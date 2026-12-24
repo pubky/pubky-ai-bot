@@ -13,12 +13,13 @@ RUN ONNXRUNTIME_NODE_INSTALL_CUDA=skip npm ci
 COPY packages/bot-kit ./packages/bot-kit
 COPY apps/knowledge ./apps/knowledge
 COPY scripts/copy-runtime-kit.mjs ./scripts/copy-runtime-kit.mjs
+# The warm-up below reads these two settings. Keep them equal to the runtime stage.
 ENV JEB_MODEL_CACHE=/app/.cache/jeb-models
 ENV JEB_EMBED_DTYPE=q8
 COPY scripts/clean-build.mjs ./scripts/clean-build.mjs
 RUN npm run build:knowledge \
   && node scripts/copy-runtime-kit.mjs knowledge \
-  && node --input-type=module -e 'import { warmLocalEmbeddings } from "@pubky/bot-kit/knowledge/embed"; await warmLocalEmbeddings()' \
+  && node --input-type=module -e 'import { warmLocalEmbeddings } from "@pubky/bot-kit/knowledge/embed"; import { embeddingRuntime } from "./apps/knowledge/dist/embedding.js"; await warmLocalEmbeddings(embeddingRuntime(process.env))' \
   && npm pkg set --json 'workspaces=["apps/knowledge","packages/bot-kit"]' \
   && npm pkg delete scripts dependencies devDependencies \
   && npm pkg delete --workspace @pubky/bot-kit dependencies.ai dependencies.@ai-sdk/openai dependencies.bip39 \
