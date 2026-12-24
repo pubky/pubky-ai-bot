@@ -1244,7 +1244,7 @@ describe("evidence composition retry", () => {
     expect(claims.length).toBeGreaterThan(10);
     for (const n of claims) expect(later).toMatch(new RegExp(`path/${n}"`));
     expect(later).toMatch(/\d+ more results had no room\.$/);
-    expect(later.length).toBeLessThan(24_200);
+    expect(later.slice(later.indexOf("\n") + 1).length).toBeLessThanOrEqual(24_000);
   });
 
   it("returns an honest fallback after both compose attempts fail", async () => {

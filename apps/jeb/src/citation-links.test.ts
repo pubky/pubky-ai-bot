@@ -135,13 +135,28 @@ describe("links of a composed reply", () => {
     }
   });
 
-  it("keeps the first links of a long article", () => {
-    const paragraph = `As [1] says, [Pubky](https://a.example/p) keeps data on a homeserver. ${"More words follow here. ".repeat(20)}`;
-    const task = "- [ ] read the docs, then ask\n".repeat(200);
-    const article = Array.from({ length: 80 }, () => paragraph).join("\n\n");
-    const { text } = lintVoice(`${article}\n\n${task}`, { citationCap: 40, allowMarkdown: true });
-    expect(text.length).toBeGreaterThan(42_000);
-    expect(renderPost(text).links).toHaveLength(40);
+  it("leaves a text that is too heavy to parse as it is", () => {
+    const guide = "Read https://docs.example/guide first, then [the API][x] and [health](https://docs.example/health).";
+    const code = "```sh\ncurl https://api.example/health\n```";
+    const steps = Array.from({ length: 400 }, (_, n) => `- step ${n} reads one more page`).join("\n");
+    const text = `${guide}\n\n${code}\n\n${steps}\n\n${three}\n\n[x]: https://docs.example/api`;
+    expect(text.length).toBeGreaterThan(10_000);
+    expect(composeReply(text, new Set(["deep"]), []).content).toBe(text);
+    // A short reply is cut first, and the cap holds for what is left of it.
+    expect(renderPost(reply(`${three} https://a.example/4 ${text}`)).links).toHaveLength(3);
+  });
+
+  it("caps repeated prefixes and a long run of dots", () => {
+    for (const prefix of ["https://", "https\\://", "www.", "www\\."]) {
+      expect(renderPost(reply(`${three} ${prefix.repeat(8)}a.co`)).links, prefix).toHaveLength(3);
+    }
+    const references = "[one][x] [two][x] [three][x] [four][x]\n\n[x]: https://docs.example/4";
+    expect(renderPost(reply(`${references}\n\n${".".repeat(1_001)}`)).links).toHaveLength(3);
+  });
+
+  it("keeps the words around a very long address", () => {
+    const text = `${three} [guide](https://d.org/${"x".repeat(4_200)}) Back up your keys.`;
+    expect(reply(text)).toBe(`${three} guide Back up your keys.`);
   });
 
   it("records a dropped link once", () => {
@@ -151,7 +166,7 @@ describe("links of a composed reply", () => {
     ]);
   });
 
-  it("takes time in proportion to the length, also for hostile text", () => {
+  it("does not hold up the process with hostile text", () => {
     const hostile: Record<string, (n: number) => string> = {
       commas: (n) => `${",".repeat(n * 2)}see https://d.example`,
       "spaced commas": (n) => `${", ".repeat(n / 2)}see https://d.example`,
@@ -169,17 +184,28 @@ describe("links of a composed reply", () => {
       backticks: (n) => "`a``b```c".repeat(n / 9),
       parentheses: (n) => `https://d.example/(${")".repeat(n)}`,
       addresses: (n) => "https://d.example/x ".repeat(n / 20),
+      entities: (n) => "&_;".repeat(n / 3),
+      "dense emphasis": (n) => "*a_".repeat(n / 3),
       "an open bracket": (n) => `[ ${"words ".repeat(n / 6)}`,
       "lines after a quote": (n) => `\n> a\n${"a\n".repeat(n / 2)}`,
     };
-    for (const [name, text] of Object.entries(hostile)) {
-      const started = performance.now();
-      const { text: capped } = lintVoice(`${three} ${text(50_000)}`);
-      // Quadratic time takes from ten seconds to minutes here.
-      expect(performance.now() - started, name).toBeLessThan(5_000);
-      expect(capped.match(/https:/g)?.length ?? 0, name).toBeLessThanOrEqual(3);
+    for (const [name, shape] of Object.entries(hostile)) {
+      // As heavy as a text may be to get parsed, with ordinary words after the marks, and far beyond that.
+      const marks = shape(10_000).slice(0, 2_000);
+      const texts = [`${marks} ${"word ".repeat(1_500)}`, shape(9_500), shape(50_000), shape(300)];
+      for (const text of texts) {
+        const started = performance.now();
+        composeReply(`${three} https://a.example/4 ${text}`, new Set(["deep"]), []);
+        expect(performance.now() - started, name).toBeLessThan(2_000);
+      }
     }
   }, 60_000);
+
+  it.each([24, 90, 700])("reads %i entities that are none in no time", (count) => {
+    const started = performance.now();
+    reply(`${three} https://a.example/4 ${"&_;".repeat(count)} ${"word ".repeat(225)}`);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });
 
 /** Parts of replies that have been read wrongly before. `§` becomes a number, so every word is unique. */
@@ -347,7 +373,9 @@ describe("links of a random reply", () => {
         const quotaPrefix = random(3) === 0 ? "This is my last reply today." : undefined;
         const { content } = composeReply(text, modes, sources, { quotaPrefix });
         const at = JSON.stringify({ modes: [...modes], quotaPrefix, links: renderPost(content).links, content, text });
-        expect(renderPost(content).links.length, at).toBeLessThanOrEqual(modes.has("sources") ? 8 : 3);
+        const isTooHeavy = content.length > 10_000 || content.replace(/[^!-/:-@[-`{-~]/g, "").length > 1_200;
+        const cap = isTooHeavy ? Infinity : modes.has("sources") ? 8 : 3;
+        expect(renderPost(content).links.length, at).toBeLessThanOrEqual(cap);
         expect(content.length, at).toBeLessThanOrEqual(modes.has("deep") ? 50_000 : 2_000);
         // A short reply can be cut, but it loses nothing in between.
         const loose = looseWords(text);

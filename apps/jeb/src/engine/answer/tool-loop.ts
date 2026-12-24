@@ -230,8 +230,10 @@ function laterEvidence(messages: ModelMessage[]): string {
   const results = messages
     .flatMap((message) => (message.role === "tool" ? message.content : []))
     .filter((part) => !("toolCallId" in part) || part.toolCallId !== REQUIRED_CALL_ID);
-  const share = Math.max(MIN_LATER_RESULT, Math.floor(TOOL_RESULT_TOTAL_CAP / Math.max(1, results.length)));
-  const shown = results.slice(0, Math.floor(TOOL_RESULT_TOTAL_CAP / share));
+  // The line about the results without room counts too.
+  const room = TOOL_RESULT_TOTAL_CAP - 40;
+  const share = Math.max(MIN_LATER_RESULT, Math.floor(room / Math.max(1, results.length)));
+  const shown = results.slice(0, Math.floor(room / share));
   const lines = shown.map((part) => {
     if (part.type !== "tool-result") return fitEvidence(part, share - 1);
     const value = "value" in part.output ? part.output.value : part.output;

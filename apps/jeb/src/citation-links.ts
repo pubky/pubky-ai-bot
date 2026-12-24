@@ -31,20 +31,17 @@ const ADDRESS = new RegExp(
 );
 const WIDE_PUNCTUATION = /[\u3000-\u303f\uff00-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/;
 /**
- * The parser takes quadratic time or runs out of stack on a hundred nested quotes or lists, a thousand punctuation
- * marks in a row, or a very long paragraph. No reply looks like that, so such text loses its addresses.
+ * The parser can take quadratic time, so a text over either limit keeps all its links. The longest of 700 measured
+ * answers has 1,800 characters and 150 marks.
  */
-const NESTED_LINE = /^[ \t]*(?:>[ \t]*|(?:[*+-]|\d{1,9}[.)])[ \t]+|\[\^[^\]\s]{1,99}\]:[ \t]*){100}/m;
-const PUNCTUATION_RUN = /(?:&\w{1,31};|[!-/:-@[-`{-~]){1000}/;
-const MAX_PARAGRAPH = 10_000;
-const isHostile = (source: string) =>
-  NESTED_LINE.test(source) ||
-  PUNCTUATION_RUN.test(source) ||
-  source.split(/\n[ \t>]*\n/).some((paragraph) => paragraph.length > MAX_PARAGRAPH);
+const MAX_LENGTH = 10_000;
+const MAX_MARKS = 1_200;
+const isTooHeavy = (source: string) =>
+  source.length > MAX_LENGTH || (source.match(/[!-/:-@[-`{-~]/g)?.length ?? 0) > MAX_MARKS;
 
 /** An address as text. The App links only what starts with one of these, and a mark such as `/_/` would format it. */
-const unlinked = (address: string) =>
-  address.replace(/(?<![a-z])(?:https?:\/*|www\.)/gi, "").replace(/(?<!\\)[*~]|(?<![\p{L}\p{N}\\])_/gu, "\\$&");
+const START = new RegExp(`(?<![a-z])(?:https?${COLON}${SLASH}*|www${DOT})`, "gi");
+const unlinked = (address: string) => address.replace(START, "").replace(/(?<!\\)[*~]|(?<![\p{L}\p{N}\\])_/gu, "\\$&");
 
 const rangeOf = ({ position }: Nodes) => ({ start: position?.start.offset ?? 0, end: position?.end.offset ?? 0 });
 
@@ -121,21 +118,15 @@ function dropLinks(source: string, links: CitationLink[], cap: number): string {
 
 /** Keeps the first `cap` links. `dropped` holds the others as they were written. */
 export function capCitationLinks(source: string, cap: number): { text: string; dropped: string[] } {
+  if (isTooHeavy(source)) return { text: source, dropped: [] };
   let text = source;
-  let dropped: string[] | undefined;
-  const written = (links: CitationLink[]) => links.map(({ start, end }) => text.slice(start, end));
-  try {
-    // Dropping a link can form another one, as in `[https://a.co](https://a.co)`.
-    for (let pass = 0; pass < 5 && !isHostile(text); pass += 1) {
-      const links = findCitationLinks(text);
-      if (links.length <= cap) return { text, dropped: dropped ?? [] };
-      dropped ??= written(links.slice(cap));
-      text = dropLinks(text, links, cap);
-    }
-  } catch (error) {
-    // The parser ran out of stack.
-    if (!(error instanceof RangeError)) throw error;
+  let dropped: string[] = [];
+  // Dropping a link can form another one, as in `[https://a.co](https://a.co)`.
+  for (let pass = 0; pass < 5; pass += 1) {
+    const links = findCitationLinks(text);
+    if (links.length <= cap) break;
+    if (pass === 0) dropped = links.slice(cap).map(({ start, end }) => source.slice(start, end));
+    text = dropLinks(text, links, cap);
   }
-  const addresses = addressesIn(text);
-  return { text: dropLinks(text, addresses, 0), dropped: dropped ?? written(addresses) };
+  return { text, dropped };
 }

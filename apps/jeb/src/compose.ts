@@ -64,8 +64,6 @@ export function composeReply(
     body = `${body}\n\n${opts.longFormFooter}`;
   }
   const citationCap = sourcesMode ? SOURCES_MODE_CITATION_CAP : SHORT_REPLY_CITATION_CAP;
-  // A short reply ends far before this, and nothing after it should cost time.
-  if (!modes.has("deep")) body = body.slice(0, 2 * SHORT_LIMIT);
   const linted = lintVoice(body, {
     citationCap,
     lengthTarget: modes.has("deep") ? undefined : { min: SHORT_LENGTH_TARGET_MIN, max: SHORT_LENGTH_TARGET_MAX },
