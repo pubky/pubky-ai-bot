@@ -13,7 +13,7 @@ import { BINARY_EXTENSIONS, maySelectBelow, selectedByGlobs } from "./glob.js";
 import { BodyTooLargeError, readResponseBodyCapped } from "./bounded-body.js";
 import { crawlHttpSite } from "./http-site.js";
 import { httpLocationProblem, sourceProblem } from "./manifest.js";
-import { pageUrl } from "./page-url.js";
+import { isPlainAddress } from "./plain-address.js";
 import { loadCollectionDocuments } from "./pubky-collection.js";
 import { KnowledgeStore } from "./store.js";
 import type { Chunk, IngestMetrics, SourceEntry } from "./types.js";
@@ -345,9 +345,30 @@ export async function ingestSource(
   // Checked before anything stores, records or logs a URL of the source.
   const problem = sourceProblem(entry);
   if (problem) throw new Error(`knowledge source ${entry.id} ${problem}`);
-  await ingestValidSource(store, entry, embedder, opts);
-  // Also after an outage, because an older address in the metadata can carry a token.
-  await store.refreshChunkAddresses(entry.id);
+  try {
+    await ingestValidSource(store, entry, embedder, opts);
+  } finally {
+    await store.refreshChunkAddresses(entry.id);
+  }
+}
+
+/**
+ * Earlier versions stored addresses with a query or a parameter, which can
+ * carry a token. This does not wait for a successful read. A document keeps its
+ * text and is cited by its path. When the path itself is not plain, it goes.
+ */
+async function cleanAddresses(store: KnowledgeStore, { id, location }: SourceEntry): Promise<number> {
+  const remove: string[] = [];
+  for (const path of await store.listDocumentPaths(id)) {
+    // A page of a site is stored by its path, a single document by its address.
+    const address = path.startsWith("/") ? new URL(location).origin + path : path;
+    const stored = await store.getDocumentState(id, path);
+    if (!isPlainAddress(address)) remove.push(path);
+    else if (stored?.sourceUrl && !isPlainAddress(stored.sourceUrl)) {
+      await store.refreshDocument({ sourceId: id, path, sourceUrl: address, version: stored.version });
+    }
+  }
+  return store.deleteDocuments(id, remove);
 }
 
 async function ingestValidSource(
@@ -382,6 +403,8 @@ async function ingestValidSource(
     opts.metrics.skippedMissingLocal += 1;
     return;
   }
+
+  if (entry.kind === "http" || entry.kind === "http-site") opts.metrics.deleted += await cleanAddresses(store, entry);
 
   if (entry.kind === "pubky-collection") {
     const unavailable: string[] = [];
@@ -424,14 +447,6 @@ async function ingestValidSource(
       // A page that failed may be the only link to others, so the missing set is unknown.
       unavailable.length === 0,
     );
-    // A path that an earlier version stored with a parameter can hold a token, so it goes after any crawl.
-    const isAddress = (path: string) => {
-      const url = new URL(entry.location);
-      url.pathname = path;
-      return pageUrl(url).pathname === path;
-    };
-    const withParameter = (await store.listDocumentPaths(entry.id)).filter((path) => !isAddress(path));
-    opts.metrics.deleted += await store.deleteDocuments(entry.id, withParameter);
     return;
   }
 

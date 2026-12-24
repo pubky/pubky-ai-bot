@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { parse as parseYaml, YAMLParseError } from "yaml";
 import { CONFIDENTIALITY, SOURCE_KINDS, SOURCE_STATUSES, type Manifest, type SourceEntry } from "./types.js";
-import { pageUrl } from "./page-url.js";
+import { isPlainAddress } from "./plain-address.js";
 
 function parseEnabled(v: unknown, index: number): boolean {
   if (v === undefined || v === null) return true;
@@ -21,16 +21,14 @@ function asStringArray(v: unknown, field: string): string[] {
 /** Makes a relative path readable. An absolute URL ignores it. */
 const BASE = "https://relative.invalid/";
 
-/**
- * Why an address cannot be stored, cited and logged as it is written, or null
- * when it can. This compares the text, because parsing drops `/a;token=x/..`.
- */
-function addressProblem(address: string): string | null {
+/** Never quotes the address: a typo such as `https:/user:secret@host` hides a password from every check. */
+const NOT_PLAIN =
+  "must be a plain address: no user name, query, fragment, dot segment, `;`, `=` or `@`, in normal form";
+
+/** Compares the text, because parsing drops `/a;token=x/..` before anything can look at it. */
+function isPlain(address: string): boolean {
   const url = new URL(address, BASE);
-  const { href } = pageUrl(url);
-  if (href !== url.href) return "must not have a user name, query, fragment or path parameter";
-  if ([address, `${address}/`, BASE + address.replace(/^\//, "")].includes(href)) return null;
-  return `must be written as ${href.replace(BASE, "")}`;
+  return isPlainAddress(url) && [address, `${address}/`, BASE + address.replace(/^\//, "")].includes(url.href);
 }
 
 /**
@@ -44,8 +42,7 @@ export function sourceProblem(entry: SourceEntry): string | null {
   if (problem) return `location ${problem}`;
   for (const field of ["cite_base", "nexus"] as const) {
     try {
-      const problem = entry[field] ? addressProblem(entry[field]) : null;
-      if (problem) return `${field} ${problem}`;
+      if (entry[field] && !isPlain(entry[field])) return `${field} ${NOT_PLAIN}`;
     } catch {
       return `${field} must be a valid URL`;
     }
@@ -68,7 +65,7 @@ export function httpLocationProblem(kind: string, location: string): string | nu
     return "must be a valid http or https URL";
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") return "must be a valid http or https URL";
-  return addressProblem(location);
+  return isPlain(location) ? null : NOT_PLAIN;
 }
 
 function parseEntry(raw: unknown, index: number): SourceEntry {

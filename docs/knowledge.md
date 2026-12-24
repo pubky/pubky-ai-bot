@@ -32,7 +32,7 @@ path rules only, because its text is unknown.
 
 | Kind | Removed | Kept |
 | --- | --- | --- |
-| `http-site` | After a crawl in which every page gave a final answer: pages that return 404 or 410, redirect to another host, are not HTML, have no text, exceed 2 MiB, are no longer linked, or fall outside `allow_paths`, robots.txt or `max_pages` | Every indexed page of the source, if any page fails in another way (5xx, 403, 429, timeout, network error, a redirect without a target or in a loop), robots.txt cannot be read (5xx, timeout, network error), or the start page yields no document. A failed page can be the only link to other pages |
+| `http-site` | After a crawl in which every page gave a final answer: pages that return 404 or 410, redirect to another host, are not HTML, have no text, exceed 2 MiB, are no longer linked, or fall outside `allow_paths`, robots.txt or `max_pages` | Every indexed page of the source, if any page fails in another way (5xx, 403, 429, timeout, network error, a redirect without a target, in a loop or to an address with [more than a path](#credentials-in-source-urls), such as `/login?next=`), robots.txt cannot be read (5xx, timeout, network error), or the start page yields no document. A failed page can be the only link to other pages |
 | `pubky-collection` | Items that left the collection, are past the item cap, or that Nexus answers with a final error | Items whose read fails with 5xx, 408, 429, a timeout or a network error |
 | `http` | Nothing. Any 4xx other than 408 and 429, a redirect, a location that is not a valid http or https URL or [has more than a path](#credentials-in-source-urls), a rejected content type or a body over 2 MiB stops the run with status 1 before later sources | The indexed copy, if the read fails with 5xx, 408, 429, a timeout or a network error |
 | `git`, `local` | Files absent from a listing that still matches at least one file | Every indexed file whose path the rules still allow, if the listing matches nothing. If a directory cannot be read, only the files indexed below it |
@@ -46,15 +46,20 @@ source recovers. A run that fails exits with status 1.
 
 ### Credentials in source URLs
 
-A user name, query, fragment or path parameter (`;jsessionid=`) can carry a
-token, and no list of names finds every one. So an `http` or `http-site`
-location, a `cite_base` and a `nexus` address must not have any of them. A crawl
-follows links as they are written, but stores, cites and logs a page by its path
-alone. When several links lead to one page, the smallest one gives its text. A
-crawl reads at most 1,000 different links. If a site has more before `max_pages`
-is reached, for example because every link gets a new session, the run counts as
-incomplete and removes nothing. Links with a user name or over 2,048
-characters are not followed. The rule is in `page-url.ts`.
+A user name, query, fragment or parameter (`;jsessionid=`) can carry a token, and
+no list of names finds every one. So only plain addresses are read, stored,
+cited and logged: a host and a path without `;`, `=`, `@` or an escaped `%`. The
+rule is in `plain-address.ts`.
+
+- An `http` or `http-site` location, a `cite_base` and a `nexus` address must be
+  plain and in normal form.
+- A crawl skips every other link and logs how many it skipped. A page that a site
+  links only with a query, such as `/list?page=2` or `/about?lang=de`, is not
+  indexed, and neither are pages that only such a page links to. None of the
+  current sites needs one.
+- Addresses that an earlier version stored with more than a path are cleaned in
+  documents and chunks at the start of the next run, also when the site is down.
+  A document whose own path is not plain is removed.
 
 A source that is disabled or not public is not checked, so one whose URL leaked
 a token can still be revoked. Its refusal is recorded under the source id. The
@@ -88,7 +93,7 @@ Only public material belongs there: released repositories, public release notes,
 
 `kind: pubky-collection` fetches a collection post from Nexus (`GET {nexus}/v0/post/{author}/{id}`, host-pinned). It reads legacy `long` posts and Social v1 `article` posts, counting each author and post ID once across both paths. Citations use app links (`https://pubky.app/post/{author}/{id}`). Items that left the collection are removed on the next ingest of that source, incremental or full. The item cap is `JEB_COLLECTION_MAX_ITEMS` (default 200).
 
-`kind: http-site` crawls `location` on the same host, respects robots.txt, caps `max_pages` (default 60), 30 s / 2 MiB per page, optional `allow_paths` globs. HTML is reduced to headings and paragraphs. Links to images, PDFs, archives and fonts are not fetched. A robots.txt that answers 4xx, redirects without a valid target, more than five times or to any other host, allows every path. A redirect on the same host is followed, and so is one between the apex and `www` names over the same protocol and port for the sites listed in `WWW_ALIAS_SITES` (`http-site.ts`), and only the first 512 KiB of the file is read. If robots.txt cannot be read (5xx, timeout, network error), the crawl is skipped and the source keeps its index.
+`kind: http-site` crawls `location` on the same host, respects robots.txt, caps `max_pages` (default 60), 30 s / 2 MiB per page, optional `allow_paths` globs. HTML is reduced to headings and paragraphs. Links to images, PDFs, archives and fonts are not fetched. A robots.txt that answers 4xx, redirects without a valid target, more than five times, to any other host or to an address with more than a path, allows every path. A redirect on the same host is followed, and so is one between the apex and `www` names over the same protocol and port for the sites listed in `WWW_ALIAS_SITES` (`http-site.ts`), and only the first 512 KiB of the file is read. If robots.txt cannot be read (5xx, timeout, network error), the crawl is skipped and the source keeps its index.
 
 Embeddings default to **local** `Xenova/bge-small-en-v1.5` (384-d) via `@huggingface/transformers` on CPU. Cache: `JEB_MODEL_CACHE` (repo `.cache/jeb-models`, gitignored). First download is about **141 MiB**. OpenAI-compatible: `JEB_EMBED_PROVIDER=openai-compatible` plus `JEB_EMBED_MODEL`, `JEB_EMBED_API_KEY`, `JEB_EMBED_BASE_URL`. Requests carry at most 64 inputs and time out after 30 s. Each vector is matched to its input by the response `index`. Mixing dimensions is an error.
 
