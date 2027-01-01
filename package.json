@@ -89,7 +89,7 @@
     ]
   },
   "dependencies": {
-    "@ai-sdk/openai": "4.0.136",
+    "@ai-sdk/openai": "4.0.144",
     "@huggingface/transformers": "4.3.2",
     "@prometheus-io/client": "0.16.1",
     "@pubky/bot-kit": "0.0.0",
@@ -97,7 +97,7 @@
     "@pubky/pubchi": "0.0.0",
     "@pubky/pubchi-schemas": "0.0.0",
     "@synonymdev/pubky": "0.20.0",
-    "ai": "7.1.7",
+    "ai": "7.1.20",
     "bip39": "3.1.2",
     "pg": "8.23.1",
     "pino": "10.4.0",
